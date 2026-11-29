@@ -62,6 +62,17 @@ struct ActiveWorkoutPreviewSimulationCommand: Equatable, Sendable {
     var action: ActiveWorkoutPreviewSimulationAction = .none
 }
 
+private struct NoOpRestNotificationScheduler: RestNotificationScheduling {
+    func scheduleRestComplete(afterSeconds seconds: TimeInterval) async {}
+    func cancelPendingRestNotification() {}
+}
+
+private struct NoOpRestLiveActivityManager: RestLiveActivityManaging {
+    func startActivity(totalDuration: TimeInterval, endDate: Date) async {}
+    func updateActivity(endDate: Date, totalDuration: TimeInterval) async {}
+    func endActivity(reason: RestLiveActivityEndReason) async {}
+}
+
 struct ActiveWorkoutView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.theme) private var theme
@@ -90,7 +101,12 @@ struct ActiveWorkoutView: View {
     @State private var substituteManualFallback: WorkoutExercise?
     @State private var substituteSheetState: ExerciseSubstituteSheet.ViewState = .loading
     @State private var substituteLoadTask: Task<Void, Never>?
-    @State private var restTimer = RestTimerController()
+    @State private var restTimer = Self.isRunningUnderXCTest
+        ? RestTimerController(
+            notificationScheduler: NoOpRestNotificationScheduler(),
+            liveActivityManager: NoOpRestLiveActivityManager()
+        )
+        : RestTimerController()
     /// MY-1420: owns the 5s undo window for set deletion. Held at view level
     /// (not per section) so one delete anywhere in the workout replaces any
     /// other pending undo — undos never stack — and so a single bottom
