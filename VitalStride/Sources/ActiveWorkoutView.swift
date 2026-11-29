@@ -1590,7 +1590,7 @@ struct ActiveWorkoutView: View {
     /// any stream subscribes. Eliminates the race where `.task` fired before
     /// `.onAppear { setupWorkout() }` and exited immediately with `sessionManager == nil`.
     private func runWatchWorkoutObservers() async {
-        guard workout != nil else { return }
+        guard workout != nil, !Self.isRunningUnderXCTest else { return }
         let manager: any WorkoutSessionManaging
         if let existing = sessionManager {
             manager = existing
@@ -1803,9 +1803,11 @@ struct ActiveWorkoutView: View {
         )
 
         #if !os(macOS)
-        let manager = healthKitService.makeWorkoutSessionManager()
-        sessionManager = manager
-        pushWatchWorkoutStateIfNeeded()
+        if !Self.isRunningUnderXCTest {
+            let manager = healthKitService.makeWorkoutSessionManager()
+            sessionManager = manager
+            pushWatchWorkoutStateIfNeeded()
+        }
         #endif
     }
 
