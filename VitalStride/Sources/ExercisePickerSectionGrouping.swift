@@ -2,6 +2,11 @@ import Foundation
 import SwiftData
 import VitalModels
 
+struct ExerciseTrainingHistoryStats: Equatable, Sendable {
+    let trainedSessionCount: Int
+    let sessionsSinceLastTrained: Int
+}
+
 struct ExercisePickerCardSnapshot: Identifiable, Equatable, Sendable {
     let id: PersistentIdentifier
     let nameEn: String
@@ -14,8 +19,12 @@ struct ExercisePickerCardSnapshot: Identifiable, Equatable, Sendable {
     let section: ExerciseSection
     let isCustom: Bool
     let mediaKey: String?
+    let trainingStats: ExerciseTrainingHistoryStats?
 
-    init(exercise: Exercise) {
+    init(
+        exercise: Exercise,
+        trainingStats: ExerciseTrainingHistoryStats? = nil
+    ) {
         self.id = exercise.persistentModelID
         self.nameEn = exercise.nameEn
         self.nameZh = exercise.nameZh
@@ -27,12 +36,62 @@ struct ExercisePickerCardSnapshot: Identifiable, Equatable, Sendable {
         self.section = exercise.section
         self.isCustom = exercise.isCustom
         self.mediaKey = exercise.mediaKey
+        self.trainingStats = trainingStats
     }
 }
 
 enum ExercisePickerSectionGrouping {
-    static func makeSnapshots(from exercises: [Exercise]) -> [ExercisePickerCardSnapshot] {
-        exercises.map(ExercisePickerCardSnapshot.init(exercise:))
+    static func computeTrainingHistoryStats(
+        from workouts: [Workout]
+    ) -> [PersistentIdentifier: ExerciseTrainingHistoryStats] {
+        let completedWorkouts = workouts
+            .filter { $0.endDate != nil }
+            .sorted { lhs, rhs in
+                if lhs.startDate != rhs.startDate {
+                    return lhs.startDate > rhs.startDate
+                }
+                return (lhs.endDate ?? .distantPast) > (rhs.endDate ?? .distantPast)
+            }
+
+        guard !completedWorkouts.isEmpty else { return [:] }
+
+        var countsByExerciseID: [PersistentIdentifier: Int] = [:]
+        var latestSessionIndexByExerciseID: [PersistentIdentifier: Int] = [:]
+
+        for (sessionIndex, workout) in completedWorkouts.enumerated() {
+            var seenInWorkout: Set<PersistentIdentifier> = []
+            for workoutExercise in workout.exercises ?? [] {
+                guard let exerciseID = workoutExercise.exercise?.persistentModelID else { continue }
+                guard seenInWorkout.insert(exerciseID).inserted else { continue }
+                countsByExerciseID[exerciseID, default: 0] += 1
+                if latestSessionIndexByExerciseID[exerciseID] == nil {
+                    latestSessionIndexByExerciseID[exerciseID] = sessionIndex
+                }
+            }
+        }
+
+        var result: [PersistentIdentifier: ExerciseTrainingHistoryStats] = [:]
+        result.reserveCapacity(countsByExerciseID.count)
+        for (exerciseID, count) in countsByExerciseID where count > 0 {
+            let sessionsSinceLast = latestSessionIndexByExerciseID[exerciseID] ?? 0
+            result[exerciseID] = ExerciseTrainingHistoryStats(
+                trainedSessionCount: count,
+                sessionsSinceLastTrained: sessionsSinceLast
+            )
+        }
+        return result
+    }
+
+    static func makeSnapshots(
+        from exercises: [Exercise],
+        trainingStatsByExerciseID: [PersistentIdentifier: ExerciseTrainingHistoryStats] = [:]
+    ) -> [ExercisePickerCardSnapshot] {
+        exercises.map { exercise in
+            ExercisePickerCardSnapshot(
+                exercise: exercise,
+                trainingStats: trainingStatsByExerciseID[exercise.persistentModelID]
+            )
+        }
     }
 
     static func groupedSnapshotSections(
