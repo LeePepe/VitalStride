@@ -11,7 +11,9 @@ struct WorkoutLoggingV2Tests {
     @Test("Heart-rate resolver is honest across connection and freshness states")
     func heartRateStates() {
         let now = Date()
-        #expect(HeartRateStateResolver.resolve(connection: .notPaired, lastValue: 142, lastTimestamp: now, now: now) == .disconnected)
+        #expect(HeartRateStateResolver.resolve(connection: .notPaired, lastValue: nil, lastTimestamp: nil, now: now) == .disconnected)
+        #expect(HeartRateStateResolver.resolve(connection: .notPaired, lastValue: 142, lastTimestamp: now.addingTimeInterval(-21), now: now) == .disconnected)
+        #expect(HeartRateStateResolver.resolve(connection: .unreachable, lastValue: 142, lastTimestamp: now.addingTimeInterval(-2), now: now) == .value(142))
         #expect(HeartRateStateResolver.resolve(connection: .reachable, lastValue: nil, lastTimestamp: nil, now: now) == .awaiting)
         #expect(HeartRateStateResolver.resolve(connection: .reachable, lastValue: 142, lastTimestamp: now.addingTimeInterval(-2), now: now) == .value(142))
         #expect(HeartRateStateResolver.resolve(connection: .reachable, lastValue: 142, lastTimestamp: now.addingTimeInterval(-21), now: now) == .awaiting)
@@ -227,7 +229,7 @@ struct WorkoutLoggingV2Tests {
         #expect(WorkoutDualModeEngine.nextIncompleteStep(after: first.persistentModelID, in: workout)?.set.persistentModelID == second.persistentModelID)
     }
 
-    @Test("Heart-rate stream adapter uses payload timestamps and clears on disconnect")
+    @Test("Heart-rate stream adapter uses payload timestamps and clears on hard disconnect")
     @MainActor
     func heartRateStreamAdapter() {
         let timestamp = Date(timeIntervalSince1970: 123)
@@ -240,6 +242,10 @@ struct WorkoutLoggingV2Tests {
         var connection = WatchConnectionState.reachable
         HeartRateStreamAdapter.applyConnectionState(.unreachable, setConnection: { connection = $0 }, setValue: { value = $0 }, setTimestamp: { receivedAt = $0 })
         #expect(connection == .unreachable)
+        #expect(value == 142)
+        #expect(receivedAt == timestamp)
+        HeartRateStreamAdapter.applyConnectionState(.notPaired, setConnection: { connection = $0 }, setValue: { value = $0 }, setTimestamp: { receivedAt = $0 })
+        #expect(connection == .notPaired)
         #expect(value == nil)
         #expect(receivedAt == nil)
     }

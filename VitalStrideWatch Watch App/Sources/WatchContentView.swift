@@ -91,6 +91,11 @@ final class WatchWorkoutLifecycleViewModel: ObservableObject {
         #endif
     }
 
+    func startWorkoutIfNeeded() {
+        guard state == .idle || isFailed(state) else { return }
+        startWorkoutTapped()
+    }
+
     func startWorkoutTapped() {
         guard state == .idle || isFailed(state) else { return }
         state = .requestingAuthorization
@@ -146,11 +151,37 @@ final class WatchWorkoutLifecycleViewModel: ObservableObject {
     }
 }
 
+// MARK: - WatchAutoWorkoutTrigger
+
+/// Coordinates automatic workout start when watchOS wakes the app via
+/// `WKApplicationDelegate.handle(_ workoutConfiguration:)` from iPhone's
+/// `HKHealthStore.startWatchApp(with:)`.
+@MainActor
+final class WatchAutoWorkoutTrigger: ObservableObject {
+    static let shared = WatchAutoWorkoutTrigger()
+
+    @Published private(set) var requestID: Int = 0
+    @Published private(set) var hasPendingAutoStart: Bool = false
+
+    func requestAutoStart() {
+        hasPendingAutoStart = true
+        requestID &+= 1
+    }
+
+    func consumeAutoStartIfNeeded() -> Bool {
+        guard hasPendingAutoStart else { return false }
+        hasPendingAutoStart = false
+        return true
+    }
+}
+
 // MARK: - WatchContentView
 
 struct WatchContentView: View {
     @Environment(\.theme) private var theme
     @StateObject private var viewModel = WatchWorkoutLifecycleViewModel()
+    @ObservedObject private var autoStartTrigger = WatchAutoWorkoutTrigger.shared
+    @State private var isShowingStrengthWorkout = false
 
     var body: some View {
         NavigationStack {
@@ -164,7 +195,22 @@ struct WatchContentView: View {
                 .accessibilityLabel(String(localized: "开始训练", comment: "Start workout a11y (watch)"))
             }
             .navigationTitle("VitalStride")
+            .navigationDestination(isPresented: $isShowingStrengthWorkout) {
+                StrengthWorkoutView(viewModel: viewModel)
+            }
         }
+        .onAppear {
+            handleAutoStartIfNeeded()
+        }
+        .onChange(of: autoStartTrigger.requestID) { _, _ in
+            handleAutoStartIfNeeded()
+        }
+    }
+
+    private func handleAutoStartIfNeeded() {
+        guard autoStartTrigger.consumeAutoStartIfNeeded() else { return }
+        isShowingStrengthWorkout = true
+        viewModel.startWorkoutIfNeeded()
     }
 }
 

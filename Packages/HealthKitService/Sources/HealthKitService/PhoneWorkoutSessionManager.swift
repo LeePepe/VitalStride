@@ -45,6 +45,45 @@ public protocol WatchConnectivitySessionDelegateHandling: AnyObject, Sendable {
     )
 }
 
+// MARK: - WatchConnectivityDiagnostics
+
+/// Privacy-safe snapshot of the current WatchConnectivity session flags.
+///
+/// Produces a canonical ASCII `summaryToken` suitable for `TelemetryIdentifier`
+/// so active workouts can record why a Watch session is or isn't reachable
+/// without logging any health values or device PII (Constitution §I).
+public struct WatchConnectivityDiagnostics: Sendable, Equatable {
+    public let isSupported: Bool
+    public let isPaired: Bool
+    public let isWatchAppInstalled: Bool
+    public let isReachable: Bool
+
+    public init(
+        isSupported: Bool,
+        isPaired: Bool,
+        isWatchAppInstalled: Bool,
+        isReachable: Bool
+    ) {
+        self.isSupported = isSupported
+        self.isPaired = isPaired
+        self.isWatchAppInstalled = isWatchAppInstalled
+        self.isReachable = isReachable
+    }
+
+    public var summaryToken: String {
+        "supported_\(isSupported ? 1 : 0)_paired_\(isPaired ? 1 : 0)_installed_\(isWatchAppInstalled ? 1 : 0)_reachable_\(isReachable ? 1 : 0)"
+    }
+}
+
+extension WorkoutSessionManaging {
+    public func watchConnectivityDiagnosticsSummary() async -> String? {
+        if let phoneManager = self as? PhoneWorkoutSessionManager {
+            return await phoneManager.diagnosticsSummary()
+        }
+        return nil
+    }
+}
+
 // MARK: - PhoneWorkoutSessionManager (iOS receive side, actor-isolated)
 //
 // Responsibilities on iOS:
@@ -214,6 +253,19 @@ public actor PhoneWorkoutSessionManager: WorkoutSessionManaging {
         }
     }
 
+    public func diagnosticsSnapshot() -> WatchConnectivityDiagnostics {
+        WatchConnectivityDiagnostics(
+            isSupported: session.isSupported,
+            isPaired: session.isPaired,
+            isWatchAppInstalled: session.isWatchAppInstalled,
+            isReachable: session.isReachable
+        )
+    }
+
+    public func diagnosticsSummary() -> String {
+        diagnosticsSnapshot().summaryToken
+    }
+
     // MARK: Actor-internal helpers
 
     private func removeHRContinuation(_ id: UUID) {
@@ -257,8 +309,14 @@ public actor PhoneWorkoutSessionManager: WorkoutSessionManaging {
     fileprivate func handleIncomingMessage(_ message: WatchConnectivityMessage) {
         switch message {
         case .liveHeartRate(let payload):
+            if lastConnectionState != .reachable {
+                updateConnectionState(.reachable)
+            }
             handleHRSample(payload)
         case .setCompleted(let event):
+            if lastConnectionState != .reachable {
+                updateConnectionState(.reachable)
+            }
             handleSetCompleted(event)
         case .workoutState:
             // Reverse direction — iPhone is the SENDER of workoutState.
