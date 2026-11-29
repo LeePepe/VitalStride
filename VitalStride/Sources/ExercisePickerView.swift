@@ -1912,13 +1912,13 @@ struct PickerExerciseEditor: View {
 
 #Preview("Picker · Light") {
     ExercisePickerView(onConfirm: { _ in })
-        .modelContainer(for: Exercise.self, inMemory: true)
+        .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
         .designTheme()
 }
 
 #Preview("Picker · Dark") {
     ExercisePickerView(onConfirm: { _ in })
-        .modelContainer(for: Exercise.self, inMemory: true)
+        .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
         .preferredColorScheme(.dark)
         .designTheme()
 }

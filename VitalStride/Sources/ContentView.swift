@@ -65,8 +65,10 @@ struct ContentView: View {
 // MARK: - Unified Full-Flow Xcode Previews (1–6)
 
 @MainActor
-private enum ContentViewPreviewFixtures {
+enum ContentViewPreviewFixtures {
     private static let referenceDate = Date(timeIntervalSince1970: 1_735_689_600) // 2025-01-01T00:00:00Z
+    private static let benchPresetID = "550e8400-e29b-41d4-a716-446655440001"
+    private static let latPulldownPresetID = "550e8400-e29b-41d4-a716-446655440015"
 
     static let sampleHealthKitWorkouts: [HealthWorkoutRecord] = [
         HealthWorkoutRecord(
@@ -97,34 +99,50 @@ private enum ContentViewPreviewFixtures {
         ),
     ]
 
+    static func seedPreviewCatalog(in context: ModelContext) {
+        let suiteName = "com.vitalstride.preview.\(UUID().uuidString)"
+        // swiftlint:disable:next force_unwrapping
+        let previewDefaults = UserDefaults(suiteName: suiteName)!
+        defer { previewDefaults.removePersistentDomain(forName: suiteName) }
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: previewDefaults)
+    }
+
     static func makeSeededAppContainer() -> ModelContainer {
         // swiftlint:disable:next force_try
         let container = try! ModelContainerConfiguration.makeTestContainer()
         let context = container.mainContext
+        seedPreviewCatalog(in: context)
 
-        let bench = Exercise(
-            nameEn: "Barbell Bench Press",
-            nameZh: "杠铃卧推",
-            muscleGroup: .chest,
-            equipment: .barbell,
-            primaryMuscles: ["pectoralis major"]
-        )
-        let squat = Exercise(
-            nameEn: "Barbell Back Squat",
-            nameZh: "杠铃深蹲",
-            muscleGroup: .legs,
-            equipment: .barbell,
-            primaryMuscles: ["quadriceps"]
-        )
-        let latPulldown = Exercise(
-            nameEn: "Lat Pulldown",
-            nameZh: "高位下拉",
-            muscleGroup: .back,
-            equipment: .cable,
-            primaryMuscles: ["latissimus dorsi"]
-        )
-        for exercise in [bench, squat, latPulldown] {
-            context.insert(exercise)
+        let bench: Exercise = if let preset = ExerciseSeeder.findByPresetId(benchPresetID, context: context) {
+            preset
+        } else {
+            {
+                let fallback = Exercise(
+                    nameEn: "Barbell Bench Press",
+                    nameZh: "杠铃卧推",
+                    muscleGroup: .chest,
+                    equipment: .barbell,
+                    primaryMuscles: ["pectoralis major"]
+                )
+                context.insert(fallback)
+                return fallback
+            }()
+        }
+
+        let latPulldown: Exercise = if let preset = ExerciseSeeder.findByPresetId(latPulldownPresetID, context: context) {
+            preset
+        } else {
+            {
+                let fallback = Exercise(
+                    nameEn: "Lat Pulldown",
+                    nameZh: "高位下拉",
+                    muscleGroup: .back,
+                    equipment: .cable,
+                    primaryMuscles: ["latissimus dorsi"]
+                )
+                context.insert(fallback)
+                return fallback
+            }()
         }
 
         let completedWorkout = Workout(
@@ -164,31 +182,9 @@ private enum ContentViewPreviewFixtures {
     }
 
     static func makeSeededPickerContainer() -> ModelContainer {
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
         // swiftlint:disable:next force_try
-        let container = try! ModelContainer(for: Exercise.self, configurations: config)
-        let context = container.mainContext
-
-        let samples: [Exercise] = [
-            Exercise(nameEn: "Barbell Bench Press", nameZh: "杠铃卧推", muscleGroup: .chest, equipment: .barbell, primaryMuscles: ["pectoralis major"]),
-            Exercise(nameEn: "Incline Dumbbell Press", nameZh: "上斜哑铃卧推", muscleGroup: .chest, equipment: .dumbbell, primaryMuscles: ["pectoralis major"]),
-            Exercise(nameEn: "Cable Chest Fly", nameZh: "龙门架夹胸", muscleGroup: .chest, equipment: .cable, primaryMuscles: ["pectoralis major"]),
-            Exercise(nameEn: "Lat Pulldown", nameZh: "高位下拉", muscleGroup: .back, equipment: .cable, primaryMuscles: ["latissimus dorsi"]),
-            Exercise(nameEn: "Barbell Bent-Over Row", nameZh: "杠铃俯身划船", muscleGroup: .back, equipment: .barbell, primaryMuscles: ["latissimus dorsi"]),
-            Exercise(nameEn: "Dumbbell Shoulder Press", nameZh: "哑铃推举", muscleGroup: .shoulders, equipment: .dumbbell, primaryMuscles: ["deltoids"]),
-            Exercise(nameEn: "Barbell Back Squat", nameZh: "杠铃深蹲", muscleGroup: .legs, equipment: .barbell, primaryMuscles: ["quadriceps"]),
-            Exercise(nameEn: "Romanian Deadlift", nameZh: "罗马尼亚硬拉", muscleGroup: .legs, equipment: .barbell, primaryMuscles: ["hamstrings"]),
-            Exercise(nameEn: "Dumbbell Bicep Curl", nameZh: "哑铃弯举", muscleGroup: .arms, equipment: .dumbbell, primaryMuscles: ["biceps brachii"]),
-            Exercise(nameEn: "Hanging Leg Raise", nameZh: "悬垂举腿", muscleGroup: .core, equipment: .bodyweight, primaryMuscles: ["rectus abdominis"]),
-        ]
-        for item in samples {
-            context.insert(item)
-        }
-        do {
-            try context.save()
-        } catch {
-            assertionFailure("Picker preview container seed failed: \(error)")
-        }
+        let container = try! ModelContainerConfiguration.makeTestContainer()
+        seedPreviewCatalog(in: container.mainContext)
         return container
     }
 }
