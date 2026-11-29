@@ -195,45 +195,56 @@ enum ContentViewPreviewFixtures {
         .environment(\.workoutListSnapshotRecords, ContentViewPreviewFixtures.sampleHealthKitWorkouts)
         .modelContainer(ContentViewPreviewFixtures.makeSeededAppContainer())
         .designThemePreview()
-        .frame(width: 390, height: 844)
 }
 
 #Preview("2a. Tab 1 训练列表 · 混合数据 (Light)") {
     WorkoutListPreviewFixture(scenario: .mixed)
         .designThemePreview()
-        .frame(width: 390, height: 844)
 }
 
 #Preview("2b. Tab 1 训练列表 · 混合数据 (Dark)") {
     WorkoutListPreviewFixture(scenario: .mixed)
         .preferredColorScheme(.dark)
         .designThemePreview()
-        .frame(width: 390, height: 844)
 }
 
-#Preview("3a. 训练中 · 平铺模式 (Tiled)") {
-    ActiveWorkoutPreview(largeMode: false)
-        .frame(width: 390, height: 844)
+#Preview("3a. 训练页 Demo V01 · 极简一体顶栏 + 列表尾添加动作") {
+    ActiveWorkoutPreview(largeMode: false, initialVariant: .v01CleanStream)
 }
 
-#Preview("3b. 训练中 · 大字模式 (Focus)") {
+#Preview("3b. 训练页 Demo V02 · Liquid Glass 灵动胶囊顶栏") {
+    ActiveWorkoutPreview(largeMode: false, initialVariant: .v02GlassCockpit)
+}
+
+#Preview("3c. 训练页 Demo V03 · 大字计时顶栏 + 顶部休息胶囊") {
+    ActiveWorkoutPreview(largeMode: false, initialVariant: .v03HeroChronoTopToast)
+}
+
+#Preview("3d. 训练页 Demo V04 · 行内内联休息条 (零底部弹窗)") {
+    ActiveWorkoutPreview(largeMode: false, initialVariant: .v04InlineSetRest)
+}
+
+#Preview("3e. 训练中 · 专注大字模式 (Focus)") {
     ActiveWorkoutPreview(largeMode: true)
-        .frame(width: 390, height: 844)
 }
 
-#Preview("4a. 动作选择 · P0-P3 折叠底栏 (Light)") {
-    ExercisePickerView(onConfirm: { _ in })
-        .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-        .designTheme()
-        .frame(width: 390, height: 844)
+#Preview("4a. 动作选择 · Liquid Glass 底栏 + 悬浮索引 (Light)") {
+    ExercisePickerView(
+        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+        onConfirm: { _ in }
+    )
+    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
+    .designThemePreview()
 }
 
-#Preview("4b. 动作选择 · P0-P3 折叠底栏 (Dark)") {
-    ExercisePickerView(onConfirm: { _ in })
-        .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-        .preferredColorScheme(.dark)
-        .designTheme()
-        .frame(width: 390, height: 844)
+#Preview("4b. 动作选择 · Liquid Glass 底栏 + 悬浮索引 (Dark)") {
+    ExercisePickerView(
+        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+        onConfirm: { _ in }
+    )
+    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
+    .preferredColorScheme(.dark)
+    .designThemePreview()
 }
 
 #if canImport(UIKit) && !os(macOS)
@@ -255,8 +266,8 @@ enum ContentViewPreviewFixtures {
         )
         .frame(height: 300)
     }
-    .frame(width: 390, height: 844)
-    .background(Color(uiColor: .systemGroupedBackground))
+    .frame(maxWidth: .infinity, maxHeight: .infinity)
+    .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
 }
 #endif
 
@@ -264,5 +275,4 @@ enum ContentViewPreviewFixtures {
     ContentView(initialTab: .settings)
         .modelContainer(ContentViewPreviewFixtures.makeSeededAppContainer())
         .designThemePreview()
-        .frame(width: 390, height: 844)
 }

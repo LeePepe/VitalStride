@@ -13480,7 +13480,10 @@
     "ai_config_foundation": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"On-device Apple Intelligence"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"端侧 Apple Intelligence"}}}},
     "ai_config_custom": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Custom OpenAI-compatible API"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"自定义 OpenAI 兼容 API"}}}},
     "ai_config_jev": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Jev Gateway"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"Jev 网关"}}}},
-    "ai_config_offline": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Deterministic offline rules"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"离线确定性规则"}}}}
+    "ai_config_offline": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Deterministic offline rules"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"离线确定性规则"}}}},
+    "训练页布局方案": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Workout Layout Variant"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"训练页布局方案"}}}},
+    "模拟休息 60s": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Simulate 60s Rest"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"模拟休息 60s"}}}},
+    "模拟撤销提示": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Simulate Undo Toast"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"模拟撤销提示"}}}}
   },
   "version": "1.0"
 }

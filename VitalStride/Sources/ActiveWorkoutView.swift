@@ -1,5 +1,6 @@
 // swiftlint:disable no_hardcoded_chinese
 import AIService
+import DesignKit
 import FlightKit
 import HealthKitService
 import os
@@ -14,6 +15,52 @@ private let logger = Logger(subsystem: "com.vitalstride", category: "ActiveWorko
 #if canImport(UIKit)
 import UIKit
 #endif
+
+enum ActiveWorkoutLayoutDemoVariant: String, CaseIterable, Identifiable, Sendable {
+    case v01CleanStream
+    case v02GlassCockpit
+    case v03HeroChronoTopToast
+    case v04InlineSetRest
+
+    var id: String { rawValue }
+
+    var shortCode: String {
+        switch self {
+        case .v01CleanStream: "V01"
+        case .v02GlassCockpit: "V02"
+        case .v03HeroChronoTopToast: "V03"
+        case .v04InlineSetRest: "V04"
+        }
+    }
+
+    var usesBottomFeedbackDock: Bool {
+        self == .v01CleanStream
+    }
+
+    var usesTopToastFeedback: Bool {
+        self == .v03HeroChronoTopToast
+    }
+
+    var usesInlineRestFeedback: Bool {
+        self == .v04InlineSetRest
+    }
+
+    var hidesSystemNavigationBarInTiledMode: Bool {
+        self == .v02GlassCockpit || self == .v04InlineSetRest
+    }
+}
+
+enum ActiveWorkoutPreviewSimulationAction: Equatable, Sendable {
+    case none
+    case rest60s
+    case undoBanner
+    case clearFeedback
+}
+
+struct ActiveWorkoutPreviewSimulationCommand: Equatable, Sendable {
+    var sequence: Int = 0
+    var action: ActiveWorkoutPreviewSimulationAction = .none
+}
 
 struct ActiveWorkoutView: View {
     @Environment(\.modelContext) private var modelContext
@@ -80,63 +127,68 @@ struct ActiveWorkoutView: View {
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
     @State private var displayMode: WorkoutDisplayMode = .tiled
     @State private var focusedSetID: PersistentIdentifier?
+    @State private var inlineRestExerciseID: PersistentIdentifier?
+    @State private var simulatedUndoActive = false
 
     private var legacyLayoutLarge: Bool { displayMode == .focus }
+    private static var isRunningUnderXCTest: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
     @State private var startTime = Date()
     let source: WorkoutStartSource
+    let layoutVariant: ActiveWorkoutLayoutDemoVariant
+    let simulationCommand: ActiveWorkoutPreviewSimulationCommand
 
     init(
         source: WorkoutStartSource = .blank,
+        layoutVariant: ActiveWorkoutLayoutDemoVariant = .v01CleanStream,
+        simulationCommand: ActiveWorkoutPreviewSimulationCommand = ActiveWorkoutPreviewSimulationCommand()
     ) {
         self.source = source
+        self.layoutVariant = layoutVariant
+        self.simulationCommand = simulationCommand
     }
 
     private func requestFinish() {
         showingFinishAlert = true
     }
 
+    private var hasActiveUndo: Bool {
+        undoController.pending != nil || simulatedUndoActive
+    }
 
-
-
-
-
+    private var hasTiledRest: Bool {
+        displayMode != .focus && (restTimer.phase == .resting || restCompletedPresenter.isBuffered)
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if displayMode != .focus {
-                    compactInfoBand
+                    workoutTopChrome
                 }
                 workoutContent
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .safeAreaInset(edge: .bottom, spacing: 0) {
                 workoutInputDock
             }
             .navigationTitle(String(localized: "训练中", comment: "Active workout navigation title"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar(
+                displayMode != .focus && layoutVariant.hidesSystemNavigationBarInTiledMode
+                    ? .hidden
+                    : .visible,
+                for: .navigationBar
+            )
             .toolbar {
                 ToolbarItem(placement: .principal) {
-                    Picker(String(localized: "训练模式", comment: "Workout display mode"), selection: $displayMode) {
-                        Label(String(localized: "平铺", comment: "Tiled workout mode"), systemImage: "square.grid.2x2").tag(WorkoutDisplayMode.tiled)
-                        Label(String(localized: "专注", comment: "Focus workout mode"), systemImage: "circle.dotted").tag(WorkoutDisplayMode.focus)
-                    }
-                    .pickerStyle(.segmented)
-                    .sensoryFeedback(.selection, trigger: displayMode)
-                    .frame(maxWidth: 180)
+                    displayModeSegmentedPicker
+                        .frame(maxWidth: 180)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
-                    Menu {
-                        Picker(String(localized: "重量单位", comment: "Weight unit"), selection: $weightUnit) {
-                            Text("kg").tag(WeightUnit.kg)
-                            Text("lb").tag(WeightUnit.lb)
-                        }
-                        Button(String(localized: "active_workout.outline_and_order", defaultValue: "Exercise outline and order", comment: "Exercise outline and ordering"), systemImage: "list.bullet") { isSidebarReordering = true }
-                        Divider()
-                        Button(String(localized: "放弃训练", comment: "Discard workout"), role: .destructive) { showingDiscardAlert = true }
-                    } label: {
-                        Image(systemName: "ellipsis.circle").frame(width: 44, height: 44)
-                    }
-                    .accessibilityLabel(String(localized: "训练选项", comment: "Workout options"))
+                    workoutOptionsMenuButton
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "完成", comment: "Finish workout"), action: requestFinish)
@@ -213,6 +265,9 @@ struct ActiveWorkoutView: View {
                 // swiftlint:disable:next silent_model_save
                 try? modelContext.save()
             }
+            .onChange(of: simulationCommand) { _, command in
+                applySimulationCommand(command.action)
+            }
             #if !os(macOS)
             .task(id: workout?.persistentModelID) {
                 await runWatchWorkoutObservers()
@@ -226,6 +281,8 @@ struct ActiveWorkoutView: View {
             }
             #endif
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
     }
 
     @ViewBuilder
@@ -262,45 +319,62 @@ struct ActiveWorkoutView: View {
                 ScrollView {
                     VStack(spacing: 14) {
                         ForEach(exercises) { workoutExercise in
-                            ActiveExerciseSection(
-                                workoutExercise: workoutExercise,
-                                isActive: selectedExerciseID == workoutExercise.persistentModelID || selectedExerciseID == nil,
-                                onActivate: {
-                                    withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
-                                        selectedExerciseID = workoutExercise.persistentModelID
-                                    }
-                                },
-                                onSetCompleted: { completedSet in
-                                    restTimer.startRest(duration: completedSet.restDuration ?? completedSet.setType.defaultRestDuration)
-                                    if let workout {
-                                        selectedExerciseID = WorkoutDualModeEngine.activeExerciseIDAfterSetCompletion(
-                                            in: workoutExercise,
-                                            workout: workout
-                                        )
-                                    }
-                                    TelemetryService.shared.trackNonisolated(.setCompleted(exerciseName: TelemetryHelpers.exerciseIdentifier(workoutExercise.exercise)))
-                                    pushWatchWorkoutStateIfNeeded()
-                                },
-                                onSetDeleted: {
-                                    TelemetryService.shared.trackNonisolated(.setDeleted)
-                                    pushWatchWorkoutStateIfNeeded()
-                                },
-                                onStateChanged: {
-                                    pushWatchWorkoutStateIfNeeded()
-                                },
-                                onReplace: { exerciseToReplace = workoutExercise },
-                                onSubstitute: { exerciseToReplace = workoutExercise },
-                                onDelete: { deleteExercise(workoutExercise) },
-                                undoController: undoController
-                            )
-                            .id(workoutExercise.persistentModelID)
+                            VStack(spacing: 8) {
+                                ActiveExerciseSection(
+                                    workoutExercise: workoutExercise,
+                                    isActive: selectedExerciseID == workoutExercise.persistentModelID || selectedExerciseID == nil,
+                                    onActivate: {
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
+                                            selectedExerciseID = workoutExercise.persistentModelID
+                                        }
+                                    },
+                                    onSetCompleted: { completedSet in
+                                        inlineRestExerciseID = workoutExercise.persistentModelID
+                                        restTimer.startRest(duration: completedSet.restDuration ?? completedSet.setType.defaultRestDuration)
+                                        if let workout {
+                                            selectedExerciseID = WorkoutDualModeEngine.activeExerciseIDAfterSetCompletion(
+                                                in: workoutExercise,
+                                                workout: workout
+                                            )
+                                        }
+                                        TelemetryService.shared.trackNonisolated(.setCompleted(exerciseName: TelemetryHelpers.exerciseIdentifier(workoutExercise.exercise)))
+                                        pushWatchWorkoutStateIfNeeded()
+                                    },
+                                    onSetDeleted: {
+                                        TelemetryService.shared.trackNonisolated(.setDeleted)
+                                        pushWatchWorkoutStateIfNeeded()
+                                    },
+                                    onStateChanged: {
+                                        pushWatchWorkoutStateIfNeeded()
+                                    },
+                                    onReplace: { exerciseToReplace = workoutExercise },
+                                    onSubstitute: { exerciseToReplace = workoutExercise },
+                                    onDelete: { deleteExercise(workoutExercise) },
+                                    undoController: undoController
+                                )
+                                .id(workoutExercise.persistentModelID)
+
+                                if layoutVariant.usesInlineRestFeedback,
+                                   shouldShowInlineFeedback(for: workoutExercise, in: exercises) {
+                                    inlineSetFeedbackBar
+                                        .padding(.horizontal, 14)
+                                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
+                                }
+                            }
                         }
+
+                        addExerciseFooterButton
+                            .padding(.horizontal, 14)
                     }
                     .padding(.vertical, 14)
+                    .frame(maxWidth: .infinity)
                     .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: selectedExerciseID)
+                    .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: restTimer.phase)
+                    .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: hasActiveUndo)
                 }
-                .safeAreaPadding(.bottom, 56)
-                .background(Color(uiColor: .systemGroupedBackground))
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .safeAreaPadding(.bottom, 24)
+                .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
                 .accessibilityIdentifier("workout_exercise_list")
                 .onChange(of: selectedExerciseID) { _, id in
                     if let id {
@@ -314,89 +388,216 @@ struct ActiveWorkoutView: View {
         }
     }
 
+    private var addExerciseFooterButton: some View {
+        Button {
+            showingExercisePicker = true
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "plus.circle.fill")
+                    .font(.body.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .accessibilityHidden(true)
+                Text(String(localized: "添加动作", comment: "Add exercise"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                Spacer(minLength: 0)
+                Text("\(sortedExercises.count)")
+                    .font(.caption.monospacedDigit().weight(.semibold))
+                    .foregroundStyle(Color.secondary)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 3)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+            }
+            .padding(.horizontal, 16)
+            .frame(minHeight: 50)
+            .background(
+                Color(uiColor: .secondarySystemGroupedBackground),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+            .overlay {
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    .strokeBorder(
+                        Color.accentColor.opacity(0.28),
+                        style: StrokeStyle(lineWidth: 1, dash: [6, 4])
+                    )
+            }
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("workout_add_exercise_footer_button")
+        .accessibilityLabel(String(localized: "添加动作", comment: "Add exercise"))
+    }
+
+    /// Independent bottom feedback container: hosts ONLY Rest or Undo feedback
+    /// when `layoutVariant.usesBottomFeedbackDock` is active (or Undo in Focus mode).
+    /// `+ 添加动作` lives inside the `ScrollView` footer so snackbar transitions
+    /// never shift or squeeze the add-exercise control.
     @ViewBuilder
     private var workoutInputDock: some View {
         if !sortedExercises.isEmpty {
-            let hasUndo = undoController.pending != nil
-            let hasTiledRest = displayMode != .focus && (restTimer.phase == .resting || restCompletedPresenter.isBuffered)
-            let hasCompanionStatus = hasUndo || hasTiledRest
-            let showAddExerciseButton = !isKeyboardVisible
+            let showBottomFeedback = displayMode == .focus
+                ? hasActiveUndo
+                : (layoutVariant.usesBottomFeedbackDock && (hasActiveUndo || hasTiledRest))
 
-            if hasCompanionStatus || showAddExerciseButton {
-                HStack(spacing: 10) {
-                    if hasCompanionStatus {
-                        Group {
-                            if hasUndo {
-                                undoStatusButton
-                            } else if restTimer.phase == .resting {
-                                restSnackbarContent
-                                    .padding(.horizontal, 12)
-                                    .padding(.vertical, 6)
-                                    .frame(maxWidth: .infinity, minHeight: 38)
-                                    .background(
-                                        Color(uiColor: .secondarySystemGroupedBackground),
-                                        in: Capsule()
-                                    )
-                                    .overlay {
-                                        Capsule()
-                                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                                    }
-                            } else {
-                                restCompletedButton
-                            }
-                        }
-                    } else {
-                        Spacer(minLength: 0)
-                    }
-
-                    if showAddExerciseButton {
-                        Button {
-                            showingExercisePicker = true
-                        } label: {
-                            Image(systemName: "plus")
-                                .font(.subheadline.weight(.bold))
-                                .foregroundStyle(Color.accentColor)
-                                .frame(width: 40, height: 40)
-                                .background(
-                                    Color(uiColor: .secondarySystemGroupedBackground),
-                                    in: Circle()
-                                )
-                                .overlay {
-                                    Circle()
-                                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
-                                }
-                                .shadow(color: Color.black.opacity(0.08), radius: 6, y: 2)
-                                .frame(width: 44, height: 44)
-                                .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityLabel(String(localized: "添加动作", comment: "Add exercise"))
-                    }
-                }
-                .padding(.horizontal, 14)
-                .padding(.top, 4)
-                .padding(.bottom, 6)
+            if showBottomFeedback {
+                floatingFeedbackCapsule
+                    .padding(.horizontal, 14)
+                    .padding(.top, 4)
+                    .padding(.bottom, 8)
+                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
         }
     }
 
-    private var undoStatusButton: some View {
-        Button {
-            undoController.undo(using: modelContext)
-            pushWatchWorkoutStateIfNeeded()
-        } label: {
-            Label(String(localized: "已删除组 · 撤销", comment: "Undo deletion"), systemImage: "arrow.uturn.backward")
+    @ViewBuilder
+    private var floatingFeedbackCapsule: some View {
+        let capsuleContent = Group {
+            if hasActiveUndo {
+                undoFeedbackCapsuleContent
+            } else if restTimer.phase == .resting {
+                restSnackbarContent
+            } else {
+                restCompletedCapsuleContent
+            }
         }
-        .buttonStyle(.borderedProminent)
-        .frame(maxWidth: .infinity, minHeight: 44)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .frame(minHeight: 48)
+
+        if reduceTransparency {
+            capsuleContent
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                .overlay {
+                    Capsule()
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                }
+                .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+        } else if !Self.isRunningUnderXCTest {
+            capsuleContent
+                .glassEffect(.regular, in: Capsule())
+                .overlay {
+                    Capsule()
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                }
+                .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+        } else {
+            capsuleContent
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay {
+                    Capsule()
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                }
+                .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+        }
     }
 
-    private var restCompletedButton: some View {
-        Button { restCompletedPresenter.dismiss(); restTimer.dismissCompleted() } label: {
-            Label(String(localized: "休息结束", comment: "Rest complete"), systemImage: "checkmark.circle.fill")
+    private var undoFeedbackCapsuleContent: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "arrow.uturn.backward.circle.fill")
+                .font(.title3)
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            Text(undoController.pending?.message ?? String(localized: "已删除组 · 撤销", comment: "Undo deletion"))
+                .font(.subheadline.weight(.medium))
+                .foregroundStyle(Color.primary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Button {
+                if undoController.pending != nil {
+                    undoController.undo(using: modelContext)
+                    pushWatchWorkoutStateIfNeeded()
+                }
+                simulatedUndoActive = false
+            } label: {
+                Text(String(
+                    localized: "active_workout.set_delete.undo_action",
+                    defaultValue: "Undo",
+                    comment: "Undo a set deletion snackbar action"
+                ))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(Color.accentColor, in: Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("workout_undo_action_button")
         }
-        .buttonStyle(.borderedProminent)
-        .frame(maxWidth: .infinity, minHeight: 44)
+    }
+
+    private var restCompletedCapsuleContent: some View {
+        Button {
+            restCompletedPresenter.dismiss()
+            restTimer.dismissCompleted()
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark.circle.fill")
+                    .foregroundStyle(Color.green)
+                    .accessibilityHidden(true)
+                Text(String(localized: "休息结束", comment: "Rest complete"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                Spacer(minLength: 0)
+            }
+            .frame(minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func shouldShowInlineFeedback(
+        for workoutExercise: WorkoutExercise,
+        in exercises: [WorkoutExercise]
+    ) -> Bool {
+        guard hasActiveUndo || hasTiledRest else { return false }
+        let targetID = inlineRestExerciseID
+            ?? selectedExerciseID
+            ?? exercises.first?.persistentModelID
+        return workoutExercise.persistentModelID == targetID
+    }
+
+    private var inlineSetFeedbackBar: some View {
+        Group {
+            if hasActiveUndo {
+                undoFeedbackCapsuleContent
+            } else if restTimer.phase == .resting {
+                restSnackbarContent
+            } else {
+                restCompletedCapsuleContent
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(
+            Color(uiColor: .secondarySystemGroupedBackground),
+            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
+        )
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 1)
+        }
+        .accessibilityIdentifier("workout_inline_rest_bar")
+    }
+
+    private func applySimulationCommand(_ action: ActiveWorkoutPreviewSimulationAction) {
+        switch action {
+        case .none:
+            break
+        case .rest60s:
+            simulatedUndoActive = false
+            undoController.clear()
+            inlineRestExerciseID = selectedExerciseID ?? sortedExercises.first?.persistentModelID
+            restTimer.startRest(duration: 60)
+        case .undoBanner:
+            simulatedUndoActive = true
+        case .clearFeedback:
+            simulatedUndoActive = false
+            undoController.clear()
+            restCompletedPresenter.dismiss()
+            restTimer.skipRest()
+        }
     }
 
     struct OutlineExerciseSummary: Equatable {
@@ -608,54 +809,280 @@ struct ActiveWorkoutView: View {
 
 
 
-    // MARK: - Compact info band (MY-1262, default mode)
+    private var displayModeSegmentedPicker: some View {
+        Picker(String(localized: "训练模式", comment: "Workout display mode"), selection: $displayMode) {
+            Label(String(localized: "平铺", comment: "Tiled workout mode"), systemImage: "square.grid.2x2").tag(WorkoutDisplayMode.tiled)
+            Label(String(localized: "专注", comment: "Focus workout mode"), systemImage: "circle.dotted").tag(WorkoutDisplayMode.focus)
+        }
+        .pickerStyle(.segmented)
+        .sensoryFeedback(.selection, trigger: displayMode)
+    }
 
-    /// Single-row information band that replaces the standalone timer + stats
-    /// cards in default mode. Presents duration, heart rate (iOS), completed/
-    /// total sets with a compact progress ring, and total volume in a
-    /// horizontal layout at body scale. Sits above the scrolling exercise list
-    /// (parent `VStack`) so it stays visible while sets scroll. Each metric is
-    /// its own VoiceOver element with a localized label/value pair.
-    @ViewBuilder
-    private var compactInfoBand: some View {
-        let volumeKg = totalVolumeKg
-        let displayVolume = weightUnit == .lb ? volumeKg * 2.20462 : volumeKg
-        let volumeText = Int(displayVolume).formatted()
-        HStack(alignment: .center, spacing: 8) {
-            compactDurationItem
-            #if !os(macOS)
-            compactHeartRateItem
-            #endif
-            Spacer(minLength: 0)
-            HStack(alignment: .center, spacing: 6) {
-                compactSetsItem
-                Text("·")
-                    .font(.caption.weight(.bold))
-                    .foregroundStyle(Color.secondary)
-                    .lineLimit(1)
-                    .fixedSize(horizontal: true, vertical: false)
-                    .accessibilityHidden(true)
-                compactVolumeItem(volumeText: volumeText, unit: weightUnit.rawValue)
+    private var workoutOptionsMenuButton: some View {
+        Menu {
+            Picker(String(localized: "重量单位", comment: "Weight unit"), selection: $weightUnit) {
+                Text("kg").tag(WeightUnit.kg)
+                Text("lb").tag(WeightUnit.lb)
             }
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
-            exerciseSheetTrigger
+            Button(
+                String(
+                    localized: "active_workout.outline_and_order",
+                    defaultValue: "Exercise outline and order",
+                    comment: "Exercise outline and ordering"
+                ),
+                systemImage: "list.bullet"
+            ) {
+                isSidebarReordering = true
+            }
+            Divider()
+            Button(String(localized: "放弃训练", comment: "Discard workout"), role: .destructive) {
+                showingDiscardAlert = true
+            }
+        } label: {
+            Image(systemName: "ellipsis.circle")
+                .frame(width: 44, height: 44)
+        }
+        .accessibilityLabel(String(localized: "训练选项", comment: "Workout options"))
+    }
+
+    // MARK: - Unified Workout Top Headers (V01..V04)
+
+    @ViewBuilder
+    private var workoutTopChrome: some View {
+        switch layoutVariant {
+        case .v01CleanStream:
+            v01CleanStreamHeader
+        case .v02GlassCockpit:
+            v02GlassCockpitHeader
+        case .v03HeroChronoTopToast:
+            v03HeroChronoHeaderWithTopToast
+        case .v04InlineSetRest:
+            v04CompactSingleRowHeader
+        }
+    }
+
+    private var sessionProgressRatio: Double {
+        guard totalSetCount > 0 else { return 0 }
+        return min(1, max(0, Double(completedSetCount) / Double(totalSetCount)))
+    }
+
+    private var formattedVolumeText: String {
+        let displayVolume = weightUnit == .lb ? totalVolumeKg * 2.20462 : totalVolumeKg
+        return Int(displayVolume).formatted()
+    }
+
+    /// V01: Borderless lightweight sub-navigation strip + 3pt smooth single-track capsule progress bar.
+    private var v01CleanStreamHeader: some View {
+        VStack(spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                compactDurationItem
+                #if !os(macOS)
+                compactHeartRateItem
+                #endif
+                Spacer(minLength: 0)
+                HStack(alignment: .center, spacing: 6) {
+                    compactSetsItem
+                    Text("·")
+                        .font(.caption.weight(.bold))
+                        .foregroundStyle(Color.secondary)
+                        .accessibilityHidden(true)
+                    compactVolumeItem(volumeText: formattedVolumeText, unit: weightUnit.rawValue)
+                }
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                exerciseSheetTrigger
+            }
+            .padding(.horizontal, 14)
+
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color(uiColor: .tertiarySystemFill))
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: max(0, proxy.size.width * sessionProgressRatio))
+                        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: sessionProgressRatio)
+                }
+            }
+            .frame(height: 3)
+            .padding(.horizontal, 14)
+        }
+        .padding(.top, 4)
+        .padding(.bottom, 6)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .accessibilityIdentifier("workout_header_v01")
+    }
+
+    /// V02: Unified Liquid Glass floating cockpit capsule integrating timer, HR, set ring, inline rest morph, and Finish CTA.
+    private var v02GlassCockpitHeader: some View {
+        let shape = RoundedRectangle(cornerRadius: 22, style: .continuous)
+        let cockpitBody = VStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 8) {
+                compactDurationItem
+                #if !os(macOS)
+                compactHeartRateItem
+                #endif
+                compactSetsItem
+                Spacer(minLength: 0)
+                workoutOptionsMenuButton
+                Button(String(localized: "完成", comment: "Finish workout"), action: requestFinish)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 44, minHeight: 36)
+                    .background(Color.accentColor, in: Capsule())
+                    .frame(minHeight: 44)
+                    .contentShape(Capsule())
+                    .buttonStyle(.plain)
+            }
+
+            if hasActiveUndo || hasTiledRest {
+                Divider().opacity(0.25)
+                Group {
+                    if hasActiveUndo {
+                        undoFeedbackCapsuleContent
+                    } else if restTimer.phase == .resting {
+                        restSnackbarContent
+                    } else {
+                        restCompletedCapsuleContent
+                    }
+                }
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
+            }
         }
         .padding(.horizontal, 12)
-        .padding(.vertical, 8)
-        .frame(minHeight: 44)
-        .background(
-            Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        .padding(.vertical, 6)
+
+        return Group {
+            if reduceTransparency {
+                cockpitBody
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: shape)
+                    .overlay {
+                        shape.strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    }
+            } else if !Self.isRunningUnderXCTest {
+                cockpitBody
+                    .glassEffect(.regular, in: shape)
+                    .overlay {
+                        shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    }
+            } else {
+                cockpitBody
+                    .background(.ultraThinMaterial, in: shape)
+                    .overlay {
+                        shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    }
+            }
         }
+        .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
         .padding(.horizontal, 14)
-        .padding(.top, 6)
-        .padding(.bottom, 2)
+        .padding(.top, 8)
+        .padding(.bottom, 4)
         .background(Color(uiColor: .systemGroupedBackground))
+        .accessibilityIdentifier("workout_header_v02")
+    }
+
+    /// V03: Left-aligned large monospaced hero timer + right-aligned metric summary + top sliding Liquid Glass Rest/Undo toast.
+    private var v03HeroChronoHeaderWithTopToast: some View {
+        VStack(spacing: 8) {
+            HStack(alignment: .center, spacing: 12) {
+                heroDurationReadout
+                Spacer(minLength: 0)
+                VStack(alignment: .trailing, spacing: 4) {
+                    HStack(spacing: 6) {
+                        #if !os(macOS)
+                        compactHeartRateItem
+                        #endif
+                        compactSetsItem
+                    }
+                    compactVolumeItem(volumeText: formattedVolumeText, unit: weightUnit.rawValue)
+                }
+                exerciseSheetTrigger
+            }
+            .padding(.horizontal, 14)
+
+            if layoutVariant.usesTopToastFeedback && (hasActiveUndo || hasTiledRest) {
+                floatingFeedbackCapsule
+                    .padding(.horizontal, 14)
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.96)))
+            }
+        }
+        .padding(.top, 6)
+        .padding(.bottom, 6)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .accessibilityIdentifier("workout_header_v03")
+    }
+
+    private var heroDurationReadout: some View {
+        TimelineView(.periodic(from: startTime, by: 1)) { context in
+            let elapsed = max(0, Int(context.date.timeIntervalSince(startTime)))
+            let hours = elapsed / 3600
+            let minutes = (elapsed % 3600) / 60
+            let seconds = elapsed % 60
+            let heroTime = hours > 0
+                ? String(format: "%d:%02d:%02d", hours, minutes, seconds)
+                : String(format: "%02d:%02d", minutes, seconds)
+            Text(heroTime)
+                .font(.system(.title2, design: .rounded).weight(.bold).monospacedDigit())
+                .foregroundStyle(Color.primary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .contentTransition(reduceMotion ? .opacity : .numericText())
+                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: heroTime)
+                .accessibilityLabel(String(localized: "训练时长", comment: "Workout duration a11y label"))
+                .accessibilityValue(Text(heroTime))
+        }
+    }
+
+    /// V04: Compact single-row header (`[⏱ 0:18:00 · ♥ 138] [平铺|专注] [•••] [完成]`) paired with inline set-row rest bar.
+    private var v04CompactSingleRowHeader: some View {
+        VStack(spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                compactDurationItem
+                #if !os(macOS)
+                compactHeartRateItem
+                #endif
+                Spacer(minLength: 0)
+                Picker(String(localized: "训练模式", comment: "Workout display mode"), selection: $displayMode) {
+                    Image(systemName: "square.grid.2x2")
+                        .accessibilityLabel(String(localized: "平铺", comment: "Tiled workout mode"))
+                        .tag(WorkoutDisplayMode.tiled)
+                    Image(systemName: "circle.dotted")
+                        .accessibilityLabel(String(localized: "专注", comment: "Focus workout mode"))
+                        .tag(WorkoutDisplayMode.focus)
+                }
+                .pickerStyle(.segmented)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 76)
+
+                workoutOptionsMenuButton
+
+                Button(String(localized: "完成", comment: "Finish workout"), action: requestFinish)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .frame(minWidth: 44, minHeight: 44)
+            }
+            .padding(.horizontal, 14)
+
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color(uiColor: .tertiarySystemFill))
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: max(0, proxy.size.width * sessionProgressRatio))
+                }
+            }
+            .frame(height: 3)
+            .padding(.horizontal, 14)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.top, 6)
+        .padding(.bottom, 4)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .accessibilityIdentifier("workout_header_v04")
     }
 
     private var compactDurationItem: some View {
@@ -1966,8 +2393,16 @@ struct ActiveWorkoutPreview: View {
 
     private let container: ModelContainer
     private let seededWorkout: Workout?
+    private let largeMode: Bool
+    @State private var selectedVariant: ActiveWorkoutLayoutDemoVariant
+    @State private var simulationCommand = ActiveWorkoutPreviewSimulationCommand()
 
-    init(largeMode: Bool) {
+    init(
+        largeMode: Bool = false,
+        initialVariant: ActiveWorkoutLayoutDemoVariant = .v01CleanStream
+    ) {
+        self.largeMode = largeMode
+        self._selectedVariant = State(initialValue: initialVariant)
         UserDefaults.standard.set(largeMode ? WorkoutDisplayMode.focus.rawValue : WorkoutDisplayMode.tiled.rawValue, forKey: "activeWorkoutDisplayMode")
         // swiftlint:disable:next force_try
         let previewContainer = try! ModelContainerConfiguration.makeTestContainer()
@@ -2047,16 +2482,112 @@ struct ActiveWorkoutPreview: View {
     }
 
     var body: some View {
-        ActiveWorkoutView(source: seededWorkout.map { .resume($0) } ?? .blank)
-            .modelContainer(container)
-            .designThemePreview()
+        VStack(spacing: 0) {
+            if !largeMode {
+                previewDemoControlBar
+            }
+            ActiveWorkoutView(
+                source: seededWorkout.map { .resume($0) } ?? .blank,
+                layoutVariant: selectedVariant,
+                simulationCommand: simulationCommand
+            )
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .modelContainer(container)
+        .designThemePreview()
+    }
+
+    private var previewDemoControlBar: some View {
+        VStack(spacing: 6) {
+            Picker(
+                String(localized: "训练页布局方案", comment: "Active workout layout variant picker"),
+                selection: $selectedVariant
+            ) {
+                ForEach(ActiveWorkoutLayoutDemoVariant.allCases) { variant in
+                    Text(variant.shortCode).tag(variant)
+                }
+            }
+            .pickerStyle(.segmented)
+
+            HStack(spacing: 6) {
+                Button {
+                    triggerSimulation(.rest60s)
+                } label: {
+                    Label(
+                        String(localized: "模拟休息 60s", comment: "Simulate 60s rest timer in preview"),
+                        systemImage: "timer"
+                    )
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 10)
+                    .frame(minWidth: 44, minHeight: 30)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    triggerSimulation(.undoBanner)
+                } label: {
+                    Label(
+                        String(localized: "模拟撤销提示", comment: "Simulate undo snackbar in preview"),
+                        systemImage: "arrow.uturn.backward"
+                    )
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(Color.primary)
+                    .padding(.horizontal, 10)
+                    .frame(minWidth: 44, minHeight: 30)
+                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                }
+                .buttonStyle(.plain)
+
+                Spacer(minLength: 0)
+
+                Button {
+                    triggerSimulation(.clearFeedback)
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .font(.subheadline)
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: 44, height: 30)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "取消", comment: "Clear simulated feedback"))
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 6)
+        .background(Color(uiColor: .secondarySystemGroupedBackground))
+        .overlay(alignment: .bottom) {
+            Divider().opacity(0.25)
+        }
+    }
+
+    private func triggerSimulation(_ action: ActiveWorkoutPreviewSimulationAction) {
+        simulationCommand = ActiveWorkoutPreviewSimulationCommand(
+            sequence: simulationCommand.sequence &+ 1,
+            action: action
+        )
     }
 }
 
-#Preview("Normal Mode") {
-    ActiveWorkoutPreview(largeMode: false)
+#Preview("3a. 训练页 Demo V01 · 极简一体顶栏 + 列表尾添加动作") {
+    ActiveWorkoutPreview(largeMode: false, initialVariant: .v01CleanStream)
 }
 
-#Preview("Large Mode") {
+#Preview("3b. 训练页 Demo V02 · Liquid Glass 灵动胶囊顶栏") {
+    ActiveWorkoutPreview(largeMode: false, initialVariant: .v02GlassCockpit)
+}
+
+#Preview("3c. 训练页 Demo V03 · 大字计时顶栏 + 顶部休息胶囊") {
+    ActiveWorkoutPreview(largeMode: false, initialVariant: .v03HeroChronoTopToast)
+}
+
+#Preview("3d. 训练页 Demo V04 · 行内内联休息条 (零底部弹窗)") {
+    ActiveWorkoutPreview(largeMode: false, initialVariant: .v04InlineSetRest)
+}
+
+#Preview("3e. 训练中 · 专注大字模式 (Focus)") {
     ActiveWorkoutPreview(largeMode: true)
 }

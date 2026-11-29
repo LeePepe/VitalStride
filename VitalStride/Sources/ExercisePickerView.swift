@@ -136,6 +136,7 @@ struct ExercisePickerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.modelContext) private var modelContext
@@ -192,8 +193,10 @@ struct ExercisePickerView: View {
     @State private var panelHeight: CGFloat = 0
     @State private var scrollArbitratorBox = ScrollArbitratorBox()
     @State private var selectionSettleGeneration: UInt = 0
+    @State private var didApplyInitialSelections = false
 
     let selectionMode: SelectionMode
+    private let initialSelectedPresetIDs: Set<String>
 
     private static let searchDebounceNanoseconds: UInt64 = 200_000_000
 
@@ -207,11 +210,16 @@ struct ExercisePickerView: View {
         onSelect: @escaping (Exercise) -> Void
     ) {
         self.selectionMode = .single(onSelect: onSelect)
+        self.initialSelectedPresetIDs = []
         self._selectedMuscleGroup = State(initialValue: initialMuscleGroup)
     }
 
-    init(onConfirm: @escaping ([Exercise]) -> Void) {
+    init(
+        initialSelectedPresetIDs: Set<String> = [],
+        onConfirm: @escaping ([Exercise]) -> Void
+    ) {
         self.selectionMode = .multiple(onConfirm: onConfirm)
+        self.initialSelectedPresetIDs = initialSelectedPresetIDs
     }
 
     private var isMultiSelect: Bool {
@@ -288,6 +296,7 @@ struct ExercisePickerView: View {
     @_disfavoredOverload
     init(onSelectMultiple: @escaping ([Exercise]) -> Void) {
         self.selectionMode = .multiple(onConfirm: onSelectMultiple)
+        self.initialSelectedPresetIDs = []
     }
 
     static nonisolated let gridColumnCount = 2
@@ -318,9 +327,10 @@ struct ExercisePickerView: View {
             HStack(spacing: 0) {
                 muscleSidebar
                 exerciseCardGrid
-                    .frame(maxWidth: .infinity)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
-            .background(Color(uiColor: .systemGroupedBackground))
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .modifier(FloatingPanelAttachment(panelHeight: $panelHeight, panel: floatingSearchAndFilterPanel))
             .navigationTitle(String(localized: "选择动作", comment: "Exercise picker navigation title"))
             .navigationBarTitleDisplayMode(.inline)
@@ -448,6 +458,8 @@ struct ExercisePickerView: View {
                 debouncedSearchText = pending
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
     }
 
     private func rebuildSnapshotCatalog() {
@@ -459,6 +471,18 @@ struct ExercisePickerView: View {
         }
         cachedSnapshots = snapshots
         cachedExercisesByID = byID
+        if !didApplyInitialSelections, !initialSelectedPresetIDs.isEmpty, !exercises.isEmpty {
+            didApplyInitialSelections = true
+            for exercise in exercises {
+                if let presetId = exercise.presetId, initialSelectedPresetIDs.contains(presetId) {
+                    let id = exercise.persistentModelID
+                    if selectedIDs.insert(id).inserted {
+                        selectedExercises.append(exercise)
+                        selectedCountsByMuscle[exercise.muscleGroup, default: 0] += 1
+                    }
+                }
+            }
+        }
         let groups = Self.computeSnapshotGroups(
             from: snapshots,
             muscleGroup: selectedMuscleGroup,
@@ -509,12 +533,21 @@ struct ExercisePickerView: View {
         scrollResetToken &+= 1
     }
 
-    static let panelHorizontalInset: CGFloat = 12
+    static nonisolated let panelHorizontalInset: CGFloat = 12
+    static nonisolated let floatingPanelCornerRadius: CGFloat = 22
     // Retained for clients checking the historical search hit-target contract.
-    static let collapsedSearchDiameter: CGFloat = 44
+    static nonisolated let collapsedSearchDiameter: CGFloat = 44
+
+    private static var isRunningUnderXCTest: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 
     private var floatingSearchAndFilterPanel: some View {
-        VStack(spacing: 8) {
+        let panelShape = RoundedRectangle(
+            cornerRadius: Self.floatingPanelCornerRadius,
+            style: .continuous
+        )
+        let panelContent = VStack(spacing: 8) {
             equipmentFilterRail
             PickerBottomBar(
                 searchText: $searchText,
@@ -533,13 +566,33 @@ struct ExercisePickerView: View {
         }
         .padding(.vertical, 8)
         .padding(.horizontal, Space.xs)
-        .background(
-            Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 20, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 20, style: .continuous)
-                .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+
+        return Group {
+            if reduceTransparency {
+                panelContent
+                    .background(
+                        Color(uiColor: .secondarySystemGroupedBackground),
+                        in: panelShape
+                    )
+                    .overlay {
+                        panelShape
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    }
+            } else if !Self.isRunningUnderXCTest {
+                panelContent
+                    .glassEffect(.regular, in: panelShape)
+                    .overlay {
+                        panelShape
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    }
+            } else {
+                panelContent
+                    .background(.ultraThinMaterial, in: panelShape)
+                    .overlay {
+                        panelShape
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    }
+            }
         }
         .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
         .padding(.horizontal, Self.panelHorizontalInset)
@@ -752,35 +805,32 @@ struct ExercisePickerView: View {
 
     // MARK: - Card Grid
     //
-    // Horizontal insets are kept stable regardless of index-bar visibility so
-    // that switching muscle groups between multi-section and single-section
-    // states does not reflow `LazyVGrid` column widths (MY-1251). The trailing
-    // reserve equals the space the index bar physically occupies
-    // (`EquipmentIndexBar.hitWidth` + its trailing padding) and is applied
-    // whether or not the bar is currently rendered.
-    static let cardGridHorizontalInset: CGFloat = 8
-    static let cardGridVerticalInset: CGFloat = 16
-    static let cardGridIndexBarReserve: CGFloat = EquipmentIndexBar.hitWidth + 4
+    // Horizontal insets are symmetric (`8pt` leading and `8pt` trailing) and
+    // invariant across index-bar visibility so switching muscle groups between
+    // multi-section and single-section states never reflows `LazyVGrid` column
+    // widths. `EquipmentIndexBar` floats directly over the trailing edge of the
+    // card grid via `.overlay(alignment: .trailing)` with zero reserved gutter.
+    static nonisolated let cardGridHorizontalInset: CGFloat = 8
+    static nonisolated let cardGridVerticalInset: CGFloat = 16
+    static nonisolated let cardGridIndexBarReserve: CGFloat = 0
+    static nonisolated let sectionPreviewTrailingOffset: CGFloat = EquipmentIndexBar.hitWidth + 4
 
-    /// Leading inset used by the card grid. Independent of index-bar
-    /// visibility by design (MY-1251 / MY-1258): the parameter exists so the
-    /// invariant is expressible and testable, not because the value varies.
-    static func cardGridLeadingInset(showsIndexBar _: Bool) -> CGFloat {
+    /// Leading inset used by the card grid (`8pt`), independent of index-bar visibility.
+    static nonisolated func cardGridLeadingInset(showsIndexBar _: Bool) -> CGFloat {
         cardGridHorizontalInset
     }
 
-    /// Trailing inset used by the card grid. Always reserves space for the
-    /// index bar whether or not the bar is currently rendered, so that
-    /// switching between multi-section and single-section muscle groups
-    /// cannot reflow `LazyVGrid` column widths.
-    static func cardGridTrailingInset(showsIndexBar _: Bool) -> CGFloat {
-        cardGridHorizontalInset + cardGridIndexBarReserve
+    /// Trailing inset used by the card grid (`8pt`), matching `cardGridLeadingInset`
+    /// symmetrically since `EquipmentIndexBar` overlays on `.trailing` without
+    /// consuming horizontal layout width.
+    static nonisolated func cardGridTrailingInset(showsIndexBar _: Bool) -> CGFloat {
+        cardGridHorizontalInset
     }
 
     /// Width available to the `LazyVGrid` columns after the fixed horizontal
     /// insets are removed from `containerWidth`. Must be invariant across
     /// `showsIndexBar` transitions.
-    static func cardGridAvailableWidth(containerWidth: CGFloat, showsIndexBar: Bool) -> CGFloat {
+    static nonisolated func cardGridAvailableWidth(containerWidth: CGFloat, showsIndexBar: Bool) -> CGFloat {
         let used = cardGridLeadingInset(showsIndexBar: showsIndexBar)
             + cardGridTrailingInset(showsIndexBar: showsIndexBar)
         return max(0, containerWidth - used)
@@ -804,120 +854,121 @@ struct ExercisePickerView: View {
         let equipments = groups.map { $0.0 }
         let showsIndexBar = equipments.count >= 2
         return ScrollViewReader { gridProxy in
-            ZStack(alignment: .trailing) {
-                ScrollView {
-                    if groups.isEmpty {
-                        // Sized to the scroll container so the placeholder
-                        // stays vertically centred exactly as it did when
-                        // it was the grid's direct child, while remaining
-                        // a scrollable target — a user drag over the empty
-                        // state still dismisses the keyboard.
-                        emptyState
-                            .frame(maxWidth: .infinity)
-                            .containerRelativeFrame(.vertical)
-                    } else {
-                        // Single-layer virtualization: render all equipment
-                        // sections inside ONE top-level `LazyVGrid` using
-                        // `Section(header:)` rather than an outer `VStack`
-                        // wrapping 17 nested `LazyVGrid` containers or a
-                        // nested `LazyVStack` + `LazyVGrid`.
-                        LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 10) {
-                            ForEach(Array(groups.enumerated()), id: \.element.0) { sectionIndex, group in
-                                let equipment = group.0
-                                let items = group.1
-                                Section {
-                                    ForEach(items) { snapshot in
-                                        ExerciseCard(
-                                            snapshot: snapshot,
-                                            isSelected: selectedIDs.contains(snapshot.id),
-                                            showsSelectionIndicator: true
-                                        ) {
-                                            handleCardTap(snapshot)
-                                        }
-                                        .equatable()
-                                        .contextMenu {
-                                            if let exercise = cachedExercisesByID[snapshot.id] {
-                                                exerciseContextMenu(exercise)
-                                            }
+            ScrollView {
+                if groups.isEmpty {
+                    // Sized to the scroll container so the placeholder
+                    // stays vertically centred exactly as it did when
+                    // it was the grid's direct child, while remaining
+                    // a scrollable target — a user drag over the empty
+                    // state still dismisses the keyboard.
+                    emptyState
+                        .frame(maxWidth: .infinity)
+                        .containerRelativeFrame(.vertical)
+                } else {
+                    // Single-layer virtualization: render all equipment
+                    // sections inside ONE top-level `LazyVGrid` using
+                    // `Section(header:)` rather than an outer `VStack`
+                    // wrapping 17 nested `LazyVGrid` containers or a
+                    // nested `LazyVStack` + `LazyVGrid`.
+                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 10) {
+                        ForEach(Array(groups.enumerated()), id: \.element.0) { sectionIndex, group in
+                            let equipment = group.0
+                            let items = group.1
+                            Section {
+                                ForEach(items) { snapshot in
+                                    ExerciseCard(
+                                        snapshot: snapshot,
+                                        isSelected: selectedIDs.contains(snapshot.id),
+                                        showsSelectionIndicator: true
+                                    ) {
+                                        handleCardTap(snapshot)
+                                    }
+                                    .equatable()
+                                    .contextMenu {
+                                        if let exercise = cachedExercisesByID[snapshot.id] {
+                                            exerciseContextMenu(exercise)
                                         }
                                     }
-                                } header: {
-                                    equipmentSectionHeader(
-                                        equipment: equipment,
-                                        count: items.count,
-                                        isFirst: sectionIndex == 0
-                                    )
-                                    .id(equipment)
                                 }
+                            } header: {
+                                equipmentSectionHeader(
+                                    equipment: equipment,
+                                    count: items.count,
+                                    isFirst: sectionIndex == 0
+                                )
+                                .id(equipment)
                             }
                         }
-                        .padding(.vertical, Self.cardGridVerticalInset)
-                        .padding(.leading, Self.cardGridLeadingInset(showsIndexBar: showsIndexBar))
-                        .padding(.trailing, Self.cardGridTrailingInset(showsIndexBar: showsIndexBar))
-                        .scrollTargetLayout()
                     }
+                    .padding(.vertical, Self.cardGridVerticalInset)
+                    .padding(.leading, Self.cardGridLeadingInset(showsIndexBar: showsIndexBar))
+                    .padding(.trailing, Self.cardGridTrailingInset(showsIndexBar: showsIndexBar))
+                    .scrollTargetLayout()
                 }
-                // Short search results and the empty state must still
-                // accept drags when their content fits in the viewport.
-                .scrollBounceBehavior(.always)
-                // iOS 18 fallback: the panel floats as an overlay, so
-                // reserve matching bottom space with a STATIC margin driven
-                // by the intrinsic `panelHeight`. On iOS 26 the panel is a
-                // `.safeAreaBar` (see `FloatingPanelAttachment`) which
-                // reserves its own space, so `panelHeight` stays 0 here;
-                // the token margin keeps the last row clear of the dock.
-                .contentMargins(.bottom, panelHeight + Space.md, for: .scrollContent)
-                // MY-1272: dismiss the search keyboard as soon as the
-                // card grid scrolls. `.immediately` mirrors
-                // `ActiveWorkoutView`'s existing choice: any drag
-                // gesture on the grid dismisses the keyboard, and the
-                // search field remains mounted as keyboard focus changes.
-                .scrollDismissesKeyboard(.immediately)
-                .simultaneousGesture(
-                    DragGesture(minimumDistance: 8).onChanged { _ in
-                        #if canImport(UIKit)
-                        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
-                                                        to: nil, from: nil, for: nil)
-                        #endif
+            }
+            // Short search results and the empty state must still
+            // accept drags when their content fits in the viewport.
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .scrollBounceBehavior(.always)
+            // iOS 18 fallback: the panel floats as an overlay, so
+            // reserve matching bottom space with a STATIC margin driven
+            // by the intrinsic `panelHeight`. On iOS 26 the panel is a
+            // `.safeAreaBar` (see `FloatingPanelAttachment`) which
+            // reserves its own space, so `panelHeight` stays 0 here;
+            // the token margin keeps the last row clear of the dock.
+            .contentMargins(.bottom, panelHeight + Space.md, for: .scrollContent)
+            // MY-1272: dismiss the search keyboard as soon as the
+            // card grid scrolls. `.immediately` mirrors
+            // `ActiveWorkoutView`'s existing choice: any drag
+            // gesture on the grid dismisses the keyboard, and the
+            // search field remains mounted as keyboard focus changes.
+            .scrollDismissesKeyboard(.immediately)
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 8).onChanged { _ in
+                    #if canImport(UIKit)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                    to: nil, from: nil, for: nil)
+                    #endif
+                }
+            )
+            // MY-1249: use onScrollTargetVisibilityChange (iOS 18) instead
+            // of .scrollPosition(id:anchor:.top) — the latter's binding
+            // updates lagged during finger scroll with lazy sections, so
+            // the right-side index bar highlight fell out of sync.
+            //
+            // Threshold MUST stay low (see `visibilityThreshold`). Each
+            // scroll target is a whole equipment section, and sections
+            // can be viewport-taller (dumbbell alone has ≥200 exercises);
+            // the default 0.5 threshold would omit any section that never
+            // reaches 50% visibility, hiding the actual top-visible
+            // section from `visibleIds`. Locked by
+            // `ExercisePickerIndexSyncTests.visibilityThresholdIsLowEnoughForTallSections`.
+            .onScrollTargetVisibilityChange(
+                idType: ExerciseSection.self,
+                threshold: Self.visibilityThreshold
+            ) { visibleIds in
+                let arbitrator = scrollArbitratorBox.value
+                Self.applyVisibleIds(
+                    visibleIds,
+                    in: equipments,
+                    current: visibleEquipment,
+                    preferred: arbitrator.programmaticTarget ?? arbitrator.lastSelectedTarget,
+                    isDragging: draggedEquipment != nil,
+                    using: { equipment in
+                        guard let equipment else { return }
+                        guard scrollArbitratorBox.value.acceptsVisibility(equipment) else { return }
+                        applyVisibleEquipment(equipment)
                     }
                 )
-                // MY-1249: use onScrollTargetVisibilityChange (iOS 18) instead
-                // of .scrollPosition(id:anchor:.top) — the latter's binding
-                // updates lagged during finger scroll with lazy sections, so
-                // the right-side index bar highlight fell out of sync.
-                //
-                // Threshold MUST stay low (see `visibilityThreshold`). Each
-                // scroll target is a whole equipment section, and sections
-                // can be viewport-taller (dumbbell alone has ≥200 exercises);
-                // the default 0.5 threshold would omit any section that never
-                // reaches 50% visibility, hiding the actual top-visible
-                // section from `visibleIds`. Locked by
-                // `ExercisePickerIndexSyncTests.visibilityThresholdIsLowEnoughForTallSections`.
-                .onScrollTargetVisibilityChange(
-                    idType: ExerciseSection.self,
-                    threshold: Self.visibilityThreshold
-                ) { visibleIds in
-                    let arbitrator = scrollArbitratorBox.value
-                    Self.applyVisibleIds(
-                        visibleIds,
-                        in: equipments,
-                        current: visibleEquipment,
-                        preferred: arbitrator.programmaticTarget ?? arbitrator.lastSelectedTarget,
-                        isDragging: draggedEquipment != nil,
-                        using: { equipment in
-                            guard let equipment else { return }
-                            guard scrollArbitratorBox.value.acceptsVisibility(equipment) else { return }
-                            applyVisibleEquipment(equipment)
-                        }
-                    )
-                }
-                .onScrollPhaseChange { _, newPhase in
-                    scrollArbitratorBox.value.updateScrollPhase(
-                        newPhase,
-                        isScrubbing: draggedEquipment != nil
-                    )
-                }
-
+            }
+            .onScrollPhaseChange { _, newPhase in
+                scrollArbitratorBox.value.updateScrollPhase(
+                    newPhase,
+                    isScrubbing: draggedEquipment != nil
+                )
+            }
+            .overlay(alignment: .trailing) {
                 if showsIndexBar {
                     indexBarSlot(equipments: equipments, gridProxy: gridProxy)
                 }
@@ -927,7 +978,7 @@ struct ExercisePickerView: View {
                     sectionPreviewPopup(equipment: equipment)
                         .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.85)))
                         .allowsHitTesting(false)
-                        .padding(.trailing, Self.cardGridIndexBarReserve)
+                        .padding(.trailing, Self.sectionPreviewTrailingOffset)
                 }
             }
             .animation(
@@ -1036,7 +1087,7 @@ struct ExercisePickerView: View {
                 )
             }
         )
-        .padding(.trailing, 4)
+        .padding(.trailing, 2)
     }
 
     /// MY-1249: `onScrollTargetVisibilityChange` threshold, expressed as the
@@ -1455,6 +1506,7 @@ private struct ExerciseCard: View, Equatable {
 // MARK: - Equipment Index Bar
 
 private struct EquipmentIndexBar: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     let equipments: [ExerciseSection]
     let activeEquipment: ExerciseSection?
     /// `animated == false` during a finger drag: the drag scrubs across many
@@ -1466,30 +1518,57 @@ private struct EquipmentIndexBar: View {
     let onDragChanged: (ExerciseSection) -> Void
     let onDragEnded: () -> Void
 
-    static let hitWidth: CGFloat = 44
+    static nonisolated let hitWidth: CGFloat = 44
+    private static var isRunningUnderXCTest: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    @ViewBuilder
+    private var indexCapsulePill: some View {
+        let glyphs = VStack(spacing: 0) {
+            ForEach(equipments, id: \.self) { equipment in
+                Text(ExercisePickerSectionGrouping.indexCharacter(for: equipment))
+                    .font(.caption2.weight(activeEquipment == equipment ? .heavy : .semibold))
+                    .foregroundStyle(activeEquipment == equipment ? Color.accentColor : Color.secondary)
+                    .frame(width: 16)
+                    .frame(maxHeight: .infinity)
+            }
+        }
+        .padding(.vertical, 6)
+        .frame(width: 20)
+
+        if reduceTransparency {
+            glyphs
+                .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                .overlay {
+                    Capsule()
+                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                }
+        } else if !Self.isRunningUnderXCTest {
+            glyphs
+                .background(.ultraThinMaterial, in: Capsule())
+                .glassEffect(.regular, in: Capsule())
+                .overlay {
+                    Capsule()
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                }
+        } else {
+            glyphs
+                .background(.ultraThinMaterial, in: Capsule())
+                .overlay {
+                    Capsule()
+                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                }
+        }
+    }
 
     var body: some View {
         GeometryReader { geometry in
             let height = min(geometry.size.height, CGFloat(equipments.count) * 26)
-            VStack(spacing: 0) {
-                VStack(spacing: 0) {
-                    ForEach(equipments, id: \.self) { equipment in
-                        Text(ExercisePickerSectionGrouping.indexCharacter(for: equipment))
-                            .font(.caption2.weight(activeEquipment == equipment ? .heavy : .semibold))
-                            .foregroundStyle(activeEquipment == equipment ? Color.accentColor : Color.secondary)
-                            .frame(width: 16, height: height / CGFloat(max(equipments.count, 1)))
-                    }
-                }
-                .padding(.vertical, 6)
-                .frame(width: 20)
-                .background(
-                    Color(uiColor: .secondarySystemGroupedBackground).opacity(0.92),
-                    in: Capsule()
-                )
-                .overlay {
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
-                }
+            HStack(spacing: 0) {
+                Spacer(minLength: 0)
+                indexCapsulePill
+                    .frame(height: height)
             }
             .frame(width: Self.hitWidth, height: height)
             .contentShape(Rectangle())
@@ -1739,19 +1818,28 @@ struct PickerBottomBar: View {
             if isMultiSelect && selectedCount > 0 {
                 Text("\(selectedCount)")
                     .font(.caption.monospacedDigit().weight(.bold))
+                    .foregroundStyle(Color.white)
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.white.opacity(0.22), in: Capsule())
+                    .background(Color.white.opacity(0.24), in: Capsule())
             }
         }
         .font(.subheadline.weight(.semibold))
+        .foregroundStyle(isConfirmDisabled ? Color.secondary : Color.white)
         .fixedSize()
         .padding(.horizontal, Space.md)
         .frame(minWidth: Space.minTapTarget, minHeight: Space.minTapTarget)
         .background(
-            isConfirmDisabled ? Color(uiColor: .tertiarySystemFill) : Color.accentColor,
+            isConfirmDisabled ? Color(uiColor: .secondarySystemFill) : Color.accentColor,
             in: Capsule()
         )
+        .overlay {
+            Capsule()
+                .strokeBorder(
+                    isConfirmDisabled ? Color.primary.opacity(0.12) : Color.clear,
+                    lineWidth: 1
+                )
+        }
     }
 
     // Own the native field here so its identifier belongs only to the input,
@@ -1911,35 +1999,41 @@ struct PickerExerciseEditor: View {
 }
 
 #Preview("Picker · Light") {
-    ExercisePickerView(onConfirm: { _ in })
-        .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-        .designTheme()
+    ExercisePickerView(
+        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+        onConfirm: { _ in }
+    )
+    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
+    .designThemePreview()
 }
 
 #Preview("Picker · Dark") {
-    ExercisePickerView(onConfirm: { _ in })
-        .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-        .preferredColorScheme(.dark)
-        .designTheme()
+    ExercisePickerView(
+        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+        onConfirm: { _ in }
+    )
+    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
+    .preferredColorScheme(.dark)
+    .designThemePreview()
 }
 
 #Preview("Picker dock · Light") {
     PickerBottomBar(searchText: .constant(""), selectedCount: 2, isMultiSelect: true, onCreate: {}, onConfirm: {})
-        .padding().designTheme()
+        .padding().designThemePreview()
 }
 
 #Preview("Picker dock · Dark") {
     PickerBottomBar(searchText: .constant(""), selectedCount: 0, isMultiSelect: true, onCreate: {}, onConfirm: {})
-        .padding().preferredColorScheme(.dark).designTheme()
+        .padding().preferredColorScheme(.dark).designThemePreview()
 }
 
 #Preview("Custom exercise · Create") {
     PickerExerciseEditor(exercise: nil, initialGroup: .chest, onSaved: {})
-        .modelContainer(for: Exercise.self, inMemory: true).designTheme()
+        .modelContainer(for: Exercise.self, inMemory: true).designThemePreview()
 }
 
 #Preview("Custom exercise · Dark") {
     PickerExerciseEditor(exercise: nil, initialGroup: .back, onSaved: {})
         .modelContainer(for: Exercise.self, inMemory: true)
-        .preferredColorScheme(.dark).designTheme()
+        .preferredColorScheme(.dark).designThemePreview()
 }
