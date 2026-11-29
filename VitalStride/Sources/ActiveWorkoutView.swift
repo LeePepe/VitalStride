@@ -1961,6 +1961,9 @@ private struct FABButtonStyle: ButtonStyle {
 // picks up the seeded value and the Large Mode preview drives the same
 // toolbar/render path as production instead of a synthetic environment.
 struct ActiveWorkoutPreview: View {
+    private static let benchPresetID = "550e8400-e29b-41d4-a716-446655440001"
+    private static let rowPresetID = "550e8400-e29b-41d4-a716-446655440016"
+
     private let container: ModelContainer
     private let seededWorkout: Workout?
 
@@ -1969,29 +1972,44 @@ struct ActiveWorkoutPreview: View {
         // swiftlint:disable:next force_try
         let previewContainer = try! ModelContainerConfiguration.makeTestContainer()
         let context = previewContainer.mainContext
+        ContentViewPreviewFixtures.seedPreviewCatalog(in: context)
 
-        let bench = Exercise(
-            nameEn: "Barbell Bench Press",
-            nameZh: "杠铃卧推",
-            muscleGroup: .chest,
-            equipment: .barbell,
-            primaryMuscles: ["pectoralis major"],
-            defaultWeightLow: 40,
-            defaultWeightMid: 60,
-            defaultWeightHigh: 80
-        )
-        let row = Exercise(
-            nameEn: "Seated Cable Row",
-            nameZh: "坐姿划船",
-            muscleGroup: .back,
-            equipment: .cable,
-            primaryMuscles: ["latissimus dorsi"],
-            defaultWeightLow: 35,
-            defaultWeightMid: 50,
-            defaultWeightHigh: 65
-        )
-        context.insert(bench)
-        context.insert(row)
+        let bench: Exercise = if let preset = ExerciseSeeder.findByPresetId(Self.benchPresetID, context: context) {
+            preset
+        } else {
+            {
+                let fallback = Exercise(
+                    nameEn: "Barbell Bench Press",
+                    nameZh: "杠铃卧推",
+                    muscleGroup: .chest,
+                    equipment: .barbell,
+                    primaryMuscles: ["pectoralis major"],
+                    defaultWeightLow: 40,
+                    defaultWeightMid: 60,
+                    defaultWeightHigh: 80
+                )
+                context.insert(fallback)
+                return fallback
+            }()
+        }
+        let row: Exercise = if let preset = ExerciseSeeder.findByPresetId(Self.rowPresetID, context: context) {
+            preset
+        } else {
+            {
+                let fallback = Exercise(
+                    nameEn: "Seated Cable Row",
+                    nameZh: "坐姿绳索划船",
+                    muscleGroup: .back,
+                    equipment: .cable,
+                    primaryMuscles: ["latissimus dorsi"],
+                    defaultWeightLow: 35,
+                    defaultWeightMid: 50,
+                    defaultWeightHigh: 65
+                )
+                context.insert(fallback)
+                return fallback
+            }()
+        }
 
         let workout = Workout(type: .strength, startDate: Date().addingTimeInterval(-18 * 60))
         context.insert(workout)
