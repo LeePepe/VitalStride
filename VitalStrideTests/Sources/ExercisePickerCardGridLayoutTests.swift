@@ -34,19 +34,17 @@ struct ExercisePickerCardGridLayoutTests {
         #expect(visible > 0)
     }
 
-    @Test("Trailing inset is invariant across index-bar-visible and index-bar-hidden states")
+    @Test("Trailing inset is invariant and symmetric (8pt) across index-bar visibility states")
     func trailingInsetInvariantAcrossVisibilityStates() {
         let visible = ExercisePickerView.cardGridTrailingInset(showsIndexBar: true)
         let hidden = ExercisePickerView.cardGridTrailingInset(showsIndexBar: false)
 
-        // Core behavioral invariant of the MY-1251 fix. If a future change
-        // makes the trailing padding toggle with index-bar visibility (the
-        // exact regression we are guarding), this fails.
+        // Core behavioral invariant: trailing padding never toggles with
+        // index-bar visibility, and matches leading padding symmetrically (8pt)
+        // because EquipmentIndexBar overlays directly over the trailing edge.
         #expect(visible == hidden)
-
-        // The reserve follows the DesignKit semantic hit-target contract,
-        // rather than duplicating a platform-specific literal.
-        #expect(visible >= Space.minTapTarget)
+        #expect(visible == ExercisePickerView.cardGridLeadingInset(showsIndexBar: true))
+        #expect(visible == 8)
     }
 
     @Test("Available card-grid width is invariant across index-bar visibility")
@@ -78,15 +76,17 @@ struct ExercisePickerCardGridLayoutTests {
         }
     }
 
-    // MARK: Constants preserved (guards the merged visual fix)
+    // MARK: Symmetric overlay constants
 
-    @Test("Reserved trailing space covers the full index-bar hit target")
-    func trailingInsetCoversIndexBarHitTarget() {
-        // The trailing reserve must be strictly greater than horizontal
-        // inset alone and cover the semantic index-bar hit target.
-        let trailing = ExercisePickerView.cardGridTrailingInset(showsIndexBar: false)
-        #expect(trailing > ExercisePickerView.cardGridHorizontalInset)
-        #expect(trailing >= Space.minTapTarget)
+    @Test("Card grid horizontal insets are symmetric 8pt with zero reserved trailing gutter")
+    func cardGridInsetsAreSymmetricForTrailingOverlay() {
+        let leading = ExercisePickerView.cardGridLeadingInset(showsIndexBar: true)
+        let trailing = ExercisePickerView.cardGridTrailingInset(showsIndexBar: true)
+        #expect(leading == 8)
+        #expect(trailing == 8)
+        #expect(leading == trailing)
+        #expect(ExercisePickerView.cardGridIndexBarReserve == 0)
+        #expect(ExercisePickerView.floatingPanelCornerRadius == 22)
     }
 
     @Test("Vertical inset stays constant across section-count changes")
