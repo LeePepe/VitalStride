@@ -1484,7 +1484,19 @@ struct ActiveWorkoutView: View {
         TelemetryService.shared.trackNonisolated(
             .watchHeartRateStreamEvent(event: "session_started", sampleCount: 0)
         )
-        Task { await healthKitService.startWatchAppForStrengthWorkout() }
+        if let diag = await manager.watchConnectivityDiagnosticsSummary(),
+           let id = TelemetryIdentifier(validating: diag) {
+            TelemetryService.shared.trackNonisolated(.watchConnectionChanged(state: id))
+        }
+        Task {
+            let started = await healthKitService.startWatchAppForStrengthWorkout()
+            TelemetryService.shared.trackNonisolated(
+                .watchHeartRateStreamEvent(
+                    event: started ? "hk_start_watch_app_success" : "hk_start_watch_app_failed",
+                    sampleCount: 0
+                )
+            )
+        }
         pushWatchWorkoutStateIfNeeded()
 
         async let connectionTask: Void = observeHeartRateConnection(using: manager)
@@ -1494,49 +1506,52 @@ struct ActiveWorkoutView: View {
     }
 
     private func observeHeartRate(using manager: (any WorkoutSessionManaging)? = nil) async {
-        // Live Watch → iPhone stream (T001). Never logs the bpm value (§I).
-        // Per-payload logic lives in HeartRateStreamAdapter.applyLivePayload
-        // so unit tests can drive the exact same code path with a real
-        // AsyncStream — any regression to receipt-time stamping breaks
-        // HeartRateStreamAdapterTests.consumeLiveHeartRate_stampsFromPayloadTimestamp.
-        if let activeManager = manager ?? sessionManager {
-            let stream = await activeManager.observeLiveWorkoutHeartRate()
-            await HeartRateStreamAdapter.consumeLiveHeartRate(
-                stream,
-                setValue: { newValue in
-                    currentHeartRate = newValue
-                    if newValue != nil {
-                        receivedHRSampleCount += 1
-                        if receivedHRSampleCount == 1 {
-                            TelemetryService.shared.trackNonisolated(
-                                .watchHeartRateStreamEvent(event: "first_sample", sampleCount: 1)
-                            )
-                        }
+        let activeManager = manager ?? sessionManager
+        async let liveTask: Void = observeLiveWatchHeartRate(using: activeManager)
+        async let passiveTask: Void = observePassiveHealthKitHeartRate()
+        _ = await (liveTask, passiveTask)
+    }
+
+    private func observeLiveWatchHeartRate(using activeManager: (any WorkoutSessionManaging)?) async {
+        guard let activeManager else { return }
+        let stream = await activeManager.observeLiveWorkoutHeartRate()
+        await HeartRateStreamAdapter.consumeLiveHeartRate(
+            stream,
+            setValue: { newValue in
+                currentHeartRate = newValue
+                if newValue != nil {
+                    receivedHRSampleCount += 1
+                    if receivedHRSampleCount == 1 {
+                        TelemetryService.shared.trackNonisolated(
+                            .watchHeartRateStreamEvent(event: "first_sample", sampleCount: 1)
+                        )
                     }
-                },
-                setTimestamp: { heartRateReceivedAt = $0 }
-            )
-        }
-        // Legacy passive-read fallback (kept so macOS-adjacent builds and
-        // NoopWorkoutSessionManager runs still surface any value the local
-        // store already holds). Realtime path is preferred; this only runs
-        // if the live stream finished immediately.
+                }
+            },
+            setTimestamp: { heartRateReceivedAt = $0 }
+        )
+    }
+
+    private func observePassiveHealthKitHeartRate() async {
         for await dataPoint in healthKitService.observeHeartRate() {
-            guard dataPoint.startDate.timeIntervalSinceNow > -120 else { continue }
+            let age = Date().timeIntervalSince(dataPoint.startDate)
+            guard age <= HeartRateStateResolver.defaultFreshnessLimit else { continue }
+            guard dataPoint.value.isFinite, dataPoint.value > 0, dataPoint.value <= 300 else { continue }
             currentHeartRate = dataPoint.value
             heartRateReceivedAt = dataPoint.startDate
+            receivedHRSampleCount += 1
+            if receivedHRSampleCount == 1 {
+                TelemetryService.shared.trackNonisolated(
+                    .watchHeartRateStreamEvent(event: "passive_hk_first_sample", sampleCount: 1)
+                )
+            }
         }
     }
 
     /// Track the T001 WatchConnectivity connection-state stream so the UI
-    /// can drop to the honest "not connected" state the moment the Watch
-    /// link goes away (unpaired, unreachable, or unsupported).
-    ///
-    /// Per-state logic lives in `HeartRateStreamAdapter.applyConnectionState`
-    /// so tests can exercise the exact same code path — including the
-    /// mandatory clear of `currentHeartRate` + `heartRateReceivedAt` on
-    /// any non-`.reachable` transition. Post-drop UX contract: reconnect
-    /// always enters `.awaiting` until the first post-reconnect sample.
+    /// can drop to the honest "not connected" state when no Watch is paired
+    /// or installed, while preserving fresh passive HealthKit samples across
+    /// transient `.unreachable` wrist-sleep transitions.
     private func observeHeartRateConnection(using manager: (any WorkoutSessionManaging)? = nil) async {
         guard let activeManager = manager ?? sessionManager else { return }
         let stream = await activeManager.observeConnectionState()
@@ -1549,6 +1564,12 @@ struct ActiveWorkoutView: View {
                     TelemetryService.shared.trackNonisolated(
                         .watchConnectionChanged(state: TelemetryHelpers.watchConnectionStateIdentifier(newState))
                     )
+                    Task {
+                        if let diag = await activeManager.watchConnectivityDiagnosticsSummary(),
+                           let id = TelemetryIdentifier(validating: diag) {
+                            TelemetryService.shared.trackNonisolated(.watchConnectionChanged(state: id))
+                        }
+                    }
                 }
             },
             setValue: { currentHeartRate = $0 },
@@ -2215,20 +2236,15 @@ enum HeartRateStateResolver {
         now: Date,
         freshnessLimit: TimeInterval = defaultFreshnessLimit
     ) -> HeartRateDisplayState {
+        if let value = lastValue,
+           let timestamp = lastTimestamp,
+           now.timeIntervalSince(timestamp) <= freshnessLimit {
+            return .value(value.rounded())
+        }
         guard connection == .reachable else {
             return .disconnected
         }
-        guard let value = lastValue, let timestamp = lastTimestamp else {
-            return .awaiting
-        }
-        let age = now.timeIntervalSince(timestamp)
-        // A future-dated timestamp (clock skew) or a fresh sample both
-        // render as `.value`; anything older than the window falls to
-        // `.awaiting`.
-        guard age <= freshnessLimit else {
-            return .awaiting
-        }
-        return .value(value)
+        return .awaiting
     }
 }
 
@@ -2285,10 +2301,10 @@ enum HeartRateStreamAdapter {
 
     /// Per-state mutation used by `observeHeartRateConnection`.
     ///
-    /// On every non-`.reachable` transition we MUST clear the held BPM +
-    /// timestamp; otherwise a reconnect would render the pre-drop BPM as
-    /// fresh until a new sample arrived. Regression guard: dropping the
-    /// clear breaks the corresponding disconnect→reconnect test.
+    /// On `.notPaired`, `.notInstalled`, or `.unsupported`, clear the held BPM
+    /// and timestamp. On `.unreachable`, preserve the held sample so passive
+    /// HealthKit heart-rate updates or samples received just before Watch
+    /// wrist-sleep remain visible until `freshnessLimit` (20s) expires.
     static func applyConnectionState(
         _ state: WatchConnectionState,
         setConnection: (WatchConnectionState) -> Void,
@@ -2296,9 +2312,12 @@ enum HeartRateStreamAdapter {
         setTimestamp: (Date?) -> Void
     ) {
         setConnection(state)
-        if state != .reachable {
+        switch state {
+        case .notPaired, .notInstalled, .unsupported:
             setValue(nil)
             setTimestamp(nil)
+        case .reachable, .unreachable:
+            break
         }
     }
 

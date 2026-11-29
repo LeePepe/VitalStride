@@ -193,6 +193,11 @@ enum WorkoutDualModeEngine {
         return SmartProgressionAdvisor.suggest(previousMainSets: previous, userPreferredRepRange: 8...12, muscleGroup: workoutExercise.exercise?.muscleGroup)
     }
 
+    nonisolated static func recommendedSubSetWeight(from baseWeight: Double, factor: Double) -> Double {
+        let rawWeight = max(0, baseWeight) * factor
+        return rawWeight < 2.5 ? rawWeight : (rawWeight / 2.5).rounded() * 2.5
+    }
+
     static func insertSubSet(after parentSet: ExerciseSet, type: SetType, in workoutExercise: WorkoutExercise, using context: ModelContext) -> ExerciseSet {
         let sets = orderedSets(in: workoutExercise)
         let mainSet = owningMainSet(for: parentSet, in: sets) ?? parentSet
@@ -203,9 +208,26 @@ enum WorkoutDualModeEngine {
         }
         let mainWeight = mainSet.weight
         let factor = type == .dropSet ? 0.8 : 1.1
-        let rawWeight = mainWeight * factor
-        let roundedWeight = rawWeight < 2.5 ? rawWeight : (rawWeight / 2.5).rounded() * 2.5
-        let inserted = ExerciseSet(order: insertIndex, weight: roundedWeight, reps: mainSet.reps, setType: type, isUnilateral: mainSet.isUnilateral, weightRight: mainSet.isUnilateral ? (mainSet.weightRight ?? mainWeight) * factor : nil)
+        let roundedWeight = recommendedSubSetWeight(from: mainWeight, factor: factor)
+        let roundedWeightRight: Double?
+        if mainSet.isUnilateral {
+            let baseRightWeight: Double = if let right = mainSet.weightRight, right > 0 {
+                right
+            } else {
+                mainWeight
+            }
+            roundedWeightRight = recommendedSubSetWeight(from: baseRightWeight, factor: factor)
+        } else {
+            roundedWeightRight = nil
+        }
+        let inserted = ExerciseSet(
+            order: insertIndex,
+            weight: roundedWeight,
+            reps: mainSet.reps,
+            setType: type,
+            isUnilateral: mainSet.isUnilateral,
+            weightRight: roundedWeightRight
+        )
         inserted.workoutExercise = workoutExercise
         var updated = sets
         updated.insert(inserted, at: min(insertIndex, updated.count))

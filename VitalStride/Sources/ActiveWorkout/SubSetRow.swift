@@ -81,8 +81,7 @@ struct SubSetRow: View {
         .contextMenu {
             let menuAvailability = SetRow.setTypeMenuAvailability(for: exerciseSet.setType)
             Button(String(localized: "切换单侧/双侧", comment: "Toggle unilateral or bilateral weight")) {
-                SetRow.toggleExerciseWeightMode(from: exerciseSet)
-                refreshInputText()
+                toggleWeightModePreservingKeyboardFocus()
             }
             Button(String(localized: "+ 递减组", comment: "Add drop set")) {
                 onAddSubSet(.dropSet)
@@ -116,8 +115,18 @@ struct SubSetRow: View {
             refreshInputText(preservingFocusedField: focusedField)
             onValueChanged()
         }
-        .onChange(of: exerciseSet.isUnilateral) { _, _ in
-            refreshInputText()
+        .onChange(of: exerciseSet.isUnilateral) { wasUnilateral, isNowUnilateral in
+            if wasUnilateral, !isNowUnilateral {
+                let resolution = SetRow.resolveFocusTransferOnUnilateralToggle(
+                    currentlyUnilateral: true,
+                    focusedField: focusedField
+                )
+                focusedField = resolution.nextFocusedField
+                if resolution.shouldRequestLeftWeightFocus {
+                    weightFocusRequestID &+= 1
+                }
+            }
+            refreshInputText(preservingFocusedField: focusedField)
             onValueChanged()
         }
         .animation(
@@ -159,18 +168,21 @@ struct SubSetRow: View {
         return previous.map { "\($0.reps)" } ?? ""
     }
 
-    @ViewBuilder
     private var weightColumn: some View {
-        if exerciseSet.isUnilateral {
-            HStack(spacing: 6) {
-                numericInputSlot(
-                    binding: $weightText,
-                    field: .weight,
-                    width: nil,
-                    placeholder: hintWeightText.isEmpty ? "L" : hintWeightText,
-                    focusRequestID: $weightFocusRequestID,
-                    a11yLabel: String(localized: "子组左侧重量", comment: "Sub-set left weight")
-                )
+        HStack(spacing: 6) {
+            numericInputSlot(
+                binding: $weightText,
+                field: .weight,
+                width: nil,
+                placeholder: exerciseSet.isUnilateral
+                    ? (hintWeightText.isEmpty ? "L" : hintWeightText)
+                    : hintWeightText,
+                focusRequestID: $weightFocusRequestID,
+                a11yLabel: exerciseSet.isUnilateral
+                    ? String(localized: "子组左侧重量", comment: "Sub-set left weight")
+                    : String(localized: "子组重量", comment: "Sub-set weight")
+            )
+            if exerciseSet.isUnilateral {
                 numericInputSlot(
                     binding: $weightRightText,
                     field: .weightRight,
@@ -180,15 +192,6 @@ struct SubSetRow: View {
                     a11yLabel: String(localized: "子组右侧重量", comment: "Sub-set right weight")
                 )
             }
-        } else {
-            numericInputSlot(
-                binding: $weightText,
-                field: .weight,
-                width: nil,
-                placeholder: hintWeightText,
-                focusRequestID: $weightFocusRequestID,
-                a11yLabel: String(localized: "子组重量", comment: "Sub-set weight")
-            )
         }
     }
 
@@ -307,8 +310,7 @@ struct SubSetRow: View {
             Button(String(localized: "+ 追加金字塔组", comment: "Add pyramid set menu item")) { onAddSubSet(.pyramid) }
                 .disabled(!menuAvailability.canAddPyramidSet)
             Button(String(localized: "切换单侧 / 双侧", comment: "Toggle unilateral menu item")) {
-                SetRow.toggleExerciseWeightMode(from: exerciseSet)
-                refreshInputText()
+                toggleWeightModePreservingKeyboardFocus()
             }
             Button(String(localized: "复制到下一组", comment: "Copy set menu item")) {
                 if let owner = exerciseSet.workoutExercise {
@@ -350,8 +352,7 @@ struct SubSetRow: View {
     private func handleLeftAction(_ action: LeftKeyAction, field: SetField) {
         switch action {
         case .toggleUnilateral:
-            SetRow.toggleExerciseWeightMode(from: exerciseSet)
-            refreshInputText()
+            toggleWeightModePreservingKeyboardFocus()
         case .toggleWeightUnit:
             let next: WeightUnit = weightUnit == .kg ? .lb : .kg
             UserDefaults.standard.set(next.rawValue, forKey: "weightUnit")
@@ -425,6 +426,21 @@ struct SubSetRow: View {
             HapticManager.trigger(.setCompleted)
         }
         onToggleCompleted(wasCompleted)
+    }
+
+    private func toggleWeightModePreservingKeyboardFocus() {
+        let resolution = SetRow.resolveFocusTransferOnUnilateralToggle(
+            currentlyUnilateral: exerciseSet.isUnilateral,
+            focusedField: focusedField
+        )
+        focusedField = resolution.nextFocusedField
+        if resolution.shouldRequestLeftWeightFocus {
+            weightFocusRequestID &+= 1
+        }
+        SetRow.toggleExerciseWeightMode(from: exerciseSet)
+        refreshInputText(
+            preservingFocusedField: resolution.shouldRequestLeftWeightFocus ? nil : focusedField
+        )
     }
 
     private func refreshInputText(preservingFocusedField: SetField? = nil) {

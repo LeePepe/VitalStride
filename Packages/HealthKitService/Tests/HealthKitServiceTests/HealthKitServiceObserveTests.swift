@@ -10,6 +10,8 @@ final class MockHealthStore: HealthStoreProviding, @unchecked Sendable {
 
     var authorizationRequestStatus: HKAuthorizationRequestStatus = .unnecessary
     var authorizationError: (any Error)?
+    var startWatchAppError: (any Error)?
+    private var _startWatchAppCallCount = 0
     var anchoredQueryResult: AnchoredQueryResult = AnchoredQueryResult(
         samples: [], deletedObjectUUIDs: [], newAnchor: nil
     )
@@ -86,6 +88,17 @@ final class MockHealthStore: HealthStoreProviding, @unchecked Sendable {
     }
 
     func delete(_ objects: [HKObject]) async throws {}
+
+    var startWatchAppCallCount: Int {
+        lock.withLock { _startWatchAppCallCount }
+    }
+
+    func startWatchApp(with workoutConfiguration: HKWorkoutConfiguration) async throws {
+        lock.withLock { _startWatchAppCallCount += 1 }
+        if let error = startWatchAppError {
+            throw error
+        }
+    }
 
     func yieldSamples(_ result: AnchoredQueryResult) {
         lock.withLock {
@@ -346,8 +359,8 @@ struct HealthKitServiceObserveTests {
 
         let recentSample = makeHeartRateSample(value: 72.0, date: Date().addingTimeInterval(-60))
         let oldSample = makeHeartRateSample(value: 72.0, date: Date().addingTimeInterval(-600))
-        #expect(predicate!.evaluate(with: recentSample) == true)
-        #expect(predicate!.evaluate(with: oldSample) == false)
+        #expect(predicate?.evaluate(with: recentSample) == true)
+        #expect(predicate?.evaluate(with: oldSample) == false)
 
         mock.finishObserverStream()
         await consumeTask.value
@@ -400,5 +413,44 @@ struct HealthKitServiceProbeReadAccessTests {
         let hasAccess = await service.probeReadAccess(for: [.stepCount])
 
         #expect(hasAccess == true)
+    }
+}
+
+@Suite("HealthKitService.startWatchAppForStrengthWorkout", .serialized)
+struct HealthKitServiceStartWatchAppTests {
+
+    @Test("Returns true when startWatchApp succeeds")
+    func startWatchAppReturnsTrueOnSuccess() async {
+        let mock = MockHealthStore()
+        MockHealthStore.isHealthDataAvailable = true
+        let (service, _) = makeService(healthStore: mock)
+
+        let started = await service.startWatchAppForStrengthWorkout()
+        #expect(started == true)
+        #expect(mock.startWatchAppCallCount == 1)
+    }
+
+    @Test("Returns false when startWatchApp throws")
+    func startWatchAppReturnsFalseOnError() async {
+        let mock = MockHealthStore()
+        MockHealthStore.isHealthDataAvailable = true
+        mock.startWatchAppError = HealthKitServiceError.healthDataNotAvailable
+        let (service, _) = makeService(healthStore: mock)
+
+        let started = await service.startWatchAppForStrengthWorkout()
+        #expect(started == false)
+        #expect(mock.startWatchAppCallCount == 1)
+    }
+
+    @Test("Returns false without calling store when HealthKit is unavailable")
+    func startWatchAppReturnsFalseWhenUnavailable() async {
+        let mock = MockHealthStore()
+        MockHealthStore.isHealthDataAvailable = false
+        defer { MockHealthStore.isHealthDataAvailable = true }
+        let (service, _) = makeService(healthStore: mock)
+
+        let started = await service.startWatchAppForStrengthWorkout()
+        #expect(started == false)
+        #expect(mock.startWatchAppCallCount == 0)
     }
 }

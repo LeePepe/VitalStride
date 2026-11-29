@@ -486,6 +486,72 @@ struct PhoneConnectionStateTests {
         let next = await iterator.next()
         #expect(next == .reachable)
     }
+
+    @Test("Incoming liveHeartRate promotes connection state from unreachable to reachable")
+    func incomingLiveHRPromotesToReachable() async throws {
+        let fake = FakeWCSession()
+        fake.set(isSupported: true, isPaired: true, isWatchAppInstalled: true, isReachable: false)
+        let manager = PhoneWorkoutSessionManager(session: fake)
+        try await manager.startSession()
+
+        let connStream = await manager.observeConnectionState()
+        var connIterator = connStream.makeAsyncIterator()
+        let initial = await connIterator.next()
+        #expect(initial == .unreachable)
+
+        let payload = LiveHeartRatePayload(
+            bpm: 135,
+            timestamp: Date(timeIntervalSince1970: 1_700_005_000),
+            sourceName: "Apple Watch"
+        )
+        fake.simulateIncomingMessage(try WatchConnectivityCodec.encodeDictionary(.liveHeartRate(payload)))
+
+        let promoted = await connIterator.next()
+        #expect(promoted == .reachable)
+    }
+
+    @Test("Incoming setCompleted promotes connection state from unreachable to reachable")
+    func incomingSetCompletedPromotesToReachable() async throws {
+        let fake = FakeWCSession()
+        fake.set(isSupported: true, isPaired: true, isWatchAppInstalled: true, isReachable: false)
+        let manager = PhoneWorkoutSessionManager(session: fake)
+
+        let connStream = await manager.observeConnectionState()
+        var connIterator = connStream.makeAsyncIterator()
+        let initial = await connIterator.next()
+        #expect(initial == .unreachable)
+
+        let event = SetCompletedEvent(
+            workoutID: UUID(),
+            setID: UUID(),
+            actualReps: 10,
+            completedAt: Date(timeIntervalSince1970: 1_700_005_100)
+        )
+        fake.simulateIncomingMessage(try WatchConnectivityCodec.encodeDictionary(.setCompleted(event)))
+
+        let promoted = await connIterator.next()
+        #expect(promoted == .reachable)
+    }
+
+    @Test("diagnosticsSnapshot and diagnosticsSummary format canonical ASCII tokens")
+    func diagnosticsSnapshotAndSummary() async {
+        let fake = FakeWCSession()
+        fake.set(isSupported: true, isPaired: true, isWatchAppInstalled: false, isReachable: false)
+        let manager = PhoneWorkoutSessionManager(session: fake)
+
+        let snapshot = await manager.diagnosticsSnapshot()
+        #expect(snapshot == WatchConnectivityDiagnostics(
+            isSupported: true,
+            isPaired: true,
+            isWatchAppInstalled: false,
+            isReachable: false
+        ))
+        let summary = await manager.diagnosticsSummary()
+        #expect(summary == "supported_1_paired_1_installed_0_reachable_0")
+        let protocolSummary = await (manager as any WorkoutSessionManaging).watchConnectivityDiagnosticsSummary()
+        #expect(protocolSummary == "supported_1_paired_1_installed_0_reachable_0")
+        #expect( await NoopWorkoutSessionManager().watchConnectivityDiagnosticsSummary() == nil)
+    }
 }
 
 @Suite("PhoneWorkoutSessionManager HR forwarding")

@@ -1,15 +1,31 @@
+// swiftlint:disable no_hardcoded_chinese
+import AptabaseAdapter
 import DesignKit
+import HealthKit
 import SwiftData
 import SwiftUI
-import TelemetryDeckAdapter
 import TelemetryKit
 import VitalModels
 import VitalUI
+#if os(watchOS)
+import WatchKit
+
+final class VitalStrideWatchAppDelegate: NSObject, WKApplicationDelegate {
+    func handle(_ workoutConfiguration: HKWorkoutConfiguration) {
+        Task { @MainActor in
+            WatchAutoWorkoutTrigger.shared.requestAutoStart()
+        }
+    }
+}
+#endif
 
 @main
 struct VitalStrideWatchApp: App {
-    private let container: ModelContainer?
-    private let containerError: String?
+    #if os(watchOS)
+    @WKApplicationDelegateAdaptor(VitalStrideWatchAppDelegate.self) private var appDelegate
+    #endif
+    @State private var container: ModelContainer?
+    @State private var containerError: String?
 
     init() {
         #if DEBUG
@@ -17,24 +33,36 @@ struct VitalStrideWatchApp: App {
             await TelemetryService.shared.register(ConsoleTelemetryProvider())
         }
         #else
-        if let appID = Bundle.main.object(forInfoDictionaryKey: "TelemetryDeckAppID") as? String,
-           !appID.isEmpty {
-            let provider = TelemetryDeckAdapter.makeProvider(appID: appID)
+        if let appKey = Bundle.main.object(forInfoDictionaryKey: "AptabaseAppKey") as? String,
+           !appKey.isEmpty,
+           let host = Bundle.main.object(forInfoDictionaryKey: "AptabaseHost") as? String,
+           !host.isEmpty {
+            let provider = AptabaseAdapter.makeProvider(appKey: appKey, host: host)
             Task { await TelemetryService.shared.register(provider) }
         }
         #endif
 
+        let loaded = Self.loadContainer()
+        _container = State(initialValue: loaded.container)
+        _containerError = State(initialValue: loaded.errorMessage)
+    }
+
+    private static func loadContainer() -> (container: ModelContainer?, errorMessage: String?) {
         do {
             let modelContainer = try ModelContainerConfiguration.makeContainer()
-            container = modelContainer
-            containerError = nil
             Task {
                 ExerciseSeeder.seedIfNeeded(context: modelContainer.mainContext)
             }
+            return (modelContainer, nil)
         } catch {
-            container = nil
-            containerError = error.localizedDescription
+            return (nil, error.localizedDescription)
         }
+    }
+
+    private func retryLoadContainer() {
+        let loaded = Self.loadContainer()
+        container = loaded.container
+        containerError = loaded.errorMessage
     }
 
     var body: some Scene {
@@ -44,7 +72,11 @@ struct VitalStrideWatchApp: App {
                     WatchContentView()
                         .modelContainer(container)
                 } else {
-                    DataStoreErrorView(errorMessage: containerError ?? "Unknown error")
+                    VStack(spacing: 8) {
+                        DataStoreErrorView(errorMessage: containerError ?? "Unknown error")
+                        Button(String(localized: "重试", comment: "Retry loading watch data store"), action: retryLoadContainer)
+                            .buttonStyle(.borderedProminent)
+                    }
                 }
             }
             .designTheme(seed: .teal, neutral: .slate)

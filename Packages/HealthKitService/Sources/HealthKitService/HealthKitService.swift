@@ -978,15 +978,21 @@ public final class HealthKitService: Sendable {
     /// Best-effort attempt to wake/launch the paired Apple Watch workout app
     /// with a strength-training configuration. Failures are logged privately
     /// and never block phone-side workout execution.
-    public func startWatchAppForStrengthWorkout() async {
-        guard type(of: healthStore).isHealthDataAvailable else { return }
+    @discardableResult
+    public func startWatchAppForStrengthWorkout() async -> Bool {
+        guard type(of: healthStore).isHealthDataAvailable else {
+            logger.info("hk_start_watch_app status=unavailable")
+            return false
+        }
         let configuration = HKWorkoutConfiguration()
         configuration.activityType = .traditionalStrengthTraining
         do {
             try await healthStore.startWatchApp(with: configuration)
             logger.info("hk_start_watch_app status=success")
+            return true
         } catch {
             logger.info("hk_start_watch_app status=failed")
+            return false
         }
     }
 
