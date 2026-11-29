@@ -229,7 +229,12 @@ struct ExercisePickerView: View {
 
     private var equipmentGroups: [(ExerciseSection, [ExercisePickerCardSnapshot])] {
         cachedEquipmentGroups ?? Self.computeSnapshotGroups(
-            from: cachedSnapshots.isEmpty ? ExercisePickerSectionGrouping.makeSnapshots(from: exercises) : cachedSnapshots,
+            from: cachedSnapshots.isEmpty
+                ? ExercisePickerSectionGrouping.makeSnapshots(
+                    from: exercises,
+                    trainingStatsByExerciseID: fetchTrainingStatsByExerciseID()
+                )
+                : cachedSnapshots,
             muscleGroup: selectedMuscleGroup,
             searchText: debouncedSearchText
         )
@@ -383,7 +388,10 @@ struct ExercisePickerView: View {
             }
             .onChange(of: selectedMuscleGroup) { _, newGroup in
                 let snapshots = cachedSnapshots.isEmpty
-                    ? ExercisePickerSectionGrouping.makeSnapshots(from: exercises)
+                    ? ExercisePickerSectionGrouping.makeSnapshots(
+                        from: exercises,
+                        trainingStatsByExerciseID: fetchTrainingStatsByExerciseID()
+                    )
                     : cachedSnapshots
                 let newGroups = Self.computeSnapshotGroups(
                     from: snapshots,
@@ -422,7 +430,10 @@ struct ExercisePickerView: View {
             }
             .onChange(of: debouncedSearchText) { _, newText in
                 let snapshots = cachedSnapshots.isEmpty
-                    ? ExercisePickerSectionGrouping.makeSnapshots(from: exercises)
+                    ? ExercisePickerSectionGrouping.makeSnapshots(
+                        from: exercises,
+                        trainingStatsByExerciseID: fetchTrainingStatsByExerciseID()
+                    )
                     : cachedSnapshots
                 let newGroups = Self.computeSnapshotGroups(
                     from: snapshots,
@@ -462,8 +473,21 @@ struct ExercisePickerView: View {
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
     }
 
+    private func fetchTrainingStatsByExerciseID() -> [PersistentIdentifier: ExerciseTrainingHistoryStats] {
+        do {
+            let workouts = try modelContext.fetch(FetchDescriptor<Workout>())
+            return ExercisePickerSectionGrouping.computeTrainingHistoryStats(from: workouts)
+        } catch {
+            return [:]
+        }
+    }
+
     private func rebuildSnapshotCatalog() {
-        let snapshots = ExercisePickerSectionGrouping.makeSnapshots(from: exercises)
+        let statsMap = fetchTrainingStatsByExerciseID()
+        let snapshots = ExercisePickerSectionGrouping.makeSnapshots(
+            from: exercises,
+            trainingStatsByExerciseID: statsMap
+        )
         var byID: [PersistentIdentifier: Exercise] = [:]
         byID.reserveCapacity(exercises.count)
         for exercise in exercises {
@@ -1100,6 +1124,20 @@ struct ExercisePickerView: View {
     /// the previous section. `0.01` = "any pixel visible → include".
     static let visibilityThreshold: Double = 0.01
 
+    /// Test-facing helper for verifying conditional training-history rendering on `ExerciseCard`.
+    static nonisolated func trainingHistoryBadgeText(
+        for stats: ExerciseTrainingHistoryStats?
+    ) -> String? {
+        ExerciseCard.trainingHistoryBadgeText(for: stats)
+    }
+
+    static nonisolated func footerSubtitleText(
+        muscleName: String,
+        stats: ExerciseTrainingHistoryStats?
+    ) -> String {
+        ExerciseCard.footerSubtitleText(muscleName: muscleName, stats: stats)
+    }
+
     /// Test-facing accessor for the index-bar hit-target lane width so
     /// `ExercisePickerIndexSyncTests` can lock Constitution §H without
     /// piercing the `private` scope of `EquipmentIndexBar`.
@@ -1466,11 +1504,16 @@ private struct ExerciseCard: View, Equatable {
 
             Spacer(minLength: 0)
 
-            Text(snapshot.muscleLocalizedName)
-                .font(.caption2)
-                .foregroundStyle(Color.secondary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(Self.footerSubtitleText(
+                muscleName: snapshot.muscleLocalizedName,
+                stats: snapshot.trainingStats
+            ))
+            .font(.caption2)
+            .monospacedDigit()
+            .foregroundStyle(Color.secondary)
+            .lineLimit(1)
+            .minimumScaleFactor(0.85)
+            .frame(maxWidth: .infinity, alignment: .leading)
         }
         .frame(
             maxWidth: .infinity,
@@ -1500,6 +1543,23 @@ private struct ExerciseCard: View, Equatable {
         if snapshot.mediaKey != nil {
             EmptyView()
         }
+    }
+
+    static nonisolated func trainingHistoryBadgeText(
+        for stats: ExerciseTrainingHistoryStats?
+    ) -> String? {
+        guard let stats, stats.trainedSessionCount > 0 else { return nil }
+        return "间隔 \(stats.sessionsSinceLastTrained) 次 · 已练 \(stats.trainedSessionCount) 次"
+    }
+
+    static nonisolated func footerSubtitleText(
+        muscleName: String,
+        stats: ExerciseTrainingHistoryStats?
+    ) -> String {
+        guard let badge = trainingHistoryBadgeText(for: stats) else {
+            return muscleName
+        }
+        return "\(muscleName) · \(badge)"
     }
 }
 

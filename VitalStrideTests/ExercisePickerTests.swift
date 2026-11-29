@@ -41,6 +41,180 @@ struct ExercisePickerTests {
             #expect(availableVisible == containerWidth - 16)
         }
     }
+
+    @Test("computeTrainingHistoryStats returns nil for untrained exercises and ignores in-progress workouts")
+    func trainingHistoryStatsUntrainedAndInProgress() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = container.mainContext
+
+        let bench = Exercise(nameEn: "Bench Press", nameZh: "卧推", muscleGroup: .chest, equipment: .barbell)
+        let squat = Exercise(nameEn: "Back Squat", nameZh: "深蹲", muscleGroup: .legs, equipment: .barbell)
+        context.insert(bench)
+        context.insert(squat)
+
+        // In-progress workout (`endDate == nil`) must not count toward completed history
+        let inProgressWorkout = Workout(
+            type: .strength,
+            startDate: Date(timeIntervalSince1970: 1_735_689_600),
+            endDate: nil,
+            source: .recorded
+        )
+        context.insert(inProgressWorkout)
+        let inProgressEntry = WorkoutExercise(order: 0, exercise: bench)
+        inProgressEntry.workout = inProgressWorkout
+        context.insert(inProgressEntry)
+        try context.save()
+
+        let stats = ExercisePickerSectionGrouping.computeTrainingHistoryStats(from: [inProgressWorkout])
+        #expect(stats.isEmpty)
+        #expect(stats[bench.persistentModelID] == nil)
+        #expect(stats[squat.persistentModelID] == nil)
+
+        let snapshots = ExercisePickerSectionGrouping.makeSnapshots(
+            from: [bench, squat],
+            trainingStatsByExerciseID: stats
+        )
+        #expect(snapshots.allSatisfy { $0.trainingStats == nil })
+        #expect(ExercisePickerView.trainingHistoryBadgeText(for: nil) == nil)
+        #expect(
+            ExercisePickerView.trainingHistoryBadgeText(
+                for: ExerciseTrainingHistoryStats(trainedSessionCount: 0, sessionsSinceLastTrained: 0)
+            ) == nil
+        )
+        #expect(
+            ExercisePickerView.footerSubtitleText(muscleName: "胸", stats: nil) == "胸"
+        )
+        #expect(
+            ExercisePickerView.footerSubtitleText(
+                muscleName: "胸",
+                stats: ExerciseTrainingHistoryStats(trainedSessionCount: 0, sessionsSinceLastTrained: 3)
+            ) == "胸"
+        )
+    }
+
+    @Test("computeTrainingHistoryStats computes session counts, intervals since last trained, and per-workout deduplication")
+    func trainingHistoryStatsCountsAndSessionIntervals() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = container.mainContext
+
+        let bench = Exercise(nameEn: "Bench Press", nameZh: "卧推", muscleGroup: .chest, equipment: .barbell)
+        let squat = Exercise(nameEn: "Back Squat", nameZh: "深蹲", muscleGroup: .legs, equipment: .barbell)
+        let pulldown = Exercise(nameEn: "Lat Pulldown", nameZh: "高位下拉", muscleGroup: .back, equipment: .cable)
+        let curl = Exercise(nameEn: "Biceps Curl", nameZh: "弯举", muscleGroup: .arms, equipment: .dumbbell)
+        context.insert(bench)
+        context.insert(squat)
+        context.insert(pulldown)
+        context.insert(curl)
+
+        let base = Date(timeIntervalSince1970: 1_735_689_600)
+
+        // Oldest completed workout (index 2 in descending order): bench (twice in same workout), squat
+        let w1 = Workout(type: .strength, startDate: base.addingTimeInterval(-72 * 3600), endDate: base.addingTimeInterval(-71 * 3600))
+        context.insert(w1)
+        let w1BenchA = WorkoutExercise(order: 0, exercise: bench)
+        w1BenchA.workout = w1
+        let w1BenchB = WorkoutExercise(order: 1, exercise: bench)
+        w1BenchB.workout = w1
+        let w1Squat = WorkoutExercise(order: 2, exercise: squat)
+        w1Squat.workout = w1
+        context.insert(w1BenchA)
+        context.insert(w1BenchB)
+        context.insert(w1Squat)
+
+        // Middle completed workout (index 1 in descending order): pulldown
+        let w2 = Workout(type: .strength, startDate: base.addingTimeInterval(-36 * 3600), endDate: base.addingTimeInterval(-35 * 3600))
+        context.insert(w2)
+        let w2Pulldown = WorkoutExercise(order: 0, exercise: pulldown)
+        w2Pulldown.workout = w2
+        context.insert(w2Pulldown)
+
+        // Latest completed workout (index 0 in descending order): bench
+        let w3 = Workout(type: .strength, startDate: base.addingTimeInterval(-2 * 3600), endDate: base.addingTimeInterval(-1 * 3600))
+        context.insert(w3)
+        let w3Bench = WorkoutExercise(order: 0, exercise: bench)
+        w3Bench.workout = w3
+        context.insert(w3Bench)
+
+        // Active / unfinished workout after w3 (must be ignored)
+        let wActive = Workout(type: .strength, startDate: base, endDate: nil)
+        context.insert(wActive)
+        let wActiveCurl = WorkoutExercise(order: 0, exercise: curl)
+        wActiveCurl.workout = wActive
+        context.insert(wActiveCurl)
+
+        try context.save()
+
+        // Pass workouts in unsorted order to verify internal descending startDate sorting
+        let statsMap = ExercisePickerSectionGrouping.computeTrainingHistoryStats(
+            from: [w2, wActive, w1, w3]
+        )
+
+        #expect(statsMap[bench.persistentModelID] == ExerciseTrainingHistoryStats(
+            trainedSessionCount: 2,
+            sessionsSinceLastTrained: 0
+        ))
+        #expect(statsMap[pulldown.persistentModelID] == ExerciseTrainingHistoryStats(
+            trainedSessionCount: 1,
+            sessionsSinceLastTrained: 1
+        ))
+        #expect(statsMap[squat.persistentModelID] == ExerciseTrainingHistoryStats(
+            trainedSessionCount: 1,
+            sessionsSinceLastTrained: 2
+        ))
+        #expect(statsMap[curl.persistentModelID] == nil)
+
+        let snapshots = ExercisePickerSectionGrouping.makeSnapshots(
+            from: [bench, pulldown, squat, curl],
+            trainingStatsByExerciseID: statsMap
+        )
+        let byName = Dictionary(uniqueKeysWithValues: snapshots.map { ($0.nameEn, $0) })
+
+        #expect(
+            ExercisePickerView.trainingHistoryBadgeText(for: byName["Bench Press"]?.trainingStats)
+                == "间隔 0 次 · 已练 2 次"
+        )
+        #expect(
+            ExercisePickerView.footerSubtitleText(
+                muscleName: "胸",
+                stats: byName["Bench Press"]?.trainingStats
+            ) == "胸 · 间隔 0 次 · 已练 2 次"
+        )
+        #expect(
+            ExercisePickerView.trainingHistoryBadgeText(for: byName["Lat Pulldown"]?.trainingStats)
+                == "间隔 1 次 · 已练 1 次"
+        )
+        #expect(
+            ExercisePickerView.trainingHistoryBadgeText(for: byName["Back Squat"]?.trainingStats)
+                == "间隔 2 次 · 已练 1 次"
+        )
+        #expect(
+            ExercisePickerView.trainingHistoryBadgeText(for: byName["Biceps Curl"]?.trainingStats)
+                == nil
+        )
+        #expect(
+            ExercisePickerView.footerSubtitleText(
+                muscleName: "臂",
+                stats: byName["Biceps Curl"]?.trainingStats
+            ) == "臂"
+        )
+    }
+
+    @Test("Seeded picker preview container includes completed workouts for trained vs untrained contrast")
+    func seededPickerContainerHasSampleTrainingHistory() throws {
+        let container = ContentViewPreviewFixtures.makeSeededPickerContainer()
+        let context = container.mainContext
+        let workouts = try context.fetch(FetchDescriptor<Workout>())
+        let completedWorkouts = workouts.filter { $0.endDate != nil }
+        #expect(completedWorkouts.count == 3)
+
+        let statsMap = ExercisePickerSectionGrouping.computeTrainingHistoryStats(from: workouts)
+        #expect(!statsMap.isEmpty)
+        let exercises = try context.fetch(FetchDescriptor<Exercise>())
+        let trainedCount = exercises.filter { statsMap[$0.persistentModelID] != nil }.count
+        let untrainedCount = exercises.filter { statsMap[$0.persistentModelID] == nil }.count
+        #expect(trainedCount >= 3)
+        #expect(untrainedCount > 0)
+    }
 }
 
 @Suite("ActiveWorkout Decoupled Footer & Layout Demo Variants", .serialized)

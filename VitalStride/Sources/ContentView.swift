@@ -69,6 +69,9 @@ enum ContentViewPreviewFixtures {
     private static let referenceDate = Date(timeIntervalSince1970: 1_735_689_600) // 2025-01-01T00:00:00Z
     private static let benchPresetID = "550e8400-e29b-41d4-a716-446655440001"
     private static let latPulldownPresetID = "550e8400-e29b-41d4-a716-446655440015"
+    private static let squatPresetID = "550e8400-e29b-41d4-a716-446655440030"
+    private static let bandCurlPresetID = "bb6fc1a3-3e20-557f-99ff-60748b8e9e4e"
+    private static let bandBenchPresetID = "85b5e236-656e-510d-9eb1-754f32a2e6b8"
 
     static let sampleHealthKitWorkouts: [HealthWorkoutRecord] = [
         HealthWorkoutRecord(
@@ -107,84 +110,133 @@ enum ContentViewPreviewFixtures {
         ExerciseSeeder.seedIfNeeded(context: context, userDefaults: previewDefaults)
     }
 
-    static func makeSeededAppContainer() -> ModelContainer {
-        // swiftlint:disable:next force_try
-        let container = try! ModelContainerConfiguration.makeTestContainer()
-        let context = container.mainContext
-        seedPreviewCatalog(in: context)
-
-        let bench: Exercise = if let preset = ExerciseSeeder.findByPresetId(benchPresetID, context: context) {
-            preset
-        } else {
-            {
-                let fallback = Exercise(
-                    nameEn: "Barbell Bench Press",
-                    nameZh: "杠铃卧推",
-                    muscleGroup: .chest,
-                    equipment: .barbell,
-                    primaryMuscles: ["pectoralis major"]
-                )
-                context.insert(fallback)
-                return fallback
-            }()
+    private static func resolveOrInsertExercise(
+        presetID: String,
+        nameEn: String,
+        nameZh: String,
+        muscleGroup: MuscleGroup,
+        equipment: Equipment,
+        primaryMuscles: [String],
+        in context: ModelContext
+    ) -> Exercise {
+        if let preset = ExerciseSeeder.findByPresetId(presetID, context: context) {
+            return preset
         }
-
-        let latPulldown: Exercise = if let preset = ExerciseSeeder.findByPresetId(latPulldownPresetID, context: context) {
-            preset
-        } else {
-            {
-                let fallback = Exercise(
-                    nameEn: "Lat Pulldown",
-                    nameZh: "高位下拉",
-                    muscleGroup: .back,
-                    equipment: .cable,
-                    primaryMuscles: ["latissimus dorsi"]
-                )
-                context.insert(fallback)
-                return fallback
-            }()
-        }
-
-        let completedWorkout = Workout(
-            type: .strength,
-            startDate: referenceDate.addingTimeInterval(-3600),
-            endDate: referenceDate.addingTimeInterval(-3600 + 52 * 60),
-            totalCalories: 340,
-            source: .recorded
+        let fallback = Exercise(
+            nameEn: nameEn,
+            nameZh: nameZh,
+            muscleGroup: muscleGroup,
+            equipment: equipment,
+            primaryMuscles: primaryMuscles,
+            presetId: presetID
         )
-        context.insert(completedWorkout)
+        context.insert(fallback)
+        return fallback
+    }
 
-        let we1 = WorkoutExercise(order: 0, exercise: bench)
-        we1.workout = completedWorkout
-        context.insert(we1)
+    private static func seedSampleCompletedWorkouts(in context: ModelContext) {
+        let bench = resolveOrInsertExercise(
+            presetID: benchPresetID,
+            nameEn: "Barbell Bench Press",
+            nameZh: "杠铃卧推",
+            muscleGroup: .chest,
+            equipment: .barbell,
+            primaryMuscles: ["pectoralis major"],
+            in: context
+        )
+        let latPulldown = resolveOrInsertExercise(
+            presetID: latPulldownPresetID,
+            nameEn: "Lat Pulldown",
+            nameZh: "高位下拉",
+            muscleGroup: .back,
+            equipment: .cable,
+            primaryMuscles: ["latissimus dorsi"],
+            in: context
+        )
+        let squat = resolveOrInsertExercise(
+            presetID: squatPresetID,
+            nameEn: "Barbell Back Squat",
+            nameZh: "杠铃深蹲",
+            muscleGroup: .legs,
+            equipment: .barbell,
+            primaryMuscles: ["quadriceps"],
+            in: context
+        )
+        let bandCurl = resolveOrInsertExercise(
+            presetID: bandCurlPresetID,
+            nameEn: "Band Alternating Biceps Curl",
+            nameZh: "弹力带交替二头肌弯举",
+            muscleGroup: .arms,
+            equipment: .band,
+            primaryMuscles: ["biceps brachii"],
+            in: context
+        )
+        let bandBench = resolveOrInsertExercise(
+            presetID: bandBenchPresetID,
+            nameEn: "Band Bench Press",
+            nameZh: "弹力带卧推",
+            muscleGroup: .chest,
+            equipment: .band,
+            primaryMuscles: ["pectoralis major"],
+            in: context
+        )
 
-        let s1 = ExerciseSet(order: 0, weight: 60, reps: 10, setType: .working, isCompleted: true)
-        s1.workoutExercise = we1
-        let s2 = ExerciseSet(order: 1, weight: 65, reps: 8, setType: .working, isCompleted: true)
-        s2.workoutExercise = we1
-        context.insert(s1)
-        context.insert(s2)
+        let sessionSpecs: [(offsetHours: TimeInterval, calories: Double, items: [(Exercise, Double, Int)])] = [
+            (-72, 310, [(bench, 60, 10), (squat, 80, 8), (bandBench, 25, 12)]),
+            (-36, 295, [(latPulldown, 50, 12), (bandBench, 25, 12)]),
+            (-1, 340, [(bench, 65, 8), (latPulldown, 52.5, 10), (bandCurl, 15, 15)]),
+        ]
 
-        let we2 = WorkoutExercise(order: 1, exercise: latPulldown)
-        we2.workout = completedWorkout
-        context.insert(we2)
+        for spec in sessionSpecs {
+            let start = referenceDate.addingTimeInterval(spec.offsetHours * 3600)
+            let workout = Workout(
+                type: .strength,
+                startDate: start,
+                endDate: start.addingTimeInterval(52 * 60),
+                totalCalories: spec.calories,
+                source: .recorded
+            )
+            context.insert(workout)
 
-        let s3 = ExerciseSet(order: 0, weight: 50, reps: 12, setType: .working, isCompleted: true)
-        s3.workoutExercise = we2
-        context.insert(s3)
+            for (order, item) in spec.items.enumerated() {
+                let workoutExercise = WorkoutExercise(order: order, exercise: item.0)
+                workoutExercise.workout = workout
+                context.insert(workoutExercise)
+
+                let workingSet = ExerciseSet(
+                    order: 0,
+                    weight: item.1,
+                    reps: item.2,
+                    setType: .working,
+                    isCompleted: true
+                )
+                workingSet.workoutExercise = workoutExercise
+                context.insert(workingSet)
+            }
+        }
 
         do {
             try context.save()
         } catch {
             assertionFailure("Preview container seed failed: \(error)")
         }
+    }
+
+    static func makeSeededAppContainer() -> ModelContainer {
+        // swiftlint:disable:next force_try
+        let container = try! ModelContainerConfiguration.makeTestContainer()
+        let context = container.mainContext
+        seedPreviewCatalog(in: context)
+        seedSampleCompletedWorkouts(in: context)
         return container
     }
 
     static func makeSeededPickerContainer() -> ModelContainer {
         // swiftlint:disable:next force_try
         let container = try! ModelContainerConfiguration.makeTestContainer()
-        seedPreviewCatalog(in: container.mainContext)
+        let context = container.mainContext
+        seedPreviewCatalog(in: context)
+        seedSampleCompletedWorkouts(in: context)
         return container
     }
 }
