@@ -13483,7 +13483,9 @@
     "ai_config_offline": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Deterministic offline rules"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"离线确定性规则"}}}},
     "训练页布局方案": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Workout Layout Variant"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"训练页布局方案"}}}},
     "模拟休息 60s": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Simulate 60s Rest"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"模拟休息 60s"}}}},
-    "模拟撤销提示": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Simulate Undo Toast"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"模拟撤销提示"}}}}
+    "模拟撤销提示": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Simulate Undo Toast"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"模拟撤销提示"}}}},
+    "active_workout.rest_snackbar.label": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Rest"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"休息"}}}},
+    "active_workout.preview.simulate_keyboard": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Keyboard"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"键盘弹出"}}}}
   },
   "version": "1.0"
 }

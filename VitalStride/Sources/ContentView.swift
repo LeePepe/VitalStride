@@ -260,8 +260,22 @@ enum ContentViewPreviewFixtures {
         .designThemePreview()
 }
 
-#Preview("3a. 训练页 Demo V01 · 极简一体顶栏 + 列表尾添加动作") {
-    ActiveWorkoutPreview(largeMode: false, initialVariant: .v01CleanStream)
+#Preview("3a. 训练页 Demo V01 · 双层独立悬浮底栏 (键盘收起 + 休息条)") {
+    ActiveWorkoutPreview(
+        largeMode: false,
+        initialVariant: .v01CleanStream,
+        initialSimulationAction: .rest60s,
+        initialKeyboardVisible: false
+    )
+}
+
+#Preview("3a-Keyboard. 训练页 Demo V01 · 键盘上方双层独立悬浮 (0px 跳动)") {
+    ActiveWorkoutPreview(
+        largeMode: false,
+        initialVariant: .v01CleanStream,
+        initialSimulationAction: .rest60s,
+        initialKeyboardVisible: true
+    )
 }
 
 #Preview("3b. 训练页 Demo V02 · Liquid Glass 灵动胶囊顶栏") {

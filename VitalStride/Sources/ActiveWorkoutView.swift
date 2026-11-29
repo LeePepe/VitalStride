@@ -104,13 +104,12 @@ struct ActiveWorkoutView: View {
     @State private var currentHeartRate: Double?
     @State private var heartRateReceivedAt: Date?
     @State private var hrConnectionState: WatchConnectionState = .unsupported
-    // MY-1245: track custom-numeric-keyboard visibility so the FAB can retreat
-    // when the input keyboard is on screen — prevents the FAB from covering
-    // input rows / row controls. `UITextField.inputView` (WorkoutNumericKeyboard)
-    // still fires the standard `UIResponder.keyboardWill{Show,Hide}Notification`
-    // through iOS input system, so a simple notification observer is enough
-    // and avoids adding a bespoke publisher inside the input view.
+    // MY-1245 / TIA-1136: track custom-numeric-keyboard visibility & real-time bottom overlap
+    // (`UIResponder.keyboardWillChangeFrameNotification` / `keyboardWillHideNotification`)
+    // so both independent bottom `.overlay(alignment: .bottom)` layers float directly
+    // above the custom numeric keyboard without squeezing ScrollView safe-area insets.
     @State private var isKeyboardVisible = false
+    @State private var keyboardBottomOverlap: CGFloat = 0
     // MY-1446: VoiceOver focus moves to snackbar when it appears (replicates
     // the old SnackbarModifier's @AccessibilityFocusState behavior).
     @AccessibilityFocusState private var isBottomSnackbarFocused: Bool
@@ -138,15 +137,31 @@ struct ActiveWorkoutView: View {
     let source: WorkoutStartSource
     let layoutVariant: ActiveWorkoutLayoutDemoVariant
     let simulationCommand: ActiveWorkoutPreviewSimulationCommand
+    let simulatedKeyboardVisible: Bool
 
     init(
         source: WorkoutStartSource = .blank,
         layoutVariant: ActiveWorkoutLayoutDemoVariant = .v01CleanStream,
-        simulationCommand: ActiveWorkoutPreviewSimulationCommand = ActiveWorkoutPreviewSimulationCommand()
+        simulationCommand: ActiveWorkoutPreviewSimulationCommand = ActiveWorkoutPreviewSimulationCommand(),
+        simulatedKeyboardVisible: Bool = false
     ) {
         self.source = source
         self.layoutVariant = layoutVariant
         self.simulationCommand = simulationCommand
+        self.simulatedKeyboardVisible = simulatedKeyboardVisible
+    }
+
+    private var effectiveKeyboardBottomOverlap: CGFloat {
+        #if canImport(UIKit) && !os(macOS)
+        let simulatedHeight = WorkoutNumericKeyboard.preferredHeight()
+        #else
+        let simulatedHeight: CGFloat = 276
+        #endif
+        return ActiveWorkoutSnackbarLayout.resolveEffectiveKeyboardBottomOverlap(
+            measuredKeyboardOverlap: keyboardBottomOverlap,
+            simulatedKeyboardVisible: simulatedKeyboardVisible,
+            simulatedKeyboardHeight: simulatedHeight
+        )
     }
 
     private func requestFinish() {
@@ -171,9 +186,16 @@ struct ActiveWorkoutView: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-            .safeAreaInset(edge: .bottom, spacing: 0) {
-                workoutInputDock
+            .overlay(alignment: .bottom) {
+                simulatedNumericKeyboardPreviewOverlay
             }
+            .overlay(alignment: .bottom) {
+                floatingAddExerciseOverlay
+            }
+            .overlay(alignment: .bottom) {
+                floatingSnackbarOverlay
+            }
+            .ignoresSafeArea(.keyboard, edges: .bottom)
             .navigationTitle(String(localized: "训练中", comment: "Active workout navigation title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(
@@ -225,6 +247,9 @@ struct ActiveWorkoutView: View {
                     flightFocusDefault: flightStore?.effectiveValue(for: WorkoutFlight.focusModeDefault) ?? false
                 )
                 setupWorkout()
+                if simulationCommand.action != .none {
+                    applySimulationCommand(simulationCommand.action)
+                }
             }
             .onChange(of: displayMode) { _, mode in
                 UserDefaults.standard.set(mode.rawValue, forKey: "activeWorkoutDisplayMode")
@@ -273,11 +298,14 @@ struct ActiveWorkoutView: View {
                 await runWatchWorkoutObservers()
             }
             .task { await monitorHeartRateStaleness() }
-            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillShowNotification)) { _ in
-                isKeyboardVisible = true
+            .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
+                handleKeyboardFrameChange(notification)
             }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillHideNotification)) { _ in
-                isKeyboardVisible = false
+                withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
+                    isKeyboardVisible = false
+                    keyboardBottomOverlap = 0
+                }
             }
             #endif
         }
@@ -362,9 +390,6 @@ struct ActiveWorkoutView: View {
                                 }
                             }
                         }
-
-                        addExerciseFooterButton
-                            .padding(.horizontal, 14)
                     }
                     .padding(.vertical, 14)
                     .frame(maxWidth: .infinity)
@@ -373,7 +398,11 @@ struct ActiveWorkoutView: View {
                     .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: hasActiveUndo)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .safeAreaPadding(.bottom, 24)
+                .contentMargins(
+                    .bottom,
+                    ActiveWorkoutSnackbarLayout.floatingScrollBottomClearance + effectiveKeyboardBottomOverlap,
+                    for: .scrollContent
+                )
                 .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
                 .accessibilityIdentifier("workout_exercise_list")
                 .onChange(of: selectedExerciseID) { _, id in
@@ -388,63 +417,155 @@ struct ActiveWorkoutView: View {
         }
     }
 
-    private var addExerciseFooterButton: some View {
-        Button {
+    #if !os(macOS)
+    private func handleKeyboardFrameChange(_ notification: Notification) {
+        guard let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else {
+            return
+        }
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
+        let keyWindow = activeScene?.windows.first { $0.isKeyWindow } ?? activeScene?.windows.first
+        let screenBounds = keyWindow?.screen.bounds ?? activeScene?.screen.bounds ?? endFrame
+        let safeBottomInset = keyWindow?.safeAreaInsets.bottom ?? 0
+        let overlap = ActiveWorkoutSnackbarLayout.computeKeyboardBottomOverlap(
+            keyboardEndFrameInScreen: endFrame,
+            screenBounds: screenBounds,
+            safeAreaBottomInset: safeBottomInset
+        )
+        withAnimation(reduceMotion ? nil : .snappy(duration: 0.24)) {
+            keyboardBottomOverlap = overlap
+            isKeyboardVisible = overlap > 0
+        }
+    }
+    #endif
+
+    /// Preview-only custom numeric keyboard rendered at the bottom when `simulatedKeyboardVisible` is enabled.
+    @ViewBuilder
+    private var simulatedNumericKeyboardPreviewOverlay: some View {
+        #if canImport(UIKit) && !os(macOS)
+        if simulatedKeyboardVisible {
+            WorkoutNumericKeyboardContentView(
+                field: .weight,
+                setType: .working,
+                exercise: selectedWorkoutExercise?.exercise,
+                recentWeightKg: 60,
+                suggestedWeightKg: 65,
+                suggestedReps: 8,
+                theme: theme,
+                onKeyPress: { _ in },
+                onLeftAction: { _ in },
+                onPresetReps: { _, _ in },
+                onDone: {}
+            )
+            .frame(height: WorkoutNumericKeyboard.preferredHeight())
+            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            .accessibilityIdentifier("workout_simulated_keyboard_overlay")
+        }
+        #endif
+    }
+
+    /// Independent Bottom Overlay Layer 1: `+ 添加动作` capsule bar.
+    /// Height (48pt), width, and icon position depend ONLY on `effectiveKeyboardBottomOverlap`,
+    /// staying 100% invariant (0px jump) whether `floatingSnackbarOverlay` is visible or hidden.
+    @ViewBuilder
+    private var floatingAddExerciseOverlay: some View {
+        if !sortedExercises.isEmpty && displayMode != .focus {
+            floatingAddExerciseBar
+                .padding(.horizontal, ActiveWorkoutSnackbarLayout.floatingHorizontalInset)
+                .padding(
+                    .bottom,
+                    ActiveWorkoutSnackbarLayout.addExerciseBottomPadding(
+                        effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap
+                    )
+                )
+                .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: effectiveKeyboardBottomOverlap)
+        }
+    }
+
+    private var floatingAddExerciseBar: some View {
+        let barLabel = HStack(spacing: 8) {
+            Image(systemName: "plus.circle.fill")
+                .font(.body.weight(.semibold))
+                .foregroundStyle(Color.accentColor)
+                .accessibilityHidden(true)
+            Text(String(localized: "添加动作", comment: "Add exercise"))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.primary)
+                .lineLimit(1)
+            Spacer(minLength: 0)
+            Text("\(sortedExercises.count)")
+                .font(.caption.monospacedDigit().weight(.semibold))
+                .foregroundStyle(Color.secondary)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 3)
+                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+        }
+        .padding(.horizontal, 16)
+        .frame(
+            maxWidth: .infinity,
+            minHeight: ActiveWorkoutSnackbarLayout.floatingAddExerciseHeight,
+            maxHeight: ActiveWorkoutSnackbarLayout.floatingAddExerciseHeight
+        )
+
+        return Button {
             showingExercisePicker = true
         } label: {
-            HStack(spacing: 8) {
-                Image(systemName: "plus.circle.fill")
-                    .font(.body.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .accessibilityHidden(true)
-                Text(String(localized: "添加动作", comment: "Add exercise"))
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.accentColor)
-                Spacer(minLength: 0)
-                Text("\(sortedExercises.count)")
-                    .font(.caption.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(Color.secondary)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 3)
-                    .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+            if reduceTransparency {
+                barLabel
+                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
+                    }
+                    .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+            } else if !Self.isRunningUnderXCTest {
+                barLabel
+                    .glassEffect(.regular, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    }
+                    .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+            } else {
+                barLabel
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    }
+                    .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
             }
-            .padding(.horizontal, 16)
-            .frame(minHeight: 50)
-            .background(
-                Color(uiColor: .secondarySystemGroupedBackground),
-                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
-            )
-            .overlay {
-                RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(
-                        Color.accentColor.opacity(0.28),
-                        style: StrokeStyle(lineWidth: 1, dash: [6, 4])
-                    )
-            }
-            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
-        .accessibilityIdentifier("workout_add_exercise_footer_button")
+        .contentShape(Capsule())
+        .accessibilityIdentifier("workout_add_exercise_overlay_button")
         .accessibilityLabel(String(localized: "添加动作", comment: "Add exercise"))
     }
 
-    /// Independent bottom feedback container: hosts ONLY Rest or Undo feedback
-    /// when `layoutVariant.usesBottomFeedbackDock` is active (or Undo in Focus mode).
-    /// `+ 添加动作` lives inside the `ScrollView` footer so snackbar transitions
-    /// never shift or squeeze the add-exercise control.
+    /// Independent Bottom Overlay Layer 2: Rest / Undo Snackbar.
+    /// Floats directly above `floatingAddExerciseOverlay` (`effectiveKeyboardBottomOverlap + 8 + 48 + 8`)
+    /// in its own independent `.overlay(alignment: .bottom)` layer — never inside an `HStack` or shared `VStack`!
     @ViewBuilder
-    private var workoutInputDock: some View {
+    private var floatingSnackbarOverlay: some View {
         if !sortedExercises.isEmpty {
             let showBottomFeedback = displayMode == .focus
                 ? hasActiveUndo
                 : (layoutVariant.usesBottomFeedbackDock && (hasActiveUndo || hasTiledRest))
+            let bottomPadding = displayMode == .focus
+                ? ActiveWorkoutSnackbarLayout.addExerciseBottomPadding(
+                    effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap
+                )
+                : ActiveWorkoutSnackbarLayout.snackbarBottomPadding(
+                    effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap
+                )
 
             if showBottomFeedback {
                 floatingFeedbackCapsule
-                    .padding(.horizontal, 14)
-                    .padding(.top, 4)
-                    .padding(.bottom, 8)
+                    .padding(.horizontal, ActiveWorkoutSnackbarLayout.floatingHorizontalInset)
+                    .padding(.bottom, bottomPadding)
                     .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: effectiveKeyboardBottomOverlap)
+                    .accessibilityIdentifier("workout_snackbar_overlay")
             }
         }
     }
@@ -461,7 +582,7 @@ struct ActiveWorkoutView: View {
             }
         }
         .padding(.horizontal, 14)
-        .padding(.vertical, 8)
+        .padding(.vertical, 6)
         .frame(minHeight: 48)
 
         if reduceTransparency {
@@ -2414,14 +2535,24 @@ struct ActiveWorkoutPreview: View {
     private let seededWorkout: Workout?
     private let largeMode: Bool
     @State private var selectedVariant: ActiveWorkoutLayoutDemoVariant
-    @State private var simulationCommand = ActiveWorkoutPreviewSimulationCommand()
+    @State private var simulationCommand: ActiveWorkoutPreviewSimulationCommand
+    @State private var simulatedKeyboardVisible: Bool
 
     init(
         largeMode: Bool = false,
-        initialVariant: ActiveWorkoutLayoutDemoVariant = .v01CleanStream
+        initialVariant: ActiveWorkoutLayoutDemoVariant = .v01CleanStream,
+        initialSimulationAction: ActiveWorkoutPreviewSimulationAction = .none,
+        initialKeyboardVisible: Bool = false
     ) {
         self.largeMode = largeMode
         self._selectedVariant = State(initialValue: initialVariant)
+        self._simulationCommand = State(
+            initialValue: ActiveWorkoutPreviewSimulationCommand(
+                sequence: initialSimulationAction == .none ? 0 : 1,
+                action: initialSimulationAction
+            )
+        )
+        self._simulatedKeyboardVisible = State(initialValue: initialKeyboardVisible)
         UserDefaults.standard.set(largeMode ? WorkoutDisplayMode.focus.rawValue : WorkoutDisplayMode.tiled.rawValue, forKey: "activeWorkoutDisplayMode")
         // swiftlint:disable:next force_try
         let previewContainer = try! ModelContainerConfiguration.makeTestContainer()
@@ -2508,7 +2639,8 @@ struct ActiveWorkoutPreview: View {
             ActiveWorkoutView(
                 source: seededWorkout.map { .resume($0) } ?? .blank,
                 layoutVariant: selectedVariant,
-                simulationCommand: simulationCommand
+                simulationCommand: simulationCommand,
+                simulatedKeyboardVisible: simulatedKeyboardVisible
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -2532,6 +2664,30 @@ struct ActiveWorkoutPreview: View {
 
             HStack(spacing: 6) {
                 Button {
+                    withAnimation(.snappy(duration: 0.24)) {
+                        simulatedKeyboardVisible.toggle()
+                    }
+                } label: {
+                    Label(
+                        String(
+                            localized: "active_workout.preview.simulate_keyboard",
+                            defaultValue: "键盘弹出",
+                            comment: "Toggle simulated workout numeric keyboard in preview"
+                        ),
+                        systemImage: simulatedKeyboardVisible ? "keyboard.chevron.compact.down" : "keyboard"
+                    )
+                    .font(.caption2.weight(.semibold))
+                    .foregroundStyle(simulatedKeyboardVisible ? Color.white : Color.primary)
+                    .padding(.horizontal, 9)
+                    .frame(minWidth: 44, minHeight: 30)
+                    .background(
+                        simulatedKeyboardVisible ? Color.accentColor : Color(uiColor: .tertiarySystemFill),
+                        in: Capsule()
+                    )
+                }
+                .buttonStyle(.plain)
+
+                Button {
                     triggerSimulation(.rest60s)
                 } label: {
                     Label(
@@ -2540,7 +2696,7 @@ struct ActiveWorkoutPreview: View {
                     )
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Color.primary)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 9)
                     .frame(minWidth: 44, minHeight: 30)
                     .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                 }
@@ -2555,7 +2711,7 @@ struct ActiveWorkoutPreview: View {
                     )
                     .font(.caption2.weight(.semibold))
                     .foregroundStyle(Color.primary)
-                    .padding(.horizontal, 10)
+                    .padding(.horizontal, 9)
                     .frame(minWidth: 44, minHeight: 30)
                     .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
                 }
@@ -2569,7 +2725,7 @@ struct ActiveWorkoutPreview: View {
                     Image(systemName: "xmark.circle.fill")
                         .font(.subheadline)
                         .foregroundStyle(Color.secondary)
-                        .frame(width: 44, height: 30)
+                        .frame(width: 36, height: 30)
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "取消", comment: "Clear simulated feedback"))
@@ -2591,8 +2747,22 @@ struct ActiveWorkoutPreview: View {
     }
 }
 
-#Preview("3a. 训练页 Demo V01 · 极简一体顶栏 + 列表尾添加动作") {
-    ActiveWorkoutPreview(largeMode: false, initialVariant: .v01CleanStream)
+#Preview("3a. 训练页 Demo V01 · 双层独立悬浮底栏 (键盘收起 + 休息条)") {
+    ActiveWorkoutPreview(
+        largeMode: false,
+        initialVariant: .v01CleanStream,
+        initialSimulationAction: .rest60s,
+        initialKeyboardVisible: false
+    )
+}
+
+#Preview("3a-Keyboard. 训练页 Demo V01 · 键盘上方双层独立悬浮 (0px 跳动)") {
+    ActiveWorkoutPreview(
+        largeMode: false,
+        initialVariant: .v01CleanStream,
+        initialSimulationAction: .rest60s,
+        initialKeyboardVisible: true
+    )
 }
 
 #Preview("3b. 训练页 Demo V02 · Liquid Glass 灵动胶囊顶栏") {

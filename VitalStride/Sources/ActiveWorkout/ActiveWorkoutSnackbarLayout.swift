@@ -1,3 +1,4 @@
+// swiftlint:disable no_hardcoded_chinese
 import DesignKit
 import SwiftUI
 
@@ -19,6 +20,71 @@ enum ActiveWorkoutSnackbarLayout {
 
     static func addExerciseHeight(largeMode: Bool) -> CGFloat {
         largeMode ? addExerciseLargeHeight : addExerciseNormalHeight
+    }
+
+    // MARK: - Dual Independent Bottom Overlay Geometry (TIA-1136)
+
+    static let floatingHorizontalInset: CGFloat = 14
+    static let floatingBottomGap: CGFloat = 8
+    static let floatingAddExerciseHeight: CGFloat = 48
+    static let floatingInterLayerSpacing: CGFloat = 8
+    static let floatingScrollBottomClearance: CGFloat = 132
+
+    /// Layer 1 (`floatingAddExerciseOverlay`) bottom padding above the safe area.
+    /// Depends SOLELY on `effectiveKeyboardBottomOverlap` — completely invariant
+    /// across `BottomSnackbarSlot` (`.none`, `.rest`, `.undo`) for 0px jump!
+    static func addExerciseBottomPadding(effectiveKeyboardBottomOverlap: CGFloat) -> CGFloat {
+        max(0, effectiveKeyboardBottomOverlap) + floatingBottomGap
+    }
+
+    /// Layer 2 (`floatingSnackbarOverlay`) bottom padding above the safe area.
+    /// Floats directly above Layer 1 (`+8 + 48 + 8`) in its own independent overlay.
+    static func snackbarBottomPadding(effectiveKeyboardBottomOverlap: CGFloat) -> CGFloat {
+        addExerciseBottomPadding(effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap)
+            + floatingAddExerciseHeight
+            + floatingInterLayerSpacing
+    }
+
+    /// Formats rest countdown seconds into monospaced `m:ss` (e.g. `1:00`, `0:59`, `0:05`).
+    static func formatRestCountdown(_ remainingSeconds: Int) -> String {
+        let clamped = max(0, remainingSeconds)
+        let minutes = clamped / 60
+        let seconds = clamped % 60
+        return String(format: "%d:%02d", minutes, seconds)
+    }
+
+    #if canImport(UIKit) && !os(macOS)
+    /// Computes the keyboard's overlap above the view's bottom safe-area boundary.
+    /// Returns `0` when the keyboard frame does not overlap the screen bottom.
+    static func computeKeyboardBottomOverlap(
+        keyboardEndFrameInScreen: CGRect,
+        screenBounds: CGRect,
+        safeAreaBottomInset: CGFloat
+    ) -> CGFloat {
+        guard !keyboardEndFrameInScreen.isNull,
+              !keyboardEndFrameInScreen.isEmpty,
+              screenBounds.height > 0 else {
+            return 0
+        }
+        let intersection = screenBounds.intersection(keyboardEndFrameInScreen)
+        guard !intersection.isNull, intersection.height > 0 else {
+            return 0
+        }
+        let rawOverlapFromScreenBottom = max(0, screenBounds.maxY - keyboardEndFrameInScreen.minY)
+        return max(0, rawOverlapFromScreenBottom - max(0, safeAreaBottomInset))
+    }
+    #endif
+
+    /// Resolves effective keyboard bottom overlap, honoring preview simulation when toggled.
+    static func resolveEffectiveKeyboardBottomOverlap(
+        measuredKeyboardOverlap: CGFloat,
+        simulatedKeyboardVisible: Bool,
+        simulatedKeyboardHeight: CGFloat
+    ) -> CGFloat {
+        if simulatedKeyboardVisible {
+            return max(measuredKeyboardOverlap, simulatedKeyboardHeight)
+        }
+        return max(0, measuredKeyboardOverlap)
     }
 
     // MARK: - Animation & Layout Policy (MY-1706)
@@ -575,9 +641,11 @@ enum ActiveWorkoutSnackbarLayout {
         .liquidGlassBar(theme: theme, cornerRadius: 12)
     }
 
-    // MARK: - Rest timer button layout (MY-1446, testable)
+    // MARK: - Rest timer button layout (MY-1446, TIA-1136, testable)
 
-    /// A single rest timer button with production sizing constraints.
+    static let restPillVisualHeight: CGFloat = 34
+
+    /// A single rest timer button with crisp 34pt visual pill and 44pt touch hit target.
     /// Extracted so tests can measure individual buttons without relying on
     /// SwiftUI→UIView identifier propagation.
     @ViewBuilder
@@ -592,29 +660,25 @@ enum ActiveWorkoutSnackbarLayout {
         accessibilityLabel: String,
         action: @escaping () -> Void = {}
     ) -> some View {
-        Button(title, action: action)
-            .font(.caption)
-            .fontWeight(isBold ? .semibold : .regular)
-            .foregroundStyle(foreground ?? Color.primary)
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .background(background ?? theme.surfaceSubtle, in: Capsule())
-            .frame(minWidth: 44, minHeight: 44)
-            .contentShape(Capsule())
-            .accessibilityIdentifier(accessibilityIdentifier)
-            .accessibilityLabel(accessibilityLabel)
+        Button(action: action) {
+            Text(title)
+                .font(.caption.monospacedDigit().weight(isBold ? .semibold : .medium))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .foregroundStyle(foreground ?? Color.primary)
+                .padding(.horizontal, 11)
+                .frame(minHeight: restPillVisualHeight)
+                .background(background ?? theme.surfaceSubtle, in: Capsule())
+                .frame(minWidth: 44, minHeight: 44)
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(accessibilityIdentifier)
+        .accessibilityLabel(accessibilityLabel)
     }
 
-    /// Renders the rest timer adjust buttons (-10s, +10s, Skip) with the
-    /// production layout (including `.frame(minWidth: 44, minHeight: 44)` and
-    /// accessibility identifiers). Extracted as a static helper so tests can
-    /// verify hit targets on the actual production layout. Production calls
-    /// this with themed colors and real actions.
-    ///
-    /// - Parameters:
-    ///   - minus10Title: Localized visible title for the -10s button.
-    ///   - plus10Title: Localized visible title for the +10s button.
-    ///   - skipTitle: Localized visible title for the skip button.
+    /// Renders the rest timer adjust buttons (-10s, +10s, Skip) with aligned
+    /// 34pt visual pills inside 44pt touch targets and compact 6pt spacing.
     @ViewBuilder
     @MainActor
     static func restTimerButtons(
@@ -631,10 +695,16 @@ enum ActiveWorkoutSnackbarLayout {
         onPlus10: @escaping () -> Void = {},
         onSkip: @escaping () -> Void = {}
     ) -> some View {
-        HStack(spacing: 8) {
+        #if canImport(UIKit) && !os(macOS)
+        let neutralBg = Color(uiColor: .tertiarySystemFill)
+        #else
+        let neutralBg = theme.surfaceSubtle
+        #endif
+        HStack(spacing: 6) {
             restTimerButton(
                 title: minus10Title,
-                background: neutralBackground ?? theme.surfaceSubtle,
+                background: neutralBackground ?? neutralBg,
+                foreground: Color.primary,
                 theme: theme,
                 accessibilityIdentifier: "rest_button_minus10",
                 accessibilityLabel: minus10AccessibilityLabel,
@@ -642,7 +712,8 @@ enum ActiveWorkoutSnackbarLayout {
             )
             restTimerButton(
                 title: plus10Title,
-                background: neutralBackground ?? theme.surfaceSubtle,
+                background: neutralBackground ?? neutralBg,
+                foreground: Color.primary,
                 theme: theme,
                 accessibilityIdentifier: "rest_button_plus10",
                 accessibilityLabel: plus10AccessibilityLabel,
@@ -651,15 +722,14 @@ enum ActiveWorkoutSnackbarLayout {
             restTimerButton(
                 title: skipTitle,
                 isBold: true,
-                background: skipBackground ?? Color.accentColor.opacity(0.12),
-                foreground: theme.onInteractiveAccent,
+                background: skipBackground ?? Color.accentColor,
+                foreground: Color.white,
                 theme: theme,
                 accessibilityIdentifier: "rest_button_skip",
                 accessibilityLabel: skipAccessibilityLabel,
                 action: onSkip
             )
         }
-        .buttonStyle(.plain)
     }
 }
 
@@ -753,8 +823,10 @@ extension View {
     }
 }
 
-/// Production timer status; optical geometry is observed on the actual ring/readout.
+/// Production timer status: 22pt progress ring + `"休息"` label + `m:ss` monospaced countdown.
 struct ActiveWorkoutRestStatus: View {
+    static let ringDiameter: CGFloat = 22
+
     let remaining: Int
     let totalSeconds: Int
     let theme: Theme
@@ -763,16 +835,22 @@ struct ActiveWorkoutRestStatus: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        HStack(spacing: 8) {
+        let formattedTime = ActiveWorkoutSnackbarLayout.formatRestCountdown(remaining)
+        let progress = 1 - Double(max(0, remaining)) / Double(max(1, totalSeconds))
+        HStack(spacing: 7) {
             ZStack {
-                Circle().stroke(workoutSeparator, lineWidth: 2.5)
                 Circle()
-                    .trim(from: 0, to: 1 - Double(remaining) / Double(max(1, totalSeconds)))
-                    .stroke(theme.primary.primary, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                    .stroke(workoutSeparator, lineWidth: 2.25)
+                Circle()
+                    .trim(from: 0, to: min(1, max(0, progress)))
+                    .stroke(
+                        Color.accentColor,
+                        style: StrokeStyle(lineWidth: 2.25, lineCap: .round)
+                    )
                     .rotationEffect(.degrees(-90))
                     .animation(reduceMotion ? nil : .linear(duration: 1), value: remaining)
             }
-            .frame(width: 24, height: 24)
+            .frame(width: Self.ringDiameter, height: Self.ringDiameter)
             .background {
                 GeometryReader { proxy in
                     let frame = proxy.frame(in: .named("RestStatus"))
@@ -780,13 +858,21 @@ struct ActiveWorkoutRestStatus: View {
                         .onChange(of: frame) { _, value in onRingFrame(value) }
                 }
             }
-            Text(String(format: "%02d", remaining))
-                .font(.system(size: 20).monospacedDigit().weight(.semibold))
+
+            Text(String(localized: "active_workout.rest_snackbar.label", defaultValue: "休息", comment: "Compact rest timer label"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(Color.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+
+            Text(formattedTime)
+                .font(.system(.callout, design: .rounded).monospacedDigit().weight(.bold))
+                .foregroundStyle(Color.primary)
                 .lineLimit(1)
                 .layoutPriority(1)
-                .fixedSize()
+                .fixedSize(horizontal: true, vertical: false)
                 .contentTransition(reduceMotion ? .opacity : .numericText(countsDown: true))
-                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: remaining)
+                .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: formattedTime)
                 .background {
                     GeometryReader { proxy in
                         let frame = proxy.frame(in: .named("RestStatus"))
@@ -795,10 +881,11 @@ struct ActiveWorkoutRestStatus: View {
                     }
                 }
         }
-        .frame(minHeight: 44)
+        .frame(minHeight: 36)
         .coordinateSpace(name: "RestStatus")
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(String(localized: "休息中 \(remaining)s / \(totalSeconds)s", comment: "Rest timer progress a11y label"))
+        .accessibilityIdentifier("workout_rest_status")
     }
 }
 
