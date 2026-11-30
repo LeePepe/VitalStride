@@ -1549,7 +1549,15 @@ private struct ExerciseCard: View, Equatable {
         for stats: ExerciseTrainingHistoryStats?
     ) -> String? {
         guard let stats, stats.trainedSessionCount > 0 else { return nil }
-        return "间隔 \(stats.sessionsSinceLastTrained) 次 · 已练 \(stats.trainedSessionCount) 次"
+        return String(
+            format: String(
+                localized: "picker.training_history_badge",
+                defaultValue: "间隔 %lld 次 · 已练 %lld 次",
+                comment: "Exercise picker badge showing workouts since last trained and total trained session count"
+            ),
+            Int64(stats.sessionsSinceLastTrained),
+            Int64(stats.trainedSessionCount)
+        )
     }
 
     static nonisolated func footerSubtitleText(

@@ -234,6 +234,10 @@ enum AIPromptBuilder {
         if let hr = context.healthData.averageHeartRate {
             systemPrompt += "平均心率：\(hr) bpm。\n"
         }
+        if let steps = context.healthData.todaySteps {
+            // swiftlint:disable:next no_hardcoded_chinese
+            systemPrompt += "今日步数：\(steps) 步。\n"
+        }
         if let sleep = context.healthData.lastNightSleep {
             let hours = String(format: "%.1f", sleep / 3600)
             systemPrompt += "昨晚睡眠：\(hours) 小时。\n"

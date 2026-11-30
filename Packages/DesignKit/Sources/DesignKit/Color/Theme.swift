@@ -10,6 +10,7 @@ public struct Theme: Sendable {
     public let seed: Seed
     public let neutral: Neutral
     public let isDark: Bool
+    private let isDynamic: Bool
 
     public let primary: PrimaryPalette
     public let neutrals: Neutrals
@@ -29,17 +30,50 @@ public struct Theme: Sendable {
     public var onInteractiveAccent: Color { primary.onInteractiveFill }
     public var accentSubtle: Color { primary.primarySubtle }
     public var critical: Color { danger }
-    public var success: Color { Semantic.success(isDark: isDark) }
-    public var warning: Color { Semantic.warning(isDark: isDark) }
-    public var danger: Color { Semantic.danger(isDark: isDark) }
+    public var success: Color {
+        isDynamic
+            ? makeDynamicColor(light: Semantic.success(isDark: false), dark: Semantic.success(isDark: true))
+            : Semantic.success(isDark: isDark)
+    }
+    public var warning: Color {
+        isDynamic
+            ? makeDynamicColor(light: Semantic.warning(isDark: false), dark: Semantic.warning(isDark: true))
+            : Semantic.warning(isDark: isDark)
+    }
+    public var danger: Color {
+        isDynamic
+            ? makeDynamicColor(light: Semantic.danger(isDark: false), dark: Semantic.danger(isDark: true))
+            : Semantic.danger(isDark: isDark)
+    }
 
     public init(seed: Seed = .ocean, neutral: Neutral = .slate, isDark: Bool = false) {
         self.seed = seed
         self.neutral = neutral
         self.isDark = isDark
+        self.isDynamic = false
         self.primary = makePrimaryPalette(seed: seed, isDark: isDark)
         self.neutrals = neutral.palette(isDark: isDark)
         self.charts = chartPalette(seed: seed.color, isDark: isDark)
+    }
+
+    /// Creates a theme whose semantic, neutral, primary, and chart colors
+    /// dynamically track OS light/dark appearance without view-tree plumbing.
+    public static func dynamic(seed: Seed = .teal, neutral: Neutral = .slate) -> Theme {
+        Theme(dynamicSeed: seed, neutral: neutral)
+    }
+
+    private init(dynamicSeed seed: Seed, neutral: Neutral) {
+        self.seed = seed
+        self.neutral = neutral
+        #if os(watchOS)
+        self.isDark = true
+        #else
+        self.isDark = false
+        #endif
+        self.isDynamic = true
+        self.primary = makeDynamicPrimaryPalette(seed: seed)
+        self.neutrals = makeDynamicNeutrals(neutral)
+        self.charts = makeDynamicChartPalette(seed: seed.color)
     }
 
     /// Chart color by index, wrapping the 8-stop palette.
@@ -91,7 +125,7 @@ public enum TypeScale {
 // MARK: - Environment plumbing
 
 private struct ThemeKey: EnvironmentKey {
-    static let defaultValue = Theme()
+    static let defaultValue = Theme.dynamic(seed: .teal, neutral: .slate)
 }
 
 public extension EnvironmentValues {

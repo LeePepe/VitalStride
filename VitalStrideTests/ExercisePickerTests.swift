@@ -169,23 +169,32 @@ struct ExercisePickerTests {
         )
         let byName = Dictionary(uniqueKeysWithValues: snapshots.map { ($0.nameEn, $0) })
 
+        let expectedFormat = String(
+            localized: "picker.training_history_badge",
+            defaultValue: "间隔 %lld 次 · 已练 %lld 次",
+            comment: "Exercise picker badge showing workouts since last trained and total trained session count"
+        )
+        let expectedBench = String(format: expectedFormat, Int64(0), Int64(2))
+        let expectedPulldown = String(format: expectedFormat, Int64(1), Int64(1))
+        let expectedSquat = String(format: expectedFormat, Int64(2), Int64(1))
+
         #expect(
             ExercisePickerView.trainingHistoryBadgeText(for: byName["Bench Press"]?.trainingStats)
-                == "间隔 0 次 · 已练 2 次"
+                == expectedBench
         )
         #expect(
             ExercisePickerView.footerSubtitleText(
                 muscleName: "胸",
                 stats: byName["Bench Press"]?.trainingStats
-            ) == "胸 · 间隔 0 次 · 已练 2 次"
+            ) == "胸 · \(expectedBench)"
         )
         #expect(
             ExercisePickerView.trainingHistoryBadgeText(for: byName["Lat Pulldown"]?.trainingStats)
-                == "间隔 1 次 · 已练 1 次"
+                == expectedPulldown
         )
         #expect(
             ExercisePickerView.trainingHistoryBadgeText(for: byName["Back Squat"]?.trainingStats)
-                == "间隔 2 次 · 已练 1 次"
+                == expectedSquat
         )
         #expect(
             ExercisePickerView.trainingHistoryBadgeText(for: byName["Biceps Curl"]?.trainingStats)

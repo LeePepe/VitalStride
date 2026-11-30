@@ -213,10 +213,11 @@ struct SetRow: View {
         HStack(alignment: .center, spacing: 8) {
             Button(action: toggleSetType) {
                 setBadge
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 8)
+                    .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .frame(width: 44, height: 44, alignment: .center)
-            .contentShape(Rectangle())
             .accessibilityLabel(
                 exerciseSet.setType == .warmup
                     ? String(localized: "热身组", comment: "Warmup set")

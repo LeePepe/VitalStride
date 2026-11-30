@@ -77,6 +77,7 @@ final class AIChatViewModel {
     var signalStore: RoutingSignalStore?
 
     private var streamingTask: Task<Void, Never>?
+    private var activeStreamToken: UUID?
     private let keychainHelper = KeychainHelper()
     private let apiKeyService = AISettingsSection.apiKeyKeychainService
 
@@ -112,12 +113,14 @@ final class AIChatViewModel {
     }
 
     func cancelStreaming() {
+        activeStreamToken = nil
         streamingTask?.cancel()
         streamingTask = nil
         isStreaming = false
     }
 
     func clearConversation() {
+        activeStreamToken = nil
         streamingTask?.cancel()
         streamingTask = nil
         isStreaming = false
@@ -128,12 +131,36 @@ final class AIChatViewModel {
 
     private func startStreaming(modelContext: ModelContext) {
         streamingTask?.cancel()
+        let streamToken = UUID()
+        activeStreamToken = streamToken
+        isStreaming = true
         streamingTask = Task { [weak self] in
-            await self?.performStreaming(modelContext: modelContext)
+            await self?.performStreaming(modelContext: modelContext, streamToken: streamToken)
         }
     }
 
-    private func performStreaming(modelContext: ModelContext) async {
+    @discardableResult
+    func startStreamingForTesting(
+        operation: @escaping @MainActor (_ isCurrentStream: @MainActor () -> Bool) async -> Void
+    ) -> UUID {
+        streamingTask?.cancel()
+        let streamToken = UUID()
+        activeStreamToken = streamToken
+        isStreaming = true
+        streamingTask = Task { [weak self] in
+            await operation { [weak self] in
+                !Task.isCancelled && self?.activeStreamToken == streamToken
+            }
+            if self?.activeStreamToken == streamToken {
+                self?.isStreaming = false
+                self?.activeStreamToken = nil
+            }
+        }
+        return streamToken
+    }
+
+    private func performStreaming(modelContext: ModelContext, streamToken: UUID) async {
+        guard activeStreamToken == streamToken else { return }
         isStreaming = true
         let start = ContinuousClock.now
         var chunksReceived = 0
@@ -160,6 +187,19 @@ final class AIChatViewModel {
                 healthKitService: healthService,
                 dateRange: dateRange
             )
+            guard !Task.isCancelled, activeStreamToken == streamToken else {
+                updateMessage(id: assistantId) {
+                    AIChatMessage(
+                        id: $0.id, role: $0.role, content: "",
+                        timestamp: $0.timestamp, state: .complete
+                    )
+                }
+                if activeStreamToken == streamToken {
+                    isStreaming = false
+                    activeStreamToken = nil
+                }
+                return
+            }
             let systemPrompt = AIPromptBuilder.buildSystemContext(context: context)
 
             var apiMessages = [ChatMessage(role: "system", content: systemPrompt)]
@@ -179,7 +219,7 @@ final class AIChatViewModel {
             let uiUpdateInterval: Duration = .milliseconds(50)
 
             for try await chunk in stream {
-                guard !Task.isCancelled else { break }
+                guard !Task.isCancelled, activeStreamToken == streamToken else { break }
                 chunksReceived += 1
                 contentBuffer += chunk.content
 
@@ -196,7 +236,7 @@ final class AIChatViewModel {
                 }
             }
 
-            if Task.isCancelled {
+            if Task.isCancelled || activeStreamToken != streamToken {
                 updateMessage(id: assistantId) {
                     AIChatMessage(
                         id: $0.id, role: $0.role, content: contentBuffer,
@@ -232,7 +272,10 @@ final class AIChatViewModel {
             updateMessage(id: assistantId) { $0.withState(.error(error.localizedDescription)) }
         }
 
-        isStreaming = false
+        if activeStreamToken == streamToken {
+            isStreaming = false
+            activeStreamToken = nil
+        }
     }
 
     private func updateMessage(id: UUID, transform: (AIChatMessage) -> AIChatMessage) {
