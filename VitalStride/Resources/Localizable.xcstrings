@@ -1,6 +1,27 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "尚未添加训练动作": {
+      "comment": "Empty workout title",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No exercises yet" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "尚未添加训练动作" } }
+      }
+    },
+    "点击右下角 + 添加第一个动作": {
+      "comment": "Empty workout hint",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Tap the + button to add your first exercise" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "点击右下角 + 添加第一个动作" } }
+      }
+    },
+    "沿用上次训练动作": {
+      "comment": "Repeat last workout action",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Repeat last workout exercises" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "沿用上次训练动作" } }
+      }
+    },
     "picker.create": {
       "comment": "Exercise picker redesign",
       "localizations": {

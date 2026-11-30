@@ -24,9 +24,6 @@ struct OverviewView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.routingSignalStore) private var signalStore
-    @State private var showingStartOptions = false
-    @State private var showingActiveWorkout = false
-    @State private var pendingSource: WorkoutStartSource?
 
     @Query private var recentWorkouts: [Workout]
 
@@ -67,35 +64,6 @@ struct OverviewView: View {
                 .padding()
             }
             .navigationTitle(String(localized: "overview_title", defaultValue: "概览"))
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(String(localized: "开始训练", comment: "Start workout from overview"), systemImage: "plus") {
-                        showingStartOptions = true
-                    }
-                    .accessibilityIdentifier("overview_start_workout")
-                }
-            }
-            .sheet(isPresented: $showingStartOptions, onDismiss: {
-                if pendingSource != nil { showingActiveWorkout = true }
-            }) {
-                StartWorkoutView { source in
-                    pendingSource = source
-                    showingStartOptions = false
-                }
-            }
-            #if canImport(UIKit) && !os(macOS)
-            .fullScreenCover(isPresented: $showingActiveWorkout, onDismiss: {
-                pendingSource = nil
-            }) {
-                ActiveWorkoutView(source: pendingSource ?? .blank)
-            }
-            #else
-            .sheet(isPresented: $showingActiveWorkout, onDismiss: {
-                pendingSource = nil
-            }) {
-                ActiveWorkoutView(source: pendingSource ?? .blank)
-            }
-            #endif
             .refreshable {
                 await snapshotState.load(cache: healthDataCache, service: healthKitService, forceRefresh: true)
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)

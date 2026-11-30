@@ -50,6 +50,24 @@ enum ActiveWorkoutLayoutDemoVariant: String, CaseIterable, Identifiable, Sendabl
     }
 }
 
+enum EmptyWorkoutStageVariant: String, CaseIterable, Identifiable, Sendable {
+    case v01MinimalCenteredHint
+    case v02SingleDashedSlot
+    case v03CompactMusclePills
+    case v04RepeatLastSessionHint
+
+    var id: String { rawValue }
+
+    var shortCode: String {
+        switch self {
+        case .v01MinimalCenteredHint: "V01"
+        case .v02SingleDashedSlot: "V02"
+        case .v03CompactMusclePills: "V03"
+        case .v04RepeatLastSessionHint: "V04"
+        }
+    }
+}
+
 enum ActiveWorkoutPreviewSimulationAction: Equatable, Sendable {
     case none
     case rest60s
@@ -155,6 +173,7 @@ struct ActiveWorkoutView: View {
     let source: WorkoutStartSource
     let layoutVariant: ActiveWorkoutLayoutDemoVariant
     let focusStageVariant: FocusStageLayoutVariant
+    let emptyStageVariant: EmptyWorkoutStageVariant
     let simulationCommand: ActiveWorkoutPreviewSimulationCommand
     let simulatedKeyboardVisible: Bool
 
@@ -162,12 +181,14 @@ struct ActiveWorkoutView: View {
         source: WorkoutStartSource = .blank,
         layoutVariant: ActiveWorkoutLayoutDemoVariant = .v02GlassCockpit,
         focusStageVariant: FocusStageLayoutVariant = .v01MinimalGiantChrono,
+        emptyStageVariant: EmptyWorkoutStageVariant = .v01MinimalCenteredHint,
         simulationCommand: ActiveWorkoutPreviewSimulationCommand = ActiveWorkoutPreviewSimulationCommand(),
         simulatedKeyboardVisible: Bool = false
     ) {
         self.source = source
         self.layoutVariant = layoutVariant
         self.focusStageVariant = focusStageVariant
+        self.emptyStageVariant = emptyStageVariant
         self.simulationCommand = simulationCommand
         self.simulatedKeyboardVisible = simulatedKeyboardVisible
     }
@@ -381,13 +402,15 @@ struct ActiveWorkoutView: View {
                                         }
                                     },
                                     onSetCompleted: { completedSet in
-                                        inlineRestExerciseID = workoutExercise.persistentModelID
-                                        restTimer.startRest(duration: completedSet.restDuration ?? completedSet.setType.defaultRestDuration)
-                                        if let workout {
-                                            selectedExerciseID = WorkoutDualModeEngine.activeExerciseIDAfterSetCompletion(
-                                                in: workoutExercise,
-                                                workout: workout
-                                            )
+                                        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
+                                            inlineRestExerciseID = workoutExercise.persistentModelID
+                                            restTimer.startRest(duration: completedSet.restDuration ?? completedSet.setType.defaultRestDuration)
+                                            if let workout {
+                                                selectedExerciseID = WorkoutDualModeEngine.activeExerciseIDAfterSetCompletion(
+                                                    in: workoutExercise,
+                                                    workout: workout
+                                                )
+                                            }
                                         }
                                         TelemetryService.shared.trackNonisolated(.setCompleted(exerciseName: TelemetryHelpers.exerciseIdentifier(workoutExercise.exercise)))
                                         pushWatchWorkoutStateIfNeeded()
@@ -442,27 +465,76 @@ struct ActiveWorkoutView: View {
     }
 
     private var emptyWorkoutContent: some View {
-        ScrollView(showsIndicators: false) {
-            VStack(alignment: .leading, spacing: 14) {
-                emptyReadinessCard
-                emptyMuscleQuickStartCard
-                emptyCoreExercisesCard
+        VStack(spacing: 0) {
+            Spacer(minLength: 0)
+            VStack(spacing: 8) {
+                Image(systemName: "dumbbell.fill")
+                    .font(.system(size: 28, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(String(localized: "尚未添加训练动作", comment: "Empty workout title"))
+                    .font(.headline.weight(.semibold))
+                Text(String(localized: "点击右下角 + 添加第一个动作", comment: "Empty workout hint"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
             }
-            .padding(.horizontal, 14)
-            .padding(.top, 14)
-            .padding(
-                .bottom,
-                ActiveWorkoutSnackbarLayout.floatingScrollBottomClearance + effectiveKeyboardBottomOverlap
-            )
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            emptyVariantSupplement
+            Spacer(minLength: 0)
         }
-        .contentMargins(
-            .bottom,
-            ActiveWorkoutSnackbarLayout.floatingScrollBottomClearance + effectiveKeyboardBottomOverlap,
-            for: .scrollContent
-        )
+        .padding(.horizontal, 16)
+        .padding(.bottom, ActiveWorkoutSnackbarLayout.floatingScrollBottomClearance + effectiveKeyboardBottomOverlap)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .accessibilityIdentifier("workout_empty_structured_content")
+    }
+
+    @ViewBuilder
+    private var emptyVariantSupplement: some View {
+        switch emptyStageVariant {
+        case .v01MinimalCenteredHint:
+            EmptyView()
+        case .v02SingleDashedSlot:
+            Button { showingExercisePicker = true } label: {
+                Label(String(localized: "添加动作", comment: "Add exercise"), systemImage: "plus")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 16, style: .continuous)
+                            .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
+                            .foregroundStyle(.secondary.opacity(0.55))
+                    }
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 18)
+        case .v03CompactMusclePills:
+            HStack(spacing: 6) {
+                ForEach(MuscleGroup.allCases.prefix(6), id: \.self) { group in
+                    Button(group.localizedName) {
+                        pickerInitialMuscleGroup = group
+                        showingExercisePicker = true
+                    }
+                    .font(.caption2.weight(.semibold))
+                    .padding(.horizontal, 8)
+                    .frame(minHeight: 32)
+                    .background(Color.clear.glassEffect(.regular, in: Capsule()))
+                    .buttonStyle(.plain)
+                }
+            }
+            .padding(.top, 18)
+        case .v04RepeatLastSessionHint:
+            Button {
+                showingExercisePicker = true
+            } label: {
+                Label(String(localized: "沿用上次训练动作", comment: "Repeat last workout action"), systemImage: "arrow.clockwise")
+                    .font(.subheadline.weight(.semibold))
+                    .padding(.horizontal, 14)
+                    .frame(minHeight: 40)
+                    .background(Color.clear.glassEffect(.regular, in: Capsule()))
+            }
+            .buttonStyle(.plain)
+            .padding(.top, 18)
+        }
     }
 
     private var emptyReadinessCard: some View {
@@ -668,72 +740,59 @@ struct ActiveWorkoutView: View {
     }
 
     private var floatingAddExerciseBar: some View {
-        let cockpitLabel = HStack(spacing: 8) {
-            Button(String(localized: "完成", comment: "Finish workout"), action: requestFinish)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 12)
-                .frame(minWidth: 44, minHeight: 36)
-                .background(Color.accentColor, in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Capsule())
-                .buttonStyle(.plain)
-
-            workoutOptionsMenuButton
-
-            HStack(spacing: 4) {
-                compactDurationItem
-                #if !os(macOS)
-                if currentHeartRate != nil {
-                    compactHeartRateItem
-                }
-                #endif
+        HStack(spacing: 12) {
+            HStack(spacing: 8) {
+                Button(String(localized: "完成", comment: "Finish workout"), action: requestFinish)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Color.white)
+                    .padding(.horizontal, 12)
+                    .frame(minWidth: 44, minHeight: 36)
+                    .background(Color.accentColor, in: Capsule())
+                    .frame(minHeight: 44)
+                    .buttonStyle(.plain)
+                workoutOptionsMenuButton
             }
-            .lineLimit(1)
-            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 6)
+            .frame(minHeight: 48)
+            .background {
+                if reduceTransparency {
+                    Color(uiColor: .secondarySystemGroupedBackground).clipShape(Capsule())
+                } else if !Self.isRunningUnderXCTest {
+                    Color.clear.glassEffect(.regular, in: Capsule())
+                } else {
+                    Color.clear.background(.ultraThinMaterial, in: Capsule())
+                }
+            }
+            .overlay { Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
+            .accessibilityIdentifier("workout_bottom_cockpit_left_group")
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 12)
 
             Button {
                 showingExercisePicker = true
             } label: {
-                HStack(spacing: 6) {
-                    Image(systemName: "plus")
-                        .accessibilityHidden(true)
-                    Text(String(localized: "添加动作", comment: "Add exercise"))
-                        .lineLimit(1)
-                }
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.primary)
-                .padding(.horizontal, 12)
-                .frame(height: 36)
-                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                .frame(minHeight: 44)
-                .contentShape(Capsule())
+                Image(systemName: "plus")
+                    .font(.title3.weight(.bold))
+                    .foregroundStyle(Color.primary)
+                    .frame(width: 48, height: 48)
+                    .contentShape(Circle())
             }
             .buttonStyle(.plain)
-            .fixedSize(horizontal: true, vertical: false)
-            .layoutPriority(2)
+            .background {
+                if reduceTransparency {
+                    Color(uiColor: .secondarySystemGroupedBackground).clipShape(Circle())
+                } else if !Self.isRunningUnderXCTest {
+                    Color.clear.glassEffect(.regular, in: Circle())
+                } else {
+                    Color.clear.background(.ultraThinMaterial, in: Circle())
+                }
+            }
+            .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
             .accessibilityIdentifier("workout_add_exercise_overlay_button")
             .accessibilityLabel(String(localized: "添加动作", comment: "Add exercise"))
         }
-        .padding(.horizontal, 6)
         .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
         .accessibilityIdentifier("workout_bottom_cockpit_layer1")
-
-        return Group {
-            if reduceTransparency {
-                cockpitLabel
-                    .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-            } else if !Self.isRunningUnderXCTest {
-                cockpitLabel.glassEffect(.regular, in: Capsule())
-            } else {
-                cockpitLabel.background(.ultraThinMaterial, in: Capsule())
-            }
-        }
-        .overlay {
-            Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-        }
         .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
     }
 
@@ -742,27 +801,35 @@ struct ActiveWorkoutView: View {
     /// in its own independent `.overlay(alignment: .bottom)` layer — never inside an `HStack` or shared `VStack`!
     @ViewBuilder
     private var floatingSnackbarOverlay: some View {
-        if !sortedExercises.isEmpty {
-            let showBottomFeedback = displayMode == .focus
-                ? hasActiveUndo
-                : (layoutVariant.usesBottomFeedbackDock && (hasActiveUndo || hasTiledRest))
-            let bottomPadding = displayMode == .focus
-                ? ActiveWorkoutSnackbarLayout.addExerciseBottomPadding(
-                    effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap
-                )
-                : ActiveWorkoutSnackbarLayout.snackbarBottomPadding(
-                    effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap
-                )
+        let showBottomFeedback = !sortedExercises.isEmpty && (displayMode == .focus
+            ? hasActiveUndo
+            : (layoutVariant.usesBottomFeedbackDock && (hasActiveUndo || hasTiledRest)))
+        let bottomPadding = displayMode == .focus
+            ? ActiveWorkoutSnackbarLayout.addExerciseBottomPadding(
+                effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap
+            )
+            : ActiveWorkoutSnackbarLayout.snackbarBottomPadding(
+                effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap
+            )
 
+        ZStack(alignment: .bottom) {
             if showBottomFeedback {
                 floatingFeedbackCapsule
                     .padding(.horizontal, ActiveWorkoutSnackbarLayout.floatingHorizontalInset)
                     .padding(.bottom, bottomPadding)
-                    .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                    .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: effectiveKeyboardBottomOverlap)
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .move(edge: .bottom)
+                            .combined(with: .scale(scale: 0.92, anchor: .bottom))
+                            .combined(with: .opacity),
+                        removal: .scale(scale: 0.94, anchor: .bottom).combined(with: .opacity)
+                    ))
                     .accessibilityIdentifier("workout_snackbar_overlay")
             }
         }
+        .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82), value: showBottomFeedback)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: restTimer.phase)
+        .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: hasActiveUndo)
+        .animation(reduceMotion ? nil : .snappy(duration: 0.24), value: effectiveKeyboardBottomOverlap)
     }
 
     @ViewBuilder
@@ -897,22 +964,30 @@ struct ActiveWorkoutView: View {
         .accessibilityIdentifier("workout_inline_rest_bar")
     }
 
-    private func applySimulationCommand(_ action: ActiveWorkoutPreviewSimulationAction) {
-        switch action {
-        case .none:
-            break
-        case .rest60s:
-            simulatedUndoActive = false
-            undoController.clear()
-            inlineRestExerciseID = selectedExerciseID ?? sortedExercises.first?.persistentModelID
-            restTimer.startRest(duration: 60)
-        case .undoBanner:
-            simulatedUndoActive = true
-        case .clearFeedback:
-            simulatedUndoActive = false
-            undoController.clear()
-            restCompletedPresenter.dismiss()
+    private func skipRestWithAnimation() {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
             restTimer.skipRest()
+        }
+    }
+
+    private func applySimulationCommand(_ action: ActiveWorkoutPreviewSimulationAction) {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
+            switch action {
+            case .none:
+                break
+            case .rest60s:
+                simulatedUndoActive = false
+                undoController.clear()
+                inlineRestExerciseID = selectedExerciseID ?? sortedExercises.first?.persistentModelID
+                restTimer.startRest(duration: 60)
+            case .undoBanner:
+                simulatedUndoActive = true
+            case .clearFeedback:
+                simulatedUndoActive = false
+                undoController.clear()
+                restCompletedPresenter.dismiss()
+                restTimer.skipRest()
+            }
         }
     }
 
@@ -1174,16 +1249,40 @@ struct ActiveWorkoutView: View {
 
     @ViewBuilder
     private var workoutTopChrome: some View {
-        switch layoutVariant {
-        case .v01CleanStream:
-            v01CleanStreamHeader
-        case .v02GlassCockpit:
-            EmptyView()
-        case .v03HeroChronoTopToast:
-            v03HeroChronoHeaderWithTopToast
-        case .v04InlineSetRest:
-            v04CompactSingleRowHeader
+        workoutTelemetryHeader
+    }
+
+    private var workoutTelemetryHeader: some View {
+        VStack(spacing: 6) {
+            HStack(alignment: .center, spacing: 8) {
+                compactDurationItem
+                #if !os(macOS)
+                compactHeartRateItem
+                #endif
+                Spacer(minLength: 0)
+                compactSetsItem
+                Text("·")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+                compactVolumeItem(volumeText: formattedVolumeText, unit: weightUnit.rawValue)
+            }
+            .padding(.horizontal, 14)
+            GeometryReader { proxy in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color(uiColor: .tertiarySystemFill))
+                    Capsule()
+                        .fill(Color.accentColor)
+                        .frame(width: max(0, proxy.size.width * sessionProgressRatio))
+                }
+            }
+            .frame(height: 3)
+            .padding(.horizontal, 14)
         }
+        .padding(.top, 6)
+        .padding(.bottom, 8)
+        .background(Color(uiColor: .systemGroupedBackground))
+        .accessibilityIdentifier("workout_telemetry_header")
     }
 
     private var sessionProgressRatio: Double {
@@ -1287,7 +1386,7 @@ struct ActiveWorkoutView: View {
                     }
             } else if !Self.isRunningUnderXCTest {
                 cockpitBody
-                    .glassEffect(.regular, in: shape)
+                    .background { Color.clear.glassEffect(.regular, in: shape) }
                     .overlay {
                         shape.strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
                     }
@@ -1687,7 +1786,7 @@ struct ActiveWorkoutView: View {
             skipAccessibilityLabel: String(localized: "跳过休息", comment: "Skip rest a11y label"),
             onMinus10: { restTimer.adjustRest(by: -10) },
             onPlus10: { restTimer.adjustRest(by: 10) },
-            onSkip: { restTimer.skipRest() }
+            onSkip: { skipRestWithAnimation() }
         )
     }
 

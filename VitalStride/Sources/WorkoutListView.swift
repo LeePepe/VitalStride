@@ -297,16 +297,6 @@ struct WorkoutListView: View {
             .navigationTitle(
                 String(localized: "历史", comment: "History tab title")
             )
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button(
-                        String(localized: "开始训练", comment: "Start workout toolbar button"),
-                        systemImage: "plus"
-                    ) {
-                        showingStartOptions = true
-                    }
-                }
-            }
             .alert(
                 String(localized: "确认删除", comment: "Delete confirmation alert title"),
                 isPresented: Binding(
@@ -343,11 +333,19 @@ struct WorkoutListView: View {
                     showingStartOptions = false
                 }
             }
+            #if canImport(UIKit) && !os(macOS)
             .fullScreenCover(isPresented: $showingActiveWorkout, onDismiss: {
                 pendingSource = nil
             }) {
                 ActiveWorkoutView(source: pendingSource ?? .blank)
             }
+            #else
+            .sheet(isPresented: $showingActiveWorkout, onDismiss: {
+                pendingSource = nil
+            }) {
+                ActiveWorkoutView(source: pendingSource ?? .blank)
+            }
+            #endif
             .onAppear { triggerResumeIfNeeded() }
             .onChange(of: navigation.crashRecoveryResume?.persistentModelID) { _, _ in
                 triggerResumeIfNeeded()

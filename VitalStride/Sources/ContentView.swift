@@ -34,6 +34,9 @@ struct ContentView: View {
     static let visibleTabs: [AppTab] = [.overview, .workout, .settings]
 
     @State private var navigation: AppNavigation
+    @State private var showingStartOptions = false
+    @State private var showingActiveWorkout = false
+    @State private var pendingSource: WorkoutStartSource?
 
     init(initialTab: AppTab = .overview) {
         self._navigation = State(initialValue: AppNavigation(selectedTab: initialTab))
@@ -41,10 +44,11 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var nav = navigation
-        TabView(selection: $nav.selectedTab) {
-            Tab(String(localized: "今日总结", comment: "Overview tab title"), systemImage: "sparkles.rectangle.stack.fill", value: .overview) {
-                OverviewView()
-            }
+        ZStack(alignment: .bottomTrailing) {
+            TabView(selection: $nav.selectedTab) {
+                Tab(String(localized: "今日总结", comment: "Overview tab title"), systemImage: "sparkles.rectangle.stack.fill", value: .overview) {
+                    OverviewView()
+                }
             .accessibilityLabel(String(localized: "今日总结", comment: "Overview tab a11y label"))
 
             Tab(String(localized: "历史", comment: "History tab title"), systemImage: "calendar.badge.clock", value: .workout) {
@@ -55,7 +59,27 @@ struct ContentView: View {
             Tab(String(localized: "设置", comment: "Settings tab title"), systemImage: "gearshape.fill", value: .settings) {
                 SettingsView()
             }
-            .accessibilityLabel(String(localized: "设置", comment: "Settings tab a11y label"))
+                .accessibilityLabel(String(localized: "设置", comment: "Settings tab a11y label"))
+            }
+            .padding(.bottom, 56)
+
+            if nav.selectedTab == .overview || nav.selectedTab == .workout {
+                Button {
+                    showingStartOptions = true
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.title3.weight(.bold))
+                        .frame(width: 48, height: 48)
+                        .foregroundStyle(Color.primary)
+                        .background(Color.clear.glassEffect(.regular, in: Circle()))
+                        .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
+                }
+                .buttonStyle(.plain)
+                .padding(.trailing, 16)
+                .padding(.bottom, 66)
+                .accessibilityLabel(String(localized: "开始训练", comment: "Start workout"))
+                .accessibilityIdentifier("content_start_workout_orb")
+            }
         }
         .environment(navigation)
         .detectsCrashRecovery(navigation: navigation)
@@ -64,6 +88,27 @@ struct ContentView: View {
                 .tabSwitched(tab: TelemetryHelpers.tabIdentifier(newTab))
             )
         }
+        .sheet(isPresented: $showingStartOptions, onDismiss: {
+            if pendingSource != nil { showingActiveWorkout = true }
+        }) {
+            StartWorkoutView { source in
+                pendingSource = source
+                showingStartOptions = false
+            }
+        }
+        #if canImport(UIKit) && !os(macOS)
+        .fullScreenCover(isPresented: $showingActiveWorkout, onDismiss: {
+            pendingSource = nil
+        }) {
+            ActiveWorkoutView(source: pendingSource ?? .blank)
+        }
+        #else
+        .sheet(isPresented: $showingActiveWorkout, onDismiss: {
+            pendingSource = nil
+        }) {
+            ActiveWorkoutView(source: pendingSource ?? .blank)
+        }
+        #endif
     }
 }
 
@@ -265,6 +310,30 @@ enum ContentViewPreviewFixtures {
         .designThemePreview()
 }
 
+#Preview("3f-Empty-V01 · 极简居中提示") {
+    ActiveWorkoutView(source: .blank, emptyStageVariant: .v01MinimalCenteredHint)
+        .modelContainer(ContentViewPreviewFixtures.makeSeededAppContainer())
+        .designThemePreview()
+}
+
+#Preview("3f-Empty-V02 · 单张虚线槽位") {
+    ActiveWorkoutView(source: .blank, emptyStageVariant: .v02SingleDashedSlot)
+        .modelContainer(ContentViewPreviewFixtures.makeSeededAppContainer())
+        .designThemePreview()
+}
+
+#Preview("3f-Empty-V03 · 部位微胶囊") {
+    ActiveWorkoutView(source: .blank, emptyStageVariant: .v03CompactMusclePills)
+        .modelContainer(ContentViewPreviewFixtures.makeSeededAppContainer())
+        .designThemePreview()
+}
+
+#Preview("3f-Empty-V04 · 沿用上次训练") {
+    ActiveWorkoutView(source: .blank, emptyStageVariant: .v04RepeatLastSessionHint)
+        .modelContainer(ContentViewPreviewFixtures.makeSeededAppContainer())
+        .designThemePreview()
+}
+
 #Preview("3a. 训练页 Demo V01 · 双层独立悬浮底栏 (键盘收起 + 休息条)") {
     ActiveWorkoutPreview(
         largeMode: false,
@@ -323,6 +392,28 @@ enum ContentViewPreviewFixtures {
 #Preview("4b. 动作选择 · Liquid Glass 底栏 + 悬浮索引 (Dark)") {
     ExercisePickerView(
         initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+        layoutVariant: .v02TopUnifiedMenuContextualDock,
+        onConfirm: { _ in }
+    )
+    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
+    .preferredColorScheme(.dark)
+    .designThemePreview()
+}
+
+#Preview("4c. 动作选择 · 纯净双层玻璃") {
+    ExercisePickerView(
+        initialSelectedPresetIDs: [],
+        layoutVariant: .v03PureTranslucentDualGlass,
+        onConfirm: { _ in }
+    )
+    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
+    .designThemePreview()
+}
+
+#Preview("4d. 动作选择 · 窄轨分体圆钮") {
+    ExercisePickerView(
+        initialSelectedPresetIDs: [],
+        layoutVariant: .v04SlimRailSplitBottomOrb,
         onConfirm: { _ in }
     )
     .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())

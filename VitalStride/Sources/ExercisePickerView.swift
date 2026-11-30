@@ -11,6 +11,24 @@ import UIKit
 
 private let signposter = OSSignposter(subsystem: "com.vitalstride", category: "ExercisePicker")
 
+enum ExercisePickerLayoutVariant: String, CaseIterable, Identifiable, Sendable {
+    case v01TopStickyFilterFullWidth
+    case v02TopUnifiedMenuContextualDock
+    case v03PureTranslucentDualGlass
+    case v04SlimRailSplitBottomOrb
+
+    var id: String { rawValue }
+
+    var shortCode: String {
+        switch self {
+        case .v01TopStickyFilterFullWidth: "V01"
+        case .v02TopUnifiedMenuContextualDock: "V02"
+        case .v03PureTranslucentDualGlass: "V03"
+        case .v04SlimRailSplitBottomOrb: "V04"
+        }
+    }
+}
+
 enum ExercisePickerSelectionSource: Equatable, Sendable {
     case muscle
     case filter
@@ -196,6 +214,7 @@ struct ExercisePickerView: View {
     @State private var didApplyInitialSelections = false
 
     let selectionMode: SelectionMode
+    let layoutVariant: ExercisePickerLayoutVariant
     private let initialSelectedPresetIDs: Set<String>
 
     private static let searchDebounceNanoseconds: UInt64 = 200_000_000
@@ -207,18 +226,22 @@ struct ExercisePickerView: View {
 
     init(
         initialMuscleGroup: MuscleGroup? = nil,
+        layoutVariant: ExercisePickerLayoutVariant = .v01TopStickyFilterFullWidth,
         onSelect: @escaping (Exercise) -> Void
     ) {
         self.selectionMode = .single(onSelect: onSelect)
+        self.layoutVariant = layoutVariant
         self.initialSelectedPresetIDs = []
         self._selectedMuscleGroup = State(initialValue: initialMuscleGroup)
     }
 
     init(
         initialSelectedPresetIDs: Set<String> = [],
+        layoutVariant: ExercisePickerLayoutVariant = .v01TopStickyFilterFullWidth,
         onConfirm: @escaping ([Exercise]) -> Void
     ) {
         self.selectionMode = .multiple(onConfirm: onConfirm)
+        self.layoutVariant = layoutVariant
         self.initialSelectedPresetIDs = initialSelectedPresetIDs
     }
 
@@ -301,6 +324,7 @@ struct ExercisePickerView: View {
     @_disfavoredOverload
     init(onSelectMultiple: @escaping ([Exercise]) -> Void) {
         self.selectionMode = .multiple(onConfirm: onSelectMultiple)
+        self.layoutVariant = .v01TopStickyFilterFullWidth
         self.initialSelectedPresetIDs = []
     }
 
@@ -327,16 +351,168 @@ struct ExercisePickerView: View {
         )
     }
 
+    @ViewBuilder
+    private var pickerLayout: some View {
+        switch layoutVariant {
+        case .v01TopStickyFilterFullWidth:
+            VStack(spacing: 0) {
+                pickerTopFilterHeader
+                exerciseCardGrid
+            }
+        case .v02TopUnifiedMenuContextualDock:
+            VStack(spacing: 0) {
+                pickerUnifiedMenuHeader
+                exerciseCardGrid
+            }
+        case .v03PureTranslucentDualGlass:
+            VStack(spacing: 0) {
+                pickerDualGlassHeader
+                exerciseCardGrid
+            }
+        case .v04SlimRailSplitBottomOrb:
+            HStack(spacing: 0) {
+                slimMuscleRail
+                exerciseCardGrid
+            }
+        }
+    }
+
+    private var pickerTopFilterHeader: some View {
+        VStack(spacing: 6) {
+            filterChipRow(title: String(localized: "部位", comment: "Muscle filter label"), values: [nil] + MuscleGroup.allCases.map(Optional.some), selected: selectedMuscleGroup) { handleMuscleTap($0) }
+            filterChipRow(title: String(localized: "器械", comment: "Equipment filter label"), values: [nil] + availableEquipmentFilters.map(Optional.some), selected: selectedEquipmentFilter) { handleEquipmentFilterTap($0) }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous)))
+        .accessibilityIdentifier("exercise_picker_v01_top_filters")
+    }
+
+    private var pickerUnifiedMenuHeader: some View {
+        HStack(spacing: 8) {
+            Text(String(localized: "部位", comment: "Muscle filter label"))
+                .font(.caption.weight(.semibold))
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    muscleFilterChip(nil)
+                    ForEach(MuscleGroup.allCases, id: \.self) { muscleFilterChip($0) }
+                }
+            }
+            Menu {
+                Button(String(localized: "全部器械", comment: "All equipment filters")) { handleEquipmentFilterTap(nil) }
+                ForEach(availableEquipmentFilters, id: \.self) { equipment in
+                    Button(equipment.localizedName) { handleEquipmentFilterTap(equipment) }
+                }
+            } label: {
+                Label(selectedEquipmentFilter?.localizedName ?? String(localized: "全部器械", comment: "All equipment filters"), systemImage: "chevron.down")
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 36)
+                    .background(Color.clear.glassEffect(.regular, in: Capsule()))
+            }
+            .accessibilityIdentifier("exercise_picker_equipment_menu")
+            Button { presentedSheet = .create } label: {
+                Image(systemName: "plus")
+                    .font(.subheadline.weight(.bold))
+                    .frame(width: 36, height: 36)
+                    .background(Color.clear.glassEffect(.regular, in: Circle()))
+            }
+            .accessibilityIdentifier("exercise_picker_create")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+    }
+
+    private var pickerDualGlassHeader: some View {
+        VStack(spacing: 6) {
+            HStack(spacing: 6) {
+                Text(String(localized: "部位", comment: "Muscle filter label"))
+                Spacer()
+                Text(String(localized: "器械", comment: "Equipment filter label"))
+            }
+            .font(.caption.weight(.semibold))
+            .padding(.horizontal, 14)
+            .frame(height: 34)
+            .background(Color.clear.glassEffect(.regular, in: Capsule()))
+            .clipShape(Capsule())
+            .overlay {
+                HStack(spacing: 6) {
+                    muscleFilterChip(nil)
+                    ForEach(MuscleGroup.allCases.prefix(3), id: \.self) { muscleFilterChip($0) }
+                }
+                .opacity(0.01)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.top, 8)
+    }
+
+    private var slimMuscleRail: some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(spacing: 4) {
+                muscleButton(nil)
+                ForEach(MuscleGroup.allCases, id: \.self) { muscleButton($0) }
+            }
+            .padding(.vertical, 8)
+        }
+        .frame(width: 52)
+        .background(Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous)))
+        .accessibilityIdentifier("exercise_picker_slim_muscle_rail")
+    }
+
+    private func filterChipRow<T: Hashable & Sendable>(
+        title: String,
+        values: [T?],
+        selected: T?,
+        action: @escaping (T?) -> Void
+    ) -> some View {
+        HStack(spacing: 6) {
+            Text(title).font(.caption2.weight(.bold)).foregroundStyle(.secondary)
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 6) {
+                    ForEach(Array(values.enumerated()), id: \.offset) { _, value in
+                        Button {
+                            action(value)
+                        } label: {
+                            Text(valueLabel(value))
+                                .font(.caption.weight(.semibold))
+                                .lineLimit(1)
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                                .foregroundStyle(selected == value ? Color.white : Color.primary)
+                                .background(selected == value ? Color.accentColor : Color.clear, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            }
+        }
+    }
+
+    private func valueLabel<T>(_ value: T?) -> String {
+        if let muscle = value as? MuscleGroup { return muscle.localizedName }
+        if let equipment = value as? Equipment { return equipment.localizedName }
+        return String(localized: "全部", comment: "All filter value")
+    }
+
+    private func muscleFilterChip(_ group: MuscleGroup?) -> some View {
+        Button(group?.localizedName ?? String(localized: "全部", comment: "All muscle groups")) {
+            handleMuscleTap(group)
+        }
+        .font(.caption.weight(.semibold))
+        .padding(.horizontal, 9)
+        .frame(minHeight: 32)
+        .foregroundStyle(selectedMuscleGroup == group ? Color.white : Color.primary)
+        .background(selectedMuscleGroup == group ? Color.accentColor : Color.clear, in: Capsule())
+        .buttonStyle(.plain)
+    }
+
     var body: some View {
         NavigationStack {
-            HStack(spacing: 0) {
-                muscleSidebar
-                exerciseCardGrid
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-            .modifier(FloatingPanelAttachment(panelHeight: $panelHeight, panel: floatingSearchAndFilterPanel))
+            pickerLayout
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+                .modifier(FloatingPanelAttachment(panelHeight: $panelHeight, panel: floatingSearchAndFilterPanel))
             .navigationTitle(String(localized: "选择动作", comment: "Exercise picker navigation title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -573,30 +749,29 @@ struct ExercisePickerView: View {
     }
 
     private var floatingSearchAndFilterPanel: some View {
-        VStack(spacing: 8) {
-            equipmentFilterRail
-                .background { glassPanelBackground }
-                .clipShape(Capsule())
-                .frame(height: 40)
-
-            PickerBottomBar(
-                searchText: $searchText,
-                selectedCount: selectedIDs.count,
-                isMultiSelect: isMultiSelect,
-                isSearchExpanded: true,
-                embedsInOuterDock: true,
-                onCreate: { presentedSheet = .create },
-                onConfirm: {
-                    if case .multiple(let onConfirm) = selectionMode {
-                        signposter.emitEvent("exercise_picker_confirm", "count=\(selectedIDs.count)")
-                        onConfirm(selectedExercises)
+        Group {
+            if layoutVariant == .v02TopUnifiedMenuContextualDock, selectedIDs.isEmpty {
+                EmptyView()
+            } else {
+                PickerBottomBar(
+                    searchText: $searchText,
+                    selectedCount: selectedIDs.count,
+                    isMultiSelect: isMultiSelect,
+                    isSearchExpanded: true,
+                    embedsInOuterDock: true,
+                    onCreate: { presentedSheet = .create },
+                    onConfirm: {
+                        if case .multiple(let onConfirm) = selectionMode {
+                            signposter.emitEvent("exercise_picker_confirm", "count=\(selectedIDs.count)")
+                            onConfirm(selectedExercises)
+                        }
+                        dismiss()
                     }
-                    dismiss()
-                }
-            )
-            .padding(.horizontal, 6)
-            .frame(height: 48)
-            .background { glassPanelBackground }
+                )
+                .padding(.horizontal, 6)
+                .frame(height: 48)
+                .background { glassPanelBackground }
+            }
         }
         .padding(.horizontal, Self.panelHorizontalInset)
         .padding(.bottom, 8)
@@ -1850,10 +2025,10 @@ struct PickerBottomBar: View {
         Image(systemName: "plus")
             .font(.subheadline.weight(.bold))
             .frame(width: 36, height: 36)
-            .background(Color(uiColor: .tertiarySystemFill), in: Circle())
+            .background(Color.clear, in: Circle())
             .overlay {
                 Circle()
-                    .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
             }
             .contentShape(Circle())
     }
@@ -1929,7 +2104,7 @@ struct PickerBottomBar: View {
         .padding(.leading, Space.sm)
         .padding(.trailing, searchText.isEmpty ? Space.sm : 0)
         .frame(minHeight: Space.minTapTarget)
-        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+        .background(Color.clear, in: Capsule())
         .overlay {
             Capsule()
                 .stroke(isSearchFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.08), lineWidth: 0.5)
@@ -2036,9 +2211,41 @@ struct PickerExerciseEditor: View {
     }
 }
 
-#Preview("Picker · Light") {
+#Preview("4a-V01 · 全宽双列吸顶筛选") {
     ExercisePickerView(
         initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+        layoutVariant: .v01TopStickyFilterFullWidth,
+        onConfirm: { _ in }
+    )
+    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
+    .designThemePreview()
+}
+
+#Preview("4b-V02 · 合一菜单按需确认") {
+    ExercisePickerView(
+        initialSelectedPresetIDs: [],
+        layoutVariant: .v02TopUnifiedMenuContextualDock,
+        onConfirm: { _ in }
+    )
+    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
+    .designThemePreview()
+}
+
+#Preview("4c-V03 · 纯净双层玻璃") {
+    ExercisePickerView(
+        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+        layoutVariant: .v03PureTranslucentDualGlass,
+        onConfirm: { _ in }
+    )
+    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
+    .preferredColorScheme(.dark)
+    .designThemePreview()
+}
+
+#Preview("4d-V04 · 窄轨分体圆钮") {
+    ExercisePickerView(
+        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+        layoutVariant: .v04SlimRailSplitBottomOrb,
         onConfirm: { _ in }
     )
     .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())

@@ -408,7 +408,7 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         return app
     }
 
-    /// Expand the collapsed search icon button (when present) and focus the bottom search input.
+    /// Focus the always-expanded bottom search input.
     @MainActor
     private func openSearchField(in app: XCUIApplication) -> XCUIElement {
         _ = app.navigationBars.firstMatch.waitForExistence(timeout: UITestTimeout.uiSettle)
@@ -419,8 +419,6 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         var lastWindowFrame: CGRect = .zero
         var readyField: XCUIElement?
 
-        let searchIcon = app.buttons["exercise_picker_search"]
-        var hasTappedSearchIcon = false
         while Date() < deadline {
             let currentField = app.textFields["exercise_picker_search_field"]
             let currentWindow = app.windows.firstMatch
@@ -437,13 +435,6 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
                     readyField = currentField
                     break
                 }
-            } else if !hasTappedSearchIcon, searchIcon.exists,
-                      searchFieldTapReadiness(fieldExists: true,
-                                              fieldFrame: searchIcon.frame,
-                                              windowFrame: lastWindowFrame,
-                                              isHittable: searchIcon.isHittable) {
-                searchIcon.tap()
-                hasTappedSearchIcon = true
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
