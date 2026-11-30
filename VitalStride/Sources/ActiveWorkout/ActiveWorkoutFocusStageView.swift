@@ -65,7 +65,7 @@ struct ActiveWorkoutFocusStageView: View {
                 .ignoresSafeArea()
 
             ScrollView(showsIndicators: false) {
-                VStack(spacing: 18) {
+                VStack(spacing: 12) {
                     if let current {
                         FocusStageHeader(
                             step: current,
@@ -107,12 +107,12 @@ struct ActiveWorkoutFocusStageView: View {
                     }
                 }
                 .padding(.horizontal, 16)
-                .padding(.top, 10)
-                .padding(.bottom, 28)
+                .padding(.top, 6)
+                .padding(.bottom, 16)
                 .frame(maxWidth: .infinity)
                 .containerRelativeFrame(.horizontal)
             }
-            .contentMargins(.bottom, 112, for: .scrollContent)
+            .contentMargins(.bottom, 88, for: .scrollContent)
         }
         .animation(
             reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84),
@@ -276,11 +276,11 @@ private struct FocusHeroCard: View {
     }
 
     var body: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             variantHero
             activeStage
         }
-        .padding(18)
+        .padding(14)
         .background(
             layoutVariant == .v01MinimalGiantChrono
                 ? Color.clear
@@ -297,11 +297,11 @@ private struct FocusHeroCard: View {
     private var variantHero: some View {
         switch layoutVariant {
         case .v01MinimalGiantChrono:
-            VStack(spacing: 2) {
+            VStack(spacing: 0) {
                 Text(WorkoutDualModeEngine.displayWeight(step.set.weight, unit: weightUnit).formatted(.number.precision(.fractionLength(0...1))))
-                    .font(.system(size: 72, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 64, weight: .bold, design: .rounded).monospacedDigit())
                 Text("× \(step.set.reps)")
-                    .font(.system(size: 56, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 46, weight: .bold, design: .rounded).monospacedDigit())
             }
             .foregroundStyle(.primary)
         case .v02DualGlassCockpit:
@@ -310,23 +310,23 @@ private struct FocusHeroCard: View {
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)
                 Text("\(WorkoutDualModeEngine.displayWeight(step.set.weight, unit: weightUnit).formatted(.number.precision(.fractionLength(0...1)))) × \(step.set.reps)")
-                    .font(.system(size: 54, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 50, weight: .bold, design: .rounded).monospacedDigit())
             }
             .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
+            .padding(.vertical, 12)
             .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
         case .v03KineticRingSplit:
             ZStack {
                 Circle()
-                    .stroke(palette.primaryTint.opacity(0.18), lineWidth: 18)
+                    .stroke(palette.primaryTint.opacity(0.18), lineWidth: 14)
                 Circle()
                     .trim(from: 0, to: 0.62)
                     .stroke(palette.primaryTint, style: StrokeStyle(lineWidth: 6, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Text("\(step.set.reps)")
-                    .font(.system(size: 48, weight: .bold, design: .rounded).monospacedDigit())
+                    .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
             }
-            .frame(width: 160, height: 160)
+            .frame(width: 132, height: 132)
             .frame(maxWidth: .infinity)
         case .v04SwissEditorialDial:
             VStack(alignment: .leading, spacing: 6) {
@@ -343,7 +343,7 @@ private struct FocusHeroCard: View {
     }
 
     private var activeStage: some View {
-        VStack(spacing: 16) {
+        VStack(spacing: 12) {
             if restTimer.phase == .resting {
                 restCompanionBar
             }

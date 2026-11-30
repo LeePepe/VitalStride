@@ -125,23 +125,17 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var nav = navigation
-        TabView(selection: $nav.selectedTab) {
-            Tab(String(localized: "今日总结", comment: "Overview tab title"), systemImage: "sparkles.rectangle.stack.fill", value: .overview) {
+        Group {
+            switch nav.selectedTab {
+            case .overview:
                 OverviewView()
-            }
-            .accessibilityLabel(String(localized: "今日总结", comment: "Overview tab a11y label"))
-
-            Tab(String(localized: "历史", comment: "History tab title"), systemImage: "calendar.badge.clock", value: .workout) {
+            case .workout, .data, .ai:
                 WorkoutListView()
-            }
-            .accessibilityLabel(String(localized: "历史", comment: "History tab a11y label"))
-
-            Tab(String(localized: "设置", comment: "Settings tab title"), systemImage: "gearshape.fill", value: .settings) {
+            case .settings:
                 SettingsView()
             }
-            .accessibilityLabel(String(localized: "设置", comment: "Settings tab a11y label"))
         }
-        .toolbar(.hidden, for: .tabBar)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
             bottomNavigationBar(selectedTab: $nav.selectedTab)
         }

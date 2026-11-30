@@ -241,7 +241,7 @@ struct ActiveWorkoutView: View {
             .navigationTitle(String(localized: "训练中", comment: "Active workout navigation title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar(
-                displayMode != .focus && layoutVariant.hidesSystemNavigationBarInTiledMode
+                displayMode == .focus || layoutVariant.hidesSystemNavigationBarInTiledMode
                     ? .hidden
                     : .visible,
                 for: .navigationBar

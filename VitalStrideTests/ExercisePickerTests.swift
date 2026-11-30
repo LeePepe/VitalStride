@@ -285,10 +285,10 @@ struct ActiveWorkoutSnackbarLayoutTests {
         } else {
             nil
         }
-        let fallbackURL = URL(fileURLWithPath: environment["HOME"] ?? NSTemporaryDirectory())
-            .appendingPathComponent("Development/handoff/vs-workout-tab-focus-picker-v2/screenshots", isDirectory: true)
-        let rawDir = environment["VS_WORKOUT_PICKER_SNAPSHOT_DIR"] ?? argumentDir ?? fallbackURL.path
-        guard !rawDir.isEmpty else { return }
+        guard let rawDir = environment["VS_WORKOUT_PICKER_SNAPSHOT_DIR"] ?? argumentDir,
+              !rawDir.isEmpty else {
+            return
+        }
         let outputDir = URL(fileURLWithPath: rawDir, isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
