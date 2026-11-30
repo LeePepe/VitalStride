@@ -57,6 +57,7 @@ struct StrataTests {
     @Test @MainActor func controlsRenderInBothModesAndTransparencyFallback() throws {
         for dark in [false, true] {
             for reduce in [false, true] {
+                let theme = Theme(isDark: dark)
                 let content = VStack {
                     Card { Text("Legacy card") }
                     Card(header: { Text("Header") }, content: { Text("Body") })
@@ -81,13 +82,43 @@ struct StrataTests {
                     DesignStateView(.loading, title: "Loading", message: "Please wait")
                     DesignStateView(.error, title: "Retry", message: "Demo error", actionTitle: "Retry", action: {})
                     DesignDockedBar { Text("Dock") }
-                }.padding().frame(width: 393).environment(\.theme, Theme(isDark: dark))
+                }.padding().frame(width: 393).environment(\.theme, theme)
                     .environment(\.colorScheme, dark ? .dark : .light)
                     .environment(\.designReduceTransparency, reduce)
                 let renderer = ImageRenderer(content: content)
                 #expect(try #require(renderer.nsImage).size.width == 393)
             }
         }
+    }
+
+    @Test @MainActor func defaultEnvironmentThemeAdaptsToLightAndDarkAppearance() throws {
+        let defaultEnv = EnvironmentValues()
+        #expect(defaultEnv.theme.seed == .teal)
+        #expect(defaultEnv.theme.neutral == .slate)
+
+        var resolvedLight: NSColor?
+        var resolvedDark: NSColor?
+        NSAppearance(named: .aqua)?.performAsCurrentDrawingAppearance {
+            resolvedLight = NSColor(defaultEnv.theme.canvas).usingColorSpace(.sRGB)
+        }
+        NSAppearance(named: .darkAqua)?.performAsCurrentDrawingAppearance {
+            resolvedDark = NSColor(defaultEnv.theme.canvas).usingColorSpace(.sRGB)
+        }
+        let lightCanvas = try #require(resolvedLight)
+        let darkCanvas = try #require(resolvedDark)
+        let expectedLight = try #require(NSColor(Neutral.slate.palette(isDark: false).bg).usingColorSpace(.sRGB))
+        let expectedDark = try #require(NSColor(Neutral.slate.palette(isDark: true).bg).usingColorSpace(.sRGB))
+        #expect(abs(lightCanvas.redComponent - expectedLight.redComponent) < 0.01)
+        #expect(abs(darkCanvas.redComponent - expectedDark.redComponent) < 0.01)
+        #expect(lightCanvas.redComponent > darkCanvas.redComponent)
+
+        let compactSegments = DesignSegmentedBar(
+            items: [(0, "Overview"), (1, "Readiness"), (2, "Couplings"), (3, "Recovery"), (4, "History")],
+            selection: .constant(0)
+        ).frame(width: 240)
+        let renderedCompact = try #require(ImageRenderer(content: compactSegments).nsImage)
+        #expect(renderedCompact.size.width == 240)
+        #expect(renderedCompact.size.height >= Space.minTapTarget)
     }
     @Test @MainActor func interactiveControlsKeepMinimumHitArea() throws {
         func size<V: View>(_ view: V) throws -> CGSize {

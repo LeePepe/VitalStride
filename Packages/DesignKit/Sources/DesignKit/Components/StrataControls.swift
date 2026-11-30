@@ -199,16 +199,33 @@ public struct DesignSegmentedBar<Selection: Hashable>: View {
         self.items = items; self._selection = selection
     }
     public var body: some View {
+        ViewThatFits(in: .horizontal) {
+            segmentedButtons(expandsToFill: true)
+            ScrollView(.horizontal, showsIndicators: false) {
+                segmentedButtons(expandsToFill: false)
+            }
+            .frame(minHeight: Space.minTapTarget)
+        }
+        .padding(Space.xxs)
+        .background(theme.inner, in: RoundedRectangle(cornerRadius: Radius.control))
+    }
+
+    private func segmentedButtons(expandsToFill: Bool) -> some View {
         HStack(spacing: Space.xxs) {
             ForEach(items, id: \.0) { item in
                 Button { selection = item.0 } label: {
-                    Text(item.1).font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity, minHeight: Space.minTapTarget)
+                    Text(item.1)
+                        .font(.subheadline.weight(.medium))
+                        .foregroundStyle(selection == item.0 ? theme.foreground : theme.secondaryForeground)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: !expandsToFill, vertical: false)
+                        .padding(.horizontal, Space.sm)
+                        .frame(maxWidth: expandsToFill ? .infinity : nil, minHeight: Space.minTapTarget)
                         .background(selection == item.0 ? theme.surface : theme.inner,
                                     in: RoundedRectangle(cornerRadius: Radius.control))
                 }.buttonStyle(.plain).accessibilityAddTraits(selection == item.0 ? .isSelected : [])
             }
-        }.padding(Space.xxs).background(theme.inner, in: RoundedRectangle(cornerRadius: Radius.control))
+        }
     }
 }
 
@@ -231,8 +248,8 @@ public struct DesignStateView: View {
                     Image(systemName: state == .error ? "exclamationmark.arrow.triangle.2.circlepath" : "tray")
                         .font(.title2).foregroundStyle(state == .error ? theme.critical : theme.accent).accessibilityHidden(true)
                 }
-                Text(title).font(.headline)
-                Text(message).font(.subheadline).foregroundStyle(theme.secondaryForeground)
+                Text(title).font(.headline).foregroundStyle(theme.foreground).fixedSize(horizontal: false, vertical: true)
+                Text(message).font(.subheadline).foregroundStyle(theme.secondaryForeground).fixedSize(horizontal: false, vertical: true)
                 if let actionTitle, let action { DesignButton(actionTitle, variant: .secondary, action: action) }
             }.padding(.vertical, Space.sm)
         }
@@ -283,7 +300,7 @@ private struct StrataControlsPreview: View {
                 DesignStateView(.error, title: "Error", message: "Try again", actionTitle: "Retry", action: {})
                 DesignDockedBar { DesignButton("Continue", fullWidth: true) {} }
             }.padding(Space.md)
-        }.designTheme()
+        }
     }
 }
 

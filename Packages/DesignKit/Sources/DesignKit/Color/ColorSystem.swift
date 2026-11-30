@@ -1,7 +1,8 @@
 import SwiftUI
 #if canImport(AppKit)
 import AppKit
-#elseif canImport(UIKit)
+#endif
+#if canImport(UIKit)
 import UIKit
 #endif
 
@@ -256,4 +257,67 @@ public enum Semantic {
     public static func success(isDark: Bool) -> Color { Color(hex: isDark ? "#30D158" : "#34C759") }
     public static func warning(isDark: Bool) -> Color { Color(hex: isDark ? "#FF9F0A" : "#FF9500") }
     public static func danger(isDark: Bool) -> Color { Color(hex: isDark ? "#FF453A" : "#FF3B30") }
+}
+
+// MARK: - OS-Native Dynamic Adaptive Color Resolution
+
+func makeDynamicColor(light: Color, dark: Color) -> Color {
+    #if canImport(AppKit)
+    return Color(nsColor: NSColor(name: nil) { appearance in
+        let match = appearance.bestMatch(from: [.darkAqua, .aqua])
+        let resolved = match == .darkAqua ? dark : light
+        return NSColor(resolved)
+    })
+    #endif
+    #if canImport(UIKit) && !canImport(AppKit)
+    #if os(watchOS)
+    return dark
+    #else
+    return Color(uiColor: UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light)
+    })
+    #endif
+    #endif
+    #if !canImport(AppKit) && !canImport(UIKit)
+    return light
+    #endif
+}
+
+func makeDynamicPrimaryPalette(seed: Seed) -> PrimaryPalette {
+    let light = makePrimaryPalette(seed: seed, isDark: false)
+    let dark = makePrimaryPalette(seed: seed, isDark: true)
+    return PrimaryPalette(
+        primary: makeDynamicColor(light: light.primary, dark: dark.primary),
+        primaryHover: makeDynamicColor(light: light.primaryHover, dark: dark.primaryHover),
+        primaryActive: makeDynamicColor(light: light.primaryActive, dark: dark.primaryActive),
+        primarySubtle: makeDynamicColor(light: light.primarySubtle, dark: dark.primarySubtle),
+        primaryMuted: makeDynamicColor(light: light.primaryMuted, dark: dark.primaryMuted),
+        primaryBorder: makeDynamicColor(light: light.primaryBorder, dark: dark.primaryBorder),
+        primaryText: makeDynamicColor(light: light.primaryText, dark: dark.primaryText),
+        onPrimary: makeDynamicColor(light: light.onPrimary, dark: dark.onPrimary),
+        onPrimarySubtle: makeDynamicColor(light: light.onPrimarySubtle, dark: dark.onPrimarySubtle),
+        ring: makeDynamicColor(light: light.ring, dark: dark.ring),
+        interactiveFill: makeDynamicColor(light: light.interactiveFill, dark: dark.interactiveFill),
+        onInteractiveFill: makeDynamicColor(light: light.onInteractiveFill, dark: dark.onInteractiveFill)
+    )
+}
+
+func makeDynamicNeutrals(_ neutral: Neutral) -> Neutrals {
+    let light = neutral.palette(isDark: false)
+    let dark = neutral.palette(isDark: true)
+    return Neutrals(
+        bg: makeDynamicColor(light: light.bg, dark: dark.bg),
+        card: makeDynamicColor(light: light.card, dark: dark.card),
+        inner: makeDynamicColor(light: light.inner, dark: dark.inner),
+        text1: makeDynamicColor(light: light.text1, dark: dark.text1),
+        text2: makeDynamicColor(light: light.text2, dark: dark.text2),
+        text3: makeDynamicColor(light: light.text3, dark: dark.text3),
+        border: makeDynamicColor(light: light.border, dark: dark.border)
+    )
+}
+
+func makeDynamicChartPalette(seed: Color) -> [Color] {
+    let light = chartPalette(seed: seed, isDark: false)
+    let dark = chartPalette(seed: seed, isDark: true)
+    return zip(light, dark).map { makeDynamicColor(light: $0, dark: $1) }
 }
