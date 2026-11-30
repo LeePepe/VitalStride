@@ -3,7 +3,28 @@
 // the regex-based rule can't distinguish that from a raw literal (MY-1269).
 import AIService
 import DesignKit
+import HealthKitService
+import Observation
+import SwiftData
 import SwiftUI
+import VitalModels
+
+enum AppTab: Hashable {
+    // swiftlint:disable:next identifier_name
+    case overview, workout, data, ai, settings
+}
+
+@Observable
+final class AppNavigation {
+    var selectedTab = AppTab.workout
+    var crashRecoveryResume: Workout?
+    var showWorkoutLoadProgression = false
+    var showStepsBodySettings = false
+
+    init(selectedTab: AppTab = .workout) {
+        self.selectedTab = selectedTab
+    }
+}
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case overview = "overview"
@@ -37,6 +58,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
     var accessibilityName: String { displayName }
 
+    @MainActor
     @ViewBuilder
     var detailView: some View {
         switch self {
@@ -50,46 +72,48 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 }
 
 private struct MacHolisticOverview: View {
+    @Environment(\.healthDataCache) private var healthDataCache
+    @State private var holisticState = HolisticDashboardState()
+    @Query private var recentWorkouts: [Workout]
+
+    init() {
+        let thirtyDaysAgo = Calendar.current.date(
+            byAdding: .day,
+            value: -30,
+            to: Calendar.current.startOfDay(for: Date())
+        ) ?? Date()
+        _recentWorkouts = Query(
+            filter: #Predicate<Workout> { workout in
+                workout.startDate >= thirtyDaysAgo && workout.endDate != nil
+            },
+            sort: \Workout.startDate,
+            order: .reverse
+        )
+    }
+
     var body: some View {
         ScrollView {
-            FourLayerSummaryDashboard(report: Self.previewReport())
+            HolisticDashboardSection(state: holisticState, onRetry: retryLoad)
                 .padding(Space.lg)
                 .frame(maxWidth: Space.contentMaxWidth, alignment: .leading)
         }
         .navigationTitle(String(localized: "概览", comment: "macOS overview title"))
+        .task(id: recentWorkouts.count) {
+            await holisticState.load(cache: healthDataCache, workouts: recentWorkouts)
+        }
     }
 
-    private static func previewReport() -> AIService.HolisticFourLayerReport {
-        AIService.HolisticFourLayerReport(
-            l1: [
-                .init(domain: .heart, metric: "hrvCurrent", value: 68, message: "Observed aggregate"),
-                .init(domain: .heart, metric: "hrv7d", value: 65, message: "Observed aggregate"),
-                .init(domain: .sleep, metric: "sleepEfficiency", value: 0.92, message: "Observed aggregate"),
-                .init(domain: .trainingLoad, metric: "acwr", value: 0.9, message: "Observed aggregate"),
-                .init(domain: .aerobic, metric: "vo2Max", value: 51.4, message: "Observed aggregate"),
-                .init(domain: .neat, metric: "nonWorkoutSteps", value: 7680, message: "Observed aggregate")
-            ],
-            l2: [
-                .init(primaryDomain: .sleep, secondaryDomain: .trainingLoad, relationship: "sleepTrainingCoupling", message: String(localized: "mac_overview_sleep_load_message", defaultValue: "Sleep and training load remain compatible.", comment: "macOS preview coupling message"), severity: .normal),
-                .init(primaryDomain: .neat, secondaryDomain: .heart, relationship: "stepsBodyCoupling", message: String(localized: "mac_overview_steps_body_message", defaultValue: "Movement supports active recovery.", comment: "macOS preview coupling message"), severity: .normal)
-            ],
-            l3: .init(readinessScore: 82, autonomicScore: 84, sleepRestorationScore: 79, fatigueBalanceScore: 83, mesocyclePhase: .intensification, recommendedIntensityCap: 0.85),
-            l4: .init(
-                northStarScore: 86,
-                directive: String(localized: "mac_overview_directive", defaultValue: "Recovery and movement support controlled training today.", comment: "macOS preview directive"),
-                prioritizedActions: [
-                    String(localized: "mac_overview_action_controlled", defaultValue: "Keep the planned session controlled.", comment: "macOS preview action"),
-                    String(localized: "mac_overview_action_sleep", defaultValue: "Protect a consistent sleep opportunity.", comment: "macOS preview action"),
-                    String(localized: "mac_overview_action_movement", defaultValue: "Use easy movement breaks.", comment: "macOS preview action")
-                ]
-            )
-        )
+    private func retryLoad() {
+        Task {
+            await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
+        }
     }
 }
 
 struct MacContentView: View {
     @Environment(\.theme) private var theme
     @State private var selectedSection: SidebarSection? = .overview
+    @State private var navigation = AppNavigation(selectedTab: .overview)
 
     var body: some View {
         NavigationSplitView {
@@ -107,6 +131,19 @@ struct MacContentView: View {
                 Text(String(localized: "请选择一个功能区域", comment: ""))
                     .font(TypeScale.title)
                     .foregroundStyle(theme.neutrals.text2)
+            }
+        }
+        .environment(navigation)
+        .onChange(of: navigation.selectedTab) { _, newTab in
+            let mapped: SidebarSection = switch newTab {
+            case .overview: .overview
+            case .workout: .workout
+            case .data: .data
+            case .ai: .ai
+            case .settings: .settings
+            }
+            if selectedSection != mapped {
+                selectedSection = mapped
             }
         }
     }

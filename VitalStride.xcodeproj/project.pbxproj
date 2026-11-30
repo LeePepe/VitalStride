@@ -125,6 +125,7 @@
 		5B33ADF7BE57FFE1B6D2E736 /* WorkoutHeartRateStats.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BBAC7DE5F687BA6EA90C5B7 /* WorkoutHeartRateStats.swift */; };
 		5B39C3BDABBEAA6BEEF55728 /* AdaptiveCardGridTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D96449D8FC9C4215DC12132B /* AdaptiveCardGridTests.swift */; };
 		5C2F14BD585175EA3F92A35E /* PlaceholderViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = B50CB5BB1779B8A7CF53E598 /* PlaceholderViews.swift */; };
+		5CDBCEE527CBD0C5C08F91D8 /* HolisticDashboardSection.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7D7AAAE82176A546EE6E1651 /* HolisticDashboardSection.swift */; };
 		5D0B600D03D5C0120491D98D /* HeartSleepCouplingDetailView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6DDD51026590CAC36F05E485 /* HeartSleepCouplingDetailView.swift */; };
 		5D0BB215484E7A60F8B80315 /* AptabaseAdapter in Frameworks */ = {isa = PBXBuildFile; productRef = 514B021800FA1A1E614309D5 /* AptabaseAdapter */; };
 		5D96863ABFCC09DB10F12643 /* WatchScreenSettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 509694B3B668A696135BEB5A /* WatchScreenSettingsView.swift */; };
@@ -1472,6 +1473,7 @@
 				54587B879E8AF9989F70E991 /* HealthSummaryCards.swift in Sources */,
 				CCA8B4CA07DE1BF001FCC359 /* HeartRateSection.swift in Sources */,
 				5D0B600D03D5C0120491D98D /* HeartSleepCouplingDetailView.swift in Sources */,
+				5CDBCEE527CBD0C5C08F91D8 /* HolisticDashboardSection.swift in Sources */,
 				33F32CC3B767F8D4AB763238 /* MacContentView.swift in Sources */,
 				72D271C9835BE8B10A6BB927 /* OnboardingView.swift in Sources */,
 				5C2F14BD585175EA3F92A35E /* PlaceholderViews.swift in Sources */,

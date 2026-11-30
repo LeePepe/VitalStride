@@ -18,6 +18,24 @@
         }
       }
     },
+    "picker.training_history_badge": {
+      "comment": "Exercise picker badge showing workouts since last trained and total trained session count",
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld sessions ago · Trained %lldx"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "间隔 %lld 次 · 已练 %lld 次"
+          }
+        }
+      }
+    },
     "picker.delete": {
       "comment": "Exercise picker redesign",
       "localizations": {

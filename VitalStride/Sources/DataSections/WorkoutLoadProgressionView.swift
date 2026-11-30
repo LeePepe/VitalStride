@@ -577,5 +577,5 @@ private struct AerobicCard: View {
     }
 }
 
-#Preview("Workout Load · Light") { NavigationStack { WorkoutLoadProgressionView(state: .preview()) }.designTheme(seed: .teal, neutral: .slate) }
-#Preview("Workout Load · Dark") { NavigationStack { WorkoutLoadProgressionView(state: .preview()) }.preferredColorScheme(.dark).designTheme(seed: .teal, neutral: .slate) }
+#Preview("Workout Load · Light") { NavigationStack { WorkoutLoadProgressionView(state: .preview()) } }
+#Preview("Workout Load · Dark") { NavigationStack { WorkoutLoadProgressionView(state: .preview()) }.preferredColorScheme(.dark) }

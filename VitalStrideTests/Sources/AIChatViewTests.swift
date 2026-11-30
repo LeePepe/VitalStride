@@ -150,4 +150,57 @@ struct AIChatViewTests {
         #expect(!vm.canSend)
         #expect(vm.lastCompletedMessageId == nil)
     }
+
+    @MainActor
+    @Test("cancelling first stream and starting second stream keeps isStreaming true until second finishes")
+    func cancelAndRestartStreamDoesNotClobberNewerStreamingState() async {
+        let vm = AIChatViewModel()
+        var firstGate: CheckedContinuation<Void, Never>?
+        var secondGate: CheckedContinuation<Void, Never>?
+
+        _ = vm.startStreamingForTesting { _ in
+            await withCheckedContinuation { continuation in
+                firstGate = continuation
+            }
+        }
+        #expect(vm.isStreaming)
+
+        vm.cancelStreaming()
+        #expect(!vm.isStreaming)
+
+        _ = vm.startStreamingForTesting { isCurrent in
+            #expect(isCurrent())
+            await withCheckedContinuation { continuation in
+                secondGate = continuation
+            }
+        }
+        #expect(vm.isStreaming)
+
+        // Allow the cancelled first stream's body to finish while the second stream is still active.
+        await Task.yield()
+        firstGate?.resume()
+        await Task.yield()
+        await Task.yield()
+
+        // First stream's stale completion must NOT flip `isStreaming` back to false.
+        #expect(vm.isStreaming)
+
+        secondGate?.resume()
+        await Task.yield()
+        await Task.yield()
+
+        #expect(!vm.isStreaming)
+    }
+
+    @MainActor
+    @Test("localized ExercisePicker trainingHistoryBadgeText formats session intervals without raw keys")
+    func localizedExercisePickerTrainingBadge() {
+        let badge = ExercisePickerView.trainingHistoryBadgeText(
+            for: ExerciseTrainingHistoryStats(trainedSessionCount: 4, sessionsSinceLastTrained: 2)
+        )
+        #expect(badge != nil)
+        #expect(badge?.contains("picker.training_history_badge") == false)
+        #expect(badge?.contains("2") == true)
+        #expect(badge?.contains("4") == true)
+    }
 }

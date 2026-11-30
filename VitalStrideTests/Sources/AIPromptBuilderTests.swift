@@ -14,7 +14,8 @@ struct AIPromptBuilderTests {
         exercises: [AIPromptContext.ExerciseSnapshot] = []
     ) -> AIPromptContext.WorkoutSnapshot {
         let calendar = Calendar.current
-        let start = calendar.date(byAdding: .day, value: -daysAgo, to: Date())!
+        let now = Date()
+        let start = calendar.date(byAdding: .day, value: -daysAgo, to: now) ?? now
         let end = start.addingTimeInterval(Double(durationMinutes * 60))
         return AIPromptContext.WorkoutSnapshot(
             startDate: start,
@@ -270,14 +271,26 @@ struct AIPromptBuilderTests {
 
         let context = AIPromptContext(
             workouts: [workout],
-            healthData: makeHealthSnapshot(averageHeartRate: 65, latestWeight: 72.0)
+            healthData: makeHealthSnapshot(averageHeartRate: 65, todaySteps: 9_240, latestWeight: 72.0)
         )
 
         let systemContext = AIPromptBuilder.buildSystemContext(context: context)
         #expect(systemContext.contains("训练 1 次"))
         #expect(systemContext.contains("chest"))
         #expect(systemContext.contains("65 bpm"))
+        #expect(systemContext.contains("今日步数：9240 步。"))
         #expect(systemContext.contains("72.0 kg"))
+    }
+
+    @Test("System context omits todaySteps when nil")
+    func systemContextOmitsNilSteps() {
+        let context = AIPromptContext(
+            workouts: [],
+            healthData: makeHealthSnapshot(averageHeartRate: 64, todaySteps: nil)
+        )
+
+        let systemContext = AIPromptBuilder.buildSystemContext(context: context)
+        #expect(!systemContext.contains("今日步数"))
     }
 
     @Test("System context with no data shows appropriate placeholder")
