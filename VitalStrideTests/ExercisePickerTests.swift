@@ -261,8 +261,10 @@ struct ActiveWorkoutSnackbarLayoutTests {
     #if canImport(UIKit)
     @Test("Export TK1 390x844 visual evidence for all redesigned surfaces")
     func exportWorkoutAndPickerSnapshots() async throws {
-        let rawDir = ProcessInfo.processInfo.environment["VS_WORKOUT_PICKER_SNAPSHOT_DIR"]
-            ?? "/Users/lee/Development/handoff/vs-workout-tab-focus-picker-v2/screenshots"
+        guard let rawDir = ProcessInfo.processInfo.environment["VS_WORKOUT_PICKER_SNAPSHOT_DIR"],
+              !rawDir.isEmpty else {
+            return
+        }
         let outputDir = URL(fileURLWithPath: rawDir, isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 

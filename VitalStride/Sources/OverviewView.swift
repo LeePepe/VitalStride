@@ -83,11 +83,19 @@ struct OverviewView: View {
                     showingStartOptions = false
                 }
             }
+            #if canImport(UIKit) && !os(macOS)
             .fullScreenCover(isPresented: $showingActiveWorkout, onDismiss: {
                 pendingSource = nil
             }) {
                 ActiveWorkoutView(source: pendingSource ?? .blank)
             }
+            #else
+            .sheet(isPresented: $showingActiveWorkout, onDismiss: {
+                pendingSource = nil
+            }) {
+                ActiveWorkoutView(source: pendingSource ?? .blank)
+            }
+            #endif
             .refreshable {
                 await snapshotState.load(cache: healthDataCache, service: healthKitService, forceRefresh: true)
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
