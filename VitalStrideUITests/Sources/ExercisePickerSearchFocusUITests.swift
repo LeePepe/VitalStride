@@ -447,6 +447,9 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         if !targetField.hasKeyboardFocus {
             targetField.tap()
         }
+        if !waitForKeyboardOrFocusedField(in: app, field: targetField, timeout: 2.5) {
+            targetField.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap()
+        }
         XCTAssertTrue(waitForKeyboardOrFocusedField(in: app, field: targetField),
                       "Keyboard did not appear after focusing search field")
         return targetField
@@ -508,9 +511,12 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
     }
 
     @MainActor
-    private func waitForKeyboardOrFocusedField(in app: XCUIApplication,
-                                               field: XCUIElement) -> Bool {
-        let deadline = Date().addingTimeInterval(UITestTimeout.uiSettle)
+    private func waitForKeyboardOrFocusedField(
+        in app: XCUIApplication,
+        field: XCUIElement,
+        timeout: TimeInterval = UITestTimeout.uiSettle
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if field.hasKeyboardFocus || app.keyboards.firstMatch.exists {
                 return true

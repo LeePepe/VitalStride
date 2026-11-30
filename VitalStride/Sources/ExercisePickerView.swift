@@ -1981,9 +1981,18 @@ private struct ExercisePickerSearchField: View {
                 .textFieldStyle(.plain)
                 .focused($isFocused)
                 .submitLabel(.search)
+                .onSubmit {
+                    isFocused = false
+                    #if canImport(UIKit)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    #endif
+                }
+                .frame(maxWidth: .infinity, minHeight: Space.minTapTarget)
+                .contentShape(Rectangle())
                 .accessibilityIdentifier("exercise_picker_search_field")
             if !text.isEmpty {
                 Button {
+                    isFocused = false
                     #if canImport(UIKit)
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     #endif
@@ -1993,6 +2002,7 @@ private struct ExercisePickerSearchField: View {
                         .foregroundStyle(Color.secondary)
                         .frame(width: 20, height: 20)
                         .frame(width: Space.minTapTarget, height: Space.minTapTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel(String(localized: "清除搜索", comment: "Clear search a11y label"))
@@ -2008,6 +2018,12 @@ private struct ExercisePickerSearchField: View {
                 isFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.08),
                 lineWidth: 0.5
             )
+        }
+        .contentShape(Capsule())
+        .onTapGesture {
+            if !isFocused {
+                isFocused = true
+            }
         }
         .accessibilityElement(children: .contain)
     }
