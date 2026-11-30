@@ -9,6 +9,24 @@ import VitalUI
 import UIKit
 #endif
 
+enum FocusStageLayoutVariant: String, CaseIterable, Identifiable, Sendable {
+    case v01MinimalGiantChrono
+    case v02DualGlassCockpit
+    case v03KineticRingSplit
+    case v04SwissEditorialDial
+
+    var id: String { rawValue }
+
+    var shortCode: String {
+        switch self {
+        case .v01MinimalGiantChrono: "V01"
+        case .v02DualGlassCockpit: "V02"
+        case .v03KineticRingSplit: "V03"
+        case .v04SwissEditorialDial: "V04"
+        }
+    }
+}
+
 struct ActiveWorkoutFocusStageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
@@ -18,6 +36,7 @@ struct ActiveWorkoutFocusStageView: View {
     @Bindable var restTimer: RestTimerController
     let weightUnit: WeightUnit
     let heartRateText: String
+    let layoutVariant: FocusStageLayoutVariant
     let onAddExercise: () -> Void
     let onAddSet: () -> Void
     let onSubstitute: () -> Void
@@ -58,6 +77,7 @@ struct ActiveWorkoutFocusStageView: View {
                         FocusHeroCard(
                             step: current,
                             palette: palette,
+                            layoutVariant: layoutVariant,
                             weightUnit: weightUnit,
                             heartRateText: heartRateText,
                             restTimer: restTimer,
@@ -240,6 +260,7 @@ private struct FocusHeroCard: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let step: FocusStep
     let palette: FocusAtmosphereTheme
+    let layoutVariant: FocusStageLayoutVariant
     let weightUnit: WeightUnit
     let heartRateText: String
     @Bindable var restTimer: RestTimerController
@@ -254,15 +275,69 @@ private struct FocusHeroCard: View {
     }
 
     var body: some View {
-        activeStage
+        VStack(spacing: 16) {
+            variantHero
+            activeStage
+        }
         .padding(18)
         .background(
-            Color(uiColor: .secondarySystemGroupedBackground),
+            layoutVariant == .v01MinimalGiantChrono
+                ? Color.clear
+                : Color(uiColor: .secondarySystemGroupedBackground),
             in: RoundedRectangle(cornerRadius: 24, style: .continuous)
         )
         .overlay {
             RoundedRectangle(cornerRadius: 24, style: .continuous)
                 .strokeBorder(palette.primaryTint.opacity(0.32), lineWidth: 1.5)
+        }
+    }
+
+    @ViewBuilder
+    private var variantHero: some View {
+        switch layoutVariant {
+        case .v01MinimalGiantChrono:
+            VStack(spacing: 2) {
+                Text(WorkoutDualModeEngine.displayWeight(step.set.weight, unit: weightUnit).formatted(.number.precision(.fractionLength(0...1))))
+                    .font(.system(size: 72, weight: .bold, design: .rounded).monospacedDigit())
+                Text("× \(step.set.reps)")
+                    .font(.system(size: 56, weight: .bold, design: .rounded).monospacedDigit())
+            }
+            .foregroundStyle(.primary)
+        case .v02DualGlassCockpit:
+            VStack(spacing: 4) {
+                Text(String(localized: "专注驾驶舱", comment: "Focus dual glass cockpit label"))
+                    .font(.caption.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Text("\(WorkoutDualModeEngine.displayWeight(step.set.weight, unit: weightUnit).formatted(.number.precision(.fractionLength(0...1)))) × \(step.set.reps)")
+                    .font(.system(size: 54, weight: .bold, design: .rounded).monospacedDigit())
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 16)
+            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
+        case .v03KineticRingSplit:
+            ZStack {
+                Circle()
+                    .stroke(palette.primaryTint.opacity(0.18), lineWidth: 18)
+                Circle()
+                    .trim(from: 0, to: 0.62)
+                    .stroke(palette.primaryTint, style: StrokeStyle(lineWidth: 6, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                Text("\(step.set.reps)")
+                    .font(.system(size: 48, weight: .bold, design: .rounded).monospacedDigit())
+            }
+            .frame(width: 160, height: 160)
+            .frame(maxWidth: .infinity)
+        case .v04SwissEditorialDial:
+            VStack(alignment: .leading, spacing: 6) {
+                Rectangle().fill(.primary).frame(height: 2)
+                HStack(alignment: .firstTextBaseline) {
+                    Text("KG / REPS").font(.caption.weight(.bold))
+                    Spacer()
+                    Text("\(WorkoutDualModeEngine.displayWeight(step.set.weight, unit: weightUnit).formatted(.number.precision(.fractionLength(0...1)))) × \(step.set.reps)")
+                        .font(.system(size: 42, weight: .bold, design: .rounded).monospacedDigit())
+                }
+                Rectangle().fill(.primary.opacity(0.45)).frame(height: 1)
+            }
         }
     }
 

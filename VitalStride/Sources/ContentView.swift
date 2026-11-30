@@ -17,7 +17,7 @@ enum AppTab: Hashable {
 
 @Observable
 final class AppNavigation {
-    var selectedTab = AppTab.workout
+    var selectedTab = AppTab.overview
     /// Set by `CrashRecoveryModifier` when the user chooses "恢复训练".
     /// `WorkoutListView` observes this, opens `ActiveWorkoutView` in resume
     /// mode, and clears it back to `nil`.
@@ -25,29 +25,34 @@ final class AppNavigation {
     var showWorkoutLoadProgression = false
     var showStepsBodySettings = false
 
-    init(selectedTab: AppTab = .workout) {
+    init(selectedTab: AppTab = .overview) {
         self.selectedTab = selectedTab
     }
 }
 
 struct ContentView: View {
-    static let visibleTabs: [AppTab] = [.workout, .settings]
+    static let visibleTabs: [AppTab] = [.overview, .workout, .settings]
 
     @State private var navigation: AppNavigation
 
-    init(initialTab: AppTab = .workout) {
+    init(initialTab: AppTab = .overview) {
         self._navigation = State(initialValue: AppNavigation(selectedTab: initialTab))
     }
 
     var body: some View {
         @Bindable var nav = navigation
         TabView(selection: $nav.selectedTab) {
-            Tab(String(localized: "训练", comment: ""), systemImage: "dumbbell.fill", value: .workout) {
+            Tab(String(localized: "今日总结", comment: "Overview tab title"), systemImage: "sparkles.rectangle.stack.fill", value: .overview) {
+                OverviewView()
+            }
+            .accessibilityLabel(String(localized: "今日总结", comment: "Overview tab a11y label"))
+
+            Tab(String(localized: "历史", comment: "History tab title"), systemImage: "calendar.badge.clock", value: .workout) {
                 WorkoutListView()
             }
-            .accessibilityLabel(String(localized: "训练", comment: "Workouts tab a11y label"))
+            .accessibilityLabel(String(localized: "历史", comment: "History tab a11y label"))
 
-            Tab(String(localized: "设置", comment: ""), systemImage: "gearshape.fill", value: .settings) {
+            Tab(String(localized: "设置", comment: "Settings tab title"), systemImage: "gearshape.fill", value: .settings) {
                 SettingsView()
             }
             .accessibilityLabel(String(localized: "设置", comment: "Settings tab a11y label"))
@@ -290,8 +295,20 @@ enum ContentViewPreviewFixtures {
     ActiveWorkoutPreview(largeMode: false, initialVariant: .v04InlineSetRest)
 }
 
-#Preview("3e. 训练中 · 专注大字模式 (Focus)") {
-    ActiveWorkoutPreview(largeMode: true)
+#Preview("3e-V01. 专注模式 · 极简巨字中轴台") {
+    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v01MinimalGiantChrono)
+}
+
+#Preview("3e-V02. 专注模式 · 双层 Liquid Glass 驾驶舱") {
+    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v02DualGlassCockpit)
+}
+
+#Preview("3e-V03. 专注模式 · 动态圆环 + 双栏触控台") {
+    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v03KineticRingSplit)
+}
+
+#Preview("3e-V04. 专注模式 · 瑞士网格全屏表盘") {
+    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v04SwissEditorialDial)
 }
 
 #Preview("4a. 动作选择 · Liquid Glass 底栏 + 悬浮索引 (Light)") {

@@ -34,7 +34,7 @@ enum ActiveWorkoutLayoutDemoVariant: String, CaseIterable, Identifiable, Sendabl
     }
 
     var usesBottomFeedbackDock: Bool {
-        self == .v01CleanStream
+        self == .v01CleanStream || self == .v02GlassCockpit
     }
 
     var usesTopToastFeedback: Bool {
@@ -91,6 +91,7 @@ struct ActiveWorkoutView: View {
     @Environment(\.flightStore) private var flightStore
     @State private var workout: Workout?
     @State private var showingExercisePicker = false
+    @State private var pickerInitialMuscleGroup: MuscleGroup?
     @State private var selectedExerciseID: PersistentIdentifier?
     @State private var isSidebarReordering = false
     @State private var draggedSidebarExerciseID: PersistentIdentifier?
@@ -140,6 +141,7 @@ struct ActiveWorkoutView: View {
     @State private var receivedHRSampleCount = 0
     #endif
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
+    @Query(sort: \Exercise.nameEn) private var exerciseCatalog: [Exercise]
     @State private var displayMode: WorkoutDisplayMode = .tiled
     @State private var focusedSetID: PersistentIdentifier?
     @State private var inlineRestExerciseID: PersistentIdentifier?
@@ -152,17 +154,20 @@ struct ActiveWorkoutView: View {
     @State private var startTime = Date()
     let source: WorkoutStartSource
     let layoutVariant: ActiveWorkoutLayoutDemoVariant
+    let focusStageVariant: FocusStageLayoutVariant
     let simulationCommand: ActiveWorkoutPreviewSimulationCommand
     let simulatedKeyboardVisible: Bool
 
     init(
         source: WorkoutStartSource = .blank,
-        layoutVariant: ActiveWorkoutLayoutDemoVariant = .v01CleanStream,
+        layoutVariant: ActiveWorkoutLayoutDemoVariant = .v02GlassCockpit,
+        focusStageVariant: FocusStageLayoutVariant = .v01MinimalGiantChrono,
         simulationCommand: ActiveWorkoutPreviewSimulationCommand = ActiveWorkoutPreviewSimulationCommand(),
         simulatedKeyboardVisible: Bool = false
     ) {
         self.source = source
         self.layoutVariant = layoutVariant
+        self.focusStageVariant = focusStageVariant
         self.simulationCommand = simulationCommand
         self.simulatedKeyboardVisible = simulatedKeyboardVisible
     }
@@ -235,7 +240,18 @@ struct ActiveWorkoutView: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
             }
-            .sheet(isPresented: $showingExercisePicker) { ExercisePickerView { exercises in exercises.forEach(addExercise) } }
+            .sheet(isPresented: $showingExercisePicker, onDismiss: {
+                pickerInitialMuscleGroup = nil
+            }) {
+                if let pickerInitialMuscleGroup {
+                    ExercisePickerView(initialMuscleGroup: pickerInitialMuscleGroup) { exercise in
+                        addExercise(exercise)
+                        showingExercisePicker = false
+                    }
+                } else {
+                    ExercisePickerView { exercises in exercises.forEach(addExercise) }
+                }
+            }
             .sheet(isPresented: $isSidebarReordering) { outlineSheet }
             .sheet(item: $exerciseToReplace) { target in
                 ExercisePickerView { replacement in
@@ -333,16 +349,7 @@ struct ActiveWorkoutView: View {
     private var workoutContent: some View {
         let exercises = sortedExercises
         if exercises.isEmpty {
-            VStack(spacing: 16) {
-                ContentUnavailableView(String(localized: "添加第一个动作", comment: "Empty workout"), systemImage: "figure.strengthtraining.traditional", description: Text(String(localized: "选择动作开始训练", comment: "Empty workout description")))
-                Button { showingExercisePicker = true } label: {
-                    Label(String(localized: "添加动作", comment: "Add exercise"), systemImage: "plus")
-                        .font(.headline.weight(.semibold))
-                        .frame(minWidth: 180, minHeight: 50)
-                }
-                .buttonStyle(.borderedProminent)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            emptyWorkoutContent
         } else if displayMode == .focus, let workout {
             ActiveWorkoutFocusStageView(
                 workout: workout,
@@ -351,6 +358,7 @@ struct ActiveWorkoutView: View {
                 restTimer: restTimer,
                 weightUnit: weightUnit,
                 heartRateText: focusHeartRateText,
+                layoutVariant: focusStageVariant,
                 onAddExercise: { showingExercisePicker = true },
                 onAddSet: addFocusedSet,
                 onSubstitute: { exerciseToReplace = selectedWorkoutExercise },
@@ -433,6 +441,168 @@ struct ActiveWorkoutView: View {
         }
     }
 
+    private var emptyWorkoutContent: some View {
+        ScrollView(showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 14) {
+                emptyReadinessCard
+                emptyMuscleQuickStartCard
+                emptyCoreExercisesCard
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 14)
+            .padding(
+                .bottom,
+                ActiveWorkoutSnackbarLayout.floatingScrollBottomClearance + effectiveKeyboardBottomOverlap
+            )
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .contentMargins(
+            .bottom,
+            ActiveWorkoutSnackbarLayout.floatingScrollBottomClearance + effectiveKeyboardBottomOverlap,
+            for: .scrollContent
+        )
+        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .accessibilityIdentifier("workout_empty_structured_content")
+    }
+
+    private var emptyReadinessCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Label(
+                String(localized: "active_workout.empty.ready_title", defaultValue: "开始第一个动作", comment: "Empty workout readiness card title"),
+                systemImage: "figure.strengthtraining.traditional"
+            )
+            .font(.headline.weight(.semibold))
+
+            Text(String(localized: "active_workout.empty.ready_subtitle", defaultValue: "选择动作后即可记录第一组训练", comment: "Empty workout readiness card subtitle"))
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+
+            VStack(spacing: 8) {
+                emptySetSkeletonRow(title: String(localized: "active_workout.empty.set_one", defaultValue: "1  — kg × — reps", comment: "First empty set placeholder"))
+                emptySetSkeletonRow(title: String(localized: "active_workout.empty.set_two", defaultValue: "2  — kg × — reps", comment: "Second empty set placeholder"))
+            }
+
+            Button {
+                pickerInitialMuscleGroup = nil
+                showingExercisePicker = true
+            } label: {
+                Label(
+                    String(localized: "active_workout.empty.choose_library", defaultValue: "从动作库选择动作", comment: "Empty workout exercise picker CTA"),
+                    systemImage: "plus"
+                )
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.borderedProminent)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private func emptySetSkeletonRow(title: String) -> some View {
+        HStack(spacing: 10) {
+            RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Color.primary.opacity(0.08))
+                .frame(width: 34, height: 28)
+                .overlay {
+                    Text("SET")
+                        .font(.caption2.weight(.bold))
+                        .foregroundStyle(.tertiary)
+                }
+            Text(title)
+                .font(.subheadline.monospacedDigit())
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+
+    private var emptyMuscleQuickStartCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(String(localized: "active_workout.empty.muscle_title", defaultValue: "按目标部位快速开始", comment: "Empty workout muscle quick start title"))
+                .font(.headline.weight(.semibold))
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
+                ForEach(MuscleGroup.allCases, id: \.self) { group in
+                    Button {
+                        pickerInitialMuscleGroup = group
+                        showingExercisePicker = true
+                    } label: {
+                        Text(group.localizedName)
+                            .font(.caption.weight(.semibold))
+                            .lineLimit(1)
+                            .frame(maxWidth: .infinity, minHeight: 44)
+                            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .contentShape(Capsule())
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var emptyCoreExercisesCard: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(String(localized: "active_workout.empty.core_title", defaultValue: "常练核心动作一键直加", comment: "Empty workout core exercise title"))
+                .font(.headline.weight(.semibold))
+            if coreExercises.isEmpty {
+                Text(String(localized: "active_workout.empty.core_empty", defaultValue: "动作库准备好后，可在这里快速添加常练动作", comment: "Empty workout core exercise fallback"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(coreExercises) { exercise in
+                    Button {
+                        addExercise(exercise)
+                    } label: {
+                        HStack(spacing: 10) {
+                            VStack(alignment: .leading, spacing: 3) {
+                                Text(exercise.localizedName)
+                                    .font(.subheadline.weight(.semibold))
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                HStack(spacing: 4) {
+                                    Text(exercise.muscleGroup.localizedName)
+                                    Text("·")
+                                    Text(exercise.equipment.localizedName)
+                                }
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                            }
+                            Spacer(minLength: 0)
+                            Image(systemName: "plus.circle.fill")
+                                .font(.title3)
+                                .foregroundStyle(Color.accentColor)
+                                .frame(width: 44, height: 44)
+                                .accessibilityHidden(true)
+                        }
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+    }
+
+    private var coreExercises: [Exercise] {
+        let preferredNames = [
+            "Barbell Bench Press", "Lat Pulldown", "Barbell Back Squat", "Dumbbell Shoulder Press", "Shoulder Press"
+        ]
+        var candidates = preferredNames.compactMap { name in exerciseCatalog.first { $0.nameEn == name } }
+        candidates.append(contentsOf: exerciseCatalog)
+        var seen = Set<String>()
+        return candidates.filter { seen.insert($0.nameEn).inserted }.prefix(5).map { $0 }
+    }
+
     #if !os(macOS)
     private func handleKeyboardFrameChange(_ notification: Notification) {
         guard let endFrame = notification.userInfo?[UIResponder.keyboardFrameEndUserInfoKey] as? CGRect else {
@@ -480,12 +650,11 @@ struct ActiveWorkoutView: View {
         #endif
     }
 
-    /// Independent Bottom Overlay Layer 1: `+ 添加动作` capsule bar.
-    /// Height (48pt), width, and icon position depend ONLY on `effectiveKeyboardBottomOverlap`,
-    /// staying 100% invariant (0px jump) whether `floatingSnackbarOverlay` is visible or hidden.
+    /// Independent Bottom Overlay Layer 1: V02 Bottom-First cockpit.
+    /// Its frame depends only on keyboard overlap, so Layer 2 feedback never shifts it.
     @ViewBuilder
     private var floatingAddExerciseOverlay: some View {
-        if !sortedExercises.isEmpty && displayMode != .focus {
+        if displayMode != .focus {
             floatingAddExerciseBar
                 .padding(.horizontal, ActiveWorkoutSnackbarLayout.floatingHorizontalInset)
                 .padding(
@@ -499,63 +668,73 @@ struct ActiveWorkoutView: View {
     }
 
     private var floatingAddExerciseBar: some View {
-        let barLabel = HStack(spacing: 8) {
-            Image(systemName: "plus.circle.fill")
-                .font(.body.weight(.semibold))
-                .foregroundStyle(Color.accentColor)
-                .accessibilityHidden(true)
-            Text(String(localized: "添加动作", comment: "Add exercise"))
+        let cockpitLabel = HStack(spacing: 8) {
+            Button(String(localized: "完成", comment: "Finish workout"), action: requestFinish)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 44, minHeight: 36)
+                .background(Color.accentColor, in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+                .buttonStyle(.plain)
+
+            workoutOptionsMenuButton
+
+            HStack(spacing: 4) {
+                compactDurationItem
+                #if !os(macOS)
+                if currentHeartRate != nil {
+                    compactHeartRateItem
+                }
+                #endif
+            }
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+
+            Spacer(minLength: 4)
+
+            Button {
+                showingExercisePicker = true
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "plus")
+                        .accessibilityHidden(true)
+                    Text(String(localized: "添加动作", comment: "Add exercise"))
+                        .lineLimit(1)
+                }
                 .font(.subheadline.weight(.semibold))
                 .foregroundStyle(Color.primary)
-                .lineLimit(1)
-            Spacer(minLength: 0)
-            Text("\(sortedExercises.count)")
-                .font(.caption.monospacedDigit().weight(.semibold))
-                .foregroundStyle(Color.secondary)
-                .padding(.horizontal, 8)
-                .padding(.vertical, 3)
+                .padding(.horizontal, 12)
+                .frame(height: 36)
                 .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .fixedSize(horizontal: true, vertical: false)
+            .layoutPriority(2)
+            .accessibilityIdentifier("workout_add_exercise_overlay_button")
+            .accessibilityLabel(String(localized: "添加动作", comment: "Add exercise"))
         }
-        .padding(.horizontal, 16)
-        .frame(
-            maxWidth: .infinity,
-            minHeight: ActiveWorkoutSnackbarLayout.floatingAddExerciseHeight,
-            maxHeight: ActiveWorkoutSnackbarLayout.floatingAddExerciseHeight
-        )
+        .padding(.horizontal, 6)
+        .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
+        .accessibilityIdentifier("workout_bottom_cockpit_layer1")
 
-        return Button {
-            showingExercisePicker = true
-        } label: {
+        return Group {
             if reduceTransparency {
-                barLabel
+                cockpitLabel
                     .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
-                    }
-                    .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
             } else if !Self.isRunningUnderXCTest {
-                barLabel
-                    .glassEffect(.regular, in: Capsule())
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-                    }
-                    .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+                cockpitLabel.glassEffect(.regular, in: Capsule())
             } else {
-                barLabel
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .overlay {
-                        Capsule()
-                            .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-                    }
-                    .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+                cockpitLabel.background(.ultraThinMaterial, in: Capsule())
             }
         }
-        .buttonStyle(.plain)
-        .contentShape(Capsule())
-        .accessibilityIdentifier("workout_add_exercise_overlay_button")
-        .accessibilityLabel(String(localized: "添加动作", comment: "Add exercise"))
+        .overlay {
+            Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+        }
+        .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
     }
 
     /// Independent Bottom Overlay Layer 2: Rest / Undo Snackbar.
@@ -957,6 +1136,10 @@ struct ActiveWorkoutView: View {
 
     private var workoutOptionsMenuButton: some View {
         Menu {
+            Picker(String(localized: "训练模式", comment: "Workout display mode"), selection: $displayMode) {
+                Label(String(localized: "平铺", comment: "Tiled workout mode"), systemImage: "square.grid.2x2").tag(WorkoutDisplayMode.tiled)
+                Label(String(localized: "专注", comment: "Focus workout mode"), systemImage: "circle.dotted").tag(WorkoutDisplayMode.focus)
+            }
             Picker(String(localized: "重量单位", comment: "Weight unit"), selection: $weightUnit) {
                 Text("kg").tag(WeightUnit.kg)
                 Text("lb").tag(WeightUnit.lb)
@@ -976,8 +1159,13 @@ struct ActiveWorkoutView: View {
                 showingDiscardAlert = true
             }
         } label: {
-            Image(systemName: "ellipsis.circle")
+            Image(systemName: "ellipsis")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(Color.primary)
+                .frame(width: 36, height: 36)
+                .background(Color(uiColor: .tertiarySystemFill), in: Circle())
                 .frame(width: 44, height: 44)
+                .contentShape(Circle())
         }
         .accessibilityLabel(String(localized: "训练选项", comment: "Workout options"))
     }
@@ -990,7 +1178,7 @@ struct ActiveWorkoutView: View {
         case .v01CleanStream:
             v01CleanStreamHeader
         case .v02GlassCockpit:
-            v02GlassCockpitHeader
+            EmptyView()
         case .v03HeroChronoTopToast:
             v03HeroChronoHeaderWithTopToast
         case .v04InlineSetRest:
@@ -2552,17 +2740,20 @@ struct ActiveWorkoutPreview: View {
     private let container: ModelContainer
     private let seededWorkout: Workout?
     private let largeMode: Bool
+    private let initialFocusVariant: FocusStageLayoutVariant
     @State private var selectedVariant: ActiveWorkoutLayoutDemoVariant
     @State private var simulationCommand: ActiveWorkoutPreviewSimulationCommand
     @State private var simulatedKeyboardVisible: Bool
 
     init(
         largeMode: Bool = false,
-        initialVariant: ActiveWorkoutLayoutDemoVariant = .v01CleanStream,
+        initialVariant: ActiveWorkoutLayoutDemoVariant = .v02GlassCockpit,
+        initialFocusVariant: FocusStageLayoutVariant = .v01MinimalGiantChrono,
         initialSimulationAction: ActiveWorkoutPreviewSimulationAction = .none,
         initialKeyboardVisible: Bool = false
     ) {
         self.largeMode = largeMode
+        self.initialFocusVariant = initialFocusVariant
         self._selectedVariant = State(initialValue: initialVariant)
         self._simulationCommand = State(
             initialValue: ActiveWorkoutPreviewSimulationCommand(
@@ -2657,6 +2848,7 @@ struct ActiveWorkoutPreview: View {
             ActiveWorkoutView(
                 source: seededWorkout.map { .resume($0) } ?? .blank,
                 layoutVariant: selectedVariant,
+                focusStageVariant: initialFocusVariant,
                 simulationCommand: simulationCommand,
                 simulatedKeyboardVisible: simulatedKeyboardVisible
             )
@@ -2783,7 +2975,7 @@ struct ActiveWorkoutPreview: View {
     )
 }
 
-#Preview("3b. 训练页 Demo V02 · Liquid Glass 灵动胶囊顶栏") {
+#Preview("3b. 训练页 Demo V02 · Liquid Glass 底栏驾驶舱") {
     ActiveWorkoutPreview(largeMode: false, initialVariant: .v02GlassCockpit)
 }
 
@@ -2795,6 +2987,18 @@ struct ActiveWorkoutPreview: View {
     ActiveWorkoutPreview(largeMode: false, initialVariant: .v04InlineSetRest)
 }
 
-#Preview("3e. 训练中 · 专注大字模式 (Focus)") {
-    ActiveWorkoutPreview(largeMode: true)
+#Preview("3e-V01. 专注模式 · 极简巨字中轴台") {
+    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v01MinimalGiantChrono)
+}
+
+#Preview("3e-V02. 专注模式 · 双层 Liquid Glass 驾驶舱") {
+    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v02DualGlassCockpit)
+}
+
+#Preview("3e-V03. 专注模式 · 动态圆环 + 双栏触控台") {
+    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v03KineticRingSplit)
+}
+
+#Preview("3e-V04. 专注模式 · 瑞士网格全屏表盘") {
+    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v04SwissEditorialDial)
 }

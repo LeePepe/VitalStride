@@ -20,7 +20,7 @@ struct ExercisePickerSearchLayoutTests {
                     searchText: .constant(query), selectedCount: 3, isMultiSelect: true,
                     onCreate: {}, onConfirm: {}
                 )
-                #expect(bar.isShowingExpandedSearch == !query.isEmpty)
+                #expect(bar.isShowingExpandedSearch)
                 let host = UIHostingController(rootView: bar.designTheme())
                 let size = host.sizeThatFits(in: CGSize(width: width, height: .infinity))
                 #expect(size.width <= width + 1)

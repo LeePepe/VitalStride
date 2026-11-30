@@ -26,7 +26,7 @@ struct CrashRecoveryNavigationTests {
         let workout = makeOrphan(in: context)
 
         #expect(navigation.crashRecoveryResume == nil)
-        #expect(navigation.selectedTab == .workout)
+        #expect(navigation.selectedTab == .overview)
         navigation.selectedTab = .settings
         #expect(navigation.selectedTab != .workout)
 

@@ -88,12 +88,7 @@ struct WorkoutListView: View {
     /// `HealthKitServiceError.authorizationNotDetermined` bubbles out of the
     /// cache fetch. Drives the "Grant HealthKit access" banner + deep-link.
     @State private var healthKitUnauthorized = false
-    // Persisted across scene restores so the user's chosen mode survives app
-    // backgrounding. `@SceneStorage` for a `RawRepresentable` where `RawValue`
-    // is `String` falls back to the default (`.list`) when no stored value
-    // exists or when the stored raw value fails to map to a `ViewMode` case,
-    // preserving the original T007 default.
-    @SceneStorage("workoutViewMode") private var viewMode: ViewMode = .list
+    @State private var selectedHistoryDay: Date?
     @Environment(\.theme) private var theme
     @Environment(\.workoutListSnapshotMode) private var snapshotMode
     @Environment(\.workoutListSnapshotRecords) private var snapshotRecords
@@ -105,6 +100,37 @@ struct WorkoutListView: View {
         bannerState: WorkoutListStateBanner.LoadState?
     ) -> some View {
         List {
+            Section {
+                WorkoutCalendarView(
+                    workouts: unifiedWorkouts,
+                    showsSelectedDayWorkouts: false,
+                    onDaySelected: { selectedHistoryDay = $0 }
+                )
+            }
+            .listRowInsets(EdgeInsets(top: 8, leading: 0, bottom: 8, trailing: 0))
+            .listRowBackground(Color.clear)
+
+            if let selectedHistoryDay {
+                Section {
+                    HStack(spacing: 8) {
+                        Image(systemName: "line.3.horizontal.decrease.circle.fill")
+                            .foregroundStyle(Color.accentColor)
+                            .accessibilityHidden(true)
+                        Text(historyFilterTitle(for: selectedHistoryDay, count: unifiedWorkouts.count))
+                            .font(.subheadline.weight(.semibold))
+                            .lineLimit(1)
+                        Spacer(minLength: 0)
+                        Button(String(localized: "显示全部", comment: "Clear history day filter")) {
+                            self.selectedHistoryDay = nil
+                        }
+                        .font(.caption.weight(.semibold))
+                        .frame(minWidth: 44, minHeight: 44)
+                    }
+                }
+                .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
+                .listRowBackground(Color.clear)
+            }
+
             if let bannerState {
                 Section {
                     WorkoutListStateBanner(
@@ -193,8 +219,15 @@ struct WorkoutListView: View {
             appWorkouts: workouts,
             healthKitRecords: snapshotMode == .live ? healthKitRecords : snapshotRecords
         )
-        let unifiedWorkouts = mergeResult.unified
-        let hasAnyWorkouts = !unifiedWorkouts.isEmpty
+        let allUnifiedWorkouts = mergeResult.unified
+        let unifiedWorkouts: [UnifiedWorkout] = {
+            guard let selectedHistoryDay else { return allUnifiedWorkouts }
+            let calendar = Calendar.current
+            return allUnifiedWorkouts.filter {
+                calendar.isDate($0.startDate, inSameDayAs: selectedHistoryDay)
+            }
+        }()
+        let hasAnyWorkouts = !allUnifiedWorkouts.isEmpty
         // Bound only the App rows that hit the expensive `workout.exercises`
         // fault (MY-1077). HealthKit rows carry no faulting cost so they
         // stay fully rendered. We walk the unified stream once and keep every
@@ -249,51 +282,22 @@ struct WorkoutListView: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .background(theme.canvas)
                 } else {
-                    switch viewMode {
-                    case .list:
-                        listContent(
-                            unifiedWorkouts: visible,
-                            canLoadMore: canLoadMore,
-                            bannerState: bannerState
-                        )
-                    case .calendar:
-                        // T009: render the current-month LazyVGrid calendar.
-                        // Month navigation (T010), day-tap detail navigation
-                        // (T011), previews (T013), and the a11y audit pass
-                        // (T014) land in later tasks per
-                        // specs/011-workout-calendar/tasks.md.
-                        WorkoutCalendarView(workouts: unifiedWorkouts)
-                    }
+                    listContent(
+                        unifiedWorkouts: visible,
+                        canLoadMore: canLoadMore,
+                        bannerState: bannerState
+                    )
                 }
             }
             .task {
                 guard snapshotMode == .live else { return }
                 await loadHealthKitWorkouts()
             }
+            // swiftlint:disable no_hardcoded_chinese
             .navigationTitle(
-                // swiftlint:disable:next no_hardcoded_chinese
-                String(localized: "训练", comment: "Workout tab title")
+                String(localized: "历史", comment: "History tab title")
             )
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Picker(
-                        // swiftlint:disable:next no_hardcoded_chinese
-                        String(localized: "训练视图模式", comment: "Workout view mode picker label"),
-                        selection: $viewMode
-                    ) {
-                        // swiftlint:disable:next no_hardcoded_chinese
-                        Text(String(localized: "列表", comment: "Workout list mode label"))
-                            .tag(ViewMode.list)
-                        // swiftlint:disable:next no_hardcoded_chinese
-                        Text(String(localized: "日历", comment: "Workout calendar mode label"))
-                            .tag(ViewMode.calendar)
-                    }
-                    .pickerStyle(.segmented)
-                    .accessibilityLabel(
-                        // swiftlint:disable:next no_hardcoded_chinese
-                        String(localized: "训练视图模式", comment: "Workout view mode picker a11y label")
-                    )
-                }
                 ToolbarItem(placement: .primaryAction) {
                     Button(
                         String(localized: "开始训练", comment: "Start workout toolbar button"),
@@ -397,6 +401,20 @@ struct WorkoutListView: View {
         if healthKitLoadFailed { return .failed }
         if isLoadingHealthKit && !hasAnyItems { return .loading }
         return nil
+    }
+
+    private func historyFilterTitle(for day: Date, count: Int) -> String {
+        let formatter = DateFormatter()
+        formatter.locale = Locale.current
+        formatter.setLocalizedDateFormatFromTemplate("MMMd")
+        return String(
+            format: NSLocalizedString(
+                "workout_history_filter_format",
+                comment: "Selected history day and workout count"
+            ),
+            formatter.string(from: day),
+            count
+        )
     }
 
     private func openSettings() {

@@ -24,6 +24,9 @@ struct OverviewView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.routingSignalStore) private var signalStore
+    @State private var showingStartOptions = false
+    @State private var showingActiveWorkout = false
+    @State private var pendingSource: WorkoutStartSource?
 
     @Query private var recentWorkouts: [Workout]
 
@@ -64,6 +67,27 @@ struct OverviewView: View {
                 .padding()
             }
             .navigationTitle(String(localized: "overview_title", defaultValue: "概览"))
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button(String(localized: "开始训练", comment: "Start workout from overview"), systemImage: "plus") {
+                        showingStartOptions = true
+                    }
+                    .accessibilityIdentifier("overview_start_workout")
+                }
+            }
+            .sheet(isPresented: $showingStartOptions, onDismiss: {
+                if pendingSource != nil { showingActiveWorkout = true }
+            }) {
+                StartWorkoutView { source in
+                    pendingSource = source
+                    showingStartOptions = false
+                }
+            }
+            .fullScreenCover(isPresented: $showingActiveWorkout, onDismiss: {
+                pendingSource = nil
+            }) {
+                ActiveWorkoutView(source: pendingSource ?? .blank)
+            }
             .refreshable {
                 await snapshotState.load(cache: healthDataCache, service: healthKitService, forceRefresh: true)
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
@@ -497,7 +521,11 @@ struct OverviewEmptyState: View {
 }
 
 #Preview {
-    OverviewView()
-        .modelContainer(try! ModelContainerConfiguration.makeTestContainer())
-        .designThemePreview()
+    if let container = try? ModelContainerConfiguration.makeTestContainer() {
+        OverviewView()
+            .modelContainer(container)
+            .designThemePreview()
+    } else {
+        Text(String(localized: "overview_preview_unavailable", comment: "Overview preview fallback"))
+    }
 }
