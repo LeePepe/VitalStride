@@ -90,11 +90,11 @@ struct SettingsViewTests {
         #expect(document.content == "{}")
     }
 
-    @Test("Pure strength refocus keeps 2-tab navigation and hides AI UI entry points")
+    @Test("Three-tab navigation keeps overview, history and settings entry points")
     func pureStrengthRefocusContract() throws {
         let navigation = AppNavigation()
-        #expect(navigation.selectedTab == .workout)
-        #expect(ContentView.visibleTabs == [.workout, .settings])
+        #expect(navigation.selectedTab == .overview)
+        #expect(ContentView.visibleTabs == [.overview, .workout, .settings])
 
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
@@ -117,7 +117,7 @@ struct SettingsViewTests {
             encoding: .utf8
         )
 
-        #expect(!contentSource.contains("OverviewView()"))
+        #expect(contentSource.contains("OverviewView()"))
         #expect(!contentSource.contains("DataView()"))
         #expect(!contentSource.contains("AIView()"))
         #expect(contentSource.contains("WorkoutListView()"))

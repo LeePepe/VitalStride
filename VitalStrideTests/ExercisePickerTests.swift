@@ -12,6 +12,16 @@ import UIKit
 @Suite("ExercisePicker Liquid Glass & Overlay Index Invariants")
 @MainActor
 struct ExercisePickerTests {
+    @Test("Round-2 picker variants preserve four single-viewport layouts")
+    func roundTwoPickerVariantsContract() {
+        #expect(ExercisePickerLayoutVariant.allCases.count == 4)
+        #expect(ExercisePickerLayoutVariant.allCases.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
+        #expect(ExercisePickerLayoutVariant.v01TopStickyFilterFullWidth.id == "v01TopStickyFilterFullWidth")
+        #expect(ExercisePickerLayoutVariant.v02TopUnifiedMenuContextualDock.id == "v02TopUnifiedMenuContextualDock")
+        #expect(ExercisePickerLayoutVariant.v03PureTranslucentDualGlass.id == "v03PureTranslucentDualGlass")
+        #expect(ExercisePickerLayoutVariant.v04SlimRailSplitBottomOrb.id == "v04SlimRailSplitBottomOrb")
+    }
+
     @Test("Card grid leading and trailing insets are symmetric 8pt with 0pt reserved right gutter")
     func symmetricCardGridInsets() {
         for showsIndexBar in [true, false] {
@@ -229,6 +239,12 @@ struct ExercisePickerTests {
 @Suite("ActiveWorkout Decoupled Footer & Layout Demo Variants", .serialized)
 @MainActor
 struct ActiveWorkoutSnackbarLayoutTests {
+    @Test("Round-2 empty workout variants preserve four single-viewport demos")
+    func emptyWorkoutVariantsContract() {
+        #expect(EmptyWorkoutStageVariant.allCases.count == 4)
+        #expect(EmptyWorkoutStageVariant.allCases.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
+    }
+
     @Test("ActiveWorkoutLayoutDemoVariant covers V01..V04 with orthogonal feedback placement")
     func layoutDemoVariantsContract() {
         let variants = ActiveWorkoutLayoutDemoVariant.allCases
@@ -236,7 +252,7 @@ struct ActiveWorkoutSnackbarLayoutTests {
         #expect(variants.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
 
         #expect(ActiveWorkoutLayoutDemoVariant.v01CleanStream.usesBottomFeedbackDock)
-        #expect(!ActiveWorkoutLayoutDemoVariant.v02GlassCockpit.usesBottomFeedbackDock)
+        #expect(ActiveWorkoutLayoutDemoVariant.v02GlassCockpit.usesBottomFeedbackDock)
         #expect(ActiveWorkoutLayoutDemoVariant.v03HeroChronoTopToast.usesTopToastFeedback)
         #expect(ActiveWorkoutLayoutDemoVariant.v04InlineSetRest.usesInlineRestFeedback)
 
@@ -259,43 +275,116 @@ struct ActiveWorkoutSnackbarLayoutTests {
     }
 
     #if canImport(UIKit)
-    @Test("Export rendered snapshots for ExercisePicker and ActiveWorkout V01..V04 demos")
+    @Test("Export TK1 390x844 visual evidence for all redesigned surfaces")
     func exportWorkoutAndPickerSnapshots() async throws {
-        guard let rawDir = ProcessInfo.processInfo.environment["VS_WORKOUT_PICKER_SNAPSHOT_DIR"],
+        let environment = ProcessInfo.processInfo.environment
+        let arguments = ProcessInfo.processInfo.arguments
+        let argumentDir: String? = if let index = arguments.firstIndex(of: "-VS_WORKOUT_PICKER_SNAPSHOT_DIR"),
+                                      arguments.indices.contains(arguments.index(after: index)) {
+            arguments[arguments.index(after: index)]
+        } else {
+            nil
+        }
+        guard let rawDir = environment["VS_WORKOUT_PICKER_SNAPSHOT_DIR"] ?? argumentDir,
               !rawDir.isEmpty else {
             return
         }
         let outputDir = URL(fileURLWithPath: rawDir, isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
-        let pickerContainer = ContentViewPreviewFixtures.makeSeededPickerContainer()
-        let pickerLight = ExercisePickerView(
-            initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
-            onConfirm: { _ in }
-        )
-        .modelContainer(pickerContainer)
-        .designThemePreview()
-        let pickerImg = try await TK1SnapshotRenderer.render(
-            pickerLight,
-            size: CGSize(width: 390, height: 844),
+        func export(_ view: AnyView, name: String, appearance: ColorScheme) async throws {
+            let image = try await TK1SnapshotRenderer.render(
+                view, size: CGSize(width: 390, height: 844), appearance: appearance
+            )
+            let data = try #require(image.pngData())
+            #expect(image.cgImage?.width == 1170)
+            #expect(image.cgImage?.height == 2532)
+            #expect(data.count > 15_000)
+            try data.write(to: outputDir.appendingPathComponent(name), options: .atomic)
+        }
+
+        let appContainer = ContentViewPreviewFixtures.makeSeededAppContainer()
+        try await export(
+            AnyView(ContentView(initialTab: .overview).modelContainer(appContainer).designThemePreview()),
+            name: "tab1-overview-light-390x844.png",
             appearance: .light
         )
-        let pickerData = try #require(pickerImg.pngData())
-        try pickerData.write(to: outputDir.appendingPathComponent("picker-liquid-glass-overlay-light-390x844.png"))
-        #expect(pickerData.count > 15_000)
 
-        for variant in ActiveWorkoutLayoutDemoVariant.allCases {
-            let demoView = ActiveWorkoutPreview(largeMode: false, initialVariant: variant)
-            let demoImg = try await TK1SnapshotRenderer.render(
-                demoView,
-                size: CGSize(width: 390, height: 844),
-                appearance: .light
+        let historyContainer = ContentViewPreviewFixtures.makeSeededAppContainer()
+        let history = ContentView(initialTab: .workout)
+            .modelContainer(historyContainer)
+            .environment(\.workoutListSnapshotMode, .populated)
+            .environment(\.workoutListSnapshotRecords, ContentViewPreviewFixtures.sampleHealthKitWorkouts)
+            .designThemePreview()
+        try await export(AnyView(history), name: "tab2-unified-history-calendar-light-390x844.png", appearance: .light)
+
+        let filteredHistoryContainer = ContentViewPreviewFixtures.makeSeededAppContainer()
+        let filteredHistory = ContentView(initialTab: .workout)
+            .modelContainer(filteredHistoryContainer)
+            .environment(\.workoutListSnapshotMode, .populated)
+            .environment(\.workoutListSnapshotRecords, ContentViewPreviewFixtures.sampleHealthKitWorkouts)
+            .environment(\.workoutListSnapshotSelectedDay, ContentViewPreviewFixtures.referenceDate)
+            .preferredColorScheme(.dark)
+            .designThemePreview()
+        try await export(AnyView(filteredHistory), name: "tab2-unified-history-filtered-dark-390x844.png", appearance: .dark)
+
+        for (name, variant, keyboard, appearance) in [
+            ("workout-v02-bottom-cockpit-idle-light-390x844.png", ActiveWorkoutLayoutDemoVariant.v02GlassCockpit, false, ColorScheme.light),
+            ("workout-v02-bottom-cockpit-rest-keyboard-dark-390x844.png", ActiveWorkoutLayoutDemoVariant.v02GlassCockpit, true, ColorScheme.dark)
+        ] {
+            let view = ActiveWorkoutPreview(
+                initialVariant: variant,
+                initialSimulationAction: keyboard ? .rest60s : .none,
+                initialKeyboardVisible: keyboard
+            ).preferredColorScheme(appearance).designThemePreview()
+            try await export(AnyView(view), name: name, appearance: appearance)
+        }
+
+        let focusVariants: [(String, FocusStageLayoutVariant)] = [
+            ("focus-v01-giant-chrono-390x844.png", .v01MinimalGiantChrono),
+            ("focus-v02-dual-glass-390x844.png", .v02DualGlassCockpit),
+            ("focus-v03-kinetic-ring-390x844.png", .v03KineticRingSplit),
+            ("focus-v04-swiss-dial-390x844.png", .v04SwissEditorialDial)
+        ]
+        for (name, focusVariant) in focusVariants {
+            let view = ActiveWorkoutPreview(
+                largeMode: true,
+                initialFocusVariant: focusVariant
+            ).designThemePreview()
+            try await export(AnyView(view), name: name, appearance: .light)
+        }
+
+        let pickerContainer = ContentViewPreviewFixtures.makeSeededPickerContainer()
+        let pickerVariants: [(String, ExercisePickerLayoutVariant, ColorScheme)] = [
+            ("picker-v01-top-sticky-light-390x844.png", .v01TopStickyFilterFullWidth, .light),
+            ("picker-v02-unified-menu-light-390x844.png", .v02TopUnifiedMenuContextualDock, .light),
+            ("picker-v03-pure-dual-glass-dark-390x844.png", .v03PureTranslucentDualGlass, .dark),
+            ("picker-v04-slim-rail-light-390x844.png", .v04SlimRailSplitBottomOrb, .light)
+        ]
+        for (name, variant, appearance) in pickerVariants {
+            let picker = ExercisePickerView(
+                initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+                layoutVariant: variant,
+                onConfirm: { _ in }
             )
-            let demoData = try #require(demoImg.pngData())
-            try demoData.write(
-                to: outputDir.appendingPathComponent("active-workout-\(variant.shortCode.lowercased())-light-390x844.png")
-            )
-            #expect(demoData.count > 15_000)
+            .modelContainer(pickerContainer)
+            .preferredColorScheme(appearance)
+            .designThemePreview()
+            try await export(AnyView(picker), name: name, appearance: appearance)
+        }
+
+        UserDefaults.standard.set(WorkoutDisplayMode.tiled.rawValue, forKey: "activeWorkoutDisplayMode")
+        let emptyVariants: [(String, EmptyWorkoutStageVariant)] = [
+            ("empty-workout-v01-390x844.png", .v01MinimalCenteredHint),
+            ("empty-workout-v02-390x844.png", .v02SingleDashedSlot),
+            ("empty-workout-v03-390x844.png", .v03CompactMusclePills),
+            ("empty-workout-v04-390x844.png", .v04RepeatLastSessionHint)
+        ]
+        for (name, variant) in emptyVariants {
+            let empty = ActiveWorkoutView(source: .blank, emptyStageVariant: variant)
+                .modelContainer(ContentViewPreviewFixtures.makeSeededAppContainer())
+                .designThemePreview()
+            try await export(AnyView(empty), name: name, appearance: .light)
         }
     }
     #endif

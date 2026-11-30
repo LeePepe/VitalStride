@@ -19,7 +19,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         #expect(variants.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
 
         #expect(ActiveWorkoutLayoutDemoVariant.v01CleanStream.usesBottomFeedbackDock)
-        #expect(!ActiveWorkoutLayoutDemoVariant.v02GlassCockpit.usesBottomFeedbackDock)
+        #expect(ActiveWorkoutLayoutDemoVariant.v02GlassCockpit.usesBottomFeedbackDock)
         #expect(ActiveWorkoutLayoutDemoVariant.v03HeroChronoTopToast.usesTopToastFeedback)
         #expect(ActiveWorkoutLayoutDemoVariant.v04InlineSetRest.usesInlineRestFeedback)
 
@@ -247,7 +247,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         }
     }
 
-    @Test("Export rendered snapshots for ActiveWorkout dual-overlay states (idle, rest, keyboard + rest, dark)")
+    @Test("Export TK1 390x844 visual evidence for all redesigned surfaces")
     func exportSnackbarKeyboardOverlaySnapshots() async throws {
         guard let rawDir = ProcessInfo.processInfo.environment["VS_SNACKBAR_OVERLAY_SNAPSHOT_DIR"],
               !rawDir.isEmpty else {
@@ -256,29 +256,72 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         let outputDir = URL(fileURLWithPath: rawDir, isDirectory: true)
         try FileManager.default.createDirectory(at: outputDir, withIntermediateDirectories: true)
 
-        let scenarios: [(name: String, action: ActiveWorkoutPreviewSimulationAction, keyboard: Bool, scheme: ColorScheme)] = [
-            ("v01-idle-no-keyboard-light-390x844.png", .none, false, .light),
-            ("v01-rest60s-no-keyboard-light-390x844.png", .rest60s, false, .light),
-            ("v01-rest60s-keyboard-visible-light-390x844.png", .rest60s, true, .light),
-            ("v01-rest60s-keyboard-visible-dark-390x844.png", .rest60s, true, .dark),
-            ("v01-undo-keyboard-visible-light-390x844.png", .undoBanner, true, .light),
-        ]
-
-        for scenario in scenarios {
-            let preview = ActiveWorkoutPreview(
-                largeMode: false,
-                initialVariant: .v01CleanStream,
-                initialSimulationAction: scenario.action,
-                initialKeyboardVisible: scenario.keyboard
-            )
+        func export(_ view: AnyView, name: String, appearance: ColorScheme) async throws {
             let image = try await TK1SnapshotRenderer.render(
-                preview,
-                size: CGSize(width: 390, height: 844),
-                appearance: scenario.scheme
+                view, size: CGSize(width: 390, height: 844), appearance: appearance
             )
             let data = try #require(image.pngData())
-            try data.write(to: outputDir.appendingPathComponent(scenario.name))
+            #expect(image.cgImage?.width == 1170)
+            #expect(image.cgImage?.height == 2532)
             #expect(data.count > 15_000)
+            try data.write(to: outputDir.appendingPathComponent(name), options: .atomic)
+        }
+
+        let appContainer = ContentViewPreviewFixtures.makeSeededAppContainer()
+        try await export(
+            AnyView(ContentView(initialTab: .overview).modelContainer(appContainer).designThemePreview()),
+            name: "tab1-overview-light-390x844.png",
+            appearance: .light
+        )
+
+        let historyContainer = ContentViewPreviewFixtures.makeSeededAppContainer()
+        let history = WorkoutListView()
+            .modelContainer(historyContainer)
+            .environment(AppNavigation(selectedTab: .workout))
+            .environment(\.workoutListSnapshotMode, .populated)
+            .environment(\.workoutListSnapshotRecords, ContentViewPreviewFixtures.sampleHealthKitWorkouts)
+            .designThemePreview()
+        try await export(AnyView(history), name: "tab2-unified-history-calendar-light-390x844.png", appearance: .light)
+        try await export(AnyView(history.preferredColorScheme(.dark)), name: "tab2-unified-history-filtered-dark-390x844.png", appearance: .dark)
+
+        for (name, keyboard, scheme) in [
+            ("workout-v02-bottom-cockpit-idle-light-390x844.png", false, ColorScheme.light),
+            ("workout-v02-bottom-cockpit-rest-keyboard-dark-390x844.png", true, ColorScheme.dark)
+        ] {
+            let view = ActiveWorkoutPreview(
+                initialVariant: .v02GlassCockpit,
+                initialSimulationAction: keyboard ? .rest60s : .none,
+                initialKeyboardVisible: keyboard
+            ).preferredColorScheme(scheme).designThemePreview()
+            try await export(AnyView(view), name: name, appearance: scheme)
+        }
+
+        for (name, focusVariant) in [
+            ("focus-v01-giant-chrono-390x844.png", FocusStageLayoutVariant.v01MinimalGiantChrono),
+            ("focus-v02-dual-glass-390x844.png", FocusStageLayoutVariant.v02DualGlassCockpit),
+            ("focus-v03-kinetic-ring-390x844.png", FocusStageLayoutVariant.v03KineticRingSplit),
+            ("focus-v04-swiss-dial-390x844.png", FocusStageLayoutVariant.v04SwissEditorialDial)
+        ] {
+            let view = ActiveWorkoutPreview(
+                largeMode: true,
+                initialFocusVariant: focusVariant
+            ).designThemePreview()
+            try await export(AnyView(view), name: name, appearance: .light)
+        }
+
+        let pickerContainer = ContentViewPreviewFixtures.makeSeededPickerContainer()
+        for (name, scheme) in [
+            ("picker-dual-glass-light-390x844.png", ColorScheme.light),
+            ("picker-dual-glass-dark-390x844.png", ColorScheme.dark)
+        ] {
+            let picker = ExercisePickerView(
+                initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+                onConfirm: { _ in }
+            )
+            .modelContainer(pickerContainer)
+            .preferredColorScheme(scheme)
+            .designThemePreview()
+            try await export(AnyView(picker), name: name, appearance: scheme)
         }
     }
     #endif

@@ -497,7 +497,11 @@ struct OverviewEmptyState: View {
 }
 
 #Preview {
-    OverviewView()
-        .modelContainer(try! ModelContainerConfiguration.makeTestContainer())
-        .designThemePreview()
+    if let container = try? ModelContainerConfiguration.makeTestContainer() {
+        OverviewView()
+            .modelContainer(container)
+            .designThemePreview()
+    } else {
+        Text(String(localized: "overview_preview_unavailable", comment: "Overview preview fallback"))
+    }
 }

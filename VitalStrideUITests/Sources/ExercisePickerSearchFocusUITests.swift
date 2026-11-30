@@ -361,14 +361,16 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         )
     }
 
-    /// Capture the bottom dock both collapsed-icon idle and expanded-focused as visual evidence.
+    /// Capture the bottom dock both unfocused-idle (always-visible search + compact create + confirm)
+    /// and focused-typing as visual evidence.
     @MainActor
     func test_capturePersistentSearchStateScreenshots() throws {
         let app = launchPicker(mode: "single")
-        let searchIcon = app.buttons["exercise_picker_search"]
-        XCTAssertTrue(searchIcon.waitForExistence(timeout: UITestTimeout.uiSettle))
-        XCTAssertTrue(waitForElementTapReadiness(in: app, element: searchIcon))
-        XCTAssertFalse(app.textFields["exercise_picker_search_field"].exists)
+        let idleSearchField = app.textFields["exercise_picker_search_field"]
+        XCTAssertTrue(idleSearchField.waitForExistence(timeout: UITestTimeout.uiSettle))
+        XCTAssertTrue(waitForElementTapReadiness(in: app, element: idleSearchField))
+        XCTAssertTrue(app.buttons["exercise_picker_create"].isHittable)
+        XCTAssertTrue(app.buttons["exercise_picker_confirm"].isHittable)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         let idleScreenshot = XCUIScreen.main.screenshot()
         let idleAttachment = XCTAttachment(screenshot: idleScreenshot)
@@ -376,7 +378,7 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         idleAttachment.lifetime = .keepAlways
         add(idleAttachment)
 
-        // Expand and focus the search field before capturing the typing state.
+        // Focus the always-visible search field before capturing the typing state.
         let searchField = openSearchField(in: app)
         searchField.typeText("bench")
         XCTAssertTrue(waitForFocusedSearchFieldReady(in: app, text: "bench"),
@@ -406,7 +408,7 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         return app
     }
 
-    /// Expand the collapsed search icon button (when present) and focus the bottom search input.
+    /// Focus the always-expanded bottom search input.
     @MainActor
     private func openSearchField(in app: XCUIApplication) -> XCUIElement {
         _ = app.navigationBars.firstMatch.waitForExistence(timeout: UITestTimeout.uiSettle)
@@ -417,8 +419,6 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         var lastWindowFrame: CGRect = .zero
         var readyField: XCUIElement?
 
-        let searchIcon = app.buttons["exercise_picker_search"]
-        var hasTappedSearchIcon = false
         while Date() < deadline {
             let currentField = app.textFields["exercise_picker_search_field"]
             let currentWindow = app.windows.firstMatch
@@ -435,13 +435,6 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
                     readyField = currentField
                     break
                 }
-            } else if !hasTappedSearchIcon, searchIcon.exists,
-                      searchFieldTapReadiness(fieldExists: true,
-                                              fieldFrame: searchIcon.frame,
-                                              windowFrame: lastWindowFrame,
-                                              isHittable: searchIcon.isHittable) {
-                searchIcon.tap()
-                hasTappedSearchIcon = true
             }
             RunLoop.current.run(until: Date().addingTimeInterval(0.05))
         }
@@ -454,6 +447,9 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         if !targetField.hasKeyboardFocus {
             targetField.tap()
         }
+        if !waitForKeyboardOrFocusedField(in: app, field: targetField, timeout: 2.5) {
+            targetField.coordinate(withNormalizedOffset: CGVector(dx: 0.35, dy: 0.5)).tap()
+        }
         XCTAssertTrue(waitForKeyboardOrFocusedField(in: app, field: targetField),
                       "Keyboard did not appear after focusing search field")
         return targetField
@@ -461,15 +457,14 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
 
     @MainActor
     private func assertSearchReset(in app: XCUIApplication) {
-        let searchIcon = app.buttons["exercise_picker_search"]
-        let collapsed = expectation(
+        let searchField = app.textFields["exercise_picker_search_field"]
+        let fieldReady = expectation(
             for: NSPredicate(format: "exists == true"),
-            evaluatedWith: searchIcon, handler: nil)
+            evaluatedWith: searchField, handler: nil)
         let noKeyboard = expectation(for: NSPredicate(format: "exists == false"),
                                      evaluatedWith: app.keyboards.firstMatch, handler: nil)
-        wait(for: [collapsed, noKeyboard], timeout: UITestTimeout.uiSettle)
-        XCTAssertTrue(waitForElementTapReadiness(in: app, element: searchIcon))
-        XCTAssertFalse(app.textFields["exercise_picker_search_field"].exists)
+        wait(for: [fieldReady, noKeyboard], timeout: UITestTimeout.uiSettle)
+        XCTAssertTrue(waitForElementTapReadiness(in: app, element: searchField))
         XCTAssertFalse(app.buttons["exercise_picker_search_clear"].exists)
         XCTAssertTrue(app.buttons["exercise_picker_create"].isHittable)
         XCTAssertTrue(app.buttons["exercise_picker_confirm"].isHittable)
@@ -516,9 +511,12 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
     }
 
     @MainActor
-    private func waitForKeyboardOrFocusedField(in app: XCUIApplication,
-                                               field: XCUIElement) -> Bool {
-        let deadline = Date().addingTimeInterval(UITestTimeout.uiSettle)
+    private func waitForKeyboardOrFocusedField(
+        in app: XCUIApplication,
+        field: XCUIElement,
+        timeout: TimeInterval = UITestTimeout.uiSettle
+    ) -> Bool {
+        let deadline = Date().addingTimeInterval(timeout)
         while Date() < deadline {
             if field.hasKeyboardFocus || app.keyboards.firstMatch.exists {
                 return true

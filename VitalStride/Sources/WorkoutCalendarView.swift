@@ -3,9 +3,13 @@ import Foundation
 import HealthKitService
 import SwiftUI
 
-enum ViewMode: String, CaseIterable {
-    case list
-    case calendar
+// swiftlint:disable no_hardcoded_chinese
+
+enum WorkoutCalendarDisplayDensity: String, CaseIterable, Identifiable, Sendable {
+    case month
+    case week
+
+    var id: String { rawValue }
 }
 
 @MainActor
@@ -40,8 +44,21 @@ enum WorkoutCalendarGrouping {
 /// accessibility audit pass (T014) land in later tasks.
 struct WorkoutCalendarView: View {
     let workouts: [UnifiedWorkout]
+    let showsSelectedDayWorkouts: Bool
+    let onDaySelected: (Date?) -> Void
 
     @Environment(\.theme) private var theme
+    @State private var displayDensity: WorkoutCalendarDisplayDensity = .month
+
+    init(
+        workouts: [UnifiedWorkout],
+        showsSelectedDayWorkouts: Bool = true,
+        onDaySelected: @escaping (Date?) -> Void = { _ in }
+    ) {
+        self.workouts = workouts
+        self.showsSelectedDayWorkouts = showsSelectedDayWorkouts
+        self.onDaySelected = onDaySelected
+    }
 
     private var calendar: Calendar { Calendar.current }
 
@@ -130,6 +147,17 @@ struct WorkoutCalendarView: View {
         return cells
     }
 
+    private var compactWeekCells: [Date] {
+        let reference = selectedDay
+            ?? workouts.first.map(\.startDate)
+            ?? monthAnchor
+        let start = calendar.dateInterval(of: .weekOfYear, for: reference)?.start
+            ?? calendar.startOfDay(for: reference)
+        return (0..<7).compactMap {
+            calendar.date(byAdding: .day, value: $0, to: start).map(calendar.startOfDay)
+        }
+    }
+
     private let gridColumns: [GridItem] = Array(
         repeating: GridItem(.flexible(), spacing: 4),
         count: 7
@@ -137,7 +165,7 @@ struct WorkoutCalendarView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 12) {
+            HStack(spacing: 8) {
                 Button {
                     goToAdjacentMonth(by: -1)
                 } label: {
@@ -146,15 +174,10 @@ struct WorkoutCalendarView: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.borderless)
-                .accessibilityLabel(
-                    Text(
-                        "workout_calendar_previous_month",
-                        comment: "Previous-month button accessibility label."
-                    )
-                )
+                .accessibilityLabel(String(localized: "workout_calendar_previous_month", comment: "Previous-month button"))
 
                 Text(monthTitle)
-                    .font(.title3.weight(.semibold))
+                    .font(.headline.weight(.semibold))
                     .frame(maxWidth: .infinity, alignment: .center)
                     .accessibilityAddTraits(.isHeader)
 
@@ -166,39 +189,71 @@ struct WorkoutCalendarView: View {
                         .frame(minWidth: 44, minHeight: 44)
                 }
                 .buttonStyle(.borderless)
+                .accessibilityLabel(String(localized: "workout_calendar_next_month", comment: "Next-month button"))
+
+                Button {
+                    withAnimation(.snappy(duration: 0.22)) {
+                        displayDensity = displayDensity == .month ? .week : .month
+                    }
+                } label: {
+                    Image(systemName: displayDensity == .month ? "chevron.up" : "chevron.down")
+                        .font(.caption.weight(.bold))
+                        .frame(minWidth: 44, minHeight: 44)
+                }
+                .buttonStyle(.borderless)
                 .accessibilityLabel(
-                    Text(
-                        "workout_calendar_next_month",
-                        comment: "Next-month button accessibility label."
+                    String(
+                        localized: displayDensity == .month ? "收起" : "展开",
+                        comment: "Toggle calendar density"
                     )
                 )
             }
             .padding(.horizontal)
 
-            LazyVGrid(columns: gridColumns, spacing: 4) {
-                ForEach(orderedWeekdayLabels, id: \.self) { label in
-                    Text(label)
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(theme.secondaryForeground)
-                        .frame(maxWidth: .infinity, minHeight: 24)
-                        .accessibilityHidden(true)
-                }
+            if displayDensity == .month {
+                LazyVGrid(columns: gridColumns, spacing: 4) {
+                    ForEach(orderedWeekdayLabels, id: \.self) { label in
+                        Text(label)
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.secondaryForeground)
+                            .frame(maxWidth: .infinity, minHeight: 24)
+                            .accessibilityHidden(true)
+                    }
 
-                ForEach(Array(monthCells.enumerated()), id: \.offset) { _, day in
-                    dayCell(for: day)
+                    ForEach(Array(monthCells.enumerated()), id: \.offset) { _, day in
+                        dayCell(for: day)
+                    }
                 }
+                .padding(.horizontal)
+            } else {
+                LazyVGrid(columns: gridColumns, spacing: 4) {
+                    ForEach(orderedWeekdayLabels, id: \.self) { label in
+                        Text(label)
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(theme.secondaryForeground)
+                            .frame(maxWidth: .infinity, minHeight: 20)
+                            .accessibilityHidden(true)
+                    }
+                    ForEach(compactWeekCells, id: \.self) { day in
+                        dayCell(for: day)
+                    }
+                }
+                .padding(.horizontal)
             }
-            .padding(.horizontal)
 
-            if let selectedDay,
+            if showsSelectedDayWorkouts,
+               let selectedDay,
                let workoutsForDay = workoutsByDay[selectedDay],
                !workoutsForDay.isEmpty {
                 selectedDaySection(day: selectedDay, workouts: workoutsForDay)
             }
-
-            Spacer(minLength: 0)
         }
-        .padding(.vertical)
+        .padding(.vertical, 8)
+        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .strokeBorder(Color.primary.opacity(0.06), lineWidth: 1)
+        }
     }
 
     @ViewBuilder
@@ -211,6 +266,7 @@ struct WorkoutCalendarView: View {
             Button {
                 guard hasWorkout else { return }
                 selectedDay = (selectedDay == day) ? nil : day
+                onDaySelected(selectedDay)
             } label: {
                 Text("\(dayNumber)")
                     .font(TypeScale.num)
@@ -334,6 +390,7 @@ struct WorkoutCalendarView: View {
         }
         monthAnchor = normalized
         selectedDay = nil
+        onDaySelected(nil)
     }
 }
 

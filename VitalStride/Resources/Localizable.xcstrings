@@ -1,6 +1,27 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "尚未添加训练动作": {
+      "comment": "Empty workout title",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No exercises yet" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "尚未添加训练动作" } }
+      }
+    },
+    "点击右下角 + 添加第一个动作": {
+      "comment": "Empty workout hint",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Tap the + button to add your first exercise" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "点击右下角 + 添加第一个动作" } }
+      }
+    },
+    "沿用上次训练动作": {
+      "comment": "Repeat last workout action",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Repeat last workout exercises" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "沿用上次训练动作" } }
+      }
+    },
     "picker.create": {
       "comment": "Exercise picker redesign",
       "localizations": {
@@ -13503,7 +13524,22 @@
     "模拟休息 60s": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Simulate 60s Rest"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"模拟休息 60s"}}}},
     "模拟撤销提示": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Simulate Undo Toast"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"模拟撤销提示"}}}},
     "active_workout.rest_snackbar.label": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Rest"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"休息"}}}},
-    "active_workout.preview.simulate_keyboard": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Keyboard"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"键盘弹出"}}}}
+    "active_workout.preview.simulate_keyboard": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Keyboard"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"键盘弹出"}}}},
+    "今日总结": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Today"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"今日总结"}}}},
+    "历史": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"History"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"历史"}}}},
+    "显示全部": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Show all"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"显示全部"}}}},
+    "新建动作": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"New exercise"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"新建动作"}}}},
+    "专注驾驶舱": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Focus cockpit"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"专注驾驶舱"}}}},
+    "workout_history_filter_format": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"%@ · %lld workouts"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"%@ · %lld次训练"}}}},
+    "overview_preview_unavailable": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Preview unavailable"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"预览暂不可用"}}}},
+    "active_workout.empty.ready_title": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Start your first exercise"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"开始第一个动作"}}}},
+    "active_workout.empty.ready_subtitle": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Choose an exercise to log your first set"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"选择动作后即可记录第一组训练"}}}},
+    "active_workout.empty.set_one": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"1  — kg × — reps"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"1  — kg × — 次"}}}},
+    "active_workout.empty.set_two": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"2  — kg × — reps"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"2  — kg × — 次"}}}},
+    "active_workout.empty.choose_library": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Choose from exercise library"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"从动作库选择动作"}}}},
+    "active_workout.empty.muscle_title": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Start by target muscle"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"按目标部位快速开始"}}}},
+    "active_workout.empty.core_title": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Quick-add your core exercises"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"常练核心动作一键直加"}}}},
+    "active_workout.empty.core_empty": {"localizations":{"en":{"stringUnit":{"state":"translated","value":"Your exercise library will appear here"}},"zh-Hans":{"stringUnit":{"state":"translated","value":"动作库准备好后，可在这里快速添加常练动作"}}}}
   },
   "version": "1.0"
 }
