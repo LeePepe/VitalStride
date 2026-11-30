@@ -361,14 +361,16 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         )
     }
 
-    /// Capture the bottom dock both collapsed-icon idle and expanded-focused as visual evidence.
+    /// Capture the bottom dock both unfocused-idle (always-visible search + compact create + confirm)
+    /// and focused-typing as visual evidence.
     @MainActor
     func test_capturePersistentSearchStateScreenshots() throws {
         let app = launchPicker(mode: "single")
-        let searchIcon = app.buttons["exercise_picker_search"]
-        XCTAssertTrue(searchIcon.waitForExistence(timeout: UITestTimeout.uiSettle))
-        XCTAssertTrue(waitForElementTapReadiness(in: app, element: searchIcon))
-        XCTAssertFalse(app.textFields["exercise_picker_search_field"].exists)
+        let idleSearchField = app.textFields["exercise_picker_search_field"]
+        XCTAssertTrue(idleSearchField.waitForExistence(timeout: UITestTimeout.uiSettle))
+        XCTAssertTrue(waitForElementTapReadiness(in: app, element: idleSearchField))
+        XCTAssertTrue(app.buttons["exercise_picker_create"].isHittable)
+        XCTAssertTrue(app.buttons["exercise_picker_confirm"].isHittable)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         let idleScreenshot = XCUIScreen.main.screenshot()
         let idleAttachment = XCTAttachment(screenshot: idleScreenshot)
@@ -376,7 +378,7 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         idleAttachment.lifetime = .keepAlways
         add(idleAttachment)
 
-        // Expand and focus the search field before capturing the typing state.
+        // Focus the always-visible search field before capturing the typing state.
         let searchField = openSearchField(in: app)
         searchField.typeText("bench")
         XCTAssertTrue(waitForFocusedSearchFieldReady(in: app, text: "bench"),
@@ -461,15 +463,14 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
 
     @MainActor
     private func assertSearchReset(in app: XCUIApplication) {
-        let searchIcon = app.buttons["exercise_picker_search"]
-        let collapsed = expectation(
+        let searchField = app.textFields["exercise_picker_search_field"]
+        let fieldReady = expectation(
             for: NSPredicate(format: "exists == true"),
-            evaluatedWith: searchIcon, handler: nil)
+            evaluatedWith: searchField, handler: nil)
         let noKeyboard = expectation(for: NSPredicate(format: "exists == false"),
                                      evaluatedWith: app.keyboards.firstMatch, handler: nil)
-        wait(for: [collapsed, noKeyboard], timeout: UITestTimeout.uiSettle)
-        XCTAssertTrue(waitForElementTapReadiness(in: app, element: searchIcon))
-        XCTAssertFalse(app.textFields["exercise_picker_search_field"].exists)
+        wait(for: [fieldReady, noKeyboard], timeout: UITestTimeout.uiSettle)
+        XCTAssertTrue(waitForElementTapReadiness(in: app, element: searchField))
         XCTAssertFalse(app.buttons["exercise_picker_search_clear"].exists)
         XCTAssertTrue(app.buttons["exercise_picker_create"].isHittable)
         XCTAssertTrue(app.buttons["exercise_picker_confirm"].isHittable)
