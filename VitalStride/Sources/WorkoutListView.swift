@@ -44,6 +44,10 @@ private struct WorkoutListSnapshotRecordsKey: EnvironmentKey {
     static let defaultValue: [HealthWorkoutRecord] = []
 }
 
+private struct WorkoutListSnapshotSelectedDayKey: EnvironmentKey {
+    static let defaultValue: Date? = nil
+}
+
 extension EnvironmentValues {
     var workoutListSnapshotMode: WorkoutListSnapshotMode {
         get { self[WorkoutListSnapshotModeKey.self] }
@@ -53,6 +57,11 @@ extension EnvironmentValues {
     var workoutListSnapshotRecords: [HealthWorkoutRecord] {
         get { self[WorkoutListSnapshotRecordsKey.self] }
         set { self[WorkoutListSnapshotRecordsKey.self] = newValue }
+    }
+
+    var workoutListSnapshotSelectedDay: Date? {
+        get { self[WorkoutListSnapshotSelectedDayKey.self] }
+        set { self[WorkoutListSnapshotSelectedDayKey.self] = newValue }
     }
 }
 
@@ -92,6 +101,7 @@ struct WorkoutListView: View {
     @Environment(\.theme) private var theme
     @Environment(\.workoutListSnapshotMode) private var snapshotMode
     @Environment(\.workoutListSnapshotRecords) private var snapshotRecords
+    @Environment(\.workoutListSnapshotSelectedDay) private var snapshotSelectedDay
 
     @ViewBuilder
     private func listContent(
@@ -346,7 +356,12 @@ struct WorkoutListView: View {
                 ActiveWorkoutView(source: pendingSource ?? .blank)
             }
             #endif
-            .onAppear { triggerResumeIfNeeded() }
+            .onAppear {
+                if snapshotMode != .live, let snapshotSelectedDay {
+                    selectedHistoryDay = snapshotSelectedDay
+                }
+                triggerResumeIfNeeded()
+            }
             .onChange(of: navigation.crashRecoveryResume?.persistentModelID) { _, _ in
                 triggerResumeIfNeeded()
             }

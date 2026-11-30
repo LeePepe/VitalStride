@@ -311,14 +311,22 @@ struct ActiveWorkoutSnackbarLayoutTests {
         )
 
         let historyContainer = ContentViewPreviewFixtures.makeSeededAppContainer()
-        let history = WorkoutListView()
+        let history = ContentView(initialTab: .workout)
             .modelContainer(historyContainer)
-            .environment(AppNavigation(selectedTab: .workout))
             .environment(\.workoutListSnapshotMode, .populated)
             .environment(\.workoutListSnapshotRecords, ContentViewPreviewFixtures.sampleHealthKitWorkouts)
             .designThemePreview()
         try await export(AnyView(history), name: "tab2-unified-history-calendar-light-390x844.png", appearance: .light)
-        try await export(AnyView(history.preferredColorScheme(.dark)), name: "tab2-unified-history-filtered-dark-390x844.png", appearance: .dark)
+
+        let filteredHistoryContainer = ContentViewPreviewFixtures.makeSeededAppContainer()
+        let filteredHistory = ContentView(initialTab: .workout)
+            .modelContainer(filteredHistoryContainer)
+            .environment(\.workoutListSnapshotMode, .populated)
+            .environment(\.workoutListSnapshotRecords, ContentViewPreviewFixtures.sampleHealthKitWorkouts)
+            .environment(\.workoutListSnapshotSelectedDay, ContentViewPreviewFixtures.referenceDate)
+            .preferredColorScheme(.dark)
+            .designThemePreview()
+        try await export(AnyView(filteredHistory), name: "tab2-unified-history-filtered-dark-390x844.png", appearance: .dark)
 
         for (name, variant, keyboard, appearance) in [
             ("workout-v02-bottom-cockpit-idle-light-390x844.png", ActiveWorkoutLayoutDemoVariant.v02GlassCockpit, false, ColorScheme.light),

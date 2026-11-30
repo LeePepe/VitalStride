@@ -42,28 +42,36 @@ struct ContentView: View {
         self._navigation = State(initialValue: AppNavigation(selectedTab: initialTab))
     }
 
-    var body: some View {
-        @Bindable var nav = navigation
-        ZStack(alignment: .bottomTrailing) {
-            TabView(selection: $nav.selectedTab) {
-                Tab(String(localized: "今日总结", comment: "Overview tab title"), systemImage: "sparkles.rectangle.stack.fill", value: .overview) {
-                    OverviewView()
-                }
-            .accessibilityLabel(String(localized: "今日总结", comment: "Overview tab a11y label"))
-
-            Tab(String(localized: "历史", comment: "History tab title"), systemImage: "calendar.badge.clock", value: .workout) {
-                WorkoutListView()
+    private func bottomNavigationBar(selectedTab: Binding<AppTab>) -> some View {
+        HStack(spacing: 12) {
+            HStack(spacing: 2) {
+                bottomTabButton(
+                    title: String(localized: "今日总结", comment: "Overview tab title"),
+                    systemImage: "sparkles.rectangle.stack.fill",
+                    tab: .overview,
+                    selection: selectedTab
+                )
+                bottomTabButton(
+                    title: String(localized: "历史", comment: "History tab title"),
+                    systemImage: "calendar.badge.clock",
+                    tab: .workout,
+                    selection: selectedTab
+                )
+                bottomTabButton(
+                    title: String(localized: "设置", comment: "Settings tab title"),
+                    systemImage: "gearshape.fill",
+                    tab: .settings,
+                    selection: selectedTab
+                )
             }
-            .accessibilityLabel(String(localized: "历史", comment: "History tab a11y label"))
+            .padding(5)
+            .background(Color.clear.glassEffect(.regular, in: Capsule()))
+            .overlay { Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
+            .accessibilityIdentifier("content_bottom_tab_bar")
 
-            Tab(String(localized: "设置", comment: "Settings tab title"), systemImage: "gearshape.fill", value: .settings) {
-                SettingsView()
-            }
-                .accessibilityLabel(String(localized: "设置", comment: "Settings tab a11y label"))
-            }
-            .padding(.bottom, 56)
+            Spacer(minLength: 0)
 
-            if nav.selectedTab == .overview || nav.selectedTab == .workout {
+            if selectedTab.wrappedValue == .overview || selectedTab.wrappedValue == .workout {
                 Button {
                     showingStartOptions = true
                 } label: {
@@ -75,11 +83,67 @@ struct ContentView: View {
                         .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
                 }
                 .buttonStyle(.plain)
-                .padding(.trailing, 16)
-                .padding(.bottom, 66)
                 .accessibilityLabel(String(localized: "开始训练", comment: "Start workout"))
                 .accessibilityIdentifier("content_start_workout_orb")
             }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 8)
+        .padding(.bottom, 8)
+        .frame(maxWidth: .infinity)
+        .background(.clear)
+    }
+
+    private func bottomTabButton(
+        title: String,
+        systemImage: String,
+        tab: AppTab,
+        selection: Binding<AppTab>
+    ) -> some View {
+        Button {
+            selection.wrappedValue = tab
+        } label: {
+            Label(title, systemImage: systemImage)
+                .font(.caption.weight(.semibold))
+                .labelStyle(.titleAndIcon)
+                .lineLimit(1)
+                .frame(minWidth: 76, minHeight: 40, maxHeight: 40)
+                .foregroundStyle(selection.wrappedValue == tab ? Color.accentColor : Color.secondary)
+                .background(
+                    selection.wrappedValue == tab
+                        ? Color.accentColor.opacity(0.12)
+                        : Color.clear,
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityValue(selection.wrappedValue == tab
+                            ? String(localized: "已选择", comment: "Selected tab")
+                            : "")
+    }
+
+    var body: some View {
+        @Bindable var nav = navigation
+        TabView(selection: $nav.selectedTab) {
+            Tab(String(localized: "今日总结", comment: "Overview tab title"), systemImage: "sparkles.rectangle.stack.fill", value: .overview) {
+                OverviewView()
+            }
+            .accessibilityLabel(String(localized: "今日总结", comment: "Overview tab a11y label"))
+
+            Tab(String(localized: "历史", comment: "History tab title"), systemImage: "calendar.badge.clock", value: .workout) {
+                WorkoutListView()
+            }
+            .accessibilityLabel(String(localized: "历史", comment: "History tab a11y label"))
+
+            Tab(String(localized: "设置", comment: "Settings tab title"), systemImage: "gearshape.fill", value: .settings) {
+                SettingsView()
+            }
+            .accessibilityLabel(String(localized: "设置", comment: "Settings tab a11y label"))
+        }
+        .toolbar(.hidden, for: .tabBar)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
+            bottomNavigationBar(selectedTab: $nav.selectedTab)
         }
         .environment(navigation)
         .detectsCrashRecovery(navigation: navigation)
@@ -116,7 +180,7 @@ struct ContentView: View {
 
 @MainActor
 enum ContentViewPreviewFixtures {
-    private static let referenceDate = Date(timeIntervalSince1970: 1_735_689_600) // 2025-01-01T00:00:00Z
+    static let referenceDate = Date(timeIntervalSince1970: 1_735_689_600) // 2025-01-01T00:00:00Z
     private static let benchPresetID = "550e8400-e29b-41d4-a716-446655440001"
     private static let latPulldownPresetID = "550e8400-e29b-41d4-a716-446655440015"
     private static let squatPresetID = "550e8400-e29b-41d4-a716-446655440030"

@@ -150,6 +150,11 @@ private final class ScrollArbitratorBox {
     var value = ExercisePickerScrollArbitrator()
 }
 
+private enum DualGlassFilterMode {
+    case muscle
+    case equipment
+}
+
 struct ExercisePickerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
@@ -166,6 +171,7 @@ struct ExercisePickerView: View {
     @State private var selectedIDs: Set<PersistentIdentifier> = []
     @State private var selectedExercises: [Exercise] = []
     @State private var selectedCountsByMuscle: [MuscleGroup: Int] = [:]
+    @State private var dualGlassFilterMode: DualGlassFilterMode = .muscle
     @State private var visibleEquipment: ExerciseSection?
     @State private var presentedSheet: PickerSheet?
     @State private var pendingDeletion: Exercise?
@@ -384,67 +390,108 @@ struct ExercisePickerView: View {
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .background(Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 18, style: .continuous)))
         .accessibilityIdentifier("exercise_picker_v01_top_filters")
     }
 
     private var pickerUnifiedMenuHeader: some View {
-        HStack(spacing: 8) {
-            Text(String(localized: "部位", comment: "Muscle filter label"))
-                .font(.caption.weight(.semibold))
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    muscleFilterChip(nil)
-                    ForEach(MuscleGroup.allCases, id: \.self) { muscleFilterChip($0) }
+        VStack(spacing: 8) {
+            ExercisePickerSearchField(text: $searchText)
+            HStack(spacing: 6) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        muscleFilterChip(nil)
+                        ForEach(MuscleGroup.allCases, id: \.self) { muscleFilterChip($0) }
+                    }
                 }
-            }
-            Menu {
-                Button(String(localized: "全部器械", comment: "All equipment filters")) { handleEquipmentFilterTap(nil) }
-                ForEach(availableEquipmentFilters, id: \.self) { equipment in
-                    Button(equipment.localizedName) { handleEquipmentFilterTap(equipment) }
+                Menu {
+                    Button(String(localized: "全部器械", comment: "All equipment filters")) { handleEquipmentFilterTap(nil) }
+                    ForEach(availableEquipmentFilters, id: \.self) { equipment in
+                        Button(equipment.localizedName) { handleEquipmentFilterTap(equipment) }
+                    }
+                } label: {
+                    Label(selectedEquipmentFilter?.localizedName ?? String(localized: "全部器械", comment: "All equipment menu"), systemImage: "chevron.down")
+                        .font(.caption.weight(.semibold))
+                        .lineLimit(1)
+                        .padding(.horizontal, 9)
+                        .frame(minHeight: 36)
+                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
                 }
-            } label: {
-                Label(selectedEquipmentFilter?.localizedName ?? String(localized: "全部器械", comment: "All equipment filters"), systemImage: "chevron.down")
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                    .frame(minHeight: 36)
-                    .background(Color.clear.glassEffect(.regular, in: Capsule()))
+                .accessibilityIdentifier("exercise_picker_equipment_menu")
+                pickerCreateCircle(size: 36, usesGlass: false)
             }
-            .accessibilityIdentifier("exercise_picker_equipment_menu")
-            Button { presentedSheet = .create } label: {
-                Image(systemName: "plus")
-                    .font(.subheadline.weight(.bold))
-                    .frame(width: 36, height: 36)
-                    .background(Color.clear.glassEffect(.regular, in: Circle()))
-            }
-            .accessibilityIdentifier("exercise_picker_create")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .accessibilityIdentifier("exercise_picker_v02_top_header")
+    }
+
+    private func pickerCreateCircle(size: CGFloat, usesGlass: Bool = true) -> some View {
+        Button { presentedSheet = .create } label: {
+            Image(systemName: "plus")
+                .font(.subheadline.weight(.bold))
+                .frame(width: size, height: size)
+                .foregroundStyle(Color.primary)
+                .background {
+                    if usesGlass {
+                        Color.clear.glassEffect(.regular, in: Circle())
+                    } else {
+                        Color(uiColor: .secondarySystemGroupedBackground)
+                    }
+                }
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
+        }
+        .buttonStyle(.plain)
+        .frame(width: size, height: size)
+        .contentShape(Circle())
+        .accessibilityLabel(String(localized: "picker.create", comment: "Create custom exercise"))
+        .accessibilityIdentifier("exercise_picker_create")
     }
 
     private var pickerDualGlassHeader: some View {
-        VStack(spacing: 6) {
-            HStack(spacing: 6) {
-                Text(String(localized: "部位", comment: "Muscle filter label"))
-                Spacer()
-                Text(String(localized: "器械", comment: "Equipment filter label"))
+        VStack(spacing: 8) {
+            HStack(spacing: 4) {
+                dualGlassModeButton(.muscle, title: String(localized: "部位", comment: "Muscle filter label"))
+                dualGlassModeButton(.equipment, title: String(localized: "器械", comment: "Equipment filter label"))
             }
-            .font(.caption.weight(.semibold))
-            .padding(.horizontal, 14)
-            .frame(height: 34)
+            .padding(4)
             .background(Color.clear.glassEffect(.regular, in: Capsule()))
-            .clipShape(Capsule())
-            .overlay {
+
+            ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 6) {
-                    muscleFilterChip(nil)
-                    ForEach(MuscleGroup.allCases.prefix(3), id: \.self) { muscleFilterChip($0) }
+                    if dualGlassFilterMode == .muscle {
+                        muscleFilterChip(nil)
+                        ForEach(MuscleGroup.allCases, id: \.self) { muscleFilterChip($0) }
+                    } else {
+                        equipmentFilterChip(label: String(localized: "全部器械", comment: "All equipment filters"), value: nil)
+                        ForEach(availableEquipmentFilters, id: \.self) { equipment in
+                            equipmentFilterChip(label: equipment.localizedName, value: equipment)
+                        }
+                    }
                 }
-                .opacity(0.01)
+                .padding(.horizontal, 4)
             }
+            .frame(height: 40)
         }
         .padding(.horizontal, 12)
         .padding(.top, 8)
+        .accessibilityIdentifier("exercise_picker_v03_dual_glass_filters")
+    }
+
+    private func dualGlassModeButton(_ mode: DualGlassFilterMode, title: String) -> some View {
+        Button {
+            dualGlassFilterMode = mode
+        } label: {
+            Text(title)
+                .font(.caption.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 30)
+                .foregroundStyle(dualGlassFilterMode == mode ? Color.primary : Color.secondary)
+                .background(
+                    dualGlassFilterMode == mode ? Color.primary.opacity(0.10) : Color.clear,
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(dualGlassFilterMode == mode ? .isSelected : [])
     }
 
     private var slimMuscleRail: some View {
@@ -519,12 +566,6 @@ struct ExercisePickerView: View {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "取消", comment: "Cancel button")) { dismiss() }
                         .foregroundStyle(Color.primary)
-                }
-                ToolbarItem(placement: .topBarTrailing) {
-                    Button(String(localized: "新建动作", comment: "Create custom exercise toolbar button"), systemImage: "plus") {
-                        presentedSheet = .create
-                    }
-                    .accessibilityIdentifier("exercise_picker_create_toolbar")
                 }
             }
             .sheet(item: $presentedSheet) { sheet in
@@ -750,31 +791,83 @@ struct ExercisePickerView: View {
 
     private var floatingSearchAndFilterPanel: some View {
         Group {
-            if layoutVariant == .v02TopUnifiedMenuContextualDock, selectedIDs.isEmpty {
-                EmptyView()
-            } else {
-                PickerBottomBar(
-                    searchText: $searchText,
-                    selectedCount: selectedIDs.count,
-                    isMultiSelect: isMultiSelect,
-                    isSearchExpanded: true,
-                    embedsInOuterDock: true,
-                    onCreate: { presentedSheet = .create },
-                    onConfirm: {
-                        if case .multiple(let onConfirm) = selectionMode {
-                            signposter.emitEvent("exercise_picker_confirm", "count=\(selectedIDs.count)")
-                            onConfirm(selectedExercises)
-                        }
-                        dismiss()
-                    }
-                )
-                .padding(.horizontal, 6)
-                .frame(height: 48)
-                .background { glassPanelBackground }
+            switch layoutVariant {
+            case .v02TopUnifiedMenuContextualDock:
+                if selectedIDs.isEmpty {
+                    EmptyView()
+                } else {
+                    pickerConfirmCapsule
+                }
+            case .v01TopStickyFilterFullWidth, .v03PureTranslucentDualGlass, .v04SlimRailSplitBottomOrb:
+                pickerSplitBottomDock
             }
         }
         .padding(.horizontal, Self.panelHorizontalInset)
         .padding(.bottom, 8)
+    }
+
+    private var pickerSplitBottomDock: some View {
+        HStack(spacing: 10) {
+            ExercisePickerSearchField(text: $searchText)
+                .frame(maxWidth: .infinity)
+            pickerCreateCircle(size: 48)
+            Button(action: confirmSelection) {
+                ZStack(alignment: .topTrailing) {
+                    Image(systemName: "checkmark")
+                        .font(.subheadline.weight(.bold))
+                        .frame(width: 48, height: 48)
+                        .foregroundStyle(selectedIDs.isEmpty ? Color.secondary : Color.primary)
+                        .background(Color.clear.glassEffect(.regular, in: Circle()))
+                    if !selectedIDs.isEmpty {
+                        Text("\(selectedIDs.count)")
+                            .font(.caption2.monospacedDigit().weight(.bold))
+                            .foregroundStyle(Color.white)
+                            .padding(4)
+                            .background(Color.accentColor, in: Circle())
+                            .offset(x: 2, y: -2)
+                    }
+                }
+            }
+            .buttonStyle(.plain)
+            .frame(width: 48, height: 48)
+            .contentShape(Circle())
+            .disabled(isMultiSelect && selectedIDs.isEmpty)
+            .accessibilityLabel(String(localized: "picker.done", comment: "Confirm exercise selection"))
+            .accessibilityValue(String(localized: "picker.selected.count \(selectedIDs.count)", comment: "Selected exercise count"))
+            .accessibilityIdentifier("exercise_picker_confirm")
+        }
+        .frame(height: 48)
+    }
+
+    private var pickerConfirmCapsule: some View {
+        Button(action: confirmSelection) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.bold))
+                Text(String(localized: "picker.done", comment: "Confirm exercise selection"))
+                Text("\(selectedIDs.count)")
+                    .font(.caption.monospacedDigit().weight(.bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.16), in: Capsule())
+            }
+            .font(.subheadline.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 44)
+        }
+        .buttonStyle(.plain)
+        .foregroundStyle(Color.primary)
+        .background { glassPanelBackground }
+        .accessibilityIdentifier("exercise_picker_confirm")
+        .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+        .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.84), value: selectedIDs.count)
+    }
+
+    private func confirmSelection() {
+        if case .multiple(let onConfirm) = selectionMode {
+            signposter.emitEvent("exercise_picker_confirm", "count=\(selectedIDs.count)")
+            onConfirm(selectedExercises)
+        }
+        dismiss()
     }
 
     @ViewBuilder
@@ -1610,10 +1703,12 @@ private struct FloatingPanelAttachment<Panel: View>: ViewModifier {
         if #available(iOS 26.0, macOS 26.0, *) {
             content.safeAreaBar(edge: .bottom, spacing: 0) {
                 panel
+                    .zIndex(10)
             }
         } else {
             content.overlay(alignment: .bottom) {
                 panel
+                    .zIndex(10)
                     .onGeometryChange(for: CGFloat.self) { proxy in
                         proxy.size.height
                     } action: { newHeight in
@@ -1873,6 +1968,51 @@ private enum PickerSheet: Identifiable {
     }
 }
 
+private struct ExercisePickerSearchField: View {
+    @Binding var text: String
+    @FocusState private var isFocused: Bool
+
+    var body: some View {
+        HStack(spacing: Space.xs) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(Color.secondary)
+                .accessibilityHidden(true)
+            TextField(String(localized: "搜索动作", comment: "Exercise search prompt"), text: $text)
+                .textFieldStyle(.plain)
+                .focused($isFocused)
+                .submitLabel(.search)
+                .accessibilityIdentifier("exercise_picker_search_field")
+            if !text.isEmpty {
+                Button {
+                    #if canImport(UIKit)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+                    #endif
+                    text = ""
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                        .foregroundStyle(Color.secondary)
+                        .frame(width: 20, height: 20)
+                        .frame(width: Space.minTapTarget, height: Space.minTapTarget)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "清除搜索", comment: "Clear search a11y label"))
+                .accessibilityIdentifier("exercise_picker_search_clear")
+            }
+        }
+        .padding(.leading, Space.sm)
+        .padding(.trailing, text.isEmpty ? Space.sm : 0)
+        .frame(minHeight: 48)
+        .background { Color.clear.glassEffect(.regular, in: Capsule()) }
+        .overlay {
+            Capsule().strokeBorder(
+                isFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.08),
+                lineWidth: 0.5
+            )
+        }
+        .accessibilityElement(children: .contain)
+    }
+}
+
 /// The production dock keeps search expanded so filtering is always one tap away;
 /// the create action remains a compact visual circle with a 44pt hit target.
 struct PickerBottomBar: View {
@@ -1927,7 +2067,7 @@ struct PickerBottomBar: View {
             .foregroundStyle(Color.accentColor)
             .frame(width: Space.minTapTarget, height: Space.minTapTarget)
             .accessibilityLabel(String(localized: "picker.create", comment: "Create custom exercise"))
-            .accessibilityIdentifier("exercise_picker_create")
+                .accessibilityIdentifier("exercise_picker_create_legacy_preview")
             Button(action: onConfirm) {
                 confirmButtonLabel(isConfirmDisabled: isConfirmDisabled)
             }

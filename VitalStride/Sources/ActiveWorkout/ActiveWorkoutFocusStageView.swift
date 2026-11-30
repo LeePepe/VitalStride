@@ -112,6 +112,7 @@ struct ActiveWorkoutFocusStageView: View {
                 .frame(maxWidth: .infinity)
                 .containerRelativeFrame(.horizontal)
             }
+            .contentMargins(.bottom, 112, for: .scrollContent)
         }
         .animation(
             reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84),
