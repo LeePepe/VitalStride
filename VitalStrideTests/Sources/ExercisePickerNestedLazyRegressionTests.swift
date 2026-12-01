@@ -28,7 +28,7 @@ struct ExercisePickerNestedLazyRegressionTests {
     /// or `.safeAreaInset` in the explanatory doc comments.
     private func exercisePickerCodeLines() throws -> [String] {
         // This test lives at VitalStrideTests/Sources/…; the source lives at
-        // VitalStride/Sources/ExercisePickerView.swift. Walk up to the repo
+        // VitalStride/Sources/ExercisePicker/ExercisePickerView.swift. Walk up to the repo
         // root and resolve the known path.
         let thisFile = URL(fileURLWithPath: #filePath)
         let repoRoot = thisFile
@@ -38,6 +38,7 @@ struct ExercisePickerNestedLazyRegressionTests {
         let source = repoRoot
             .appendingPathComponent("VitalStride")
             .appendingPathComponent("Sources")
+            .appendingPathComponent("ExercisePicker")
             .appendingPathComponent("ExercisePickerView.swift")
         let text = try String(contentsOf: source, encoding: .utf8)
 
@@ -57,17 +58,16 @@ struct ExercisePickerNestedLazyRegressionTests {
             }
     }
 
-    @Test("Equipment section list uses a single top-level LazyVGrid and is NOT wrapped in a LazyVStack")
+    @Test("Equipment section list uses one card LazyVGrid plus non-nested three-column filter grids")
     func outerSectionListIsEager() throws {
         let code = try exercisePickerCodeLines()
-        let lazyVGridOccurrences = code.filter { $0.contains("LazyVGrid(") }.count
+        let cardGridOccurrences = code.filter { $0.contains("LazyVGrid(columns: gridColumns") }.count
+        let filterGridOccurrences = code.filter { $0.contains("LazyVGrid(columns: filterGridColumns") }.count
 
-        // The exercise card grid must use a single top-level LazyVGrid with
-        // Section(header:) so all sections share one lazy virtualization pass.
-        #expect(
-            lazyVGridOccurrences == 1,
-            "Expected exactly one top-level LazyVGrid in ExercisePickerView, found \(lazyVGridOccurrences)."
-        )
+        // The exercise cards share one top-level LazyVGrid with Section(header:).
+        #expect(cardGridOccurrences == 1)
+        // Muscle and equipment drawers are independent, non-nested 3-column grids.
+        #expect(filterGridOccurrences == 2)
 
         // The outer section list must NOT be a LazyVStack. A `LazyVStack(`
         // construction anywhere in this file would re-nest the pathological
@@ -75,10 +75,9 @@ struct ExercisePickerNestedLazyRegressionTests {
         #expect(
             !code.contains(where: { $0.contains("LazyVStack(") }),
             """
-            ExercisePickerView reintroduced a `LazyVStack`. All equipment \
-            sections must share the single top-level `LazyVGrid`. Nesting \
-            LazyVGrid inside LazyVStack pins the main thread at 100% CPU \
-            (non-convergent LazyLayoutViewCache.updatePrefetchPhases relayout).
+            ExercisePickerView reintroduced a `LazyVStack`. The card grid must \
+            remain the single top-level card virtualization layer; filter drawers \
+            may use their own non-nested three-column LazyVGrid instances.
             """
         )
     }
@@ -87,20 +86,24 @@ struct ExercisePickerNestedLazyRegressionTests {
     func panelDoesNotUseSafeAreaInset() throws {
         let code = try exercisePickerCodeLines()
 
-        // The floating search+filter panel must attach via `FloatingPanelAttachment`
-        // (safeAreaBar on iOS 26 / overlay on iOS 18), never `.safeAreaInset`,
-        // whose inset resolves inside the grid's lazy placement pass and forms
-        // a non-convergent layout feedback loop with the grid. Match the actual
-        // modifier call `.safeAreaInset(edge:` on non-comment lines so the
-        // historical reference in doc comments does not trip the guard.
+        // The floating search+filter panel must always use a visual overlay,
+        // never a safe-area layout modifier. The grid reserves a static margin
+        // so the overlay cannot feed back into lazy placement.
+        #expect(code.contains(where: { $0.contains("content.overlay(alignment: .bottom)") }))
+        #expect(code.contains(where: { $0.contains(".contentMargins(.bottom, isSideFilterExpanded ? 156 : 76") }))
+        #expect(
+            !code.contains(where: { $0.contains("safeAreaBar") }),
+            """
+            ExercisePickerView reintroduced a safe-area bar for the floating \
+            panel. Keep the panel on `content.overlay(alignment: .bottom)` and \
+            reserve static scroll content margins instead.
+            """
+        )
         #expect(
             !code.contains(where: { $0.contains(".safeAreaInset(edge:") }),
             """
             ExercisePickerView reintroduced `.safeAreaInset(edge:` for the \
-            floating panel. Use `FloatingPanelAttachment` instead: safeAreaInset \
-            feeds the panel height back into the grid's safe-area during \
-            placement, forming a non-convergent SafeAreaInsets.resolve / \
-            LazyVGrid loop.
+            floating panel. Keep safe-area layout out of the lazy card grid.
             """
         )
     }

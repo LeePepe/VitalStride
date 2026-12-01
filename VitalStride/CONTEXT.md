@@ -27,7 +27,7 @@ owns: [ExercisePickerView, app entry points, app-specific SwiftUI, application o
 同一份 `VitalStride/Sources/**` 即使被 macOS/watchOS/widget target 通过
 `project.yml` 复用，仍只归 `AppUI` 一次，不重复映射。
 
-`VitalStride/Sources/ExercisePickerView.swift` 因此属于 `AppUI`，而它消费的稳定领域语义属于
+`VitalStride/Sources/ExercisePicker/ExercisePickerView.swift` 因此属于 `AppUI`，而它消费的稳定领域语义属于
 `VitalModels`。app-specific view state、导航、平台适配和 composition 可以留在本层；可跨 target
 复用的领域规则、存储、服务或通用设计组件分别下沉到对应 package layer。
 

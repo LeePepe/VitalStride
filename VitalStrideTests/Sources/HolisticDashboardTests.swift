@@ -149,7 +149,7 @@ struct HolisticDashboardTests {
     private func fourLayerSummarySourcePath() -> String {
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
-        return root.appendingPathComponent("VitalStride/Sources/FourLayerSummaryComponents.swift").path
+        return root.appendingPathComponent("VitalStride/Sources/Overview/FourLayerSummaryComponents.swift").path
     }
 }
 

@@ -101,15 +101,15 @@ struct SettingsViewTests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let contentSource = try String(
-            contentsOf: root.appendingPathComponent("VitalStride/Sources/ContentView.swift"),
+            contentsOf: root.appendingPathComponent("VitalStride/Sources/App/ContentView.swift"),
             encoding: .utf8
         )
         let workoutListSource = try String(
-            contentsOf: root.appendingPathComponent("VitalStride/Sources/WorkoutListView.swift"),
+            contentsOf: root.appendingPathComponent("VitalStride/Sources/WorkoutHistory/WorkoutListView.swift"),
             encoding: .utf8
         )
         let settingsSource = try String(
-            contentsOf: root.appendingPathComponent("VitalStride/Sources/SettingsView.swift"),
+            contentsOf: root.appendingPathComponent("VitalStride/Sources/Settings/SettingsView.swift"),
             encoding: .utf8
         )
         let activeExerciseSource = try String(

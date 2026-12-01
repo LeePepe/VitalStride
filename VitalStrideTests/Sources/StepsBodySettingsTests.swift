@@ -88,7 +88,7 @@ struct StepsBodySettingsTests {
     func negativeSourceAssertions() throws {
         let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
         let steps = try String(contentsOf: root.appendingPathComponent("VitalStride/Sources/DataSections/StepsBodyRecoveryView.swift"), encoding: .utf8)
-        let ai = try String(contentsOf: root.appendingPathComponent("VitalStride/Sources/AISettingsSection.swift"), encoding: .utf8)
+        let ai = try String(contentsOf: root.appendingPathComponent("VitalStride/Sources/AI/AISettingsSection.swift"), encoding: .utf8)
         #expect(!steps.contains("print("))
         #expect(!steps.contains("Logger("))
         #expect(!steps.contains("…"))

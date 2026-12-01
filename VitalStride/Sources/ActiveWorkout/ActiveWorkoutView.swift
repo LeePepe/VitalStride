@@ -457,7 +457,6 @@ struct ActiveWorkoutView: View {
                     }
                     .padding(.vertical, 14)
                     .frame(maxWidth: .infinity)
-                    .animation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84), value: selectedExerciseID)
                     .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: restTimer.phase)
                     .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.86), value: hasActiveUndo)
                 }

@@ -167,31 +167,31 @@ targets:
         excludes:
           - "*.entitlements"
       - path: VitalStride/Resources
-      - path: VitalStride/Sources/ExerciseSeeder.swift
-      - path: VitalStride/Sources/DataView.swift
-      - path: VitalStride/Sources/UserInterestTracker.swift
-      - path: VitalStride/Sources/HealthSummaryCards.swift
+      - path: VitalStride/Sources/ExercisePicker/ExerciseSeeder.swift
+      - path: VitalStride/Sources/DataSections/DataView.swift
+      - path: VitalStride/Sources/Overview/UserInterestTracker.swift
+      - path: VitalStride/Sources/Overview/HealthSummaryCards.swift
       - path: VitalStride/Sources/Extensions/WorkoutActivityType+Display.swift
       - path: VitalStride/Sources/DataSections
-      - path: VitalStride/Sources/UnitPreferencesSection.swift
-      - path: VitalStride/Sources/AIView.swift
-      - path: VitalStride/Sources/AIQuickAnalysisCard.swift
-      - path: VitalStride/Sources/AIPromptBuilder.swift
-      - path: VitalStride/Sources/AIChatView.swift
-      - path: VitalStride/Sources/AISettingsSection.swift
-      - path: VitalStride/Sources/AIDataAnalysisSection.swift
-      - path: VitalStride/Sources/AIAnalysisService.swift
-      - path: VitalStride/Sources/AIAnalysisContext.swift
-      - path: VitalStride/Sources/AIAnalysisPrompts.swift
-      - path: VitalStride/Sources/RouterBackedProvider.swift
+      - path: VitalStride/Sources/Settings/UnitPreferencesSection.swift
+      - path: VitalStride/Sources/AI/AIView.swift
+      - path: VitalStride/Sources/AI/AIQuickAnalysisCard.swift
+      - path: VitalStride/Sources/AI/AIPromptBuilder.swift
+      - path: VitalStride/Sources/AI/AIChatView.swift
+      - path: VitalStride/Sources/AI/AISettingsSection.swift
+      - path: VitalStride/Sources/AI/AIDataAnalysisSection.swift
+      - path: VitalStride/Sources/AI/AIAnalysisService.swift
+      - path: VitalStride/Sources/AI/AIAnalysisContext.swift
+      - path: VitalStride/Sources/AI/AIAnalysisPrompts.swift
+      - path: VitalStride/Sources/AI/RouterBackedProvider.swift
       - path: VitalStride/Sources/AI/AIRouterFactory.swift
       - path: VitalStride/Sources/AI/RoutingSignalStore.swift
       - path: VitalStride/Sources/AI/RoutingSignalStoreEnvironment.swift
-      - path: VitalStride/Sources/HealthDataCacheEnvironment.swift
-      - path: VitalStride/Sources/FourLayerSummaryComponents.swift
+      - path: VitalStride/Sources/Overview/HealthDataCacheEnvironment.swift
+      - path: VitalStride/Sources/Overview/FourLayerSummaryComponents.swift
       - path: VitalStride/Sources/Overview/HolisticDashboardSection.swift
-      - path: VitalStride/Sources/OnboardingView.swift
-      - path: VitalStride/Sources/WorkoutHeartRateStats.swift
+      - path: VitalStride/Sources/App/OnboardingView.swift
+      - path: VitalStride/Sources/WorkoutHistory/WorkoutHeartRateStats.swift
     dependencies:
       - package: VitalModels
       - package: HealthKitService
@@ -289,7 +289,7 @@ targets:
           # watch 自带 Resources/*.lproj/InfoPlist.strings（内容相同），
           # 避免与共享份 copy 到同一产物路径冲突（Multiple commands produce）
           - "**/InfoPlist.strings"
-      - path: VitalStride/Sources/ExerciseSeeder.swift
+      - path: VitalStride/Sources/ExercisePicker/ExerciseSeeder.swift
     dependencies:
       - package: VitalModels
       - package: HealthKitService
@@ -328,7 +328,7 @@ targets:
       - path: VitalStrideWidgets
         excludes:
           - Info.plist
-      - path: VitalStride/Sources/RestTimerAttributes.swift
+      - path: VitalStride/Sources/ActiveWorkout/RestTimerAttributes.swift
       - path: VitalStride/Resources/Localizable.xcstrings
     info:
       path: VitalStrideWidgets/Info.plist

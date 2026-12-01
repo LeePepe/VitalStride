@@ -148,6 +148,7 @@ struct SubSetRow: View {
                 .frame(width: 24, height: 24)
                 .background(badgeColor.opacity(0.15), in: RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
+        .transaction { $0.animation = nil }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             isDrop
@@ -193,6 +194,7 @@ struct SubSetRow: View {
                 )
             }
         }
+        .transaction { $0.animation = nil }
     }
 
     private var repsColumn: some View {
@@ -204,6 +206,7 @@ struct SubSetRow: View {
             focusRequestID: $repsFocusRequestID,
             a11yLabel: String(localized: "子组次数", comment: "Sub-set reps")
         )
+        .transaction { $0.animation = nil }
     }
 
     @ViewBuilder
@@ -243,6 +246,7 @@ struct SubSetRow: View {
             }
         )
         WorkoutSetInput(input, theme: theme, focusRequestID: focusRequestID.wrappedValue)
+            .transaction { $0.animation = nil }
             .frame(maxWidth: width ?? .infinity, minHeight: 38, maxHeight: 38)
             .background(Color(uiColor: .tertiarySystemFill), in: slotShape)
             .overlay {

@@ -1,5 +1,6 @@
 // swiftlint:disable no_hardcoded_chinese
 import DesignKit
+import Foundation
 import SwiftData
 import SwiftUI
 import VitalModels
@@ -27,9 +28,58 @@ enum FocusStageLayoutVariant: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+enum FocusPetPhase: String, CaseIterable, Sendable {
+    case warmup
+    case lifting
+    case resting
+    case completed
+
+    var title: String {
+        switch self {
+        case .warmup: "🔥 热身组 · 激活目标肌群"
+        case .lifting: "💪 正式组 · 保持节奏发力"
+        case .resting: "🫧 组间休息恢复中 · 调整呼吸"
+        case .completed: "🏆 全部完成 · 做得漂亮！"
+        }
+    }
+}
+
+struct HeartRateCadenceResolver: Sendable {
+    static func bpm(from heartRateText: String) -> Int? {
+        let components = heartRateText.split { !$0.isNumber }
+        return components
+            .compactMap { Int($0) }
+            .first(where: { (40...240).contains($0) })
+    }
+
+    static func frameRate(for bpm: Int) -> Double {
+        switch bpm {
+        case ..<92:
+            5
+        case 92...136:
+            5 + Double(bpm - 92) / 44 * 5
+        default:
+            10 + Double(min(bpm, 172) - 136) / 36 * 8
+        }
+    }
+
+    static func speedLabel(for bpm: Int) -> String {
+        switch bpm {
+        case ..<105: "1.2x 舒缓节拍"
+        case 105...148: "2.1x 燃脂节拍"
+        default: "2.9x 极限冲刺"
+        }
+    }
+
+    static func resolvedBPM(liveText: String, simulatedBPM: Int) -> Int {
+        bpm(from: liveText) ?? simulatedBPM
+    }
+}
+
 struct ActiveWorkoutFocusStageView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var simulatedBPM = 136
     @Bindable var workout: Workout
     @Binding var focusedSetID: PersistentIdentifier?
     @Binding var selectedExerciseID: PersistentIdentifier?
@@ -54,11 +104,13 @@ struct ActiveWorkoutFocusStageView: View {
 
     var body: some View {
         let current = step
-        let mode: FocusStageMode = current == nil ? .allCompleted : .activeSet
+        let isCompleted = WorkoutDualModeEngine.focusSteps(in: workout).allSatisfy(\.set.isCompleted)
+        let mode: FocusStageMode = isCompleted ? .allCompleted : (restTimer.phase == .resting ? .restRecovery : .activeSet)
         let palette = FocusAtmosphereTheme.resolve(
             muscleGroup: current?.exercise.exercise?.muscleGroup,
             stageMode: mode
         )
+        let phase = FocusPetPhase.resolve(step: current, isCompleted: isCompleted, restPhase: restTimer.phase)
 
         ZStack(alignment: .top) {
             atmosphereBackground(palette: palette)
@@ -66,7 +118,7 @@ struct ActiveWorkoutFocusStageView: View {
 
             ScrollView(showsIndicators: false) {
                 VStack(spacing: 12) {
-                    if let current {
+                    if let current, !isCompleted {
                         FocusStageHeader(
                             step: current,
                             workout: workout,
@@ -76,10 +128,12 @@ struct ActiveWorkoutFocusStageView: View {
                         )
                         FocusHeroCard(
                             step: current,
+                            phase: phase,
                             palette: palette,
                             layoutVariant: layoutVariant,
                             weightUnit: weightUnit,
                             heartRateText: heartRateText,
+                            simulatedBPM: $simulatedBPM,
                             restTimer: restTimer,
                             onFocus: { nextSetID in
                                 focusedSetID = nextSetID
@@ -91,19 +145,13 @@ struct ActiveWorkoutFocusStageView: View {
                             onAddSet: onAddSet
                         )
                     } else {
-                        VStack(spacing: 20) {
-                            ContentUnavailableView(
-                                String(localized: "active_workout.focus.completed", defaultValue: "全部动作已完成", comment: "All workout sets completed"),
-                                systemImage: "checkmark.circle.fill"
-                            )
-                            Button(action: onFinish) {
-                                Text(String(localized: "active_workout.finish", defaultValue: "完成训练", comment: "Finish workout"))
-                                    .font(.headline.weight(.bold))
-                                    .frame(minWidth: 200, minHeight: 54)
-                            }
-                            .buttonStyle(.borderedProminent)
-                        }
-                        .padding(.top, 48)
+                        FocusCompletedCard(
+                            layoutVariant: layoutVariant,
+                            palette: palette,
+                            heartRateText: heartRateText,
+                            simulatedBPM: $simulatedBPM,
+                            onFinish: onFinish
+                        )
                     }
                 }
                 .padding(.horizontal, 16)
@@ -256,14 +304,24 @@ private struct FocusStageHeader: View {
     }
 }
 
+extension FocusPetPhase {
+    static func resolve(step: FocusStep?, isCompleted: Bool, restPhase: RestPhase) -> FocusPetPhase {
+        if isCompleted || step == nil { return .completed }
+        if restPhase == .resting { return .resting }
+        return step?.set.setType == .warmup ? .warmup : .lifting
+    }
+}
+
 private struct FocusHeroCard: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let step: FocusStep
+    let phase: FocusPetPhase
     let palette: FocusAtmosphereTheme
     let layoutVariant: FocusStageLayoutVariant
     let weightUnit: WeightUnit
     let heartRateText: String
+    @Binding var simulatedBPM: Int
     @Bindable var restTimer: RestTimerController
     let onFocus: (PersistentIdentifier?) -> Void
     let onAddSet: () -> Void
@@ -274,174 +332,158 @@ private struct FocusHeroCard: View {
             WorkoutDualModeEngine.nextIncompleteStep(after: step.set.persistentModelID, in: $0)
         }
     }
-
+    private var liveBPM: Int? { HeartRateCadenceResolver.bpm(from: heartRateText) }
+    private var effectiveBPM: Int {
+        HeartRateCadenceResolver.resolvedBPM(liveText: heartRateText, simulatedBPM: simulatedBPM)
+    }
     var body: some View {
-        VStack(spacing: 12) {
-            variantHero
-            activeStage
-        }
-        .padding(14)
-        .background(
-            layoutVariant == .v01MinimalGiantChrono
-                ? Color.clear
-                : Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 24, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 24, style: .continuous)
-                .strokeBorder(palette.primaryTint.opacity(0.32), lineWidth: 1.5)
-        }
-    }
+        VStack(spacing: 14) {
+            phaseBadge
+            HeartRateCadenceSelector(
+                simulatedBPM: $simulatedBPM,
+                liveBPM: liveBPM,
+                effectiveBPM: effectiveBPM,
+                palette: palette
+            )
 
-    @ViewBuilder
-    private var variantHero: some View {
-        switch layoutVariant {
-        case .v01MinimalGiantChrono:
-            VStack(spacing: 0) {
-                Text(WorkoutDualModeEngine.displayWeight(step.set.weight, unit: weightUnit).formatted(.number.precision(.fractionLength(0...1))))
-                    .font(.system(size: 64, weight: .bold, design: .rounded).monospacedDigit())
-                Text("× \(step.set.reps)")
-                    .font(.system(size: 46, weight: .bold, design: .rounded).monospacedDigit())
-            }
-            .foregroundStyle(.primary)
-        case .v02DualGlassCockpit:
-            VStack(spacing: 4) {
-                Text(String(localized: "专注驾驶舱", comment: "Focus dual glass cockpit label"))
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.secondary)
-                Text("\(WorkoutDualModeEngine.displayWeight(step.set.weight, unit: weightUnit).formatted(.number.precision(.fractionLength(0...1)))) × \(step.set.reps)")
-                    .font(.system(size: 50, weight: .bold, design: .rounded).monospacedDigit())
-            }
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 12)
-            .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 20, style: .continuous))
-        case .v03KineticRingSplit:
             ZStack {
-                Circle()
-                    .stroke(palette.primaryTint.opacity(0.18), lineWidth: 14)
-                Circle()
-                    .trim(from: 0, to: 0.62)
-                    .stroke(palette.primaryTint, style: StrokeStyle(lineWidth: 6, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                Text("\(step.set.reps)")
-                    .font(.system(size: 44, weight: .bold, design: .rounded).monospacedDigit())
-            }
-            .frame(width: 132, height: 132)
-            .frame(maxWidth: .infinity)
-        case .v04SwissEditorialDial:
-            VStack(alignment: .leading, spacing: 6) {
-                Rectangle().fill(.primary).frame(height: 2)
-                HStack(alignment: .firstTextBaseline) {
-                    Text("KG / REPS").font(.caption.weight(.bold))
-                    Spacer()
-                    Text("\(WorkoutDualModeEngine.displayWeight(step.set.weight, unit: weightUnit).formatted(.number.precision(.fractionLength(0...1)))) × \(step.set.reps)")
-                        .font(.system(size: 42, weight: .bold, design: .rounded).monospacedDigit())
-                }
-                Rectangle().fill(.primary.opacity(0.45)).frame(height: 1)
-            }
-        }
-    }
+                RunningCatSpriteView(
+                    variant: layoutVariant,
+                    phase: phase,
+                    bpm: effectiveBPM,
+                    reduceMotion: reduceMotion
+                )
+                .frame(height: 236)
 
-    private var activeStage: some View {
-        VStack(spacing: 12) {
-            if restTimer.phase == .resting {
-                restCompanionBar
+                if phase == .resting {
+                    FocusRestCountdownRing(restTimer: restTimer, palette: palette)
+                        .frame(width: 226, height: 226)
+                }
+            }
+            .frame(maxWidth: .infinity)
+
+            if phase == .resting {
+                restQuickActions
             }
             progressRail
             referenceLine
+            inputModules
+            completeButton
+            nextSetCaption
+        }
+        .padding(14)
+    }
 
-            if step.set.isUnilateral {
-                VStack(spacing: 12) {
-                    HStack(spacing: 12) {
-                        FocusTactileModule(
-                            title: "L · \(weightUnit.rawValue.uppercased())",
-                            value: WorkoutDualModeEngine.displayWeight(step.set.weight, unit: weightUnit),
-                            field: .weight,
-                            step: step,
-                            unit: weightUnit,
-                            palette: palette,
-                            onAddSet: onAddSet
-                        )
-                        FocusTactileModule(
-                            title: "R · \(weightUnit.rawValue.uppercased())",
-                            value: WorkoutDualModeEngine.displayWeight(step.set.weightRight ?? step.set.weight, unit: weightUnit),
-                            field: .weightRight,
-                            step: step,
-                            unit: weightUnit,
-                            palette: palette,
-                            onAddSet: onAddSet
-                        )
-                    }
-                    FocusTactileModule(
-                        title: String(localized: "次数 · REPS", comment: "Reps module header"),
-                        value: Double(step.set.reps),
-                        field: .reps,
-                        step: step,
-                        unit: weightUnit,
-                        palette: palette,
-                        onAddSet: onAddSet
-                    )
-                }
-            } else {
-                HStack(spacing: 12) {
-                    FocusTactileModule(
-                        title: String(localized: "重量 · \(weightUnit.rawValue.uppercased())", comment: "Weight module header"),
-                        value: WorkoutDualModeEngine.displayWeight(step.set.weight, unit: weightUnit),
-                        field: .weight,
-                        step: step,
-                        unit: weightUnit,
-                        palette: palette,
-                        onAddSet: onAddSet
-                    )
-                    FocusTactileModule(
-                        title: String(localized: "次数 · REPS", comment: "Reps module header"),
-                        value: Double(step.set.reps),
-                        field: .reps,
-                        step: step,
-                        unit: weightUnit,
-                        palette: palette,
-                        onAddSet: onAddSet
-                    )
-                }
-            }
+    private var restQuickActions: some View {
+        HStack(spacing: 8) {
+            restActionButton("−10s") { restTimer.adjustRest(by: -10) }
+            restActionButton(String(localized: "跳过", comment: "Skip rest"), prominent: true) { restTimer.skipRest() }
+            restActionButton("+10s") { restTimer.adjustRest(by: 10) }
+        }
+    }
 
-            Button {
-                let targetNext = next?.set.persistentModelID
-                applyHintIfNeeded()
-                step.set.isCompleted = true
-                HapticManager.trigger(.setCompleted)
-                restTimer.startRest(duration: step.set.restDuration ?? step.set.setType.defaultRestDuration)
-                if let targetNext {
-                    onFocus(targetNext)
-                }
-            } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: "checkmark")
-                        .font(.headline.weight(.bold))
-                    Text(String(localized: "active_workout.complete_set", defaultValue: "完成本组", comment: "Complete current set"))
-                        .font(.title3.weight(.bold))
-                }
-                .foregroundStyle(Color.white)
-                .frame(maxWidth: .infinity, minHeight: 58)
+    private func restActionButton(_ title: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.caption.monospacedDigit().weight(.bold))
+                .foregroundStyle(prominent ? .white : palette.primaryTint)
+                .frame(maxWidth: .infinity, minHeight: 40)
                 .background(
-                    LinearGradient(
-                        colors: [palette.primaryTint, palette.secondaryTint],
-                        startPoint: .topLeading,
-                        endPoint: .bottomTrailing
-                    ),
-                    in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+                    prominent ? palette.primaryTint : palette.primaryTint.opacity(0.14),
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var phaseBadge: some View {
+        VStack(spacing: 5) {
+            Text(phase.title)
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(palette.primaryTint)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            Text(String(localized: "第 \(step.mainSetNumber + 1)/\(step.totalSetsInExercise) 组 · \(step.exercise.exercise?.localizedName ?? "动作")", comment: "Focus pet current set summary"))
+                .font(.caption.weight(.semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 9)
+        .background(palette.primaryTint.opacity(0.11), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+
+    @ViewBuilder
+    private var inputModules: some View {
+        if step.set.isUnilateral {
+            VStack(spacing: 10) {
+                HStack(spacing: 10) {
+                    tactileModule(title: "L · \(weightUnit.rawValue.uppercased())", value: step.set.weight, field: .weight)
+                    tactileModule(title: "R · \(weightUnit.rawValue.uppercased())", value: step.set.weightRight ?? step.set.weight, field: .weightRight)
+                }
+                tactileModule(title: String(localized: "次数 · REPS", comment: "Reps module header"), value: Double(step.set.reps), field: .reps)
+            }
+        } else {
+            HStack(spacing: 10) {
+                tactileModule(
+                    title: String(localized: "重量 · \(weightUnit.rawValue.uppercased())", comment: "Weight module header"),
+                    value: step.set.weight,
+                    field: .weight
+                )
+                tactileModule(
+                    title: String(localized: "次数 · REPS", comment: "Reps module header"),
+                    value: Double(step.set.reps),
+                    field: .reps
                 )
             }
-            .buttonStyle(.plain)
-            .sensoryFeedback(.success, trigger: step.set.isCompleted)
+        }
+    }
 
-            if let next {
-                let nextWeight = display(WorkoutDualModeEngine.displayWeight(next.set.weight, unit: weightUnit))
-                Text(String(localized: "下一组：第 \(next.mainSetNumber + 1) 组 · \(nextWeight) \(weightUnit.rawValue) × \(next.set.reps)", comment: "Up next caption"))
-                    .font(.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
+    private func tactileModule(title: String, value: Double, field: SetField) -> some View {
+        FocusTactileModule(
+            title: title,
+            value: WorkoutDualModeEngine.displayWeight(value, unit: field == .reps ? .kg : weightUnit),
+            field: field,
+            step: step,
+            unit: weightUnit,
+            palette: palette,
+            onAddSet: onAddSet
+        )
+    }
+
+    private var completeButton: some View {
+        Button {
+            let targetNext = next?.set.persistentModelID
+            applyHintIfNeeded()
+            step.set.isCompleted = true
+            HapticManager.trigger(.setCompleted)
+            restTimer.startRest(duration: step.set.restDuration ?? step.set.setType.defaultRestDuration)
+            if let targetNext { onFocus(targetNext) }
+        } label: {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .font(.headline.weight(.bold))
+                Text(String(localized: "active_workout.complete_set", defaultValue: "完成本组", comment: "Complete current set"))
+                    .font(.title3.weight(.bold))
             }
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 58)
+            .background(
+                LinearGradient(colors: [palette.primaryTint, palette.secondaryTint], startPoint: .topLeading, endPoint: .bottomTrailing),
+                in: RoundedRectangle(cornerRadius: 16, style: .continuous)
+            )
+        }
+        .buttonStyle(.plain)
+        .sensoryFeedback(.success, trigger: step.set.isCompleted)
+    }
+
+    @ViewBuilder
+    private var nextSetCaption: some View {
+        if let next {
+            let nextWeight = display(WorkoutDualModeEngine.displayWeight(next.set.weight, unit: weightUnit))
+            Text(String(localized: "下一组：第 \(next.mainSetNumber + 1) 组 · \(nextWeight) \(weightUnit.rawValue) × \(next.set.reps)", comment: "Up next caption"))
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
         }
     }
 
@@ -451,9 +493,7 @@ private struct FocusHeroCard: View {
         return ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 8) {
                 ForEach(exerciseSteps, id: \.set.persistentModelID) { item in
-                    Button {
-                        onFocus(item.set.persistentModelID)
-                    } label: {
+                    Button { onFocus(item.set.persistentModelID) } label: {
                         Text(item.set.isCompleted ? "✓" : (item.set.persistentModelID == step.set.persistentModelID ? "●" : "○"))
                             .font(.caption.monospacedDigit().weight(.bold))
                             .foregroundStyle(item.set.isCompleted ? .green : (item.set.persistentModelID == step.set.persistentModelID ? palette.primaryTint : .secondary))
@@ -475,28 +515,41 @@ private struct FocusHeroCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
-    private var restCompanionBar: some View {
-        TimelineView(.periodic(from: .now, by: 1)) { context in
-            let remaining = max(0, Int((restTimer.restEndDate ?? context.date).timeIntervalSince(context.date)))
-            let total = max(1, Int(restTimer.restTotalDuration ?? 1))
-            VStack(spacing: 6) {
-                HStack(spacing: 8) {
-                    Text(String(localized: "⏱ 组间休息", comment: "Companion rest bar"))
-                    Text(String(format: "%02d:%02d", remaining / 60, remaining % 60)).monospacedDigit()
-                    Text("· ♥ \(heartRateText)").monospacedDigit()
-                    Spacer()
-                    Button("−15s") { restTimer.adjustRest(by: -15) }
-                    Button("+15s") { restTimer.adjustRest(by: 15) }
-                    Button { restTimer.skipRest() } label: { Image(systemName: "xmark") }
-                }
-                ProgressView(value: Double(remaining), total: Double(total))
-                    .tint(palette.primaryTint)
-            }
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(.secondary)
+    private var referenceLine: some View {
+        let previous = workout.flatMap {
+            PreviousSetLookup.previousMainSet(currentWorkout: $0, exercise: step.exercise.exercise, mainSetIndex: step.mainSetNumber, in: modelContext)
         }
-        .padding(10)
-        .background(palette.primaryTint.opacity(0.10), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        let advice = workout.flatMap {
+            WorkoutDualModeEngine.computeExerciseProgressionAdvice(for: step.exercise, in: $0, using: modelContext)
+        }
+        return HStack(spacing: 8) {
+            if let previous {
+                Button {
+                    WorkoutDualModeEngine.applyPreviousSet(previous, to: step.set)
+                } label: {
+                    Text(String(localized: "上次 \(display(WorkoutDualModeEngine.displayWeight(previous.weight, unit: weightUnit))) \(weightUnit.rawValue) × \(previous.reps)", comment: "Previous set reference"))
+                        .font(.subheadline.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                .buttonStyle(.plain)
+            }
+            if let advice {
+                Button {
+                    WorkoutDualModeEngine.applyProgressionAdvice(advice, to: step.set)
+                } label: {
+                    Text("· ✨ \(display(WorkoutDualModeEngine.displayWeight(advice.suggestedWeight, unit: weightUnit))) \(weightUnit.rawValue) × \(advice.suggestedReps)")
+                        .font(.subheadline.monospacedDigit().weight(.semibold))
+                        .foregroundStyle(palette.primaryTint)
+                }
+                .buttonStyle(.plain)
+            }
+            if previous == nil, advice == nil {
+                Text(String(localized: "准备开始本组", comment: "No previous set reference"))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .center)
     }
 
     private func applyHintIfNeeded() {
@@ -513,154 +566,173 @@ private struct FocusHeroCard: View {
         }
     }
 
-    private var referenceLine: some View {
-        let previous = workout.flatMap {
-            PreviousSetLookup.previousMainSet(
-                currentWorkout: $0,
-                exercise: step.exercise.exercise,
-                mainSetIndex: step.mainSetNumber,
-                in: modelContext
+    private func display(_ value: Double) -> String {
+        value.truncatingRemainder(dividingBy: 1) == 0 ? String(Int(value)) : String(format: "%.1f", value)
+    }
+}
+
+private struct FocusCompletedCard: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    let layoutVariant: FocusStageLayoutVariant
+    let palette: FocusAtmosphereTheme
+    let heartRateText: String
+    @Binding var simulatedBPM: Int
+    let onFinish: () -> Void
+
+    private var liveBPM: Int? { HeartRateCadenceResolver.bpm(from: heartRateText) }
+    private var effectiveBPM: Int { HeartRateCadenceResolver.resolvedBPM(liveText: heartRateText, simulatedBPM: simulatedBPM) }
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Text(FocusPetPhase.completed.title)
+                .font(.title3.weight(.bold))
+                .foregroundStyle(palette.primaryTint)
+            HeartRateCadenceSelector(
+                simulatedBPM: $simulatedBPM,
+                liveBPM: liveBPM,
+                effectiveBPM: effectiveBPM,
+                palette: palette
             )
-        }
-        let advice = workout.flatMap {
-            WorkoutDualModeEngine.computeExerciseProgressionAdvice(
-                for: step.exercise,
-                in: $0,
-                using: modelContext
+            RunningCatSpriteView(
+                variant: layoutVariant,
+                phase: .completed,
+                bpm: effectiveBPM,
+                reduceMotion: reduceMotion
             )
+            .frame(height: 270)
+            Button(action: onFinish) {
+                Text(String(localized: "active_workout.finish", defaultValue: "完成训练", comment: "Finish workout"))
+                    .font(.headline.weight(.bold))
+                    .frame(maxWidth: .infinity, minHeight: 54)
+            }
+            .buttonStyle(.borderedProminent)
         }
-        return HStack(spacing: 8) {
-            if let previous {
-                Button {
-                    #if canImport(UIKit) && !os(macOS)
-                    HapticManager.trigger(.setCompleted)
-                    #endif
-                    WorkoutDualModeEngine.applyPreviousSet(previous, to: step.set)
-                } label: {
-                    Text(String(localized: "上次 \(display(WorkoutDualModeEngine.displayWeight(previous.weight, unit: weightUnit))) \(weightUnit.rawValue) × \(previous.reps)", comment: "Previous set reference"))
-                        .font(.subheadline.monospacedDigit())
+        .padding(18)
+    }
+}
+
+private struct HeartRateCadenceSelector: View {
+    @Binding var simulatedBPM: Int
+    let liveBPM: Int?
+    let effectiveBPM: Int
+    let palette: FocusAtmosphereTheme
+
+    var body: some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 5) {
+                ForEach([92, 136, 172], id: \.self) { bpm in
+                    Button {
+                        simulatedBPM = bpm
+                    } label: {
+                        Text("♥ \(bpm) \(bpm == 92 ? "舒缓" : bpm == 136 ? "燃脂" : "冲刺")")
+                            .font(.caption2.monospacedDigit().weight(.semibold))
+                            .foregroundStyle(effectiveBPM == bpm ? palette.primaryTint : .secondary)
+                            .padding(.horizontal, 7)
+                            .frame(minHeight: 32)
+                            .background(
+                                effectiveBPM == bpm ? palette.primaryTint.opacity(0.16) : Color.primary.opacity(0.06),
+                                in: Capsule()
+                            )
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(liveBPM != nil)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .overlay(alignment: .trailing) {
+            if let liveBPM {
+                Text("实测 \(liveBPM)")
+                    .font(.caption2.monospacedDigit().weight(.bold))
+                    .foregroundStyle(palette.primaryTint)
+                    .padding(.leading, 5)
+                    .background(Color(uiColor: .secondarySystemGroupedBackground))
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel(String(localized: "心率节拍 \(effectiveBPM) BPM · \(HeartRateCadenceResolver.speedLabel(for: effectiveBPM))", comment: "Heart rate cadence selector"))
+    }
+}
+
+private struct FocusRestCountdownRing: View {
+    @Bindable var restTimer: RestTimerController
+    let palette: FocusAtmosphereTheme
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 1)) { context in
+            let total = max(1, restTimer.restTotalDuration ?? 1)
+            let remaining = max(0, Int((restTimer.restEndDate ?? context.date).timeIntervalSince(context.date)))
+            let progress = min(1, max(0, Double(remaining) / total))
+            ZStack {
+                Circle().stroke(palette.secondaryTint.opacity(0.16), lineWidth: 12)
+                Circle()
+                    .trim(from: 0, to: progress)
+                    .stroke(palette.primaryTint, style: StrokeStyle(lineWidth: 12, lineCap: .round))
+                    .rotationEffect(.degrees(-90))
+                VStack(spacing: 2) {
+                    Text(String(format: "%02d:%02d", remaining / 60, remaining % 60))
+                        .font(.system(size: 24, weight: .heavy, design: .rounded).monospacedDigit())
+                    Text("恢复")
+                        .font(.caption2.weight(.bold))
                         .foregroundStyle(.secondary)
                 }
-                .buttonStyle(.plain)
             }
-            if let advice {
-                Button {
-                    #if canImport(UIKit) && !os(macOS)
-                    HapticManager.trigger(.setCompleted)
-                    #endif
-                    WorkoutDualModeEngine.applyProgressionAdvice(advice, to: step.set)
-                } label: {
-                    Text("· ✨ \(display(WorkoutDualModeEngine.displayWeight(advice.suggestedWeight, unit: weightUnit))) \(weightUnit.rawValue) × \(advice.suggestedReps)")
-                        .font(.subheadline.monospacedDigit().weight(.semibold))
-                        .foregroundStyle(palette.primaryTint)
-                }
-                .buttonStyle(.plain)
-            }
-            if previous == nil, advice == nil {
-                Text(String(localized: "准备开始本组", comment: "No previous set reference"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            }
+            .padding(8)
+            .allowsHitTesting(false)
         }
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .center)
+    }
+}
+
+struct RunningCatSpriteView: View {
+    let variant: FocusStageLayoutVariant
+    let phase: FocusPetPhase
+    let bpm: Int
+    let reduceMotion: Bool
+
+    private var isRunning: Bool {
+        phase == .warmup || phase == .lifting
     }
 
-    private var restStage: some View {
-        VStack(spacing: 18) {
-            Text(String(localized: "组间休息", comment: "Rest stage"))
-                .font(.headline.weight(.bold))
-                .foregroundStyle(palette.primaryTint)
-
-            TimelineView(.periodic(from: .now, by: 1)) { context in
-                let total = max(1, restTimer.restTotalDuration ?? 1)
-                let remaining = max(0, Int((restTimer.restEndDate ?? context.date).timeIntervalSince(context.date)))
-                let progress = min(1, max(0, Double(remaining) / total))
-                ZStack {
-                    Circle()
-                        .stroke(palette.secondaryTint.opacity(0.18), lineWidth: 14)
-                    Circle()
-                        .trim(from: 0, to: progress)
-                        .stroke(
-                            LinearGradient(
-                                colors: [palette.primaryTint, palette.secondaryTint],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            ),
-                            style: StrokeStyle(lineWidth: 14, lineCap: .round)
-                        )
-                        .rotationEffect(.degrees(-90))
-                    VStack(spacing: 6) {
-                        Text(String(format: "%02d:%02d", remaining / 60, remaining % 60))
-                            .font(.system(size: 48, weight: .heavy, design: .rounded).monospacedDigit())
-                            .contentTransition(reduceMotion ? .opacity : .numericText())
-                        Text("♥ \(heartRateText)")
-                            .font(.subheadline.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(.secondary)
-                    }
-                }
-                .frame(width: 210, height: 210)
-            }
-
-            HStack(spacing: 10) {
-                restControlButton("−15s") {
-                    restTimer.adjustRest(by: -15)
-                }
-                restControlButton(String(localized: "跳过休息", comment: "Skip rest"), prominent: true) {
-                    restTimer.skipRest()
-                }
-                restControlButton("+15s") {
-                    restTimer.adjustRest(by: 15)
-                }
-            }
-
-            if let currentStep = workout.flatMap({ WorkoutDualModeEngine.syncCursor(selectedExerciseID: step.exercise.persistentModelID, selectedSetID: step.set.persistentModelID, in: $0) }) {
-                let upNextWeight = display(WorkoutDualModeEngine.displayWeight(currentStep.set.weight, unit: weightUnit))
-                Text(String(localized: "下一组预告：\(upNextWeight) \(weightUnit.rawValue) × \(currentStep.set.reps)", comment: "Rest up next"))
-                    .font(.subheadline.monospacedDigit().weight(.semibold))
-                    .foregroundStyle(.primary)
-            }
-
-            Button {
-                if let prevCompleted = workout.flatMap({ WorkoutDualModeEngine.focusSteps(in: $0).last(where: { $0.set.isCompleted }) }) {
-                    prevCompleted.set.isCompleted = false
-                    restTimer.skipRest()
-                    onFocus(prevCompleted.set.persistentModelID)
-                } else {
-                    step.set.isCompleted = false
-                    restTimer.skipRest()
-                    onFocus(step.set.persistentModelID)
-                }
-            } label: {
-                Label(
-                    String(localized: "active_workout.undo_set", defaultValue: "撤回上一组", comment: "Undo completion"),
-                    systemImage: "arrow.uturn.backward"
-                )
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(.secondary)
-                .frame(minHeight: 44)
-            }
-            .buttonStyle(.plain)
+    private var usesPixelSprite: Bool {
+        switch variant {
+        case .v02DualGlassCockpit, .v04SwissEditorialDial:
+            true
+        case .v01MinimalGiantChrono, .v03KineticRingSplit:
+            false
         }
     }
 
-    private func restControlButton(_ title: String, prominent: Bool = false, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.subheadline.monospacedDigit().weight(.bold))
-                .foregroundStyle(prominent ? Color.white : palette.primaryTint)
-                .frame(maxWidth: .infinity, minHeight: 46)
-                .background(
-                    prominent ? palette.primaryTint : palette.primaryTint.opacity(0.15),
-                    in: RoundedRectangle(cornerRadius: 12, style: .continuous)
-                )
-        }
-        .buttonStyle(.plain)
+    private var playbackFrameRate: Double {
+        isRunning ? HeartRateCadenceResolver.frameRate(for: bpm) : 2
     }
 
-    private func display(_ value: Double) -> String {
-        value.truncatingRemainder(dividingBy: 1) == 0
-            ? String(Int(value))
-            : String(format: "%.1f", value)
+    private var frameCount: Int {
+        isRunning ? 5 : 2
+    }
+
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: reduceMotion ? 3600 : 1 / playbackFrameRate)) { context in
+            let frame = reduceMotion
+                ? 0
+                : Int(context.date.timeIntervalSinceReferenceDate * playbackFrameRate) % frameCount
+            Image(spriteName(for: frame))
+                .resizable()
+                .renderingMode(usesPixelSprite && isRunning ? .original : .template)
+                .interpolation(usesPixelSprite && isRunning ? .none : .high)
+                .scaledToFit()
+                .frame(maxWidth: 280, maxHeight: 180)
+                .foregroundStyle(.primary)
+                .accessibilityLabel(String(localized: "心率同步跑动小猫", comment: "Heart-rate synchronized running cat sprite"))
+                .accessibilityValue(String(localized: "\(Int(playbackFrameRate.rounded())) FPS", comment: "Sprite playback rate"))
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
+    private func spriteName(for frame: Int) -> String {
+        if isRunning {
+            return usesPixelSprite ? "cat_pixel_run_\(frame)" : "cat_run_\(frame)"
+        }
+        return "cat_rest_\(frame)"
     }
 }
 

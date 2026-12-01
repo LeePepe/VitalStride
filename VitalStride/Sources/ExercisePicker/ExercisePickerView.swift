@@ -172,6 +172,7 @@ struct ExercisePickerView: View {
     @State private var selectedExercises: [Exercise] = []
     @State private var selectedCountsByMuscle: [MuscleGroup: Int] = [:]
     @State private var expandedFilterAxis: FilterAxis?
+    @State private var isSideFilterExpanded: Bool
     @State private var visibleEquipment: ExerciseSection?
     @State private var presentedSheet: PickerSheet?
     @State private var pendingDeletion: Exercise?
@@ -205,16 +206,6 @@ struct ExercisePickerView: View {
     // section without re-deriving intent.
     @State private var pendingScrollAnchor: ExerciseSection?
     @State private var pendingScrollWasMoving = false
-    // Measured height of the floating search+filter panel, used ONLY on the
-    // iOS 18 fallback path. There the panel is a non-layout `.overlay` (NOT
-    // `.safeAreaInset`) so it cannot feed back into the scroll grid's
-    // safe-area during placement — that feedback produced a non-convergent
-    // `LazyVGrid`/`SafeAreaInsets.resolve` relayout that pinned the main
-    // thread at 100% CPU. We instead reserve an equivalent STATIC bottom
-    // scroll margin from this measured height. The chain is convergent: panel
-    // height is intrinsic (does not depend on the margin it drives). On iOS 26
-    // the panel is a `.safeAreaBar` and this stays 0.
-    @State private var panelHeight: CGFloat = 0
     @State private var scrollArbitratorBox = ScrollArbitratorBox()
     @State private var selectionSettleGeneration: UInt = 0
     @State private var didApplyInitialSelections = false
@@ -234,6 +225,7 @@ struct ExercisePickerView: View {
         initialMuscleGroup: MuscleGroup? = nil,
         layoutVariant: ExercisePickerLayoutVariant = .v01TopStickyFilterFullWidth,
         initialExpandedFilterAxis: FilterAxis? = nil,
+        initialSideFilterExpanded: Bool = false,
         onSelect: @escaping (Exercise) -> Void
     ) {
         self.selectionMode = .single(onSelect: onSelect)
@@ -241,18 +233,21 @@ struct ExercisePickerView: View {
         self.initialSelectedPresetIDs = []
         self._selectedMuscleGroup = State(initialValue: initialMuscleGroup)
         self._expandedFilterAxis = State(initialValue: initialExpandedFilterAxis)
+        self._isSideFilterExpanded = State(initialValue: initialSideFilterExpanded || initialExpandedFilterAxis != nil)
     }
 
     init(
         initialSelectedPresetIDs: Set<String> = [],
         layoutVariant: ExercisePickerLayoutVariant = .v01TopStickyFilterFullWidth,
         initialExpandedFilterAxis: FilterAxis? = nil,
+        initialSideFilterExpanded: Bool = false,
         onConfirm: @escaping ([Exercise]) -> Void
     ) {
         self.selectionMode = .multiple(onConfirm: onConfirm)
         self.layoutVariant = layoutVariant
         self.initialSelectedPresetIDs = initialSelectedPresetIDs
         self._expandedFilterAxis = State(initialValue: initialExpandedFilterAxis)
+        self._isSideFilterExpanded = State(initialValue: initialSideFilterExpanded || initialExpandedFilterAxis != nil)
     }
 
     private var isMultiSelect: Bool {
@@ -336,6 +331,7 @@ struct ExercisePickerView: View {
         self.selectionMode = .multiple(onConfirm: onSelectMultiple)
         self.layoutVariant = .v01TopStickyFilterFullWidth
         self.initialSelectedPresetIDs = []
+        self._isSideFilterExpanded = State(initialValue: false)
     }
 
     static nonisolated let gridColumnCount = 2
@@ -373,10 +369,7 @@ struct ExercisePickerView: View {
     private var pickerLayout: some View {
         switch layoutVariant {
         case .v01TopStickyFilterFullWidth:
-            VStack(spacing: 0) {
-                pickerV01Header
-                exerciseCardGridWithDismissMask
-            }
+            exerciseCardGrid
         case .v02TopUnifiedMenuContextualDock:
             exerciseCardGrid
         case .v03PureTranslucentDualGlass:
@@ -452,6 +445,145 @@ struct ExercisePickerView: View {
         .accessibilityIdentifier("exercise_picker_v04_unified_filter_pod")
     }
 
+    @ViewBuilder
+    private var sideFilterOverlay: some View {
+        if isSideFilterExpanded {
+            horizontalExpandedGlassFilterPod
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .move(edge: .bottom).combined(with: .opacity)
+                )
+        } else {
+            sideFilterTrigger
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
+        }
+    }
+
+    private var sideFilterTrigger: some View {
+        Button {
+            withAnimation(pickerAnimation) {
+                isSideFilterExpanded = true
+            }
+        } label: {
+            if hasActiveSideFilter {
+                HStack(spacing: 6) {
+                    Image(systemName: "line.3.horizontal.decrease")
+                        .foregroundStyle(Color.accentColor)
+                    Text(v02FilterSummary)
+                        .lineLimit(1)
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background { filterDrawerBackground(shape: Capsule()) }
+            } else {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .background { filterDrawerBackground(shape: Circle()) }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "筛选", comment: "Open filters"))
+        .accessibilityValue(v02FilterSummary)
+        .accessibilityIdentifier("exercise_picker_side_filter_trigger")
+    }
+
+    private var horizontalExpandedGlassFilterPod: some View {
+        VStack(spacing: 6) {
+            sideFilterRow {
+                sideMuscleChip(nil)
+                ForEach(MuscleGroup.allCases, id: \.self) { sideMuscleChip($0) }
+            }
+            sideFilterRow {
+                sideEquipmentChip(nil)
+                ForEach(sideEquipmentFilters, id: \.self) { sideEquipmentChip($0) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("exercise_picker_horizontal_filter_pod")
+    }
+
+    private func sideFilterRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                content()
+            }
+            .padding(.vertical, 6)
+        }
+        .contentMargins(.horizontal, 6, for: .scrollContent)
+        .frame(height: 44)
+        .background { filterDrawerBackground(shape: Capsule()) }
+        .clipShape(Capsule())
+    }
+
+    private var sideEquipmentFilters: [Equipment] {
+        availableEquipmentFilters.isEmpty ? Equipment.allCases : availableEquipmentFilters
+    }
+
+    private var hasActiveSideFilter: Bool {
+        selectedMuscleGroup != nil || selectedEquipmentFilter != nil
+    }
+
+    private func sideMuscleChip(_ group: MuscleGroup?) -> some View {
+        let isSelected = selectedMuscleGroup == group
+        let count = matchingMuscleCount(for: group)
+        return Button {
+            let wasSelected = selectedMuscleGroup == group
+            handleMuscleTap(group)
+            if wasSelected {
+                collapseSideFilter()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let group {
+                    Image(systemName: group.sfSymbol)
+                        .font(.caption2.weight(.semibold))
+                }
+                Text(group?.localizedName ?? String(localized: "全部", comment: "All muscle groups"))
+                    .lineLimit(1)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.caption2.monospacedDigit().weight(.bold))
+                }
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .background(isSelected ? Color.accentColor : Color.primary.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func sideEquipmentChip(_ equipment: Equipment?) -> some View {
+        let isSelected = selectedEquipmentFilter == equipment
+        return Button {
+            let wasSelected = selectedEquipmentFilter == equipment
+            handleEquipmentFilterTap(equipment)
+            if wasSelected {
+                collapseSideFilter()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: equipment?.sfSymbol ?? "square.grid.2x2")
+                    .font(.caption2.weight(.semibold))
+                Text(equipment?.localizedName ?? String(localized: "全部器械", comment: "All equipment filters"))
+                    .lineLimit(1)
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .background(isSelected ? Color.accentColor : Color.primary.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
     private var muscleQuickFilterRow: some View {
         HStack(spacing: 3) {
             quickMuscleButton(nil)
@@ -484,8 +616,14 @@ struct ExercisePickerView: View {
                 .font(.subheadline.weight(.bold))
                 .frame(width: size, height: size)
                 .foregroundStyle(Color.primary)
-                .background(Color.primary.opacity(0.07), in: Circle())
-                .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
+                .background {
+                    if reduceTransparency || Self.isRunningUnderXCTest {
+                        Color(uiColor: .secondarySystemGroupedBackground)
+                            .clipShape(Circle())
+                    } else {
+                        Color.clear.glassEffect(.regular, in: Circle())
+                    }
+                }
                 .contentShape(Circle())
         }
         .buttonStyle(.plain)
@@ -734,6 +872,13 @@ struct ExercisePickerView: View {
         scrollResetToken &+= 1
     }
 
+    private func collapseSideFilter() {
+        guard isSideFilterExpanded else { return }
+        withAnimation(pickerAnimation) {
+            isSideFilterExpanded = false
+        }
+    }
+
     private var exerciseCardGridWithDismissMask: some View {
         exerciseCardGrid.overlay {
             if expandedFilterAxis != nil {
@@ -752,7 +897,7 @@ struct ExercisePickerView: View {
             pickerLayout
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-                .modifier(FloatingPanelAttachment(panelHeight: $panelHeight, panel: floatingSearchAndFilterPanel))
+                .modifier(FloatingPanelAttachment(panel: floatingSearchAndFilterPanel))
             .navigationTitle(String(localized: "选择动作", comment: "Exercise picker navigation title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -998,13 +1143,17 @@ struct ExercisePickerView: View {
     }
 
     private var pickerSplitBottomDock: some View {
-        HStack(spacing: 10) {
-            ExercisePickerSearchField(text: $searchText)
-                .frame(maxWidth: .infinity)
-            pickerCreateCircle(size: 48)
-            pickerConfirmOrb
+        VStack(alignment: .leading, spacing: 8) {
+            sideFilterOverlay
+            HStack(spacing: 10) {
+                ExercisePickerSearchField(text: $searchText)
+                    .frame(maxWidth: .infinity)
+                pickerCreateCircle(size: 48)
+                pickerConfirmOrb
+            }
+            .frame(height: 48)
         }
-        .frame(height: 48)
+        .animation(pickerAnimation, value: isSideFilterExpanded)
     }
 
     private var pickerOrbDock: some View {
@@ -1023,7 +1172,14 @@ struct ExercisePickerView: View {
                     .font(.subheadline.weight(.bold))
                     .frame(width: 48, height: 48)
                     .foregroundStyle(selectedIDs.isEmpty ? Color.secondary : Color.primary)
-                    .background(Color.clear.glassEffect(.regular, in: Circle()))
+                    .background {
+                        if reduceTransparency || Self.isRunningUnderXCTest {
+                            Color(uiColor: .secondarySystemGroupedBackground)
+                                .clipShape(Circle())
+                        } else {
+                            Color.clear.glassEffect(.regular, in: Circle())
+                        }
+                    }
                 if !selectedIDs.isEmpty {
                     Text("\(selectedIDs.count)")
                         .font(.caption2.monospacedDigit().weight(.bold))
@@ -1172,7 +1328,7 @@ struct ExercisePickerView: View {
             }.padding(.vertical, 10)
         }
         .frame(width: Self.muscleSidebarWidth)
-        .contentMargins(.bottom, panelHeight + Space.md, for: .scrollContent)
+        .contentMargins(.bottom, 76, for: .scrollContent)
         .background(Color(uiColor: .systemGroupedBackground))
         .overlay(alignment: .trailing) {
             Rectangle()
@@ -1419,13 +1575,9 @@ struct ExercisePickerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .scrollBounceBehavior(.always)
-            // iOS 18 fallback: the panel floats as an overlay, so
-            // reserve matching bottom space with a STATIC margin driven
-            // by the intrinsic `panelHeight`. On iOS 26 the panel is a
-            // `.safeAreaBar` (see `FloatingPanelAttachment`) which
-            // reserves its own space, so `panelHeight` stays 0 here;
-            // the token margin keeps the last row clear of the dock.
-            .contentMargins(.bottom, panelHeight + Space.md, for: .scrollContent)
+            // Keep the last row clear of the bottom dock without letting the
+            // overlay participate in scroll layout or safe-area resolution.
+            .contentMargins(.bottom, isSideFilterExpanded ? 156 : 76, for: .scrollContent)
             // MY-1272: dismiss the search keyboard as soon as the
             // card grid scrolls. `.immediately` mirrors
             // `ActiveWorkoutView`'s existing choice: any drag
@@ -1471,11 +1623,19 @@ struct ExercisePickerView: View {
                 )
             }
             .onScrollPhaseChange { _, newPhase in
+                if isSideFilterExpanded, newPhase == .tracking || newPhase == .interacting {
+                    collapseSideFilter()
+                }
                 scrollArbitratorBox.value.updateScrollPhase(
                     newPhase,
                     isScrubbing: draggedEquipment != nil
                 )
             }
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    collapseSideFilter()
+                }
+            )
             .overlay(alignment: .trailing) {
                 if showsIndexBar {
                     indexBarSlot(equipments: equipments, gridProxy: gridProxy)
@@ -1900,43 +2060,16 @@ struct ExercisePickerView: View {
 
 // MARK: - Floating Panel Attachment
 
-/// Attaches the floating search + filter panel to the card grid without letting
-/// it drive a layout-feedback loop.
-///
-/// The picker previously used a bottom safe-area inset, whose resolved inset
-/// is recomputed *inside* the grid's `LazySubviewPlacements.placeSubviews`
-/// pass. Because the panel sits over that same lazy grid, its measured height
-/// and the grid's placement never reached a fixed point, and the main thread
-/// spun at 100% CPU in an endless `SafeAreaInsets.resolve` / `LazyVGridLayout`
-/// relayout.
-///
-/// - iOS 26+: use the purpose-built `.safeAreaBar`, which reserves space for a
-///   floating bar without the recursive inset resolution.
-/// - iOS 18: render the panel as a non-layout `.overlay` and reserve matching
-///   bottom space with a STATIC `contentMargins` driven by the panel's
-///   intrinsic height (measured via `onGeometryChange` into `panelHeight`).
+/// Keeps the floating search + filter panel visually overlaid on every OS.
+/// The grid owns a static bottom scroll margin so the overlay never feeds back
+/// into safe-area resolution or lazy placement.
 private struct FloatingPanelAttachment<Panel: View>: ViewModifier {
-    @Binding var panelHeight: CGFloat
     let panel: Panel
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            content.safeAreaBar(edge: .bottom, spacing: 0) {
-                panel
-                    .zIndex(10)
-            }
-        } else {
-            content.overlay(alignment: .bottom) {
-                panel
-                    .zIndex(10)
-                    .onGeometryChange(for: CGFloat.self) { proxy in
-                        proxy.size.height
-                    } action: { newHeight in
-                        if abs(newHeight - panelHeight) > 0.5 {
-                            panelHeight = newHeight
-                        }
-                    }
-            }
+        content.overlay(alignment: .bottom) {
+            panel
+                .zIndex(10)
         }
     }
 }
@@ -2185,8 +2318,13 @@ private enum PickerSheet: Identifiable {
 }
 
 private struct ExercisePickerSearchField: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Binding var text: String
     @FocusState private var isFocused: Bool
+
+    private static var isRunningUnderXCTest: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 
     var body: some View {
         HStack(spacing: Space.xs) {
@@ -2228,7 +2366,14 @@ private struct ExercisePickerSearchField: View {
         .padding(.leading, Space.sm)
         .padding(.trailing, text.isEmpty ? Space.sm : 0)
         .frame(minHeight: 48)
-        .background(Color.primary.opacity(0.07), in: Capsule())
+        .background {
+            if reduceTransparency || Self.isRunningUnderXCTest {
+                Color(uiColor: .secondarySystemGroupedBackground)
+                    .clipShape(Capsule())
+            } else {
+                Color.clear.glassEffect(.regular, in: Capsule())
+            }
+        }
         .overlay {
             Capsule().strokeBorder(
                 isFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.08),
@@ -2581,91 +2726,4 @@ struct PickerExerciseEditor: View {
         }
         return target
     }
-}
-
-#Preview("4a-Picker-V01 · 顶部双胶囊展开网格") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
-        layoutVariant: .v01TopStickyFilterFullWidth,
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .designThemePreview()
-}
-
-#Preview("4a-Expanded-Picker-V01 · 部位抽屉默认展开") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
-        layoutVariant: .v01TopStickyFilterFullWidth,
-        initialExpandedFilterAxis: .muscle,
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .designThemePreview()
-}
-
-#Preview("4b-Picker-V02 · 底部灵动岛双维抽屉") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: [],
-        layoutVariant: .v02TopUnifiedMenuContextualDock,
-        initialExpandedFilterAxis: .muscle,
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .preferredColorScheme(.dark)
-    .designThemePreview()
-}
-
-#Preview("4c-Picker-V03 · 器械展开面板 + 部位快切") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: [],
-        layoutVariant: .v03PureTranslucentDualGlass,
-        initialExpandedFilterAxis: .equipment,
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .designThemePreview()
-}
-
-#Preview("4d-Picker-V04 · 顶部搜索筛选展开舱") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: [],
-        layoutVariant: .v04SlimRailSplitBottomOrb,
-        initialExpandedFilterAxis: .equipment,
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .preferredColorScheme(.dark)
-    .designThemePreview()
-}
-
-#Preview("Picker · Dark") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .preferredColorScheme(.dark)
-    .designThemePreview()
-}
-
-#Preview("Picker dock · Light") {
-    PickerBottomBar(searchText: .constant(""), selectedCount: 2, isMultiSelect: true, onCreate: {}, onConfirm: {})
-        .padding().designThemePreview()
-}
-
-#Preview("Picker dock · Dark") {
-    PickerBottomBar(searchText: .constant(""), selectedCount: 0, isMultiSelect: true, onCreate: {}, onConfirm: {})
-        .padding().preferredColorScheme(.dark).designThemePreview()
-}
-
-#Preview("Custom exercise · Create") {
-    PickerExerciseEditor(exercise: nil, initialGroup: .chest, onSaved: {})
-        .modelContainer(for: Exercise.self, inMemory: true).designThemePreview()
-}
-
-#Preview("Custom exercise · Dark") {
-    PickerExerciseEditor(exercise: nil, initialGroup: .back, onSaved: {})
-        .modelContainer(for: Exercise.self, inMemory: true)
-        .preferredColorScheme(.dark).designThemePreview()
 }

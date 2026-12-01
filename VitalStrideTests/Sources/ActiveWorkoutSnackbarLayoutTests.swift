@@ -108,7 +108,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
             .deletingLastPathComponent()
             .deletingLastPathComponent()
         let source = try String(
-            contentsOf: root.appendingPathComponent("VitalStride/Sources/ActiveWorkoutView.swift"),
+            contentsOf: root.appendingPathComponent("VitalStride/Sources/ActiveWorkout/ActiveWorkoutView.swift"),
             encoding: .utf8
         )
         #expect(!source.contains("Picker(String(localized: \"训练模式\""))
