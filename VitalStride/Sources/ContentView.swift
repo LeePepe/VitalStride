@@ -1,4 +1,4 @@
-   // swiftlint:disable no_hardcoded_chinese
+// swiftlint:disable no_hardcoded_chinese
 // MY-1269: Chinese string values are the xcstrings *source keys* that get
 // resolved through Localizable.xcstrings via String(localized:) — that is the
 // intended flow, not a hardcoded literal. Rule stays silenced at file scope
@@ -442,19 +442,32 @@ enum ContentViewPreviewFixtures {
     ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v04SwissEditorialDial)
 }
 
-#Preview("4a. 动作选择 · Liquid Glass 底栏 + 悬浮索引 (Light)") {
+#Preview("4a-Picker-V01 · 顶部双胶囊展开网格") {
     ExercisePickerView(
         initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+        layoutVariant: .v01TopStickyFilterFullWidth,
         onConfirm: { _ in }
     )
     .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
     .designThemePreview()
 }
 
-#Preview("4b. 动作选择 · Liquid Glass 底栏 + 悬浮索引 (Dark)") {
+#Preview("4a-Expanded-Picker-V01 · 部位抽屉默认展开") {
     ExercisePickerView(
         initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+        layoutVariant: .v01TopStickyFilterFullWidth,
+        initialExpandedFilterAxis: .muscle,
+        onConfirm: { _ in }
+    )
+    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
+    .designThemePreview()
+}
+
+#Preview("4b-Picker-V02 · 底部灵动岛双维抽屉") {
+    ExercisePickerView(
+        initialSelectedPresetIDs: [],
         layoutVariant: .v02TopUnifiedMenuContextualDock,
+        initialExpandedFilterAxis: .muscle,
         onConfirm: { _ in }
     )
     .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
@@ -462,20 +475,22 @@ enum ContentViewPreviewFixtures {
     .designThemePreview()
 }
 
-#Preview("4c. 动作选择 · 纯净双层玻璃") {
+#Preview("4c-Picker-V03 · 器械展开面板 + 部位快切") {
     ExercisePickerView(
         initialSelectedPresetIDs: [],
         layoutVariant: .v03PureTranslucentDualGlass,
+        initialExpandedFilterAxis: .equipment,
         onConfirm: { _ in }
     )
     .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
     .designThemePreview()
 }
 
-#Preview("4d. 动作选择 · 窄轨分体圆钮") {
+#Preview("4d-Picker-V04 · 顶部搜索筛选展开舱") {
     ExercisePickerView(
         initialSelectedPresetIDs: [],
         layoutVariant: .v04SlimRailSplitBottomOrb,
+        initialExpandedFilterAxis: .equipment,
         onConfirm: { _ in }
     )
     .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())

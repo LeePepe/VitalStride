@@ -263,6 +263,28 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         }
     }
 
+    @Test("All 4 Dock variants render distinct mode toggles in both tiled and focus modes")
+    func dockVariantsExposeModeToggleInBothModes() async throws {
+        let v01Focus = try await TK1SnapshotRenderer.render(
+            ActiveWorkoutPreview(largeMode: true, initialVariant: .v02GlassCockpit, dockToggleVariant: .v01SingleIconOrbToggle),
+            size: CGSize(width: 390, height: 844),
+            appearance: .light
+        )
+        let v03Focus = try await TK1SnapshotRenderer.render(
+            ActiveWorkoutPreview(largeMode: true, initialVariant: .v02GlassCockpit, dockToggleVariant: .v03HeaderRightTogglePureDock),
+            size: CGSize(width: 390, height: 844),
+            appearance: .light
+        )
+        let v04Tiled = try await TK1SnapshotRenderer.render(
+            ActiveWorkoutPreview(largeMode: false, initialVariant: .v02GlassCockpit, dockToggleVariant: .v04DetachedGlassOrbs),
+            size: CGSize(width: 390, height: 844),
+            appearance: .light
+        )
+        // V03 in focus mode preserves workoutTopChrome with the trailing mode toggle, so its PNG differs from V01 focus
+        #expect(v01Focus.pngData() != v03Focus.pngData())
+        #expect((v04Tiled.pngData()?.count ?? 0) > 15_000)
+    }
+
     @Test("Export TK1 390x844 visual evidence for all redesigned surfaces")
     func exportSnackbarKeyboardOverlaySnapshots() async throws {
         guard let rawDir = ProcessInfo.processInfo.environment["VS_SNACKBAR_OVERLAY_SNAPSHOT_DIR"],

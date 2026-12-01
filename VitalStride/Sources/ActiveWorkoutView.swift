@@ -242,7 +242,7 @@ struct ActiveWorkoutView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if displayMode != .focus {
+                if displayMode != .focus || dockToggleVariant == .v03HeaderRightTogglePureDock {
                     workoutTopChrome
                 }
                 workoutContent
@@ -803,10 +803,92 @@ struct ActiveWorkoutView: View {
                 workoutOptionsMenuButton
             }
         case .v04DetachedGlassOrbs:
-            finishWorkoutButton
-            modeToggleControl
-            workoutOptionsMenuButton
+            detachedFinishWorkoutButton
+            detachedModeToggleOrb
+            detachedOptionsMenuOrb
         }
+    }
+
+    @ViewBuilder
+    private var detachedCircleGlassBackground: some View {
+        if reduceTransparency {
+            Color(uiColor: .secondarySystemGroupedBackground).clipShape(Circle())
+        } else if !Self.isRunningUnderXCTest {
+            Color.clear.glassEffect(.regular, in: Circle())
+        } else {
+            Color.clear.background(.ultraThinMaterial, in: Circle())
+        }
+    }
+
+    private var detachedFinishWorkoutButton: some View {
+        Button(action: requestFinish) {
+            Text(String(localized: "完成", comment: "Finish workout"))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 14)
+                .frame(minWidth: 52, minHeight: 36)
+                .background(Color.accentColor, in: Capsule())
+                .padding(4)
+                .frame(minHeight: 44)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
+        .background {
+            if reduceTransparency {
+                Color(uiColor: .secondarySystemGroupedBackground).clipShape(Capsule())
+            } else if !Self.isRunningUnderXCTest {
+                Color.clear.glassEffect(.regular, in: Capsule())
+            } else {
+                Color.clear.background(.ultraThinMaterial, in: Capsule())
+            }
+        }
+        .overlay { Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75) }
+        .accessibilityIdentifier("workout_bottom_cockpit_left_group")
+    }
+
+    private var detachedModeToggleOrb: some View {
+        Button(action: toggleDisplayMode) {
+            Image(systemName: displayMode == .focus ? "square.grid.2x2" : "viewfinder")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(displayMode == .focus ? Color.accentColor : Color.primary)
+                .frame(width: 44, height: 44)
+                .background(
+                    displayMode == .focus ? Color.accentColor.opacity(0.18) : Color.clear,
+                    in: Circle()
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .background { detachedCircleGlassBackground }
+        .overlay {
+            Circle().strokeBorder(
+                displayMode == .focus ? Color.accentColor.opacity(0.32) : Color.primary.opacity(0.06),
+                lineWidth: 0.75
+            )
+        }
+        .accessibilityIdentifier("workout_bottom_mode_toggle")
+        .accessibilityLabel(String(localized: "切换训练模式", comment: "Toggle workout display mode"))
+        .accessibilityValue(
+            Text(displayMode == .focus
+                ? String(localized: "专注", comment: "Focus workout mode")
+                : String(localized: "平铺", comment: "Tiled workout mode"))
+        )
+        .sensoryFeedback(.selection, trigger: displayMode)
+    }
+
+    private var detachedOptionsMenuOrb: some View {
+        Menu {
+            workoutOptionsMenuItems
+        } label: {
+            Image(systemName: "ellipsis")
+                .font(.subheadline.weight(.bold))
+                .foregroundStyle(Color.primary)
+                .frame(width: 44, height: 44)
+                .contentShape(Circle())
+        }
+        .background { detachedCircleGlassBackground }
+        .overlay { Circle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75) }
+        .accessibilityLabel(String(localized: "训练选项", comment: "Workout options"))
     }
 
     private func dockGlassGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -1314,26 +1396,31 @@ struct ActiveWorkoutView: View {
         }
     }
 
+    @ViewBuilder
+    private var workoutOptionsMenuItems: some View {
+        Picker(String(localized: "重量单位", comment: "Weight unit"), selection: $weightUnit) {
+            Text("kg").tag(WeightUnit.kg)
+            Text("lb").tag(WeightUnit.lb)
+        }
+        Button(
+            String(
+                localized: "active_workout.outline_and_order",
+                defaultValue: "Exercise outline and order",
+                comment: "Exercise outline and ordering"
+            ),
+            systemImage: "list.bullet"
+        ) {
+            isSidebarReordering = true
+        }
+        Divider()
+        Button(String(localized: "放弃训练", comment: "Discard workout"), role: .destructive) {
+            showingDiscardAlert = true
+        }
+    }
+
     private var workoutOptionsMenuButton: some View {
         Menu {
-            Picker(String(localized: "重量单位", comment: "Weight unit"), selection: $weightUnit) {
-                Text("kg").tag(WeightUnit.kg)
-                Text("lb").tag(WeightUnit.lb)
-            }
-            Button(
-                String(
-                    localized: "active_workout.outline_and_order",
-                    defaultValue: "Exercise outline and order",
-                    comment: "Exercise outline and ordering"
-                ),
-                systemImage: "list.bullet"
-            ) {
-                isSidebarReordering = true
-            }
-            Divider()
-            Button(String(localized: "放弃训练", comment: "Discard workout"), role: .destructive) {
-                showingDiscardAlert = true
-            }
+            workoutOptionsMenuItems
         } label: {
             Image(systemName: "ellipsis")
                 .font(.subheadline.weight(.bold))
