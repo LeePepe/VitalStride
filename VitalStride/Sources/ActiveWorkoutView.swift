@@ -50,6 +50,24 @@ enum ActiveWorkoutLayoutDemoVariant: String, CaseIterable, Identifiable, Sendabl
     }
 }
 
+enum WorkoutDockToggleVariant: String, CaseIterable, Identifiable, Sendable {
+    case v01SingleIconOrbToggle
+    case v02DualIconSlidingPill
+    case v03HeaderRightTogglePureDock
+    case v04DetachedGlassOrbs
+
+    var id: String { rawValue }
+
+    var shortCode: String {
+        switch self {
+        case .v01SingleIconOrbToggle: "V01"
+        case .v02DualIconSlidingPill: "V02"
+        case .v03HeaderRightTogglePureDock: "V03"
+        case .v04DetachedGlassOrbs: "V04"
+        }
+    }
+}
+
 enum EmptyWorkoutStageVariant: String, CaseIterable, Identifiable, Sendable {
     case v01MinimalCenteredHint
     case v02SingleDashedSlot
@@ -172,6 +190,7 @@ struct ActiveWorkoutView: View {
     @State private var startTime = Date()
     let source: WorkoutStartSource
     let layoutVariant: ActiveWorkoutLayoutDemoVariant
+    let dockToggleVariant: WorkoutDockToggleVariant
     let focusStageVariant: FocusStageLayoutVariant
     let emptyStageVariant: EmptyWorkoutStageVariant
     let simulationCommand: ActiveWorkoutPreviewSimulationCommand
@@ -180,6 +199,7 @@ struct ActiveWorkoutView: View {
     init(
         source: WorkoutStartSource = .blank,
         layoutVariant: ActiveWorkoutLayoutDemoVariant = .v02GlassCockpit,
+        dockToggleVariant: WorkoutDockToggleVariant = .v01SingleIconOrbToggle,
         focusStageVariant: FocusStageLayoutVariant = .v01MinimalGiantChrono,
         emptyStageVariant: EmptyWorkoutStageVariant = .v01MinimalCenteredHint,
         simulationCommand: ActiveWorkoutPreviewSimulationCommand = ActiveWorkoutPreviewSimulationCommand(),
@@ -187,6 +207,7 @@ struct ActiveWorkoutView: View {
     ) {
         self.source = source
         self.layoutVariant = layoutVariant
+        self.dockToggleVariant = dockToggleVariant
         self.focusStageVariant = focusStageVariant
         self.emptyStageVariant = emptyStageVariant
         self.simulationCommand = simulationCommand
@@ -247,10 +268,6 @@ struct ActiveWorkoutView: View {
                 for: .navigationBar
             )
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    displayModeSegmentedPicker
-                        .frame(maxWidth: 180)
-                }
                 ToolbarItem(placement: .topBarTrailing) {
                     workoutOptionsMenuButton
                 }
@@ -738,32 +755,8 @@ struct ActiveWorkoutView: View {
     }
 
     private var floatingAddExerciseBar: some View {
-        HStack(spacing: 12) {
-            HStack(spacing: 8) {
-                Button(String(localized: "完成", comment: "Finish workout"), action: requestFinish)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.white)
-                    .padding(.horizontal, 12)
-                    .frame(minWidth: 44, minHeight: 36)
-                    .background(Color.accentColor, in: Capsule())
-                    .frame(minHeight: 44)
-                    .buttonStyle(.plain)
-                compactDisplayModePicker
-                workoutOptionsMenuButton
-            }
-            .padding(.horizontal, 6)
-            .frame(minHeight: 48)
-            .background {
-                if reduceTransparency {
-                    Color(uiColor: .secondarySystemGroupedBackground).clipShape(Capsule())
-                } else if !Self.isRunningUnderXCTest {
-                    Color.clear.glassEffect(.regular, in: Capsule())
-                } else {
-                    Color.clear.background(.ultraThinMaterial, in: Capsule())
-                }
-            }
-            .overlay { Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
-            .accessibilityIdentifier("workout_bottom_cockpit_left_group")
+        HStack(spacing: dockToggleVariant == .v04DetachedGlassOrbs ? 8 : 12) {
+            dockLeadingControls
 
             Spacer(minLength: 12)
 
@@ -779,20 +772,74 @@ struct ActiveWorkoutView: View {
             .buttonStyle(.plain)
             .background {
                 if reduceTransparency {
-                    Color(uiColor: .secondarySystemGroupedBackground).clipShape(Circle())
+                    Color.primary.opacity(0.07).clipShape(Circle())
                 } else if !Self.isRunningUnderXCTest {
                     Color.clear.glassEffect(.regular, in: Circle())
                 } else {
                     Color.clear.background(.ultraThinMaterial, in: Circle())
                 }
             }
-            .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
+            .overlay { Circle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75) }
             .accessibilityIdentifier("workout_add_exercise_overlay_button")
             .accessibilityLabel(String(localized: "添加动作", comment: "Add exercise"))
         }
         .frame(maxWidth: .infinity, minHeight: 48, maxHeight: 48)
         .accessibilityIdentifier("workout_bottom_cockpit_layer1")
         .shadow(color: Color.black.opacity(0.08), radius: 8, y: 2)
+    }
+
+    @ViewBuilder
+    private var dockLeadingControls: some View {
+        switch dockToggleVariant {
+        case .v01SingleIconOrbToggle, .v02DualIconSlidingPill:
+            dockGlassGroup {
+                finishWorkoutButton
+                modeToggleControl
+                workoutOptionsMenuButton
+            }
+        case .v03HeaderRightTogglePureDock:
+            dockGlassGroup {
+                finishWorkoutButton
+                workoutOptionsMenuButton
+            }
+        case .v04DetachedGlassOrbs:
+            finishWorkoutButton
+            modeToggleControl
+            workoutOptionsMenuButton
+        }
+    }
+
+    private func dockGlassGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        HStack(spacing: 8) {
+            content()
+        }
+            .padding(.horizontal, 6)
+            .frame(minHeight: 48)
+            .background {
+                if reduceTransparency {
+                    Color.primary.opacity(0.07).clipShape(Capsule())
+                } else if !Self.isRunningUnderXCTest {
+                    Color.clear.glassEffect(.regular, in: Capsule())
+                } else {
+                    Color.clear.background(.ultraThinMaterial, in: Capsule())
+                }
+            }
+            .overlay { Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75) }
+            .accessibilityIdentifier("workout_bottom_cockpit_left_group")
+    }
+
+    private var finishWorkoutButton: some View {
+        Button(action: requestFinish) {
+            Text(String(localized: "完成", comment: "Finish workout"))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Color.white)
+                .padding(.horizontal, 12)
+                .frame(minWidth: 44, minHeight: 36)
+                .background(Color.accentColor, in: Capsule())
+                .padding(.vertical, 4)
+                .contentShape(Capsule())
+        }
+        .buttonStyle(.plain)
     }
 
     /// Independent Bottom Overlay Layer 2: Rest / Undo Snackbar.
@@ -1199,32 +1246,76 @@ struct ActiveWorkoutView: View {
 
 
 
-    private var displayModeSegmentedPicker: some View {
-        Picker(String(localized: "训练模式", comment: "Workout display mode"), selection: $displayMode) {
-            Label(String(localized: "平铺", comment: "Tiled workout mode"), systemImage: "square.grid.2x2").tag(WorkoutDisplayMode.tiled)
-            Label(String(localized: "专注", comment: "Focus workout mode"), systemImage: "circle.dotted").tag(WorkoutDisplayMode.focus)
+    @ViewBuilder
+    private var modeToggleControl: some View {
+        switch dockToggleVariant {
+        case .v01SingleIconOrbToggle, .v03HeaderRightTogglePureDock, .v04DetachedGlassOrbs:
+            Button(action: toggleDisplayMode) {
+                Image(systemName: displayMode == .focus ? "square.grid.2x2" : "viewfinder")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(displayMode == .focus ? Color.accentColor : Color.primary)
+                    .frame(width: 36, height: 36)
+                    .background(
+                        displayMode == .focus
+                            ? Color.accentColor.opacity(0.18)
+                            : Color.primary.opacity(0.07),
+                        in: Circle()
+                    )
+                    .padding(4)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("workout_bottom_mode_toggle")
+            .accessibilityLabel(String(localized: "切换训练模式", comment: "Toggle workout display mode"))
+            .accessibilityValue(
+                Text(displayMode == .focus
+                    ? String(localized: "专注", comment: "Focus workout mode")
+                    : String(localized: "平铺", comment: "Tiled workout mode"))
+            )
+            .sensoryFeedback(.selection, trigger: displayMode)
+        case .v02DualIconSlidingPill:
+            Button(action: toggleDisplayMode) {
+                ZStack(alignment: .leading) {
+                    Capsule().fill(Color.primary.opacity(0.07))
+                    Circle()
+                        .fill(displayMode == .focus ? Color.accentColor.opacity(0.18) : Color.white.opacity(0.9))
+                        .frame(width: 32, height: 32)
+                        .padding(.leading, displayMode == .focus ? 32 : 2)
+                        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.78), value: displayMode)
+                    HStack(spacing: 0) {
+                        Image(systemName: "square.grid.2x2")
+                            .foregroundStyle(displayMode == .tiled ? Color.primary : Color.secondary)
+                        Spacer()
+                        Image(systemName: "viewfinder")
+                            .foregroundStyle(displayMode == .focus ? Color.accentColor : Color.secondary)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                }
+                .frame(width: 68, height: 36)
+                .padding(.vertical, 4)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityIdentifier("workout_bottom_mode_toggle")
+            .accessibilityLabel(String(localized: "切换训练模式", comment: "Toggle workout display mode"))
+            .accessibilityValue(
+                Text(displayMode == .focus
+                    ? String(localized: "专注", comment: "Focus workout mode")
+                    : String(localized: "平铺", comment: "Tiled workout mode"))
+            )
+            .sensoryFeedback(.selection, trigger: displayMode)
         }
-        .pickerStyle(.segmented)
-        .sensoryFeedback(.selection, trigger: displayMode)
     }
 
-    private var compactDisplayModePicker: some View {
-        Picker(String(localized: "训练模式", comment: "Workout display mode"), selection: $displayMode) {
-            Text(String(localized: "平铺", comment: "Tiled workout mode")).tag(WorkoutDisplayMode.tiled)
-            Text(String(localized: "专注", comment: "Focus workout mode")).tag(WorkoutDisplayMode.focus)
+    private func toggleDisplayMode() {
+        withAnimation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.78)) {
+            displayMode = displayMode == .tiled ? .focus : .tiled
         }
-        .pickerStyle(.segmented)
-        .frame(width: 92, height: 32)
-        .accessibilityIdentifier("workout_bottom_mode_toggle")
-        .sensoryFeedback(.selection, trigger: displayMode)
     }
 
     private var workoutOptionsMenuButton: some View {
         Menu {
-            Picker(String(localized: "训练模式", comment: "Workout display mode"), selection: $displayMode) {
-                Label(String(localized: "平铺", comment: "Tiled workout mode"), systemImage: "square.grid.2x2").tag(WorkoutDisplayMode.tiled)
-                Label(String(localized: "专注", comment: "Focus workout mode"), systemImage: "circle.dotted").tag(WorkoutDisplayMode.focus)
-            }
             Picker(String(localized: "重量单位", comment: "Weight unit"), selection: $weightUnit) {
                 Text("kg").tag(WeightUnit.kg)
                 Text("lb").tag(WeightUnit.lb)
@@ -1248,10 +1339,10 @@ struct ActiveWorkoutView: View {
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(Color.primary)
                 .frame(width: 36, height: 36)
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: Circle())
-                .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
+                .background(Color.primary.opacity(0.07), in: Circle())
+                .overlay { Circle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75) }
+                .padding(4)
+                .contentShape(Rectangle())
         }
         .accessibilityLabel(String(localized: "训练选项", comment: "Workout options"))
     }
@@ -1277,6 +1368,9 @@ struct ActiveWorkoutView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 compactVolumeItem(volumeText: formattedVolumeText, unit: weightUnit.rawValue)
+                if dockToggleVariant == .v03HeaderRightTogglePureDock {
+                    modeToggleControl
+                }
             }
             .padding(.horizontal, 14)
             GeometryReader { proxy in
@@ -2616,6 +2710,7 @@ struct ActiveWorkoutPreview: View {
     private let container: ModelContainer
     private let seededWorkout: Workout?
     private let largeMode: Bool
+    private let dockToggleVariant: WorkoutDockToggleVariant
     private let initialFocusVariant: FocusStageLayoutVariant
     @State private var selectedVariant: ActiveWorkoutLayoutDemoVariant
     @State private var simulationCommand: ActiveWorkoutPreviewSimulationCommand
@@ -2624,11 +2719,13 @@ struct ActiveWorkoutPreview: View {
     init(
         largeMode: Bool = false,
         initialVariant: ActiveWorkoutLayoutDemoVariant = .v02GlassCockpit,
+        dockToggleVariant: WorkoutDockToggleVariant = .v01SingleIconOrbToggle,
         initialFocusVariant: FocusStageLayoutVariant = .v01MinimalGiantChrono,
         initialSimulationAction: ActiveWorkoutPreviewSimulationAction = .none,
         initialKeyboardVisible: Bool = false
     ) {
         self.largeMode = largeMode
+        self.dockToggleVariant = dockToggleVariant
         self.initialFocusVariant = initialFocusVariant
         self._selectedVariant = State(initialValue: initialVariant)
         self._simulationCommand = State(
@@ -2724,6 +2821,7 @@ struct ActiveWorkoutPreview: View {
             ActiveWorkoutView(
                 source: seededWorkout.map { .resume($0) } ?? .blank,
                 layoutVariant: selectedVariant,
+                dockToggleVariant: dockToggleVariant,
                 focusStageVariant: initialFocusVariant,
                 simulationCommand: simulationCommand,
                 simulatedKeyboardVisible: simulatedKeyboardVisible
@@ -2833,34 +2931,38 @@ struct ActiveWorkoutPreview: View {
     }
 }
 
-#Preview("3a. 训练页 Demo V01 · 双层独立悬浮底栏 (键盘收起 + 休息条)") {
+#Preview("3a-Dock-V01. 底栏 V01 · 单点图标 Toggle 圆钮 (默认)") {
     ActiveWorkoutPreview(
         largeMode: false,
         initialVariant: .v01CleanStream,
+        dockToggleVariant: .v01SingleIconOrbToggle,
         initialSimulationAction: .rest60s,
         initialKeyboardVisible: false
     )
 }
 
-#Preview("3a-Keyboard. 训练页 Demo V01 · 键盘上方双层独立悬浮 (0px 跳动)") {
+#Preview("3b-Dock-V02. 底栏 V02 · 双图标滑动微胶囊") {
     ActiveWorkoutPreview(
         largeMode: false,
-        initialVariant: .v01CleanStream,
-        initialSimulationAction: .rest60s,
-        initialKeyboardVisible: true
+        initialVariant: .v02GlassCockpit,
+        dockToggleVariant: .v02DualIconSlidingPill
     )
 }
 
-#Preview("3b. 训练页 Demo V02 · Liquid Glass 底栏驾驶舱") {
-    ActiveWorkoutPreview(largeMode: false, initialVariant: .v02GlassCockpit)
+#Preview("3c-Dock-V03. 底栏 V03 · 顶栏模式切换 + 底栏极简双键") {
+    ActiveWorkoutPreview(
+        largeMode: false,
+        initialVariant: .v03HeroChronoTopToast,
+        dockToggleVariant: .v03HeaderRightTogglePureDock
+    )
 }
 
-#Preview("3c. 训练页 Demo V03 · 大字计时顶栏 + 顶部休息胶囊") {
-    ActiveWorkoutPreview(largeMode: false, initialVariant: .v03HeroChronoTopToast)
-}
-
-#Preview("3d. 训练页 Demo V04 · 行内内联休息条 (零底部弹窗)") {
-    ActiveWorkoutPreview(largeMode: false, initialVariant: .v04InlineSetRest)
+#Preview("3d-Dock-V04. 底栏 V04 · 分离式独立玻璃圆钮群") {
+    ActiveWorkoutPreview(
+        largeMode: false,
+        initialVariant: .v04InlineSetRest,
+        dockToggleVariant: .v04DetachedGlassOrbs
+    )
 }
 
 #Preview("3e-V01. 专注模式 · 极简巨字中轴台") {

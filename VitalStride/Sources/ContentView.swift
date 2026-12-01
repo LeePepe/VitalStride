@@ -1,4 +1,4 @@
-// swiftlint:disable no_hardcoded_chinese
+   // swiftlint:disable no_hardcoded_chinese
 // MY-1269: Chinese string values are the xcstrings *source keys* that get
 // resolved through Localizable.xcstrings via String(localized:) — that is the
 // intended flow, not a hardcoded literal. Rule stays silenced at file scope
@@ -392,34 +392,38 @@ enum ContentViewPreviewFixtures {
         .designThemePreview()
 }
 
-#Preview("3a. 训练页 Demo V01 · 双层独立悬浮底栏 (键盘收起 + 休息条)") {
+#Preview("3a-Dock-V01. 底栏 V01 · 单点图标 Toggle 圆钮 (默认)") {
     ActiveWorkoutPreview(
         largeMode: false,
         initialVariant: .v01CleanStream,
+        dockToggleVariant: .v01SingleIconOrbToggle,
         initialSimulationAction: .rest60s,
         initialKeyboardVisible: false
     )
 }
 
-#Preview("3a-Keyboard. 训练页 Demo V01 · 键盘上方双层独立悬浮 (0px 跳动)") {
+#Preview("3b-Dock-V02. 底栏 V02 · 双图标滑动微胶囊") {
     ActiveWorkoutPreview(
         largeMode: false,
-        initialVariant: .v01CleanStream,
-        initialSimulationAction: .rest60s,
-        initialKeyboardVisible: true
+        initialVariant: .v02GlassCockpit,
+        dockToggleVariant: .v02DualIconSlidingPill
     )
 }
 
-#Preview("3b. 训练页 Demo V02 · Liquid Glass 灵动胶囊顶栏") {
-    ActiveWorkoutPreview(largeMode: false, initialVariant: .v02GlassCockpit)
+#Preview("3c-Dock-V03. 底栏 V03 · 顶栏模式切换 + 底栏极简双键") {
+    ActiveWorkoutPreview(
+        largeMode: false,
+        initialVariant: .v03HeroChronoTopToast,
+        dockToggleVariant: .v03HeaderRightTogglePureDock
+    )
 }
 
-#Preview("3c. 训练页 Demo V03 · 大字计时顶栏 + 顶部休息胶囊") {
-    ActiveWorkoutPreview(largeMode: false, initialVariant: .v03HeroChronoTopToast)
-}
-
-#Preview("3d. 训练页 Demo V04 · 行内内联休息条 (零底部弹窗)") {
-    ActiveWorkoutPreview(largeMode: false, initialVariant: .v04InlineSetRest)
+#Preview("3d-Dock-V04. 底栏 V04 · 分离式独立玻璃圆钮群") {
+    ActiveWorkoutPreview(
+        largeMode: false,
+        initialVariant: .v04InlineSetRest,
+        dockToggleVariant: .v04DetachedGlassOrbs
+    )
 }
 
 #Preview("3e-V01. 专注模式 · 极简巨字中轴台") {

@@ -100,6 +100,22 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         #expect(ActiveWorkoutSnackbarLayout.formatRestCountdown(125) == "2:05")
     }
 
+    @Test("Dock variants keep mode ownership out of More and expose one bottom toggle")
+    func dockVariantContract() throws {
+        #expect(WorkoutDockToggleVariant.allCases.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
+        let root = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let source = try String(
+            contentsOf: root.appendingPathComponent("VitalStride/Sources/ActiveWorkoutView.swift"),
+            encoding: .utf8
+        )
+        #expect(!source.contains("Picker(String(localized: \"训练模式\""))
+        #expect(source.contains("workout_bottom_mode_toggle"))
+        #expect(source.contains("Color.primary.opacity(0.07)"))
+    }
+
     #if canImport(UIKit) && !os(macOS)
     @Test("computeKeyboardBottomOverlap subtracts safe-area bottom inset and returns 0 when off-screen")
     func computeKeyboardBottomOverlapContract() {
@@ -322,6 +338,28 @@ struct ActiveWorkoutDualOverlayLayoutTests {
             .preferredColorScheme(scheme)
             .designThemePreview()
             try await export(AnyView(picker), name: name, appearance: scheme)
+        }
+
+        let dockVariants: [(String, WorkoutDockToggleVariant)] = [
+            ("v01", .v01SingleIconOrbToggle),
+            ("v02", .v02DualIconSlidingPill),
+            ("v03", .v03HeaderRightTogglePureDock),
+            ("v04", .v04DetachedGlassOrbs)
+        ]
+        for (variantName, variant) in dockVariants {
+            for (modeName, focusMode) in [("tiled", false), ("focus", true)] {
+                let dock = ActiveWorkoutPreview(
+                    largeMode: focusMode,
+                    initialVariant: .v02GlassCockpit,
+                    dockToggleVariant: variant
+                )
+                .designThemePreview()
+                try await export(
+                    AnyView(dock),
+                    name: "dock-\(variantName)-\(modeName)-390x844.png",
+                    appearance: .light
+                )
+            }
         }
     }
     #endif
