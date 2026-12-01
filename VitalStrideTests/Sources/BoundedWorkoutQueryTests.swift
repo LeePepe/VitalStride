@@ -10,10 +10,10 @@ import VitalModels
 /// card and paged rendering in `WorkoutListView`.
 ///
 /// Design:
-/// - `OverviewRecentWorkouts` (VitalStride/Sources/OverviewView.swift)
+/// - `OverviewRecentWorkouts` (VitalStride/Sources/Overview/OverviewView.swift)
 ///   caps its SwiftData `@Query` at 5 rows via a `FetchDescriptor` — the
 ///   overview descriptor tests exercise that shape directly.
-/// - `WorkoutListView` (VitalStride/Sources/WorkoutListView.swift) keeps its
+/// - `WorkoutListView` (VitalStride/Sources/WorkoutHistory/WorkoutListView.swift) keeps its
 ///   underlying `@Query` unbounded so HealthKit dedup and the calendar mode
 ///   see the full completed history, then slices only the *rendered* rows
 ///   in list mode. The list-side tests below exercise that slicing shape

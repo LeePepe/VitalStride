@@ -1,6 +1,118 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "全部部位": {
+      "comment": "All muscle groups",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "All Muscles" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "全部部位" } }
+      }
+    },
+    "全部器械": {
+      "comment": "All equipment filters",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "All Equipment" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "全部器械" } }
+      }
+    },
+    "器械类型": {
+      "comment": "Equipment filter section",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Equipment Type" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "器械类型" } }
+      }
+    },
+    "已选筛选": {
+      "comment": "Selected filter summary",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Active Filters" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "已选筛选" } }
+      }
+    },
+    "未选择筛选": {
+      "comment": "No filters selected",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "No Filters Active" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "未选择筛选" } }
+      }
+    },
+    "查看 %lld 个动作": {
+      "comment": "Show filtered exercise count",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Show %lld Exercises" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "查看 %lld 个动作" } }
+      }
+    },
+    "目标部位": {
+      "comment": "Muscle filter section",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Target Muscle" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "目标部位" } }
+      }
+    },
+    "筛选": {
+      "comment": "Filter button",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Filter" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "筛选" } }
+      }
+    },
+    "筛选动作": {
+      "comment": "Filter exercises",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Filter Exercises" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "筛选动作" } }
+      }
+    },
+    "重置筛选": {
+      "comment": "Reset filters",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Reset Filters" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "重置筛选" } }
+      }
+    },
+    "清除筛选": {
+      "comment": "Clear filter",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Clear Filter" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "清除筛选" } }
+      }
+    },
+    "部位": {
+      "comment": "Muscle filter label",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Muscle" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "部位" } }
+      }
+    },
+    "器械": {
+      "comment": "Equipment filter label",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Equipment" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "器械" } }
+      }
+    },
+    "切换训练模式": {
+      "comment": "Toggle workout display mode",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Toggle Workout Mode" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "切换训练模式" } }
+      }
+    },
+    "专注": {
+      "comment": "Focus workout mode",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Focus" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "专注" } }
+      }
+    },
+    "平铺": {
+      "comment": "Tiled workout mode",
+      "localizations": {
+        "en": { "stringUnit": { "state": "translated", "value": "Tiled" } },
+        "zh-Hans": { "stringUnit": { "state": "translated", "value": "平铺" } }
+      }
+    },
     "尚未添加训练动作": {
       "comment": "Empty workout title",
       "localizations": {

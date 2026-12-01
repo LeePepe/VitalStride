@@ -355,16 +355,14 @@ struct ActiveWorkoutSnackbarLayoutTests {
         }
 
         let pickerContainer = ContentViewPreviewFixtures.makeSeededPickerContainer()
-        let pickerVariants: [(String, ExercisePickerLayoutVariant, ColorScheme)] = [
-            ("picker-v01-top-sticky-light-390x844.png", .v01TopStickyFilterFullWidth, .light),
-            ("picker-v02-unified-menu-light-390x844.png", .v02TopUnifiedMenuContextualDock, .light),
-            ("picker-v03-pure-dual-glass-dark-390x844.png", .v03PureTranslucentDualGlass, .dark),
-            ("picker-v04-slim-rail-light-390x844.png", .v04SlimRailSplitBottomOrb, .light)
-        ]
-        for (name, variant, appearance) in pickerVariants {
+        for (name, sideExpanded, appearance) in [
+            ("picker-bottom-glass-collapsed-light-390x844.png", false, ColorScheme.light),
+            ("picker-bottom-glass-expanded-dark-390x844.png", true, ColorScheme.dark),
+            ("picker-bottom-glass-expanded-light-390x844.png", true, ColorScheme.light)
+        ] {
             let picker = ExercisePickerView(
                 initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
-                layoutVariant: variant,
+                initialSideFilterExpanded: sideExpanded,
                 onConfirm: { _ in }
             )
             .modelContainer(pickerContainer)

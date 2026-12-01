@@ -206,9 +206,9 @@ struct WorkoutNumericKeyboardContentView: View {
             }
             .frame(width: Self.sideColumnWidth, height: NumericKeypad.totalGridHeight)
         }
-        .padding(.horizontal, 16)
+        .padding(.horizontal, 20)
         .padding(.top, 8)
-        .padding(.bottom, 28)
+        .padding(.bottom, 38)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(uiColor: .secondarySystemBackground).ignoresSafeArea(.all, edges: .bottom))
         .overlay(alignment: .top) {
@@ -529,7 +529,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
     // MARK: Height policy
 
     /// The restored 5×4 grid keeps four equal rows plus bottom corner/Home Indicator safe-area clearance.
-    private static let iPhonePreferredHeight: CGFloat = 276
+    private static let iPhonePreferredHeight: CGFloat = 290
     private static let iPadPreferredHeight: CGFloat = 292
 
     static func preferredHeight() -> CGFloat {

@@ -110,43 +110,45 @@ struct WorkoutSetInput: UIViewRepresentable {
     }
 
     func updateUIView(_ view: UITextField, context: Context) {
-        if focusRequestID != context.coordinator.lastFocusRequestID {
-            context.coordinator.lastFocusRequestID = focusRequestID
-            if !view.isFirstResponder {
-                view.becomeFirstResponder()
-                DispatchQueue.main.async { [weak view] in
-                    guard let view, view.window != nil, !view.isFirstResponder else { return }
+        UIView.performWithoutAnimation {
+            if focusRequestID != context.coordinator.lastFocusRequestID {
+                context.coordinator.lastFocusRequestID = focusRequestID
+                if !view.isFirstResponder {
                     view.becomeFirstResponder()
+                    DispatchQueue.main.async { [weak view] in
+                        guard let view, view.window != nil, !view.isFirstResponder else { return }
+                        view.becomeFirstResponder()
+                    }
                 }
             }
-        }
-        if view.text != input.text { view.text = input.text }
-        view.placeholder = ""
-        if input.placeholder.isEmpty {
-            view.attributedPlaceholder = nil
-        } else {
-            view.attributedPlaceholder = NSAttributedString(
-                string: input.placeholder,
-                attributes: [
-                    .foregroundColor: UIColor.tertiaryLabel
-                ]
+            if view.text != input.text { view.text = input.text }
+            view.placeholder = ""
+            if input.placeholder.isEmpty {
+                view.attributedPlaceholder = nil
+            } else {
+                view.attributedPlaceholder = NSAttributedString(
+                    string: input.placeholder,
+                    attributes: [
+                        .foregroundColor: UIColor.tertiaryLabel
+                    ]
+                )
+            }
+            view.font = input.font
+            view.textColor = textColor
+            view.tintColor = UIColor(Color.accentColor)
+            view.keyboardType = input.keyboardType
+            context.coordinator.update(
+                field: input.field, setType: input.setType, exercise: input.exercise,
+                recentWeightKg: input.recentWeightKg,
+                suggestedWeightKg: input.suggestedWeightKg,
+                suggestedReps: input.suggestedReps,
+                onLeftAction: input.onLeftAction,
+                onPresetReps: input.onPresetReps,
+                onFocusChange: input.onFocusChange
             )
+            context.coordinator.installCustomKeyboardIfNeeded(on: view)
+            context.coordinator.refreshCustomKeyboardContextIfInstalled()
         }
-        view.font = input.font
-        view.textColor = textColor
-        view.tintColor = UIColor(Color.accentColor)
-        view.keyboardType = input.keyboardType
-        context.coordinator.update(
-            field: input.field, setType: input.setType, exercise: input.exercise,
-            recentWeightKg: input.recentWeightKg,
-            suggestedWeightKg: input.suggestedWeightKg,
-            suggestedReps: input.suggestedReps,
-            onLeftAction: input.onLeftAction,
-            onPresetReps: input.onPresetReps,
-            onFocusChange: input.onFocusChange
-        )
-        context.coordinator.installCustomKeyboardIfNeeded(on: view)
-        context.coordinator.refreshCustomKeyboardContextIfInstalled()
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, uiView: UITextField, context: Context) -> CGSize? {
@@ -309,6 +311,7 @@ struct SetRow: View {
             .foregroundStyle(fg)
             .frame(width: 32, height: 28)
             .background(bg, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+            .transaction { $0.animation = nil }
     }
 
     private var resolvedPreviousSet: ExerciseSet? {
@@ -418,6 +421,7 @@ struct SetRow: View {
                 )
             }
         }
+        .transaction { $0.animation = nil }
     }
 
     private var repsColumn: some View {
@@ -432,6 +436,7 @@ struct SetRow: View {
             focusRequestID: $repsFocusRequestID,
             a11yLabel: String(localized: "第 \(index + 1) 组次数", comment: "Set reps")
         )
+        .transaction { $0.animation = nil }
     }
 
     @ViewBuilder
@@ -474,6 +479,7 @@ struct SetRow: View {
             }
         )
         WorkoutSetInput(input, theme: theme, focusRequestID: focusRequestID.wrappedValue)
+            .transaction { $0.animation = nil }
             .frame(maxWidth: width ?? .infinity, minHeight: 38, maxHeight: 38)
             .background(Color(uiColor: .tertiarySystemFill), in: slotShape)
             .overlay {

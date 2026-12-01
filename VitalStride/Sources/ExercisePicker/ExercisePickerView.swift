@@ -150,7 +150,7 @@ private final class ScrollArbitratorBox {
     var value = ExercisePickerScrollArbitrator()
 }
 
-private enum DualGlassFilterMode {
+enum FilterAxis: String, CaseIterable, Sendable {
     case muscle
     case equipment
 }
@@ -171,7 +171,8 @@ struct ExercisePickerView: View {
     @State private var selectedIDs: Set<PersistentIdentifier> = []
     @State private var selectedExercises: [Exercise] = []
     @State private var selectedCountsByMuscle: [MuscleGroup: Int] = [:]
-    @State private var dualGlassFilterMode: DualGlassFilterMode = .muscle
+    @State private var expandedFilterAxis: FilterAxis?
+    @State private var isSideFilterExpanded: Bool
     @State private var visibleEquipment: ExerciseSection?
     @State private var presentedSheet: PickerSheet?
     @State private var pendingDeletion: Exercise?
@@ -205,16 +206,6 @@ struct ExercisePickerView: View {
     // section without re-deriving intent.
     @State private var pendingScrollAnchor: ExerciseSection?
     @State private var pendingScrollWasMoving = false
-    // Measured height of the floating search+filter panel, used ONLY on the
-    // iOS 18 fallback path. There the panel is a non-layout `.overlay` (NOT
-    // `.safeAreaInset`) so it cannot feed back into the scroll grid's
-    // safe-area during placement — that feedback produced a non-convergent
-    // `LazyVGrid`/`SafeAreaInsets.resolve` relayout that pinned the main
-    // thread at 100% CPU. We instead reserve an equivalent STATIC bottom
-    // scroll margin from this measured height. The chain is convergent: panel
-    // height is intrinsic (does not depend on the margin it drives). On iOS 26
-    // the panel is a `.safeAreaBar` and this stays 0.
-    @State private var panelHeight: CGFloat = 0
     @State private var scrollArbitratorBox = ScrollArbitratorBox()
     @State private var selectionSettleGeneration: UInt = 0
     @State private var didApplyInitialSelections = false
@@ -233,22 +224,30 @@ struct ExercisePickerView: View {
     init(
         initialMuscleGroup: MuscleGroup? = nil,
         layoutVariant: ExercisePickerLayoutVariant = .v01TopStickyFilterFullWidth,
+        initialExpandedFilterAxis: FilterAxis? = nil,
+        initialSideFilterExpanded: Bool = false,
         onSelect: @escaping (Exercise) -> Void
     ) {
         self.selectionMode = .single(onSelect: onSelect)
         self.layoutVariant = layoutVariant
         self.initialSelectedPresetIDs = []
         self._selectedMuscleGroup = State(initialValue: initialMuscleGroup)
+        self._expandedFilterAxis = State(initialValue: initialExpandedFilterAxis)
+        self._isSideFilterExpanded = State(initialValue: initialSideFilterExpanded || initialExpandedFilterAxis != nil)
     }
 
     init(
         initialSelectedPresetIDs: Set<String> = [],
         layoutVariant: ExercisePickerLayoutVariant = .v01TopStickyFilterFullWidth,
+        initialExpandedFilterAxis: FilterAxis? = nil,
+        initialSideFilterExpanded: Bool = false,
         onConfirm: @escaping ([Exercise]) -> Void
     ) {
         self.selectionMode = .multiple(onConfirm: onConfirm)
         self.layoutVariant = layoutVariant
         self.initialSelectedPresetIDs = initialSelectedPresetIDs
+        self._expandedFilterAxis = State(initialValue: initialExpandedFilterAxis)
+        self._isSideFilterExpanded = State(initialValue: initialSideFilterExpanded || initialExpandedFilterAxis != nil)
     }
 
     private var isMultiSelect: Bool {
@@ -332,6 +331,7 @@ struct ExercisePickerView: View {
         self.selectionMode = .multiple(onConfirm: onSelectMultiple)
         self.layoutVariant = .v01TopStickyFilterFullWidth
         self.initialSelectedPresetIDs = []
+        self._isSideFilterExpanded = State(initialValue: false)
     }
 
     static nonisolated let gridColumnCount = 2
@@ -357,201 +357,539 @@ struct ExercisePickerView: View {
         )
     }
 
+    private var filterGridColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: 8), count: 3)
+    }
+
+    private var pickerAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.84)
+    }
+
     @ViewBuilder
     private var pickerLayout: some View {
         switch layoutVariant {
         case .v01TopStickyFilterFullWidth:
-            VStack(spacing: 0) {
-                pickerTopFilterHeader
-                exerciseCardGrid
-            }
+            exerciseCardGrid
         case .v02TopUnifiedMenuContextualDock:
-            VStack(spacing: 0) {
-                pickerUnifiedMenuHeader
-                exerciseCardGrid
-            }
+            exerciseCardGrid
         case .v03PureTranslucentDualGlass:
             VStack(spacing: 0) {
-                pickerDualGlassHeader
-                exerciseCardGrid
+                pickerV03Header
+                exerciseCardGridWithDismissMask
             }
         case .v04SlimRailSplitBottomOrb:
-            HStack(spacing: 0) {
-                slimMuscleRail
-                exerciseCardGrid
+            VStack(spacing: 0) {
+                pickerV04Header
+                exerciseCardGridWithDismissMask
             }
         }
     }
 
-    private var pickerTopFilterHeader: some View {
-        VStack(spacing: 6) {
-            filterChipRow(title: String(localized: "部位", comment: "Muscle filter label"), values: [nil] + MuscleGroup.allCases.map(Optional.some), selected: selectedMuscleGroup) { handleMuscleTap($0) }
-            filterChipRow(title: String(localized: "器械", comment: "Equipment filter label"), values: [nil] + availableEquipmentFilters.map(Optional.some), selected: selectedEquipmentFilter) { handleEquipmentFilterTap($0) }
+    private var pickerV01Header: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 8) {
+                filterTrigger(.muscle)
+                filterTrigger(.equipment)
+            }
+            if let axis = expandedFilterAxis {
+                filterDrawer(axis: axis)
+                    .transition(.opacity)
+            }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
+        .animation(pickerAnimation, value: expandedFilterAxis)
         .accessibilityIdentifier("exercise_picker_v01_top_filters")
     }
 
-    private var pickerUnifiedMenuHeader: some View {
+    private var pickerV03Header: some View {
         VStack(spacing: 8) {
-            ExercisePickerSearchField(text: $searchText)
-            HStack(spacing: 6) {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 6) {
-                        muscleFilterChip(nil)
-                        ForEach(MuscleGroup.allCases, id: \.self) { muscleFilterChip($0) }
-                    }
-                }
-                Menu {
-                    Button(String(localized: "全部器械", comment: "All equipment filters")) { handleEquipmentFilterTap(nil) }
-                    ForEach(availableEquipmentFilters, id: \.self) { equipment in
-                        Button(equipment.localizedName) { handleEquipmentFilterTap(equipment) }
-                    }
-                } label: {
-                    Label(selectedEquipmentFilter?.localizedName ?? String(localized: "全部器械", comment: "All equipment menu"), systemImage: "chevron.down")
-                        .font(.caption.weight(.semibold))
-                        .lineLimit(1)
-                        .padding(.horizontal, 9)
-                        .frame(minHeight: 36)
-                        .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-                }
-                .accessibilityIdentifier("exercise_picker_equipment_menu")
-                pickerCreateCircle(size: 36, usesGlass: false)
+            HStack(alignment: .top, spacing: 6) {
+                filterTrigger(.equipment, compact: true)
+                muscleQuickFilterRow
+            }
+            if expandedFilterAxis == .equipment {
+                filterDrawer(axis: .equipment)
+                    .transition(.opacity)
             }
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
-        .accessibilityIdentifier("exercise_picker_v02_top_header")
+        .animation(pickerAnimation, value: expandedFilterAxis)
+        .accessibilityIdentifier("exercise_picker_v03_dual_glass_filters")
     }
 
-    private func pickerCreateCircle(size: CGFloat, usesGlass: Bool = true) -> some View {
+    private var pickerV04Header: some View {
+        VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                unifiedSearchField
+                compactFilterButton(.muscle)
+                compactFilterButton(.equipment)
+            }
+            .padding(8)
+            .background { filterDrawerBackground(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)) }
+            if expandedFilterAxis != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text(String(localized: "已选筛选", comment: "Selected filter summary"))
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                    selectedFilterSummary
+                    filterDrawer(axis: .muscle, includeEquipment: true)
+                }
+                .transition(.opacity)
+            }
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .animation(pickerAnimation, value: expandedFilterAxis)
+        .accessibilityIdentifier("exercise_picker_v04_unified_filter_pod")
+    }
+
+    @ViewBuilder
+    private var sideFilterOverlay: some View {
+        if isSideFilterExpanded {
+            horizontalExpandedGlassFilterPod
+                .transition(
+                    reduceMotion
+                        ? .opacity
+                        : .move(edge: .bottom).combined(with: .opacity)
+                )
+        } else {
+            sideFilterTrigger
+                .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
+        }
+    }
+
+    private var sideFilterTrigger: some View {
+        Button {
+            withAnimation(pickerAnimation) {
+                isSideFilterExpanded = true
+            }
+        } label: {
+            if hasActiveSideFilter {
+                HStack(spacing: 6) {
+                    Image(systemName: "line.3.horizontal.decrease")
+                        .foregroundStyle(Color.accentColor)
+                    Text(v02FilterSummary)
+                        .lineLimit(1)
+                }
+                .font(.caption.weight(.semibold))
+                .padding(.horizontal, 12)
+                .frame(minHeight: 40)
+                .background { filterDrawerBackground(shape: Capsule()) }
+            } else {
+                Image(systemName: "line.3.horizontal.decrease")
+                    .font(.subheadline.weight(.semibold))
+                    .frame(width: 44, height: 44)
+                    .background { filterDrawerBackground(shape: Circle()) }
+            }
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(String(localized: "筛选", comment: "Open filters"))
+        .accessibilityValue(v02FilterSummary)
+        .accessibilityIdentifier("exercise_picker_side_filter_trigger")
+    }
+
+    private var horizontalExpandedGlassFilterPod: some View {
+        VStack(spacing: 6) {
+            sideFilterRow {
+                sideMuscleChip(nil)
+                ForEach(MuscleGroup.allCases, id: \.self) { sideMuscleChip($0) }
+            }
+            sideFilterRow {
+                sideEquipmentChip(nil)
+                ForEach(sideEquipmentFilters, id: \.self) { sideEquipmentChip($0) }
+            }
+        }
+        .frame(maxWidth: .infinity)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("exercise_picker_horizontal_filter_pod")
+    }
+
+    private func sideFilterRow<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 6) {
+                content()
+            }
+            .padding(.vertical, 6)
+        }
+        .contentMargins(.horizontal, 6, for: .scrollContent)
+        .frame(height: 44)
+        .background { filterDrawerBackground(shape: Capsule()) }
+        .clipShape(Capsule())
+    }
+
+    private var sideEquipmentFilters: [Equipment] {
+        availableEquipmentFilters.isEmpty ? Equipment.allCases : availableEquipmentFilters
+    }
+
+    private var hasActiveSideFilter: Bool {
+        selectedMuscleGroup != nil || selectedEquipmentFilter != nil
+    }
+
+    private func sideMuscleChip(_ group: MuscleGroup?) -> some View {
+        let isSelected = selectedMuscleGroup == group
+        let count = matchingMuscleCount(for: group)
+        return Button {
+            let wasSelected = selectedMuscleGroup == group
+            handleMuscleTap(group)
+            if wasSelected {
+                collapseSideFilter()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                if let group {
+                    Image(systemName: group.sfSymbol)
+                        .font(.caption2.weight(.semibold))
+                }
+                Text(group?.localizedName ?? String(localized: "全部", comment: "All muscle groups"))
+                    .lineLimit(1)
+                if count > 0 {
+                    Text("\(count)")
+                        .font(.caption2.monospacedDigit().weight(.bold))
+                }
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .background(isSelected ? Color.accentColor : Color.primary.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private func sideEquipmentChip(_ equipment: Equipment?) -> some View {
+        let isSelected = selectedEquipmentFilter == equipment
+        return Button {
+            let wasSelected = selectedEquipmentFilter == equipment
+            handleEquipmentFilterTap(equipment)
+            if wasSelected {
+                collapseSideFilter()
+            }
+        } label: {
+            HStack(spacing: 4) {
+                Image(systemName: equipment?.sfSymbol ?? "square.grid.2x2")
+                    .font(.caption2.weight(.semibold))
+                Text(equipment?.localizedName ?? String(localized: "全部器械", comment: "All equipment filters"))
+                    .lineLimit(1)
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .background(isSelected ? Color.accentColor : Color.primary.opacity(0.06), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(isSelected ? .isSelected : [])
+    }
+
+    private var muscleQuickFilterRow: some View {
+        HStack(spacing: 3) {
+            quickMuscleButton(nil)
+            ForEach(MuscleGroup.allCases, id: \.self) { quickMuscleButton($0) }
+        }
+        .frame(maxWidth: .infinity)
+    }
+
+    private func quickMuscleButton(_ group: MuscleGroup?) -> some View {
+        Button {
+            handleMuscleTap(group)
+            expandedFilterAxis = nil
+        } label: {
+            Text(group?.localizedName ?? String(localized: "全部", comment: "All muscle groups"))
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .padding(.horizontal, 5)
+                .frame(minHeight: 40)
+                .foregroundStyle(selectedMuscleGroup == group ? Color.white : Color.primary)
+                .background(selectedMuscleGroup == group ? Color.accentColor : Color.primary.opacity(0.07), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selectedMuscleGroup == group ? .isSelected : [])
+    }
+
+    private func pickerCreateCircle(size: CGFloat) -> some View {
         Button { presentedSheet = .create } label: {
             Image(systemName: "plus")
                 .font(.subheadline.weight(.bold))
                 .frame(width: size, height: size)
                 .foregroundStyle(Color.primary)
                 .background {
-                    if usesGlass {
-                        Color.clear.glassEffect(.regular, in: Circle())
-                    } else {
+                    if reduceTransparency || Self.isRunningUnderXCTest {
                         Color(uiColor: .secondarySystemGroupedBackground)
+                            .clipShape(Circle())
+                    } else {
+                        Color.clear.glassEffect(.regular, in: Circle())
                     }
                 }
-                .overlay { Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
+                .contentShape(Circle())
         }
         .buttonStyle(.plain)
         .frame(width: size, height: size)
-        .contentShape(Circle())
         .accessibilityLabel(String(localized: "picker.create", comment: "Create custom exercise"))
         .accessibilityIdentifier("exercise_picker_create")
     }
 
-    private var pickerDualGlassHeader: some View {
-        VStack(spacing: 8) {
-            HStack(spacing: 4) {
-                dualGlassModeButton(.muscle, title: String(localized: "部位", comment: "Muscle filter label"))
-                dualGlassModeButton(.equipment, title: String(localized: "器械", comment: "Equipment filter label"))
-            }
-            .padding(4)
-            .background(Color.clear.glassEffect(.regular, in: Capsule()))
-
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    if dualGlassFilterMode == .muscle {
-                        muscleFilterChip(nil)
-                        ForEach(MuscleGroup.allCases, id: \.self) { muscleFilterChip($0) }
-                    } else {
-                        equipmentFilterChip(label: String(localized: "全部器械", comment: "All equipment filters"), value: nil)
-                        ForEach(availableEquipmentFilters, id: \.self) { equipment in
-                            equipmentFilterChip(label: equipment.localizedName, value: equipment)
-                        }
-                    }
-                }
-                .padding(.horizontal, 4)
-            }
-            .frame(height: 40)
+    private func filterTrigger(_ axis: FilterAxis, compact: Bool = false) -> some View {
+        let title: String
+        let selectedName: String?
+        switch axis {
+        case .muscle:
+            title = String(localized: "部位", comment: "Muscle filter label")
+            selectedName = selectedMuscleGroup?.localizedName
+        case .equipment:
+            title = String(localized: "器械", comment: "Equipment filter label")
+            selectedName = selectedEquipmentFilter?.localizedName
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 8)
-        .accessibilityIdentifier("exercise_picker_v03_dual_glass_filters")
-    }
-
-    private func dualGlassModeButton(_ mode: DualGlassFilterMode, title: String) -> some View {
-        Button {
-            dualGlassFilterMode = mode
-        } label: {
-            Text(title)
+        return HStack(spacing: 0) {
+            Button {
+                toggleFilterAxis(axis)
+            } label: {
+                HStack(spacing: 5) {
+                    if compact, axis == .equipment { Image(systemName: "gearshape.fill") }
+                    Text(selectedName.map { compact ? $0 : "\($0)" } ?? "\(title): \(String(localized: "全部", comment: "All filter value"))")
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
+                    if selectedName == nil { Image(systemName: "chevron.down").font(.caption2.weight(.bold)) }
+                }
                 .font(.caption.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 30)
-                .foregroundStyle(dualGlassFilterMode == mode ? Color.primary : Color.secondary)
-                .background(
-                    dualGlassFilterMode == mode ? Color.primary.opacity(0.10) : Color.clear,
-                    in: Capsule()
-                )
+                .padding(.horizontal, compact ? 9 : 11)
+                .frame(maxWidth: .infinity, minHeight: 40)
+                .foregroundStyle(selectedName == nil ? Color.primary : Color.accentColor)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if selectedName != nil {
+                Button {
+                    resetFilter(axis)
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.caption2.weight(.bold))
+                        .frame(minWidth: 40, minHeight: 40)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(String(localized: "清除筛选", comment: "Clear filter"))
+            }
+        }
+        .background(
+            selectedName == nil ? Color.primary.opacity(0.07) : Color.accentColor.opacity(0.14),
+            in: Capsule()
+        )
+        .overlay { Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
+        .accessibilityIdentifier("exercise_picker_filter_\(axis.rawValue)")
+    }
+
+    private func compactFilterButton(_ axis: FilterAxis) -> some View {
+        let label: String
+        switch axis {
+        case .muscle: label = selectedMuscleGroup?.localizedName ?? String(localized: "部位", comment: "Muscle filter label")
+        case .equipment: label = selectedEquipmentFilter?.localizedName ?? String(localized: "器械", comment: "Equipment filter label")
+        }
+        return Button {
+            toggleFilterAxis(axis)
+        } label: {
+            HStack(spacing: 3) {
+                Text(label).lineLimit(1).minimumScaleFactor(0.7)
+                Image(systemName: "chevron.down").font(.caption2.weight(.bold))
+            }
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 7)
+            .frame(minHeight: 40)
+            .foregroundStyle(expandedFilterAxis == axis ? Color.accentColor : Color.primary)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .accessibilityAddTraits(dualGlassFilterMode == mode ? .isSelected : [])
+        .background(Color.primary.opacity(0.07), in: Capsule())
+        .accessibilityIdentifier("exercise_picker_v04_\(axis.rawValue)")
     }
 
-    private var slimMuscleRail: some View {
-        ScrollView(.vertical, showsIndicators: false) {
-            VStack(spacing: 4) {
-                muscleButton(nil)
-                ForEach(MuscleGroup.allCases, id: \.self) { muscleButton($0) }
-            }
-            .padding(.vertical, 8)
+    private var unifiedSearchField: some View {
+        HStack(spacing: 5) {
+            Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+            TextField(String(localized: "搜索动作", comment: "Exercise search prompt"), text: $searchText)
+                .textFieldStyle(.plain)
+                .submitLabel(.search)
+                .accessibilityIdentifier("exercise_picker_search_field")
         }
-        .frame(width: 52)
-        .background(Color.clear.glassEffect(.regular, in: RoundedRectangle(cornerRadius: 16, style: .continuous)))
-        .accessibilityIdentifier("exercise_picker_slim_muscle_rail")
+        .frame(maxWidth: .infinity, minHeight: 40)
     }
 
-    private func filterChipRow<T: Hashable & Sendable>(
-        title: String,
-        values: [T?],
-        selected: T?,
-        action: @escaping (T?) -> Void
-    ) -> some View {
+    private var selectedFilterSummary: some View {
         HStack(spacing: 6) {
-            Text(title).font(.caption2.weight(.bold)).foregroundStyle(.secondary)
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 6) {
-                    ForEach(Array(values.enumerated()), id: \.offset) { _, value in
-                        Button {
-                            action(value)
-                        } label: {
-                            Text(valueLabel(value))
-                                .font(.caption.weight(.semibold))
-                                .lineLimit(1)
-                                .padding(.horizontal, 10)
-                                .frame(minHeight: 32)
-                                .foregroundStyle(selected == value ? Color.white : Color.primary)
-                                .background(selected == value ? Color.accentColor : Color.clear, in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                    }
+            if let group = selectedMuscleGroup { filterSummaryTag(group.localizedName) }
+            if let equipment = selectedEquipmentFilter { filterSummaryTag(equipment.localizedName) }
+            if selectedMuscleGroup == nil && selectedEquipmentFilter == nil {
+                Text(String(localized: "未选择筛选", comment: "No filters selected"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func filterSummaryTag(_ text: String) -> some View {
+        Text(text)
+            .font(.caption2.weight(.semibold))
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(Color.accentColor.opacity(0.13), in: Capsule())
+    }
+
+    @ViewBuilder
+    private func filterDrawer(axis: FilterAxis, includeEquipment: Bool = false) -> some View {
+        ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 8) {
+                filterDrawerTitle(axis == .muscle ? String(localized: "目标部位", comment: "Muscle filter section") : String(localized: "器械类型", comment: "Equipment filter section"))
+                if axis == .muscle {
+                    muscleFilterGrid
+                } else {
+                    equipmentFilterGrid
+                }
+                if includeEquipment {
+                    filterDrawerTitle(String(localized: "器械类型", comment: "Equipment filter section"))
+                    equipmentFilterGrid
                 }
             }
+            .padding(10)
+        }
+        .frame(maxHeight: 360)
+        .background { filterDrawerBackground(shape: RoundedRectangle(cornerRadius: 20, style: .continuous)) }
+        .clipped()
+        .accessibilityIdentifier("exercise_picker_\(axis.rawValue)_drawer")
+    }
+
+    private func filterDrawerTitle(_ title: String) -> some View {
+        Text(title).font(.caption.weight(.bold)).foregroundStyle(.secondary)
+    }
+
+    private var muscleFilterGrid: some View {
+        LazyVGrid(columns: filterGridColumns, spacing: 8) {
+            filterMuscleCell(nil)
+            ForEach(MuscleGroup.allCases, id: \.self) { filterMuscleCell($0) }
         }
     }
 
-    private func valueLabel<T>(_ value: T?) -> String {
-        if let muscle = value as? MuscleGroup { return muscle.localizedName }
-        if let equipment = value as? Equipment { return equipment.localizedName }
-        return String(localized: "全部", comment: "All filter value")
+    private var equipmentFilterGrid: some View {
+        LazyVGrid(columns: filterGridColumns, spacing: 8) {
+            filterEquipmentCell(nil)
+            ForEach(Equipment.allCases, id: \.self) { filterEquipmentCell($0) }
+        }
     }
 
-    private func muscleFilterChip(_ group: MuscleGroup?) -> some View {
-        Button(group?.localizedName ?? String(localized: "全部", comment: "All muscle groups")) {
+    private func filterMuscleCell(_ group: MuscleGroup?) -> some View {
+        let isSelected = selectedMuscleGroup == group
+        let count = group.map { matchingMuscleCount(for: $0) } ?? matchingMuscleCount(for: nil)
+        return Button {
             handleMuscleTap(group)
+            expandedFilterAxis = nil
+        } label: {
+            VStack(spacing: 2) {
+                Text(group?.localizedName ?? String(localized: "全部部位", comment: "All muscle groups"))
+                    .lineLimit(1).minimumScaleFactor(0.7)
+                Text("\(count)").font(.caption2.monospacedDigit().weight(.bold))
+            }
+            .font(.caption.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .padding(.vertical, 2)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .background(isSelected ? Color.accentColor : Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
         }
-        .font(.caption.weight(.semibold))
-        .padding(.horizontal, 9)
-        .frame(minHeight: 32)
-        .foregroundStyle(selectedMuscleGroup == group ? Color.white : Color.primary)
-        .background(selectedMuscleGroup == group ? Color.accentColor : Color.clear, in: Capsule())
         .buttonStyle(.plain)
+        .accessibilityValue(String(localized: "picker.selected.count \(count)", comment: "Matching exercise count"))
+    }
+
+    private func filterEquipmentCell(_ equipment: Equipment?) -> some View {
+        let isSelected = selectedEquipmentFilter == equipment
+        let count = matchingEquipmentCount(for: equipment)
+        return Button {
+            handleEquipmentFilterTap(equipment)
+            expandedFilterAxis = nil
+        } label: {
+            VStack(spacing: 2) {
+                Image(systemName: equipment?.sfSymbol ?? "square.grid.2x2")
+                    .font(.caption.weight(.semibold))
+                Text(equipment?.localizedName ?? String(localized: "全部器械", comment: "All equipment filters"))
+                    .lineLimit(1).minimumScaleFactor(0.65)
+            }
+            .font(.caption2.weight(.semibold))
+            .frame(maxWidth: .infinity, minHeight: 40)
+            .padding(.vertical, 2)
+            .foregroundStyle(isSelected ? Color.white : Color.primary)
+            .background(isSelected ? Color.accentColor : Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityValue(String(localized: "picker.selected.count \(count)", comment: "Matching exercise count"))
+    }
+
+    private func filterDrawerBackground<S: Shape>(shape: S) -> some View {
+        Group {
+            if reduceTransparency {
+                Color(uiColor: .secondarySystemGroupedBackground)
+            } else if Self.isRunningUnderXCTest {
+                Color(uiColor: .secondarySystemGroupedBackground)
+            } else {
+                Color.clear.glassEffect(.regular, in: shape)
+            }
+        }
+        .overlay { shape.stroke(Color.primary.opacity(0.08), lineWidth: 0.75) }
+    }
+
+    private func matchingMuscleCount(for group: MuscleGroup?) -> Int {
+        cachedSnapshots.filter { snapshot in
+            (group == nil || snapshot.muscleGroup == group)
+                && (selectedEquipmentFilter == nil || snapshot.equipment == selectedEquipmentFilter)
+        }.count
+    }
+
+    private func matchingEquipmentCount(for equipment: Equipment?) -> Int {
+        cachedSnapshots.filter { snapshot in
+            (equipment == nil || snapshot.equipment == equipment)
+                && (selectedMuscleGroup == nil || snapshot.muscleGroup == selectedMuscleGroup)
+        }.count
+    }
+
+    private func toggleFilterAxis(_ axis: FilterAxis) {
+        withAnimation(pickerAnimation) {
+            expandedFilterAxis = expandedFilterAxis == axis ? nil : axis
+        }
+    }
+
+    private func resetFilter(_ axis: FilterAxis) {
+        switch axis {
+        case .muscle: handleMuscleTap(nil)
+        case .equipment: handleEquipmentFilterTap(nil)
+        }
+    }
+
+    private func resetAllFilters() {
+        selectedMuscleGroup = nil
+        selectedEquipmentFilter = nil
+        expandedFilterAxis = nil
+        scrollResetToken &+= 1
+    }
+
+    private func collapseSideFilter() {
+        guard isSideFilterExpanded else { return }
+        withAnimation(pickerAnimation) {
+            isSideFilterExpanded = false
+        }
+    }
+
+    private var exerciseCardGridWithDismissMask: some View {
+        exerciseCardGrid.overlay {
+            if expandedFilterAxis != nil {
+                Color.black.opacity(0.06)
+                    .contentShape(Rectangle())
+                    .onTapGesture {
+                        withAnimation(pickerAnimation) { expandedFilterAxis = nil }
+                    }
+                    .accessibilityHidden(true)
+            }
+        }
     }
 
     var body: some View {
@@ -559,7 +897,7 @@ struct ExercisePickerView: View {
             pickerLayout
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
-                .modifier(FloatingPanelAttachment(panelHeight: $panelHeight, panel: floatingSearchAndFilterPanel))
+                .modifier(FloatingPanelAttachment(panel: floatingSearchAndFilterPanel))
             .navigationTitle(String(localized: "选择动作", comment: "Exercise picker navigation title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
@@ -792,14 +1130,12 @@ struct ExercisePickerView: View {
     private var floatingSearchAndFilterPanel: some View {
         Group {
             switch layoutVariant {
-            case .v02TopUnifiedMenuContextualDock:
-                if selectedIDs.isEmpty {
-                    EmptyView()
-                } else {
-                    pickerConfirmCapsule
-                }
-            case .v01TopStickyFilterFullWidth, .v03PureTranslucentDualGlass, .v04SlimRailSplitBottomOrb:
+            case .v01TopStickyFilterFullWidth, .v03PureTranslucentDualGlass:
                 pickerSplitBottomDock
+            case .v02TopUnifiedMenuContextualDock:
+                pickerV02BottomDock
+            case .v04SlimRailSplitBottomOrb:
+                pickerOrbDock
             }
         }
         .padding(.horizontal, Self.panelHorizontalInset)
@@ -807,36 +1143,137 @@ struct ExercisePickerView: View {
     }
 
     private var pickerSplitBottomDock: some View {
-        HStack(spacing: 10) {
-            ExercisePickerSearchField(text: $searchText)
-                .frame(maxWidth: .infinity)
-            pickerCreateCircle(size: 48)
-            Button(action: confirmSelection) {
-                ZStack(alignment: .topTrailing) {
-                    Image(systemName: "checkmark")
-                        .font(.subheadline.weight(.bold))
-                        .frame(width: 48, height: 48)
-                        .foregroundStyle(selectedIDs.isEmpty ? Color.secondary : Color.primary)
-                        .background(Color.clear.glassEffect(.regular, in: Circle()))
-                    if !selectedIDs.isEmpty {
-                        Text("\(selectedIDs.count)")
-                            .font(.caption2.monospacedDigit().weight(.bold))
-                            .foregroundStyle(Color.white)
-                            .padding(4)
-                            .background(Color.accentColor, in: Circle())
-                            .offset(x: 2, y: -2)
-                    }
-                }
+        VStack(alignment: .leading, spacing: 8) {
+            sideFilterOverlay
+            HStack(spacing: 10) {
+                ExercisePickerSearchField(text: $searchText)
+                    .frame(maxWidth: .infinity)
+                pickerCreateCircle(size: 48)
+                pickerConfirmOrb
             }
-            .buttonStyle(.plain)
-            .frame(width: 48, height: 48)
-            .contentShape(Circle())
-            .disabled(isMultiSelect && selectedIDs.isEmpty)
-            .accessibilityLabel(String(localized: "picker.done", comment: "Confirm exercise selection"))
-            .accessibilityValue(String(localized: "picker.selected.count \(selectedIDs.count)", comment: "Selected exercise count"))
-            .accessibilityIdentifier("exercise_picker_confirm")
+            .frame(height: 48)
+        }
+        .animation(pickerAnimation, value: isSideFilterExpanded)
+    }
+
+    private var pickerOrbDock: some View {
+        HStack(spacing: 10) {
+            Spacer(minLength: 0)
+            pickerCreateCircle(size: 48)
+            pickerConfirmOrb
         }
         .frame(height: 48)
+    }
+
+    private var pickerConfirmOrb: some View {
+        Button(action: confirmSelection) {
+            ZStack(alignment: .topTrailing) {
+                Image(systemName: "checkmark")
+                    .font(.subheadline.weight(.bold))
+                    .frame(width: 48, height: 48)
+                    .foregroundStyle(selectedIDs.isEmpty ? Color.secondary : Color.primary)
+                    .background {
+                        if reduceTransparency || Self.isRunningUnderXCTest {
+                            Color(uiColor: .secondarySystemGroupedBackground)
+                                .clipShape(Circle())
+                        } else {
+                            Color.clear.glassEffect(.regular, in: Circle())
+                        }
+                    }
+                if !selectedIDs.isEmpty {
+                    Text("\(selectedIDs.count)")
+                        .font(.caption2.monospacedDigit().weight(.bold))
+                        .foregroundStyle(Color.white)
+                        .padding(4)
+                        .background(Color.accentColor, in: Circle())
+                        .offset(x: 2, y: -2)
+                }
+            }
+            .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .frame(width: 48, height: 48)
+        .disabled(isMultiSelect && selectedIDs.isEmpty)
+        .accessibilityLabel(String(localized: "picker.done", comment: "Confirm exercise selection"))
+        .accessibilityValue(String(localized: "picker.selected.count \(selectedIDs.count)", comment: "Selected exercise count"))
+        .accessibilityIdentifier("exercise_picker_confirm")
+    }
+
+    private var pickerV02BottomDock: some View {
+        VStack(spacing: 8) {
+            if expandedFilterAxis != nil {
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text(String(localized: "筛选动作", comment: "Filter exercises"))
+                            .font(.subheadline.weight(.bold))
+                        Spacer()
+                        Button(String(localized: "重置筛选", comment: "Reset filters")) { resetAllFilters() }
+                            .font(.caption.weight(.semibold))
+                    }
+                    filterDrawer(axis: .muscle, includeEquipment: true)
+                    HStack {
+                        Spacer()
+                        Button {
+                            withAnimation(pickerAnimation) { expandedFilterAxis = nil }
+                        } label: {
+                            Text(
+                                String(
+                                    format: String(localized: "查看 %lld 个动作", comment: "Show filtered exercise count"),
+                                    Int64(filteredExerciseCount)
+                                )
+                            )
+                                .font(.subheadline.weight(.semibold))
+                                .padding(.horizontal, 14)
+                                .frame(minHeight: 40)
+                                .foregroundStyle(Color.white)
+                                .background(Color.accentColor, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(10)
+                .background { filterDrawerBackground(shape: RoundedRectangle(cornerRadius: 22, style: .continuous)) }
+                .clipped()
+                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+            }
+            HStack(spacing: 8) {
+                ExercisePickerSearchField(text: $searchText)
+                    .frame(maxWidth: .infinity)
+                Button {
+                    toggleFilterAxis(.muscle)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "slider.horizontal.3")
+                        Text(v02FilterSummary)
+                            .lineLimit(1)
+                    }
+                    .font(.caption.weight(.semibold))
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 44)
+                    .foregroundStyle(expandedFilterAxis == nil ? Color.primary : Color.accentColor)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .background(Color.primary.opacity(0.07), in: Capsule())
+                .accessibilityLabel(String(localized: "筛选", comment: "Open filters"))
+                pickerCreateCircle(size: 44)
+                pickerConfirmOrb
+            }
+        }
+        .animation(pickerAnimation, value: expandedFilterAxis)
+    }
+
+    private var v02FilterSummary: String {
+        switch (selectedMuscleGroup, selectedEquipmentFilter) {
+        case let (muscle?, equipment?): return "\(muscle.localizedName) · \(equipment.localizedName)"
+        case let (muscle?, nil): return muscle.localizedName
+        case let (nil, equipment?): return equipment.localizedName
+        case (nil, nil): return String(localized: "筛选", comment: "Filter button")
+        }
+    }
+
+    private var filteredExerciseCount: Int {
+        filteredEquipmentGroups.reduce(0) { $0 + $1.1.count }
     }
 
     private var pickerConfirmCapsule: some View {
@@ -870,78 +1307,17 @@ struct ExercisePickerView: View {
         dismiss()
     }
 
-    @ViewBuilder
     private var glassPanelBackground: some View {
-        if reduceTransparency {
-            Color(uiColor: .secondarySystemGroupedBackground)
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.10), lineWidth: 1))
-        } else if !Self.isRunningUnderXCTest {
-            Color.clear
-                .glassEffect(.regular, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75))
-        } else {
-            Color.clear
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75))
-        }
+        Color.primary.opacity(0.07)
+            .overlay(Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75))
     }
 
     private var equipmentFilterRail: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 6) {
-                equipmentFilterChip(
-                    label: String(localized: "全部器械", comment: "All equipment filters"),
-                    value: nil
-                )
-                ForEach(availableEquipmentFilters, id: \.self) { equipment in
-                    equipmentFilterChip(
-                        label: equipment.localizedName,
-                        value: equipment
-                    )
-                }
-            }
-        }
-        .frame(height: 40)
-        .contentMargins(.horizontal, 14, for: .scrollContent)
-        .clipShape(Capsule())
-        .contentShape(Capsule())
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("exercise_picker_equipment_filter_rail")
-    }
-
-    private func equipmentFilterChip(
-        label: String,
-        value: Equipment?
-    ) -> some View {
-        let isSelected = selectedEquipmentFilter == value
-        return Button {
-            handleEquipmentFilterTap(value)
-        } label: {
-            Text(label)
-                .font(.caption.weight(.semibold))
-                .lineLimit(1)
-                .padding(.horizontal, 10)
-                .fixedSize(horizontal: true, vertical: false)
-                .frame(height: 32)
-                .foregroundStyle(
-                    isSelected ? Color.white : Color.primary
-                )
-                .background(
-                    isSelected ? Color.accentColor : Color(uiColor: .tertiarySystemFill),
-                    in: Capsule()
-                )
-                .overlay {
-                    Capsule()
-                        .strokeBorder(
-                            isSelected ? Color.clear : Color.primary.opacity(0.06),
-                            lineWidth: 1
-                        )
-                }
-        }
-        .buttonStyle(.plain)
-        .frame(minHeight: 40)
-        .accessibilityLabel(label)
-        .accessibilityAddTraits(isSelected ? .isSelected : [])
+        equipmentFilterGrid
+            .padding(10)
+            .background { filterDrawerBackground(shape: RoundedRectangle(cornerRadius: 20, style: .continuous)) }
+            .accessibilityElement(children: .contain)
+            .accessibilityIdentifier("exercise_picker_equipment_filter_grid")
     }
 
     private var muscleSidebar: some View {
@@ -952,7 +1328,7 @@ struct ExercisePickerView: View {
             }.padding(.vertical, 10)
         }
         .frame(width: Self.muscleSidebarWidth)
-        .contentMargins(.bottom, panelHeight + Space.md, for: .scrollContent)
+        .contentMargins(.bottom, 76, for: .scrollContent)
         .background(Color(uiColor: .systemGroupedBackground))
         .overlay(alignment: .trailing) {
             Rectangle()
@@ -1199,13 +1575,9 @@ struct ExercisePickerView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .scrollBounceBehavior(.always)
-            // iOS 18 fallback: the panel floats as an overlay, so
-            // reserve matching bottom space with a STATIC margin driven
-            // by the intrinsic `panelHeight`. On iOS 26 the panel is a
-            // `.safeAreaBar` (see `FloatingPanelAttachment`) which
-            // reserves its own space, so `panelHeight` stays 0 here;
-            // the token margin keeps the last row clear of the dock.
-            .contentMargins(.bottom, panelHeight + Space.md, for: .scrollContent)
+            // Keep the last row clear of the bottom dock without letting the
+            // overlay participate in scroll layout or safe-area resolution.
+            .contentMargins(.bottom, isSideFilterExpanded ? 156 : 76, for: .scrollContent)
             // MY-1272: dismiss the search keyboard as soon as the
             // card grid scrolls. `.immediately` mirrors
             // `ActiveWorkoutView`'s existing choice: any drag
@@ -1251,11 +1623,19 @@ struct ExercisePickerView: View {
                 )
             }
             .onScrollPhaseChange { _, newPhase in
+                if isSideFilterExpanded, newPhase == .tracking || newPhase == .interacting {
+                    collapseSideFilter()
+                }
                 scrollArbitratorBox.value.updateScrollPhase(
                     newPhase,
                     isScrubbing: draggedEquipment != nil
                 )
             }
+            .simultaneousGesture(
+                TapGesture().onEnded {
+                    collapseSideFilter()
+                }
+            )
             .overlay(alignment: .trailing) {
                 if showsIndexBar {
                     indexBarSlot(equipments: equipments, gridProxy: gridProxy)
@@ -1680,43 +2060,16 @@ struct ExercisePickerView: View {
 
 // MARK: - Floating Panel Attachment
 
-/// Attaches the floating search + filter panel to the card grid without letting
-/// it drive a layout-feedback loop.
-///
-/// The picker previously used a bottom safe-area inset, whose resolved inset
-/// is recomputed *inside* the grid's `LazySubviewPlacements.placeSubviews`
-/// pass. Because the panel sits over that same lazy grid, its measured height
-/// and the grid's placement never reached a fixed point, and the main thread
-/// spun at 100% CPU in an endless `SafeAreaInsets.resolve` / `LazyVGridLayout`
-/// relayout.
-///
-/// - iOS 26+: use the purpose-built `.safeAreaBar`, which reserves space for a
-///   floating bar without the recursive inset resolution.
-/// - iOS 18: render the panel as a non-layout `.overlay` and reserve matching
-///   bottom space with a STATIC `contentMargins` driven by the panel's
-///   intrinsic height (measured via `onGeometryChange` into `panelHeight`).
+/// Keeps the floating search + filter panel visually overlaid on every OS.
+/// The grid owns a static bottom scroll margin so the overlay never feeds back
+/// into safe-area resolution or lazy placement.
 private struct FloatingPanelAttachment<Panel: View>: ViewModifier {
-    @Binding var panelHeight: CGFloat
     let panel: Panel
 
     func body(content: Content) -> some View {
-        if #available(iOS 26.0, macOS 26.0, *) {
-            content.safeAreaBar(edge: .bottom, spacing: 0) {
-                panel
-                    .zIndex(10)
-            }
-        } else {
-            content.overlay(alignment: .bottom) {
-                panel
-                    .zIndex(10)
-                    .onGeometryChange(for: CGFloat.self) { proxy in
-                        proxy.size.height
-                    } action: { newHeight in
-                        if abs(newHeight - panelHeight) > 0.5 {
-                            panelHeight = newHeight
-                        }
-                    }
-            }
+        content.overlay(alignment: .bottom) {
+            panel
+                .zIndex(10)
         }
     }
 }
@@ -1725,6 +2078,7 @@ private struct FloatingPanelAttachment<Panel: View>: ViewModifier {
 
 private struct ExerciseCard: View, Equatable {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @State private var isPressed = false
     let snapshot: ExercisePickerCardSnapshot
     let isSelected: Bool
     let showsSelectionIndicator: Bool
@@ -1741,6 +2095,12 @@ private struct ExerciseCard: View, Equatable {
             cardContent
         }
         .buttonStyle(.plain)
+        .scaleEffect(isPressed ? 0.98 : 1)
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { _ in isPressed = true }
+                .onEnded { _ in isPressed = false }
+        )
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 
@@ -1841,6 +2201,7 @@ private struct ExerciseCard: View, Equatable {
 
 private struct EquipmentIndexBar: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @State private var isInteracting = false
     let equipments: [ExerciseSection]
     let activeEquipment: ExerciseSection?
     /// `animated == false` during a finger drag: the drag scrubs across many
@@ -1871,29 +2232,12 @@ private struct EquipmentIndexBar: View {
         .padding(.vertical, 6)
         .frame(width: 20)
 
-        if reduceTransparency {
-            glyphs
-                .background(Color(uiColor: .secondarySystemGroupedBackground), in: Capsule())
-                .overlay {
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(0.10), lineWidth: 1)
-                }
-        } else if !Self.isRunningUnderXCTest {
-            glyphs
-                .background(.ultraThinMaterial, in: Capsule())
-                .glassEffect(.regular, in: Capsule())
-                .overlay {
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-                }
-        } else {
-            glyphs
-                .background(.ultraThinMaterial, in: Capsule())
-                .overlay {
-                    Capsule()
-                        .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
-                }
-        }
+        glyphs
+            .background(Color.primary.opacity(reduceTransparency ? 0.10 : 0.07), in: Capsule())
+            .overlay {
+                Capsule()
+                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+            }
     }
 
     var body: some View {
@@ -1905,9 +2249,11 @@ private struct EquipmentIndexBar: View {
                     .frame(height: height)
             }
             .frame(width: Self.hitWidth, height: height)
+            .opacity(isInteracting ? 0.82 : 1)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
                 .onChanged { value in
+                    isInteracting = true
                     guard let equipment = ExercisePickerSectionGrouping.indexSection(
                         at: value.location.y, height: height, sections: equipments
                     ) else { return }
@@ -1917,7 +2263,10 @@ private struct EquipmentIndexBar: View {
                     }
                     onDragChanged(equipment)
                 }
-                .onEnded { _ in onDragEnded() })
+                .onEnded { _ in
+                    isInteracting = false
+                    onDragEnded()
+                })
             // One adjustable 44pt-wide control: the tiny glyphs are visual
             // markers, not overlapping sub-44pt buttons. VoiceOver also gets
             // a named action for every equipment section.
@@ -1969,8 +2318,13 @@ private enum PickerSheet: Identifiable {
 }
 
 private struct ExercisePickerSearchField: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Binding var text: String
     @FocusState private var isFocused: Bool
+
+    private static var isRunningUnderXCTest: Bool {
+        ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
 
     var body: some View {
         HStack(spacing: Space.xs) {
@@ -2012,7 +2366,14 @@ private struct ExercisePickerSearchField: View {
         .padding(.leading, Space.sm)
         .padding(.trailing, text.isEmpty ? Space.sm : 0)
         .frame(minHeight: 48)
-        .background { Color.clear.glassEffect(.regular, in: Capsule()) }
+        .background {
+            if reduceTransparency || Self.isRunningUnderXCTest {
+                Color(uiColor: .secondarySystemGroupedBackground)
+                    .clipShape(Capsule())
+            } else {
+                Color.clear.glassEffect(.regular, in: Capsule())
+            }
+        }
         .overlay {
             Capsule().strokeBorder(
                 isFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.08),
@@ -2365,76 +2726,4 @@ struct PickerExerciseEditor: View {
         }
         return target
     }
-}
-
-#Preview("4a-V01 · 全宽双列吸顶筛选") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
-        layoutVariant: .v01TopStickyFilterFullWidth,
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .designThemePreview()
-}
-
-#Preview("4b-V02 · 合一菜单按需确认") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: [],
-        layoutVariant: .v02TopUnifiedMenuContextualDock,
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .designThemePreview()
-}
-
-#Preview("4c-V03 · 纯净双层玻璃") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
-        layoutVariant: .v03PureTranslucentDualGlass,
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .preferredColorScheme(.dark)
-    .designThemePreview()
-}
-
-#Preview("4d-V04 · 窄轨分体圆钮") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
-        layoutVariant: .v04SlimRailSplitBottomOrb,
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .designThemePreview()
-}
-
-#Preview("Picker · Dark") {
-    ExercisePickerView(
-        initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
-        onConfirm: { _ in }
-    )
-    .modelContainer(ContentViewPreviewFixtures.makeSeededPickerContainer())
-    .preferredColorScheme(.dark)
-    .designThemePreview()
-}
-
-#Preview("Picker dock · Light") {
-    PickerBottomBar(searchText: .constant(""), selectedCount: 2, isMultiSelect: true, onCreate: {}, onConfirm: {})
-        .padding().designThemePreview()
-}
-
-#Preview("Picker dock · Dark") {
-    PickerBottomBar(searchText: .constant(""), selectedCount: 0, isMultiSelect: true, onCreate: {}, onConfirm: {})
-        .padding().preferredColorScheme(.dark).designThemePreview()
-}
-
-#Preview("Custom exercise · Create") {
-    PickerExerciseEditor(exercise: nil, initialGroup: .chest, onSaved: {})
-        .modelContainer(for: Exercise.self, inMemory: true).designThemePreview()
-}
-
-#Preview("Custom exercise · Dark") {
-    PickerExerciseEditor(exercise: nil, initialGroup: .back, onSaved: {})
-        .modelContainer(for: Exercise.self, inMemory: true)
-        .preferredColorScheme(.dark).designThemePreview()
 }

@@ -287,6 +287,7 @@ struct ActiveExerciseSection: View {
         .padding(.top, 2)
         .padding(.bottom, 4)
         .frame(maxWidth: .infinity, minHeight: 28)
+        .transaction { $0.animation = nil }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(String(localized: "组序、上次、重量、次数、完成", comment: "Set table column headers"))
     }
@@ -331,6 +332,7 @@ struct ActiveExerciseSection: View {
                                 .foregroundStyle(muscleAccentColor)
                         }
                     }
+                    .transaction { $0.animation = nil }
                     .accessibilityHidden(true)
 
                     VStack(alignment: .leading, spacing: 2) {
@@ -338,20 +340,25 @@ struct ActiveExerciseSection: View {
                             .font(.headline.weight(.bold))
                             .foregroundStyle(Color.primary)
                             .lineLimit(1)
+                            .transaction { $0.animation = nil }
                         if let exerciseSubtitle {
                             Text(exerciseSubtitle)
                                 .font(.caption)
                                 .foregroundStyle(Color.secondary)
                                 .lineLimit(1)
+                                .transaction { $0.animation = nil }
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .transaction { $0.animation = nil }
 
                     HStack(spacing: 4) {
                         Text("\(completedSetCount)/\(totalSetCount)")
+                            .transaction { $0.animation = nil }
                         Image(systemName: "chevron.down")
                             .font(.caption2.weight(.bold))
                             .rotationEffect(.degrees(isExpanded ? 180 : 0))
+                            .animation(reduceMotion ? nil : .snappy(duration: 0.22), value: isExpanded)
                     }
                     .font(.caption.monospacedDigit().weight(.semibold))
                     .foregroundStyle(allDone ? Color.green : Color.secondary)
@@ -383,9 +390,7 @@ struct ActiveExerciseSection: View {
             interaction.registerToggle(workoutExercise.persistentModelID, toggleAction)
         }
         .onChange(of: isActive) { _, active in
-            withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
-                isCollapsed = !active
-            }
+            isCollapsed = !active
         }
         .onChange(of: completedSetCount) { _, count in
             if count < totalSetCount { isCollapsed = false }
@@ -424,6 +429,7 @@ struct ActiveExerciseSection: View {
             }
             .foregroundStyle(Color.accentColor)
             .frame(maxWidth: .infinity, minHeight: 40)
+            .transaction { $0.animation = nil }
             .background(
                 Color(uiColor: .tertiarySystemFill),
                 in: RoundedRectangle(cornerRadius: 10, style: .continuous)

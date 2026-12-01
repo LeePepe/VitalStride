@@ -6,7 +6,7 @@ import Testing
 struct FourLayerSummaryComponentsTests {
     @Test("summary component source covers every layer and platform detail action")
     func sourceContract() throws {
-        let source = try String(contentsOfFile: sourcePath("VitalStride/Sources/FourLayerSummaryComponents.swift"), encoding: .utf8)
+        let source = try String(contentsOfFile: sourcePath("VitalStride/Sources/Overview/FourLayerSummaryComponents.swift"), encoding: .utf8)
         for symbol in [
             "FourLayerSummaryDashboard",
             "L1HeartAutonomicCard",

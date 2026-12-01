@@ -72,7 +72,7 @@ struct HeartSleepCouplingDetailTests {
         #expect(!source.contains("nonisolated(unsafe)"))
         #expect(!source.contains("try!"))
 
-        let summarySource = try String(contentsOf: URL(fileURLWithPath: Self.sourcePath("../FourLayerSummaryComponents.swift")), encoding: .utf8)
+        let summarySource = try String(contentsOf: URL(fileURLWithPath: Self.sourcePath("../Overview/FourLayerSummaryComponents.swift")), encoding: .utf8)
         #expect(summarySource.contains("PlatformHealthDetailActionButton"))
         #expect(summarySource.contains("x-apple-health://"))
         #expect(summarySource.contains("Compact7DayTrendPopover"))
