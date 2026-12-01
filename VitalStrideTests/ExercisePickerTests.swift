@@ -355,16 +355,22 @@ struct ActiveWorkoutSnackbarLayoutTests {
         }
 
         let pickerContainer = ContentViewPreviewFixtures.makeSeededPickerContainer()
-        let pickerVariants: [(String, ExercisePickerLayoutVariant, ColorScheme)] = [
-            ("picker-v01-top-sticky-light-390x844.png", .v01TopStickyFilterFullWidth, .light),
-            ("picker-v02-unified-menu-light-390x844.png", .v02TopUnifiedMenuContextualDock, .light),
-            ("picker-v03-pure-dual-glass-dark-390x844.png", .v03PureTranslucentDualGlass, .dark),
-            ("picker-v04-slim-rail-light-390x844.png", .v04SlimRailSplitBottomOrb, .light)
+        let pickerVariants: [(String, ExercisePickerLayoutVariant, FilterAxis?, ColorScheme)] = [
+            ("picker-v01-collapsed-light-390x844.png", .v01TopStickyFilterFullWidth, nil, .light),
+            ("picker-v01-expanded-muscle-light-390x844.png", .v01TopStickyFilterFullWidth, .muscle, .light),
+            ("picker-v01-expanded-equipment-light-390x844.png", .v01TopStickyFilterFullWidth, .equipment, .light),
+            ("picker-v02-collapsed-light-390x844.png", .v02TopUnifiedMenuContextualDock, nil, .light),
+            ("picker-v02-expanded-bento-dark-390x844.png", .v02TopUnifiedMenuContextualDock, .muscle, .dark),
+            ("picker-v03-collapsed-light-390x844.png", .v03PureTranslucentDualGlass, nil, .light),
+            ("picker-v03-expanded-equipment-dark-390x844.png", .v03PureTranslucentDualGlass, .equipment, .dark),
+            ("picker-v04-collapsed-light-390x844.png", .v04SlimRailSplitBottomOrb, nil, .light),
+            ("picker-v04-expanded-pod-light-390x844.png", .v04SlimRailSplitBottomOrb, .equipment, .light)
         ]
-        for (name, variant, appearance) in pickerVariants {
+        for (name, variant, axis, appearance) in pickerVariants {
             let picker = ExercisePickerView(
                 initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
                 layoutVariant: variant,
+                initialExpandedFilterAxis: axis,
                 onConfirm: { _ in }
             )
             .modelContainer(pickerContainer)
