@@ -238,8 +238,10 @@ end
 class TestFlightPackagingTests < Minitest::Test
   APP_IDENTIFIER = "com.leepepe.vitalstride"
   WIDGET_IDENTIFIER = "com.leepepe.vitalstride.widgets"
+  WATCH_IDENTIFIER = "com.leepepe.vitalstride.watchos"
   FABRICATED_APP_KEY = "sigh_#{APP_IDENTIFIER}_appstore_profile-name"
   FABRICATED_WIDGET_KEY = "sigh_#{WIDGET_IDENTIFIER}_appstore_profile-name"
+  FABRICATED_WATCH_KEY = "sigh_#{WATCH_IDENTIFIER}_appstore_profile-name"
 
   def setup
     @original_sigh_start = Sigh::Manager.method(:start)
@@ -334,15 +336,18 @@ class TestFlightPackagingTests < Minitest::Test
   def test_captures_distinct_current_call_names_for_archive_and_export
     requests = stub_profile_results(
       ["VitalStride App Store 2026 (App)", "app-uuid"],
-      ["VitalStride Widgets Store 2026 (Widget)", "widget-uuid"]
+      ["VitalStride Widgets Store 2026 (Widget)", "widget-uuid"],
+      ["VitalStride Watch Store 2026 (Watch)", "watch-uuid"]
     )
     seed_stale_profile_outputs
 
     lane = TestFlightFixtureLane.new
     assert_raises(UploadReached) { lane.run }
 
-    assert_equal [APP_IDENTIFIER, WIDGET_IDENTIFIER], requests.map { |request| request[:app_identifier] }
+    assert_equal [APP_IDENTIFIER, WIDGET_IDENTIFIER, WATCH_IDENTIFIER],
+                 requests.map { |request| request[:app_identifier] }
     requests.each do |request|
+      assert_equal "ios", request[:platform]
       assert_equal true, request[:force]
       assert_equal false, request[:skip_install]
     end
@@ -351,10 +356,14 @@ class TestFlightPackagingTests < Minitest::Test
                     "VITALSTRIDE_APP_PROFILE_SPECIFIER=VitalStride\\ App\\ Store\\ 2026\\ \\(App\\)"
     assert_includes @build_options[:xcargs],
                     "VITALSTRIDE_WIDGET_PROFILE_SPECIFIER=VitalStride\\ Widgets\\ Store\\ 2026\\ \\(Widget\\)"
+    assert_includes @build_options[:xcargs],
+                    "VITALSTRIDE_WATCH_PROFILE_SPECIFIER=VitalStride\\ Watch\\ Store\\ 2026\\ \\(Watch\\)"
     assert_equal "VitalStride App Store 2026 (App)",
                  @build_options.dig(:export_options, :provisioningProfiles, APP_IDENTIFIER)
     assert_equal "VitalStride Widgets Store 2026 (Widget)",
                  @build_options.dig(:export_options, :provisioningProfiles, WIDGET_IDENTIFIER)
+    assert_equal "VitalStride Watch Store 2026 (Watch)",
+                 @build_options.dig(:export_options, :provisioningProfiles, WATCH_IDENTIFIER)
     assert_equal File.join(@ssd_root_tmpdir, "Archives", Time.now.strftime("%Y-%m-%d")),
                  @build_options[:build_path]
     assert_equal File.join(@ssd_root_tmpdir, "DerivedData", "VitalStride-TestFlight"),
@@ -366,6 +375,7 @@ class TestFlightPackagingTests < Minitest::Test
     assert Dir.exist?(@build_options[:buildlog_path])
     refute_includes @build_options[:xcargs], "app-uuid"
     refute_includes @build_options[:xcargs], "widget-uuid"
+    refute_includes @build_options[:xcargs], "watch-uuid"
     refute_includes @build_options[:xcargs], "stale"
   end
 
@@ -400,15 +410,61 @@ class TestFlightPackagingTests < Minitest::Test
     assert_nil @upload_options
   end
 
+  def test_missing_watch_name_rejects_prior_reuse_and_stale_sources
+    requests = stub_profile_results(
+      ["Current App Profile", "app-uuid"],
+      ["Current Widget Profile", "widget-uuid"],
+      [nil, "watch-uuid"]
+    )
+    seed_stale_profile_outputs
+
+    lane = TestFlightFixtureLane.new
+    error = assert_raises(FastlaneCore::Interface::FastlaneError) { lane.run }
+
+    assert_equal "Missing current-run watch profile name for VITALSTRIDE_WATCH_PROFILE_SPECIFIER",
+                 error.message
+    assert_equal [APP_IDENTIFIER, WIDGET_IDENTIFIER, WATCH_IDENTIFIER],
+                 requests.map { |request| request[:app_identifier] }
+    assert_nil @build_options
+    assert_nil @upload_options
+  end
+
   def test_blank_or_equal_current_names_fail_closed
     blank_lane = TestFlightFixtureLane.new
     stub_profile_results(["Current App Profile", "app-uuid"], ["   ", "widget-uuid"])
     assert_raises(FastlaneCore::Interface::FastlaneError) { blank_lane.run }
     assert_nil @build_options
 
+    blank_watch_lane = TestFlightFixtureLane.new
+    stub_profile_results(
+      ["Current App Profile", "app-uuid"],
+      ["Current Widget Profile", "widget-uuid"],
+      ["   ", "watch-uuid"]
+    )
+    assert_raises(FastlaneCore::Interface::FastlaneError) { blank_watch_lane.run }
+    assert_nil @build_options
+
     equal_lane = TestFlightFixtureLane.new
     stub_profile_results(["Shared Profile", "app-uuid"], ["Shared Profile", "widget-uuid"])
     assert_raises(FastlaneCore::Interface::FastlaneError) { equal_lane.run }
+    assert_nil @build_options
+
+    equal_watch_app_lane = TestFlightFixtureLane.new
+    stub_profile_results(
+      ["Shared Profile", "app-uuid"],
+      ["Current Widget Profile", "widget-uuid"],
+      ["Shared Profile", "watch-uuid"]
+    )
+    assert_raises(FastlaneCore::Interface::FastlaneError) { equal_watch_app_lane.run }
+    assert_nil @build_options
+
+    equal_watch_widget_lane = TestFlightFixtureLane.new
+    stub_profile_results(
+      ["Current App Profile", "app-uuid"],
+      ["Shared Profile", "widget-uuid"],
+      ["Shared Profile", "watch-uuid"]
+    )
+    assert_raises(FastlaneCore::Interface::FastlaneError) { equal_watch_widget_lane.run }
     assert_nil @build_options
   end
 
@@ -417,7 +473,7 @@ class TestFlightPackagingTests < Minitest::Test
   def tracked_environment
     [
       "SIGH_NAME", "SIGH_UUID", "SIGH_UDID",
-      FABRICATED_APP_KEY, FABRICATED_WIDGET_KEY,
+      FABRICATED_APP_KEY, FABRICATED_WIDGET_KEY, FABRICATED_WATCH_KEY,
       "ASC_KEY_ID", "ASC_ISSUER_ID", "ASC_KEY_P8_BASE64", "GLITCHTIP_DSN",
       "VITALSTRIDE_SSD_XCODE_ROOT"
     ]
@@ -453,6 +509,7 @@ class TestFlightPackagingTests < Minitest::Test
     ENV["SIGH_NAME"] = "stale environment profile"
     ENV[FABRICATED_APP_KEY] = "stale fabricated app profile"
     ENV[FABRICATED_WIDGET_KEY] = "stale fabricated widget profile"
+    ENV[FABRICATED_WATCH_KEY] = "stale fabricated watch profile"
     Fastlane::Actions.lane_context[Fastlane::Actions::SharedValues::SIGH_NAME] =
       "stale lane-context profile"
   end
@@ -462,6 +519,7 @@ class TestFlightPackagingTests < Minitest::Test
     Sigh::Manager.define_singleton_method(:start) do
       requests << {
         app_identifier: Sigh.config[:app_identifier],
+        platform: Sigh.config[:platform],
         force: Sigh.config[:force],
         skip_install: Sigh.config[:skip_install]
       }
