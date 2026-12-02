@@ -12,11 +12,12 @@ struct WorkoutLoggingV2Tests {
     func heartRateStates() {
         let now = Date()
         #expect(HeartRateStateResolver.resolve(connection: .notPaired, lastValue: nil, lastTimestamp: nil, now: now) == .disconnected)
-        #expect(HeartRateStateResolver.resolve(connection: .notPaired, lastValue: 142, lastTimestamp: now.addingTimeInterval(-21), now: now) == .disconnected)
-        #expect(HeartRateStateResolver.resolve(connection: .unreachable, lastValue: 142, lastTimestamp: now.addingTimeInterval(-2), now: now) == .value(142))
+        #expect(HeartRateStateResolver.resolve(connection: .notPaired, lastValue: 142, lastTimestamp: now.addingTimeInterval(-95), now: now) == .disconnected)
+        #expect(HeartRateStateResolver.resolve(connection: .unreachable, lastValue: nil, lastTimestamp: nil, now: now) == .awaiting)
+        #expect(HeartRateStateResolver.resolve(connection: .unreachable, lastValue: 142, lastTimestamp: now.addingTimeInterval(-45), now: now) == .value(142))
         #expect(HeartRateStateResolver.resolve(connection: .reachable, lastValue: nil, lastTimestamp: nil, now: now) == .awaiting)
         #expect(HeartRateStateResolver.resolve(connection: .reachable, lastValue: 142, lastTimestamp: now.addingTimeInterval(-2), now: now) == .value(142))
-        #expect(HeartRateStateResolver.resolve(connection: .reachable, lastValue: 142, lastTimestamp: now.addingTimeInterval(-21), now: now) == .awaiting)
+        #expect(HeartRateStateResolver.resolve(connection: .reachable, lastValue: 142, lastTimestamp: now.addingTimeInterval(-95), now: now) == .awaiting)
     }
 
     @Test("Numeric input replaces selection and rejects decimals for reps")

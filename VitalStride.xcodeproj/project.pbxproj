@@ -69,6 +69,7 @@
 		29AF3A64C7A5D09B19B9CDAF /* CardTelemetry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 30B221AD8C11DB7333234B26 /* CardTelemetry.swift */; };
 		2B4194D31EB472963C2E18AF /* LargeWorkoutMode.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2D00D01197F33FD53369E14E /* LargeWorkoutMode.swift */; };
 		2B9935E904AB8A6E34E30605 /* HeartSleepCouplingDetailTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = A8D33E268A104D3A04A2E6B7 /* HeartSleepCouplingDetailTests.swift */; };
+		2D5C52108601A783E1A58390 /* VitalStrideWatch Watch App.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = 58C946AE957021F69C8E2C60 /* VitalStrideWatch Watch App.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		2FB91717EBC48670C3AAD328 /* HealthKitService in Frameworks */ = {isa = PBXBuildFile; productRef = 09FDFCB9311B7330669EE78F /* HealthKitService */; };
 		30D000854107674E8E2F69BC /* WatchInWorkoutView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A323F73E975A09C1041F2D0D /* WatchInWorkoutView.swift */; };
 		31992EC393C3C76235BB9E17 /* RestCompletedPresenter.swift in Sources */ = {isa = PBXBuildFile; fileRef = D362A85E3A71E11F6AE8CE16 /* RestCompletedPresenter.swift */; };
@@ -326,6 +327,13 @@
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
+		37F7B5E6A941A41E927210A6 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 05D27E8A4B6AC68E00793EFF /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 6868D7B2B319ADA46F70B615;
+			remoteInfo = "VitalStrideWatch Watch App";
+		};
 		5838742FB74CA8C9E790CC17 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 05D27E8A4B6AC68E00793EFF /* Project object */;
@@ -366,6 +374,17 @@
 				380C9F487820F8FB0C294EF7 /* VitalStrideWidgets.appex in Embed Foundation Extensions */,
 			);
 			name = "Embed Foundation Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		82A8BBDECDC8EED162D98C9D /* Embed Watch Content */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "$(CONTENTS_FOLDER_PATH)/Watch";
+			dstSubfolderSpec = 16;
+			files = (
+				2D5C52108601A783E1A58390 /* VitalStrideWatch Watch App.app in Embed Watch Content */,
+			);
+			name = "Embed Watch Content";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 /* End PBXCopyFilesBuildPhase section */
@@ -1233,11 +1252,13 @@
 				6FEDD5D158689FB030481B32 /* Resources */,
 				ADEBC88C1938F00095FDE1AF /* Frameworks */,
 				80528564336E5F8C4536547F /* Embed Foundation Extensions */,
+				82A8BBDECDC8EED162D98C9D /* Embed Watch Content */,
 			);
 			buildRules = (
 			);
 			dependencies = (
 				6499F8C35F2ADCDCE2F51E2B /* PBXTargetDependency */,
+				1DB264D208B31525F44EB3B2 /* PBXTargetDependency */,
 			);
 			name = VitalStride;
 			packageProductDependencies = (
@@ -1405,7 +1426,6 @@
 					};
 					6868D7B2B319ADA46F70B615 = {
 						DevelopmentTeam = 4Z8GG667QD;
-						ProvisioningStyle = Automatic;
 					};
 					7E05E33086E35D561622E7A5 = {
 						DevelopmentTeam = 4Z8GG667QD;
@@ -1828,6 +1848,11 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		1DB264D208B31525F44EB3B2 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = 6868D7B2B319ADA46F70B615 /* VitalStrideWatch Watch App */;
+			targetProxy = 37F7B5E6A941A41E927210A6 /* PBXContainerItemProxy */;
+		};
 		1DD8CFAE288ACD705A0A5718 /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			target = 014DB075EC88DB68BB66224D /* VitalStride */;
@@ -2117,6 +2142,8 @@
 			buildSettings = {
 				ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;
 				CODE_SIGN_ENTITLEMENTS = "VitalStrideWatch Watch App/VitalStrideWatch.entitlements";
+				CODE_SIGN_IDENTITY = "Apple Distribution";
+				CODE_SIGN_STYLE = Manual;
 				GENERATE_INFOPLIST_FILE = YES;
 				INFOPLIST_GENERATION_MODE = GeneratedByBuildSystem;
 				INFOPLIST_KEY_AptabaseAppKey = "$(APTABASE_APP_KEY)";
@@ -2129,6 +2156,7 @@
 				MARKETING_VERSION = 1.1;
 				PRODUCT_BUNDLE_IDENTIFIER = com.leepepe.vitalstride.watchos;
 				PRODUCT_NAME = "VitalStrideWatch Watch App";
+				PROVISIONING_PROFILE_SPECIFIER = "$(VITALSTRIDE_WATCH_PROFILE_SPECIFIER)";
 				SDKROOT = watchos;
 				SKIP_INSTALL = NO;
 				SWIFT_EMIT_LOC_STRINGS = YES;

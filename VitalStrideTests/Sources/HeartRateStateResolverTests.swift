@@ -6,10 +6,53 @@ import Testing
 @Suite("HeartRateStateResolver & HeartRateStreamAdapter")
 @MainActor
 struct HeartRateStateResolverTests {
+    @Test("Default heart-rate freshness limit is 90s for passive and live Watch samples")
+    func defaultFreshnessLimitIs90Seconds() {
+        #expect(HeartRateStateResolver.defaultFreshnessLimit == 90)
+
+        let now = Date(timeIntervalSince1970: 1_700_010_000)
+        let within90s = now.addingTimeInterval(-89)
+        let at90s = now.addingTimeInterval(-90)
+        let over90s = now.addingTimeInterval(-91)
+
+        #expect(
+            HeartRateStateResolver.resolve(
+                connection: .unreachable,
+                lastValue: 136.2,
+                lastTimestamp: within90s,
+                now: now
+            ) == .value(136)
+        )
+        #expect(
+            HeartRateStateResolver.resolve(
+                connection: .reachable,
+                lastValue: 136.2,
+                lastTimestamp: at90s,
+                now: now
+            ) == .value(136)
+        )
+        #expect(
+            HeartRateStateResolver.resolve(
+                connection: .reachable,
+                lastValue: 136.2,
+                lastTimestamp: over90s,
+                now: now
+            ) == .awaiting
+        )
+        #expect(
+            HeartRateStateResolver.resolve(
+                connection: .unreachable,
+                lastValue: 136.2,
+                lastTimestamp: over90s,
+                now: now
+            ) == .awaiting
+        )
+    }
+
     @Test("Fresh heart-rate sample renders .value across all connection states including passive HealthKit")
     func freshSampleRendersValueRegardlessOfConnection() {
         let now = Date(timeIntervalSince1970: 1_700_010_000)
-        let recent = now.addingTimeInterval(-5)
+        let recent = now.addingTimeInterval(-45)
 
         for state in [
             WatchConnectionState.reachable,
@@ -41,37 +84,41 @@ struct HeartRateStateResolverTests {
         #expect(resolved == .value(152))
     }
 
-    @Test("Stale or missing samples resolve to .awaiting when reachable and .disconnected otherwise")
+    @Test("Stale or missing samples resolve to .awaiting for paired+installed Watch (.reachable/.unreachable) and .disconnected otherwise")
     func staleOrMissingSampleFallback() {
         let now = Date(timeIntervalSince1970: 1_700_010_000)
-        let stale = now.addingTimeInterval(-25)
+        let stale = now.addingTimeInterval(-95)
 
-        #expect(
-            HeartRateStateResolver.resolve(
-                connection: .reachable,
-                lastValue: nil,
-                lastTimestamp: nil,
-                now: now
-            ) == .awaiting
-        )
-        #expect(
-            HeartRateStateResolver.resolve(
-                connection: .reachable,
-                lastValue: 140,
-                lastTimestamp: stale,
-                now: now
-            ) == .awaiting
-        )
+        for pairedInstalled in [
+            WatchConnectionState.reachable,
+            .unreachable
+        ] {
+            #expect(
+                HeartRateStateResolver.resolve(
+                    connection: pairedInstalled,
+                    lastValue: nil,
+                    lastTimestamp: nil,
+                    now: now
+                ) == .awaiting
+            )
+            #expect(
+                HeartRateStateResolver.resolve(
+                    connection: pairedInstalled,
+                    lastValue: 140,
+                    lastTimestamp: stale,
+                    now: now
+                ) == .awaiting
+            )
+        }
 
-        for nonReachable in [
-            WatchConnectionState.unreachable,
-            .notInstalled,
+        for disconnectedState in [
+            WatchConnectionState.notInstalled,
             .notPaired,
             .unsupported
         ] {
             #expect(
                 HeartRateStateResolver.resolve(
-                    connection: nonReachable,
+                    connection: disconnectedState,
                     lastValue: nil,
                     lastTimestamp: nil,
                     now: now
@@ -79,7 +126,7 @@ struct HeartRateStateResolverTests {
             )
             #expect(
                 HeartRateStateResolver.resolve(
-                    connection: nonReachable,
+                    connection: disconnectedState,
                     lastValue: 140,
                     lastTimestamp: stale,
                     now: now

@@ -2582,30 +2582,28 @@ enum HeartRateDisplayState: Equatable {
     case value(Double)
 }
 
-// MARK: - Heart Rate State Resolver (MY-1283)
+// MARK: - Heart Rate State Resolver (MY-1283 / TIA-1168)
 
 /// Pure resolver that maps (connection, last sample) → three-state display.
 ///
 /// Extracted from `ActiveWorkoutView` so both invariants can be exercised
 /// under unit tests without spinning up SwiftUI @State:
 ///
-/// - **Reconnect enters `.awaiting`**: when the WatchConnectivity link
-///   drops the view MUST clear the held value+timestamp so a reconnect
-///   cannot re-render the pre-drop BPM as fresh. The view enforces the
-///   clear on the state transition; the resolver enforces the
-///   guard-clause: a non-`.reachable` connection always resolves to
-///   `.disconnected` regardless of held values.
+/// - **Paired + installed Watch enters `.awaiting`**: when no fresh sample
+///   is available, `.reachable` and `.unreachable` (Watch paired + companion
+///   app installed, e.g. wrist down or waking) resolve to `.awaiting`,
+///   whereas `.unsupported`, `.notPaired`, and `.notInstalled` resolve to
+///   `.disconnected`.
 /// - **Freshness stamped from payload time, not receipt time**: callers
 ///   pass the payload's own `timestamp` as `lastTimestamp` (never
 ///   `Date()`) so a delayed sample can't inherit a fresh clock. The
 ///   resolver compares `now - lastTimestamp` against `freshnessLimit`;
-///   any sample older than the window resolves to `.awaiting`.
+///   any sample older than the window resolves to `.awaiting` or `.disconnected`.
 enum HeartRateStateResolver {
-    /// Freshness window used by the live-workout HR display. Chosen to
-    /// surface a dropped realtime stream faster than the historical 120 s
-    /// passive-read window while still tolerating a normal HR sampling
-    /// cadence (~5 s intervals).
-    static let defaultFreshnessLimit: TimeInterval = 20
+    /// Freshness window used by the live-workout HR display (90 s), wide
+    /// enough to tolerate Apple Watch passive HealthKit Bluetooth batch
+    /// sync latency (15-60 s) as well as live WatchConnectivity streaming.
+    static let defaultFreshnessLimit: TimeInterval = 90
 
     /// - Parameters:
     ///   - connection: current `WatchConnectivity` link state.
@@ -2615,7 +2613,7 @@ enum HeartRateStateResolver {
     ///     receipt clock). Nil mirrors `lastValue == nil`.
     ///   - now: current wall clock; injected for testability.
     ///   - freshnessLimit: max age (seconds) a value may still render as
-    ///     `.value`. Older or absent samples fall through to `.awaiting`.
+    ///     `.value`. Older or absent samples fall through to connection state.
     static func resolve(
         connection: WatchConnectionState,
         lastValue: Double?,
@@ -2628,10 +2626,12 @@ enum HeartRateStateResolver {
            now.timeIntervalSince(timestamp) <= freshnessLimit {
             return .value(value.rounded())
         }
-        guard connection == .reachable else {
+        switch connection {
+        case .reachable, .unreachable:
+            return .awaiting
+        case .unsupported, .notPaired, .notInstalled:
             return .disconnected
         }
-        return .awaiting
     }
 }
 

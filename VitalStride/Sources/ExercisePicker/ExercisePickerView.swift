@@ -155,6 +155,82 @@ enum FilterAxis: String, CaseIterable, Sendable {
     case equipment
 }
 
+struct ExercisePickerDockState: Equatable, Sendable {
+    let showsCollapsedSearchOrb: Bool
+    let showsCompactSearchQueryPill: Bool
+    let showsFilterToggleOrb: Bool
+    let isFilterToggleHighlighted: Bool
+    let showsFilterActiveDot: Bool
+    let showsCreateOrb: Bool
+    let showsConfirmOrb: Bool
+    let showsExpandedSearchInput: Bool
+    let showsExitSearchOrb: Bool
+}
+
+enum ExercisePickerDockStateMachine {
+    static func resolveDockState(
+        isSearchExpanded: Bool,
+        searchText: String,
+        isSideFilterExpanded: Bool,
+        hasActiveSideFilter: Bool
+    ) -> ExercisePickerDockState {
+        if isSearchExpanded {
+            return ExercisePickerDockState(
+                showsCollapsedSearchOrb: false,
+                showsCompactSearchQueryPill: false,
+                showsFilterToggleOrb: true,
+                isFilterToggleHighlighted: isSideFilterExpanded,
+                showsFilterActiveDot: !isSideFilterExpanded && hasActiveSideFilter,
+                showsCreateOrb: false,
+                showsConfirmOrb: false,
+                showsExpandedSearchInput: true,
+                showsExitSearchOrb: true
+            )
+        }
+        let hasQuery = !searchText.isEmpty
+        return ExercisePickerDockState(
+            showsCollapsedSearchOrb: !hasQuery,
+            showsCompactSearchQueryPill: hasQuery,
+            showsFilterToggleOrb: true,
+            isFilterToggleHighlighted: isSideFilterExpanded,
+            showsFilterActiveDot: !isSideFilterExpanded && hasActiveSideFilter,
+            showsCreateOrb: true,
+            showsConfirmOrb: true,
+            showsExpandedSearchInput: false,
+            showsExitSearchOrb: false
+        )
+    }
+
+    static func toggleSideFilter(_ isSideFilterExpanded: inout Bool) {
+        isSideFilterExpanded.toggle()
+    }
+
+    static func handleScrollInteraction(isSideFilterExpanded: inout Bool) {
+        _ = isSideFilterExpanded
+    }
+
+    static func handleCardTap(isSideFilterExpanded: inout Bool) {
+        _ = isSideFilterExpanded
+    }
+
+    static func handleChipTap(isSideFilterExpanded: inout Bool) {
+        _ = isSideFilterExpanded
+    }
+
+    static func enterSearch(_ isSearchExpanded: inout Bool) {
+        isSearchExpanded = true
+    }
+
+    static func submitOrExitSearch(_ isSearchExpanded: inout Bool) {
+        isSearchExpanded = false
+    }
+
+    static func clearCompactSearchQuery(searchText: inout String, debouncedSearchText: inout String) {
+        searchText = ""
+        debouncedSearchText = ""
+    }
+}
+
 struct ExercisePickerView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
@@ -164,8 +240,10 @@ struct ExercisePickerView: View {
     @Environment(\.sizeCategory) private var sizeCategory
     @Environment(\.modelContext) private var modelContext
     @Query(sort: \Exercise.nameEn) private var exercises: [Exercise]
-    @State private var searchText = ""
-    @State private var debouncedSearchText = ""
+    @State private var searchText: String
+    @State private var debouncedSearchText: String
+    @State private var isSearchExpanded: Bool
+    @State private var searchFocusRequestID: Int = 0
     @State private var selectedMuscleGroup: MuscleGroup?
     @State private var selectedEquipmentFilter: Equipment?
     @State private var selectedIDs: Set<PersistentIdentifier> = []
@@ -226,11 +304,16 @@ struct ExercisePickerView: View {
         layoutVariant: ExercisePickerLayoutVariant = .v01TopStickyFilterFullWidth,
         initialExpandedFilterAxis: FilterAxis? = nil,
         initialSideFilterExpanded: Bool = false,
+        initialSearchExpanded: Bool = false,
+        initialSearchText: String = "",
         onSelect: @escaping (Exercise) -> Void
     ) {
         self.selectionMode = .single(onSelect: onSelect)
         self.layoutVariant = layoutVariant
         self.initialSelectedPresetIDs = []
+        self._searchText = State(initialValue: initialSearchText)
+        self._debouncedSearchText = State(initialValue: initialSearchText)
+        self._isSearchExpanded = State(initialValue: initialSearchExpanded)
         self._selectedMuscleGroup = State(initialValue: initialMuscleGroup)
         self._expandedFilterAxis = State(initialValue: initialExpandedFilterAxis)
         self._isSideFilterExpanded = State(initialValue: initialSideFilterExpanded || initialExpandedFilterAxis != nil)
@@ -241,11 +324,16 @@ struct ExercisePickerView: View {
         layoutVariant: ExercisePickerLayoutVariant = .v01TopStickyFilterFullWidth,
         initialExpandedFilterAxis: FilterAxis? = nil,
         initialSideFilterExpanded: Bool = false,
+        initialSearchExpanded: Bool = false,
+        initialSearchText: String = "",
         onConfirm: @escaping ([Exercise]) -> Void
     ) {
         self.selectionMode = .multiple(onConfirm: onConfirm)
         self.layoutVariant = layoutVariant
         self.initialSelectedPresetIDs = initialSelectedPresetIDs
+        self._searchText = State(initialValue: initialSearchText)
+        self._debouncedSearchText = State(initialValue: initialSearchText)
+        self._isSearchExpanded = State(initialValue: initialSearchExpanded)
         self._expandedFilterAxis = State(initialValue: initialExpandedFilterAxis)
         self._isSideFilterExpanded = State(initialValue: initialSideFilterExpanded || initialExpandedFilterAxis != nil)
     }
@@ -331,6 +419,9 @@ struct ExercisePickerView: View {
         self.selectionMode = .multiple(onConfirm: onSelectMultiple)
         self.layoutVariant = .v01TopStickyFilterFullWidth
         self.initialSelectedPresetIDs = []
+        self._searchText = State(initialValue: "")
+        self._debouncedSearchText = State(initialValue: "")
+        self._isSearchExpanded = State(initialValue: false)
         self._isSideFilterExpanded = State(initialValue: false)
     }
 
@@ -454,40 +545,173 @@ struct ExercisePickerView: View {
                         ? .opacity
                         : .move(edge: .bottom).combined(with: .opacity)
                 )
-        } else {
-            sideFilterTrigger
-                .transition(reduceMotion ? .opacity : .scale(scale: 0.92).combined(with: .opacity))
         }
     }
 
-    private var sideFilterTrigger: some View {
+    private var pickerFilterToggleOrb: some View {
         Button {
             withAnimation(pickerAnimation) {
-                isSideFilterExpanded = true
+                ExercisePickerDockStateMachine.toggleSideFilter(&isSideFilterExpanded)
             }
         } label: {
-            if hasActiveSideFilter {
-                HStack(spacing: 6) {
-                    Image(systemName: "line.3.horizontal.decrease")
-                        .foregroundStyle(Color.accentColor)
-                    Text(v02FilterSummary)
-                        .lineLimit(1)
-                }
-                .font(.caption.weight(.semibold))
-                .padding(.horizontal, 12)
-                .frame(minHeight: 40)
-                .background { filterDrawerBackground(shape: Capsule()) }
-            } else {
+            ZStack(alignment: .topTrailing) {
                 Image(systemName: "line.3.horizontal.decrease")
                     .font(.subheadline.weight(.semibold))
-                    .frame(width: 44, height: 44)
-                    .background { filterDrawerBackground(shape: Circle()) }
+                    .frame(width: 48, height: 48)
+                    .foregroundStyle(isSideFilterExpanded ? Color.white : Color.primary)
+                    .background {
+                        if isSideFilterExpanded {
+                            Color.accentColor.clipShape(Circle())
+                        } else if reduceTransparency || Self.isRunningUnderXCTest {
+                            Color(uiColor: .secondarySystemGroupedBackground)
+                                .clipShape(Circle())
+                        } else {
+                            Color.clear.glassEffect(.regular, in: Circle())
+                        }
+                    }
+                    .overlay {
+                        if !isSideFilterExpanded {
+                            Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                        }
+                    }
+                if !isSideFilterExpanded && hasActiveSideFilter {
+                    Circle()
+                        .fill(Color.accentColor)
+                        .frame(width: 8, height: 8)
+                        .offset(x: -2, y: 2)
+                        .accessibilityHidden(true)
+                }
             }
+            .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(String(localized: "筛选", comment: "Open filters"))
+        .frame(width: 48, height: 48)
+        .accessibilityLabel(String(localized: "筛选", comment: "Toggle filters"))
         .accessibilityValue(v02FilterSummary)
+        .accessibilityAddTraits(isSideFilterExpanded ? .isSelected : [])
         .accessibilityIdentifier("exercise_picker_side_filter_trigger")
+    }
+
+    private var pickerCollapsedSearchTrigger: some View {
+        Group {
+            if searchText.isEmpty {
+                Button {
+                    withAnimation(pickerAnimation) {
+                        ExercisePickerDockStateMachine.enterSearch(&isSearchExpanded)
+                    }
+                    searchFocusRequestID &+= 1
+                } label: {
+                    Image(systemName: "magnifyingglass")
+                        .font(.subheadline.weight(.semibold))
+                        .frame(width: 48, height: 48)
+                        .foregroundStyle(Color.primary)
+                        .background {
+                            if reduceTransparency || Self.isRunningUnderXCTest {
+                                Color(uiColor: .secondarySystemGroupedBackground)
+                                    .clipShape(Circle())
+                            } else {
+                                Color.clear.glassEffect(.regular, in: Circle())
+                            }
+                        }
+                        .overlay {
+                            Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                        }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .frame(width: 48, height: 48)
+                .accessibilityLabel(String(localized: "搜索动作", comment: "Exercise search prompt"))
+                .accessibilityIdentifier("exercise_picker_search")
+            } else {
+                HStack(spacing: 6) {
+                    Button {
+                        withAnimation(pickerAnimation) {
+                            ExercisePickerDockStateMachine.enterSearch(&isSearchExpanded)
+                        }
+                        searchFocusRequestID &+= 1
+                    } label: {
+                        HStack(spacing: 6) {
+                            Image(systemName: "magnifyingglass")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.accentColor)
+                            Text(searchText)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.primary)
+                                .lineLimit(1)
+                        }
+                        .padding(.leading, 14)
+                        .padding(.trailing, 4)
+                        .frame(height: 48)
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "搜索动作", comment: "Exercise search prompt"))
+                    .accessibilityValue(searchText)
+                    .accessibilityIdentifier("exercise_picker_search")
+
+                    Button {
+                        ExercisePickerDockStateMachine.clearCompactSearchQuery(
+                            searchText: &searchText,
+                            debouncedSearchText: &debouncedSearchText
+                        )
+                    } label: {
+                        Image(systemName: "xmark.circle.fill")
+                            .font(.subheadline)
+                            .foregroundStyle(Color.secondary)
+                            .frame(width: 44, height: 48)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "清除搜索", comment: "Clear search a11y label"))
+                    .accessibilityIdentifier("exercise_picker_search_clear")
+                }
+                .frame(height: 48)
+                .background {
+                    if reduceTransparency || Self.isRunningUnderXCTest {
+                        Color(uiColor: .secondarySystemGroupedBackground)
+                            .clipShape(Capsule())
+                    } else {
+                        Color.clear.glassEffect(.regular, in: Capsule())
+                    }
+                }
+                .overlay {
+                    Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                }
+                .clipShape(Capsule())
+            }
+        }
+    }
+
+    private var pickerSearchCollapseOrb: some View {
+        Button {
+            #if canImport(UIKit)
+            UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
+            #endif
+            withAnimation(pickerAnimation) {
+                ExercisePickerDockStateMachine.submitOrExitSearch(&isSearchExpanded)
+            }
+        } label: {
+            Image(systemName: "xmark")
+                .font(.subheadline.weight(.bold))
+                .frame(width: 48, height: 48)
+                .foregroundStyle(Color.primary)
+                .background {
+                    if reduceTransparency || Self.isRunningUnderXCTest {
+                        Color(uiColor: .secondarySystemGroupedBackground)
+                            .clipShape(Circle())
+                    } else {
+                        Color.clear.glassEffect(.regular, in: Circle())
+                    }
+                }
+                .overlay {
+                    Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                }
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .frame(width: 48, height: 48)
+        .accessibilityLabel(String(localized: "取消", comment: "Collapse search button"))
+        .accessibilityIdentifier("exercise_picker_search_collapse")
     }
 
     private var horizontalExpandedGlassFilterPod: some View {
@@ -531,11 +755,7 @@ struct ExercisePickerView: View {
         let isSelected = selectedMuscleGroup == group
         let count = matchingMuscleCount(for: group)
         return Button {
-            let wasSelected = selectedMuscleGroup == group
             handleMuscleTap(group)
-            if wasSelected {
-                collapseSideFilter()
-            }
         } label: {
             HStack(spacing: 4) {
                 if let group {
@@ -562,11 +782,7 @@ struct ExercisePickerView: View {
     private func sideEquipmentChip(_ equipment: Equipment?) -> some View {
         let isSelected = selectedEquipmentFilter == equipment
         return Button {
-            let wasSelected = selectedEquipmentFilter == equipment
             handleEquipmentFilterTap(equipment)
-            if wasSelected {
-                collapseSideFilter()
-            }
         } label: {
             HStack(spacing: 4) {
                 Image(systemName: equipment?.sfSymbol ?? "square.grid.2x2")
@@ -872,13 +1088,6 @@ struct ExercisePickerView: View {
         scrollResetToken &+= 1
     }
 
-    private func collapseSideFilter() {
-        guard isSideFilterExpanded else { return }
-        withAnimation(pickerAnimation) {
-            isSideFilterExpanded = false
-        }
-    }
-
     private var exerciseCardGridWithDismissMask: some View {
         exerciseCardGrid.overlay {
             if expandedFilterAxis != nil {
@@ -1146,14 +1355,27 @@ struct ExercisePickerView: View {
         VStack(alignment: .leading, spacing: 8) {
             sideFilterOverlay
             HStack(spacing: 10) {
-                ExercisePickerSearchField(text: $searchText)
+                if isSearchExpanded {
+                    pickerFilterToggleOrb
+                    ExercisePickerSearchField(
+                        text: $searchText,
+                        isSearchExpanded: $isSearchExpanded,
+                        focusRequestID: searchFocusRequestID
+                    )
                     .frame(maxWidth: .infinity)
-                pickerCreateCircle(size: 48)
-                pickerConfirmOrb
+                    pickerSearchCollapseOrb
+                } else {
+                    pickerCollapsedSearchTrigger
+                    pickerFilterToggleOrb
+                    Spacer(minLength: 0)
+                    pickerCreateCircle(size: 48)
+                    pickerConfirmOrb
+                }
             }
             .frame(height: 48)
         }
         .animation(pickerAnimation, value: isSideFilterExpanded)
+        .animation(pickerAnimation, value: isSearchExpanded)
     }
 
     private var pickerOrbDock: some View {
@@ -1237,7 +1459,11 @@ struct ExercisePickerView: View {
                 .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             }
             HStack(spacing: 8) {
-                ExercisePickerSearchField(text: $searchText)
+                ExercisePickerSearchField(
+                    text: $searchText,
+                    isSearchExpanded: $isSearchExpanded,
+                    focusRequestID: searchFocusRequestID
+                )
                     .frame(maxWidth: .infinity)
                 Button {
                     toggleFilterAxis(.muscle)
@@ -1613,9 +1839,6 @@ struct ExercisePickerView: View {
             }
             .onScrollPhaseChange { _, newPhase in
                 if newPhase == .tracking || newPhase == .interacting {
-                    if isSideFilterExpanded {
-                        collapseSideFilter()
-                    }
                     #if canImport(UIKit)
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
                                                     to: nil, from: nil, for: nil)
@@ -2016,9 +2239,6 @@ struct ExercisePickerView: View {
     }
 
     private func handleCardTap(_ snapshot: ExercisePickerCardSnapshot) {
-        if isSideFilterExpanded {
-            collapseSideFilter()
-        }
         guard let exercise = cachedExercisesByID[snapshot.id]
             ?? exercises.first(where: { $0.persistentModelID == snapshot.id })
         else { return }
@@ -2311,12 +2531,19 @@ private enum PickerSheet: Identifiable {
 }
 
 private struct ExercisePickerSearchField: View {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
     @Binding var text: String
+    @Binding var isSearchExpanded: Bool
+    let focusRequestID: Int
     @FocusState private var isFocused: Bool
 
     private static var isRunningUnderXCTest: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+    }
+
+    private var collapseAnimation: Animation {
+        reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.32, dampingFraction: 0.84)
     }
 
     var body: some View {
@@ -2333,6 +2560,9 @@ private struct ExercisePickerSearchField: View {
                     #if canImport(UIKit)
                     UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
                     #endif
+                    withAnimation(collapseAnimation) {
+                        ExercisePickerDockStateMachine.submitOrExitSearch(&isSearchExpanded)
+                    }
                 }
                 .frame(maxWidth: .infinity, minHeight: Space.minTapTarget)
                 .contentShape(Rectangle())
@@ -2376,6 +2606,16 @@ private struct ExercisePickerSearchField: View {
         .contentShape(Capsule())
         .onTapGesture {
             if !isFocused {
+                isFocused = true
+            }
+        }
+        .onAppear {
+            if focusRequestID > 0 {
+                isFocused = true
+            }
+        }
+        .onChange(of: focusRequestID) { _, newValue in
+            if newValue > 0 {
                 isFocused = true
             }
         }
