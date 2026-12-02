@@ -205,7 +205,7 @@ struct ActiveWorkoutView: View {
         emptyStageVariant: EmptyWorkoutStageVariant = .v01MinimalCenteredHint,
         simulationCommand: ActiveWorkoutPreviewSimulationCommand = ActiveWorkoutPreviewSimulationCommand(),
         simulatedKeyboardVisible: Bool = false,
-        keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy = .concentricCornerMatch
+        keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded
     ) {
         self.source = source
         self.layoutVariant = layoutVariant
@@ -254,6 +254,7 @@ struct ActiveWorkoutView: View {
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .overlay(alignment: .bottom) {
                 simulatedNumericKeyboardPreviewOverlay
+                    .ignoresSafeArea(edges: .bottom)
             }
             .overlay(alignment: .bottom) {
                 floatingAddExerciseOverlay
@@ -736,6 +737,7 @@ struct ActiveWorkoutView: View {
                 onDone: {}
             )
             .frame(height: WorkoutNumericKeyboard.preferredHeight(keyboardBottomCornerStrategy))
+            .ignoresSafeArea(edges: .bottom)
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             .accessibilityIdentifier("workout_simulated_keyboard_overlay")
         }
@@ -2814,7 +2816,7 @@ struct ActiveWorkoutPreview: View {
         initialFocusVariant: FocusStageLayoutVariant = .v01MinimalGiantChrono,
         initialSimulationAction: ActiveWorkoutPreviewSimulationAction = .none,
         initialKeyboardVisible: Bool = false,
-        keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy = .concentricCornerMatch
+        keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded
     ) {
         self.largeMode = largeMode
         self.dockToggleVariant = dockToggleVariant

@@ -55,22 +55,19 @@ enum LeftKeyAction: String, Equatable, Sendable, CaseIterable {
 }
 
 enum KeyboardBottomCornerStrategy: String, CaseIterable, Sendable {
-    case concentricCornerMatch
     case safeAreaYielded
 
+    static let horizontalPadding: CGFloat = 14
     static let topPadding: CGFloat = 8
-    static let horizontalPadding: CGFloat = 12
-    private static let gridHeight: CGFloat = 4 * 52 + 3 * 8 // 232pt (matches NumericKeypad.totalGridHeight)
+    static let bottomPadding: CGFloat = 34
+    static let preferredHeight: CGFloat = 268
 
     var bottomPadding: CGFloat {
-        switch self {
-        case .concentricCornerMatch: 12
-        case .safeAreaYielded: 34
-        }
+        Self.bottomPadding
     }
 
     var preferredHeight: CGFloat {
-        Self.topPadding + Self.gridHeight + bottomPadding
+        Self.preferredHeight
     }
 }
 
@@ -146,7 +143,7 @@ struct WorkoutNumericKeyboardContentView: View {
         suggestedWeightKg: Double? = nil,
         suggestedReps: Int? = nil,
         theme: Theme = Theme(seed: .teal, neutral: .slate),
-        cornerStrategy: KeyboardBottomCornerStrategy = .concentricCornerMatch,
+        cornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded,
         onKeyPress: @escaping @MainActor (NumericKeypadKey) -> Void,
         onLeftAction: @escaping @MainActor (LeftKeyAction) -> Void,
         onPresetReps: @escaping @MainActor (_ weightKg: Double?, _ reps: Int) -> Void,
@@ -243,8 +240,6 @@ struct WorkoutNumericKeyboardContentView: View {
         .sensoryFeedback(.selection, trigger: selectionFeedbackTrigger)
     }
 
-    private static let concentricBottomCornerRadius: CGFloat = 42
-
     private func doneKey(height: CGFloat) -> some View {
         Button {
             selectionFeedbackTrigger += 1
@@ -256,15 +251,7 @@ struct WorkoutNumericKeyboardContentView: View {
                 .foregroundStyle(Color(uiColor: Self.doneButtonForegroundUIColor))
                 .background(
                     Color.accentColor,
-                    in: UnevenRoundedRectangle(
-                        topLeadingRadius: NumericKeypad.keyRadius,
-                        bottomLeadingRadius: NumericKeypad.keyRadius,
-                        bottomTrailingRadius: cornerStrategy == .concentricCornerMatch
-                            ? Self.concentricBottomCornerRadius
-                            : NumericKeypad.keyRadius,
-                        topTrailingRadius: NumericKeypad.keyRadius,
-                        style: .continuous
-                    )
+                    in: RoundedRectangle(cornerRadius: NumericKeypad.keyRadius, style: .continuous)
                 )
         }
         .buttonStyle(KeyboardKeyButtonStyle())
@@ -292,15 +279,7 @@ struct WorkoutNumericKeyboardContentView: View {
                 .opacity(isDisabled ? 0.45 : 1.0)
                 .background(
                     isActive ? Color.accentColor.opacity(0.16) : Color(uiColor: .secondarySystemFill),
-                    in: UnevenRoundedRectangle(
-                        topLeadingRadius: NumericKeypad.keyRadius,
-                        bottomLeadingRadius: action == .toggleWeightUnit && cornerStrategy == .concentricCornerMatch
-                            ? Self.concentricBottomCornerRadius
-                            : NumericKeypad.keyRadius,
-                        bottomTrailingRadius: NumericKeypad.keyRadius,
-                        topTrailingRadius: NumericKeypad.keyRadius,
-                        style: .continuous
-                    )
+                    in: RoundedRectangle(cornerRadius: NumericKeypad.keyRadius, style: .continuous)
                 )
         }
         .buttonStyle(KeyboardKeyButtonStyle())
@@ -367,7 +346,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         recentWeightKg: Double?,
         suggestedWeightKg: Double? = nil,
         suggestedReps: Int? = nil,
-        cornerStrategy: KeyboardBottomCornerStrategy = .concentricCornerMatch,
+        cornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded,
         onKeyPress: @escaping @MainActor (NumericKeypadKey) -> Void,
         onLeftAction: @escaping @MainActor (LeftKeyAction) -> Void,
         onPresetReps: @escaping @MainActor (_ weightKg: Double?, _ reps: Int) -> Void,
@@ -574,9 +553,8 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
 
     // MARK: Height policy
 
-    /// The compact strategy hugs the screen corners; the alternate strategy yields
-    /// the full bottom safe area for a conventional four-corner keypad.
-    static func preferredHeight(_ strategy: KeyboardBottomCornerStrategy = .concentricCornerMatch) -> CGFloat {
+    /// Yields the full 34pt bottom safe area for a conventional four-corner keypad.
+    static func preferredHeight(_ strategy: KeyboardBottomCornerStrategy = .safeAreaYielded) -> CGFloat {
         strategy.preferredHeight
     }
 }

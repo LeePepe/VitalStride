@@ -13,18 +13,7 @@ import VitalModels
     )
 }
 
-#Preview("3b-Keyboard-A · 键盘底角同心匹配屏幕圆弧 (默认)") {
-    ActiveWorkoutPreview(
-        largeMode: false,
-        initialVariant: .v01CleanStream,
-        dockToggleVariant: .v01SingleIconOrbToggle,
-        initialSimulationAction: .none,
-        initialKeyboardVisible: true,
-        keyboardBottomCornerStrategy: .concentricCornerMatch
-    )
-}
-
-#Preview("3b-Keyboard-B · 键盘完全让出底部 SafeArea") {
+#Preview("3b. 训练数字键盘 · 完全让出底部 SafeArea (已定稿)") {
     ActiveWorkoutPreview(
         largeMode: false,
         initialVariant: .v01CleanStream,
