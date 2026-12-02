@@ -456,4 +456,21 @@ struct WorkoutLoggingV2Tests {
         #expect(!pyramid.canAddDropSet)
         #expect(!pyramid.canAddPyramidSet)
     }
+
+    @Test("KeyboardBottomCornerStrategy enforces concentric corner match vs safeAreaYielded geometry")
+    func keyboardBottomCornerStrategies() {
+        #expect(KeyboardBottomCornerStrategy.concentricCornerMatch.bottomPadding == 12)
+        #expect(KeyboardBottomCornerStrategy.concentricCornerMatch.preferredHeight == 252)
+        #expect(KeyboardBottomCornerStrategy.safeAreaYielded.bottomPadding == 34)
+        #expect(KeyboardBottomCornerStrategy.safeAreaYielded.preferredHeight == 274)
+        #if canImport(UIKit) && !os(macOS)
+        for strategy in KeyboardBottomCornerStrategy.allCases {
+            let expectedHeight = KeyboardBottomCornerStrategy.topPadding
+                + NumericKeypad.totalGridHeight
+                + strategy.bottomPadding
+            #expect(strategy.preferredHeight == expectedHeight)
+            #expect(WorkoutNumericKeyboard.preferredHeight(strategy) == expectedHeight)
+        }
+        #endif
+    }
 }

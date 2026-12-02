@@ -195,6 +195,7 @@ struct ActiveWorkoutView: View {
     let emptyStageVariant: EmptyWorkoutStageVariant
     let simulationCommand: ActiveWorkoutPreviewSimulationCommand
     let simulatedKeyboardVisible: Bool
+    let keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy
 
     init(
         source: WorkoutStartSource = .blank,
@@ -203,7 +204,8 @@ struct ActiveWorkoutView: View {
         focusStageVariant: FocusStageLayoutVariant = .v01MinimalGiantChrono,
         emptyStageVariant: EmptyWorkoutStageVariant = .v01MinimalCenteredHint,
         simulationCommand: ActiveWorkoutPreviewSimulationCommand = ActiveWorkoutPreviewSimulationCommand(),
-        simulatedKeyboardVisible: Bool = false
+        simulatedKeyboardVisible: Bool = false,
+        keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy = .concentricCornerMatch
     ) {
         self.source = source
         self.layoutVariant = layoutVariant
@@ -212,11 +214,12 @@ struct ActiveWorkoutView: View {
         self.emptyStageVariant = emptyStageVariant
         self.simulationCommand = simulationCommand
         self.simulatedKeyboardVisible = simulatedKeyboardVisible
+        self.keyboardBottomCornerStrategy = keyboardBottomCornerStrategy
     }
 
     private var effectiveKeyboardBottomOverlap: CGFloat {
         #if canImport(UIKit) && !os(macOS)
-        let simulatedHeight = WorkoutNumericKeyboard.preferredHeight()
+        let simulatedHeight = WorkoutNumericKeyboard.preferredHeight(keyboardBottomCornerStrategy)
         #else
         let simulatedHeight: CGFloat = 276
         #endif
@@ -726,12 +729,13 @@ struct ActiveWorkoutView: View {
                 suggestedWeightKg: 65,
                 suggestedReps: 8,
                 theme: theme,
+                cornerStrategy: keyboardBottomCornerStrategy,
                 onKeyPress: { _ in },
                 onLeftAction: { _ in },
                 onPresetReps: { _, _ in },
                 onDone: {}
             )
-            .frame(height: WorkoutNumericKeyboard.preferredHeight())
+            .frame(height: WorkoutNumericKeyboard.preferredHeight(keyboardBottomCornerStrategy))
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             .accessibilityIdentifier("workout_simulated_keyboard_overlay")
         }
@@ -2798,6 +2802,7 @@ struct ActiveWorkoutPreview: View {
     private let largeMode: Bool
     private let dockToggleVariant: WorkoutDockToggleVariant
     private let initialFocusVariant: FocusStageLayoutVariant
+    private let keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy
     @State private var selectedVariant: ActiveWorkoutLayoutDemoVariant
     @State private var simulationCommand: ActiveWorkoutPreviewSimulationCommand
     @State private var simulatedKeyboardVisible: Bool
@@ -2808,11 +2813,13 @@ struct ActiveWorkoutPreview: View {
         dockToggleVariant: WorkoutDockToggleVariant = .v01SingleIconOrbToggle,
         initialFocusVariant: FocusStageLayoutVariant = .v01MinimalGiantChrono,
         initialSimulationAction: ActiveWorkoutPreviewSimulationAction = .none,
-        initialKeyboardVisible: Bool = false
+        initialKeyboardVisible: Bool = false,
+        keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy = .concentricCornerMatch
     ) {
         self.largeMode = largeMode
         self.dockToggleVariant = dockToggleVariant
         self.initialFocusVariant = initialFocusVariant
+        self.keyboardBottomCornerStrategy = keyboardBottomCornerStrategy
         self._selectedVariant = State(initialValue: initialVariant)
         self._simulationCommand = State(
             initialValue: ActiveWorkoutPreviewSimulationCommand(
@@ -2910,7 +2917,8 @@ struct ActiveWorkoutPreview: View {
                 dockToggleVariant: dockToggleVariant,
                 focusStageVariant: initialFocusVariant,
                 simulationCommand: simulationCommand,
-                simulatedKeyboardVisible: simulatedKeyboardVisible
+                simulatedKeyboardVisible: simulatedKeyboardVisible,
+                keyboardBottomCornerStrategy: keyboardBottomCornerStrategy
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
