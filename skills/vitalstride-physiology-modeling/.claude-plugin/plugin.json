@@ -1,0 +1,6 @@
+{
+  "name": "vitalstride-physiology-modeling",
+  "description": "Audit and verify VitalStride HealthKit physiological calculators (20m gap, ±60s HR, EF/Pa:Hr midpoint distance conservation, TRIMP vs RPE load, ACWR zero-fill, 7d/14d sleep debt, 30d/14d HRV nil baseline) and Critical Power (CP)/W′ balance/τ models. Not for SwiftUI layout, SwiftData migrations, or medical diagnosis.",
+  "version": "1.0.0",
+  "category": "repo"
+}
