@@ -25,9 +25,8 @@ private struct WorkoutKeyboardPreview: View {
                 onPresetReps: { _, _ in },
                 onDone: {}
             )
-            .frame(height: WorkoutNumericKeyboard.preferredHeight(.safeAreaYielded))
+            .frame(height: WorkoutNumericKeyboard.intrinsicContentHeight)
         }
-        .ignoresSafeArea(edges: .bottom)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
     }

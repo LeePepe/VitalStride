@@ -219,9 +219,9 @@ struct ActiveWorkoutView: View {
 
     private var effectiveKeyboardBottomOverlap: CGFloat {
         #if canImport(UIKit) && !os(macOS)
-        let simulatedHeight = WorkoutNumericKeyboard.preferredHeight(keyboardBottomCornerStrategy)
+        let simulatedHeight = WorkoutNumericKeyboard.intrinsicContentHeight
         #else
-        let simulatedHeight: CGFloat = 276
+        let simulatedHeight: CGFloat = 242
         #endif
         return ActiveWorkoutSnackbarLayout.resolveEffectiveKeyboardBottomOverlap(
             measuredKeyboardOverlap: keyboardBottomOverlap,
@@ -254,7 +254,6 @@ struct ActiveWorkoutView: View {
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
             .overlay(alignment: .bottom) {
                 simulatedNumericKeyboardPreviewOverlay
-                    .ignoresSafeArea(edges: .bottom)
             }
             .overlay(alignment: .bottom) {
                 floatingAddExerciseOverlay
@@ -736,8 +735,7 @@ struct ActiveWorkoutView: View {
                 onPresetReps: { _, _ in },
                 onDone: {}
             )
-            .frame(height: WorkoutNumericKeyboard.preferredHeight(keyboardBottomCornerStrategy))
-            .ignoresSafeArea(edges: .bottom)
+            .frame(height: WorkoutNumericKeyboard.intrinsicContentHeight)
             .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
             .accessibilityIdentifier("workout_simulated_keyboard_overlay")
         }

@@ -59,15 +59,19 @@ enum KeyboardBottomCornerStrategy: String, CaseIterable, Sendable {
 
     static let horizontalPadding: CGFloat = 14
     static let topPadding: CGFloat = 8
-    static let bottomPadding: CGFloat = 34
-    static let preferredHeight: CGFloat = 268
+    static let bottomPadding: CGFloat = 8
+    static let intrinsicContentHeight: CGFloat = 242
 
     var bottomPadding: CGFloat {
         Self.bottomPadding
     }
 
-    var preferredHeight: CGFloat {
-        Self.preferredHeight
+    var intrinsicContentHeight: CGFloat {
+        Self.intrinsicContentHeight
+    }
+
+    func preferredHeight(bottomSafeAreaInset: CGFloat = 0) -> CGFloat {
+        Self.intrinsicContentHeight + max(0, bottomSafeAreaInset)
     }
 }
 
@@ -455,7 +459,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
             bottomOverhangView.heightAnchor.constraint(equalToConstant: 64)
         ])
 
-        let height = Self.preferredHeight(cornerStrategy)
+        let height = Self.preferredHeight(cornerStrategy, bottomSafeAreaInset: resolvedBottomSafeAreaInset)
         let constraint = heightAnchor.constraint(equalToConstant: height)
         constraint.priority = .required
         constraint.isActive = true
@@ -466,6 +470,17 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         // sampled at init time, e.g. when the host presents in a scene whose
         // interface style overrides the app default).
         refreshTheme()
+    }
+
+    private var resolvedBottomSafeAreaInset: CGFloat {
+        safeAreaInsets.bottom > 0 ? safeAreaInsets.bottom : (window?.safeAreaInsets.bottom ?? 0)
+    }
+
+    private func updateHeightConstraintForSafeArea() {
+        let newHeight = Self.preferredHeight(cornerStrategy, bottomSafeAreaInset: resolvedBottomSafeAreaInset)
+        if heightConstraint?.constant != newHeight {
+            heightConstraint?.constant = newHeight
+        }
     }
 
     // MARK: Trait / colorScheme bridging
@@ -487,9 +502,15 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         bottomOverhangView.backgroundColor = background
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        updateHeightConstraintForSafeArea()
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         refreshTheme()
+        updateHeightConstraintForSafeArea()
         layoutSubviews()
     }
 
@@ -499,6 +520,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         backgroundColor = background
         host.view.backgroundColor = background
         bottomOverhangView.backgroundColor = background
+        updateHeightConstraintForSafeArea()
     }
 
     // MARK: Public API — updating context between key presses
@@ -545,17 +567,20 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         host.view.backgroundColor = background
         bottomOverhangView.backgroundColor = background
 
-        let newHeight = Self.preferredHeight(cornerStrategy)
-        if heightConstraint?.constant != newHeight {
-            heightConstraint?.constant = newHeight
-        }
+        updateHeightConstraintForSafeArea()
     }
 
     // MARK: Height policy
 
-    /// Yields the full 34pt bottom safe area for a conventional four-corner keypad.
-    static func preferredHeight(_ strategy: KeyboardBottomCornerStrategy = .safeAreaYielded) -> CGFloat {
-        strategy.preferredHeight
+    static let intrinsicContentHeight: CGFloat = KeyboardBottomCornerStrategy.intrinsicContentHeight
+
+    /// Intrinsic 242pt keyboard content height plus the live system bottom safe-area inset
+    /// (e.g. 34pt on Face ID iPhone, 20pt on iPad, 0pt on SE/Duo).
+    static func preferredHeight(
+        _ strategy: KeyboardBottomCornerStrategy = .safeAreaYielded,
+        bottomSafeAreaInset: CGFloat = 0
+    ) -> CGFloat {
+        strategy.preferredHeight(bottomSafeAreaInset: bottomSafeAreaInset)
     }
 }
 
