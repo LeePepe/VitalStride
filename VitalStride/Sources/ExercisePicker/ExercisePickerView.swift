@@ -1524,7 +1524,7 @@ struct ExercisePickerView: View {
                     // stays vertically centred exactly as it did when
                     // it was the grid's direct child, while remaining
                     // a scrollable target — a user drag over the empty
-                    // state still dismisses the keyboard.
+                    // state remains scrollable without a gesture recognizer.
                     emptyState
                         .frame(maxWidth: .infinity)
                         .containerRelativeFrame(.vertical)
@@ -1578,20 +1578,9 @@ struct ExercisePickerView: View {
             // Keep the last row clear of the bottom dock without letting the
             // overlay participate in scroll layout or safe-area resolution.
             .contentMargins(.bottom, isSideFilterExpanded ? 156 : 76, for: .scrollContent)
-            // MY-1272: dismiss the search keyboard as soon as the
-            // card grid scrolls. `.immediately` mirrors
-            // `ActiveWorkoutView`'s existing choice: any drag
-            // gesture on the grid dismisses the keyboard, and the
-            // search field remains mounted as keyboard focus changes.
+            // MY-1272: keep the search field mounted while the
+            // scroll phase callback dismisses keyboard focus.
             .scrollDismissesKeyboard(.immediately)
-            .simultaneousGesture(
-                DragGesture(minimumDistance: 8).onChanged { _ in
-                    #if canImport(UIKit)
-                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
-                                                    to: nil, from: nil, for: nil)
-                    #endif
-                }
-            )
             // MY-1249: use onScrollTargetVisibilityChange (iOS 18) instead
             // of .scrollPosition(id:anchor:.top) — the latter's binding
             // updates lagged during finger scroll with lazy sections, so
@@ -1623,19 +1612,20 @@ struct ExercisePickerView: View {
                 )
             }
             .onScrollPhaseChange { _, newPhase in
-                if isSideFilterExpanded, newPhase == .tracking || newPhase == .interacting {
-                    collapseSideFilter()
+                if newPhase == .tracking || newPhase == .interacting {
+                    if isSideFilterExpanded {
+                        collapseSideFilter()
+                    }
+                    #if canImport(UIKit)
+                    UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder),
+                                                    to: nil, from: nil, for: nil)
+                    #endif
                 }
                 scrollArbitratorBox.value.updateScrollPhase(
                     newPhase,
                     isScrubbing: draggedEquipment != nil
                 )
             }
-            .simultaneousGesture(
-                TapGesture().onEnded {
-                    collapseSideFilter()
-                }
-            )
             .overlay(alignment: .trailing) {
                 if showsIndexBar {
                     indexBarSlot(equipments: equipments, gridProxy: gridProxy)
@@ -2026,6 +2016,9 @@ struct ExercisePickerView: View {
     }
 
     private func handleCardTap(_ snapshot: ExercisePickerCardSnapshot) {
+        if isSideFilterExpanded {
+            collapseSideFilter()
+        }
         guard let exercise = cachedExercisesByID[snapshot.id]
             ?? exercises.first(where: { $0.persistentModelID == snapshot.id })
         else { return }
@@ -2078,7 +2071,6 @@ private struct FloatingPanelAttachment<Panel: View>: ViewModifier {
 
 private struct ExerciseCard: View, Equatable {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
-    @State private var isPressed = false
     let snapshot: ExercisePickerCardSnapshot
     let isSelected: Bool
     let showsSelectionIndicator: Bool
@@ -2090,17 +2082,18 @@ private struct ExerciseCard: View, Equatable {
             && lhs.showsSelectionIndicator == rhs.showsSelectionIndicator
     }
 
+    private struct ExerciseCardButtonStyle: ButtonStyle {
+        func makeBody(configuration: Configuration) -> some View {
+            configuration.label
+                .scaleEffect(configuration.isPressed ? 0.98 : 1.0)
+        }
+    }
+
     var body: some View {
         Button(action: onTap) {
             cardContent
         }
-        .buttonStyle(.plain)
-        .scaleEffect(isPressed ? 0.98 : 1)
-        .simultaneousGesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { _ in isPressed = true }
-                .onEnded { _ in isPressed = false }
-        )
+        .buttonStyle(ExerciseCardButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
     }
 

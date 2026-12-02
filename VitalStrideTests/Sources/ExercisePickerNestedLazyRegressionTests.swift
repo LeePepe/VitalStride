@@ -22,11 +22,8 @@ import Testing
 @Suite("ExercisePicker nested-lazy hang regression")
 struct ExercisePickerNestedLazyRegressionTests {
 
-    /// Locate the picker source file relative to this test file, strip comment
-    /// lines, and return the remaining code lines. Stripping comments keeps the
-    /// structural guards from tripping on prose that merely *names* `LazyVStack`
-    /// or `.safeAreaInset` in the explanatory doc comments.
-    private func exercisePickerCodeLines() throws -> [String] {
+    /// Locate the picker source file relative to this test file.
+    private func exercisePickerSource() throws -> String {
         // This test lives at VitalStrideTests/Sources/…; the source lives at
         // VitalStride/Sources/ExercisePicker/ExercisePickerView.swift. Walk up to the repo
         // root and resolve the known path.
@@ -40,14 +37,12 @@ struct ExercisePickerNestedLazyRegressionTests {
             .appendingPathComponent("Sources")
             .appendingPathComponent("ExercisePicker")
             .appendingPathComponent("ExercisePickerView.swift")
-        let text = try String(contentsOf: source, encoding: .utf8)
+        return try String(contentsOf: source, encoding: .utf8)
+    }
 
-        // Keep only lines whose first non-whitespace content is NOT a comment
-        // marker (`//`, `///`, or a `*`/`/` continuation of a block comment).
-        // This is a deliberately simple line filter — it does not parse
-        // trailing or inline block comments — which is sufficient here because
-        // the constructs we guard against (`LazyVStack(`, `.safeAreaInset(edge:`)
-        // only ever appear as leading code, never trailing another statement.
+    /// Strip comment lines before applying source-structure guards.
+    private func exercisePickerCodeLines() throws -> [String] {
+        let text = try exercisePickerSource()
         return text.split(separator: "\n", omittingEmptySubsequences: false)
             .map(String.init)
             .filter { line in
@@ -134,5 +129,31 @@ struct ExercisePickerNestedLazyRegressionTests {
             !code.contains(where: { $0.contains("sizeCategory != .large") || $0.contains("dynamicTypeSize != .large") }),
             "gridColumns must not fall back to 1 column for non-large standard Dynamic Type sizes."
         )
+    }
+
+    @Test("ExerciseCard and card grid do not attach scroll-hijacking gestures")
+    func cardInteractionsUseButtonStyle() throws {
+        let source = try exercisePickerSource()
+        guard let cardStart = source.range(of: "private struct ExerciseCard: View, Equatable {"),
+              let cardEnd = source.range(of: "// MARK: - Equipment Index Bar"),
+              let gridStart = source.range(of: "private var exerciseCardGrid: some View {"),
+              let gridEnd = source.range(of: "// MARK: - Floating Panel Attachment")
+        else {
+            #expect(Bool(false), "ExerciseCard or exerciseCardGrid source section is missing")
+            return
+        }
+
+        let card = String(source[cardStart.lowerBound..<cardEnd.lowerBound])
+        let grid = String(source[gridStart.lowerBound..<gridEnd.lowerBound])
+        for forbiddenGesture in [
+            "DragGesture(minimumDistance: 0)",
+            "DragGesture(minimumDistance: 8)",
+            "TapGesture()"
+        ] {
+            #expect(!card.contains(forbiddenGesture), "ExerciseCard attached \(forbiddenGesture)")
+            #expect(!grid.contains(forbiddenGesture), "exerciseCardGrid attached \(forbiddenGesture)")
+        }
+        #expect(card.contains("private struct ExerciseCardButtonStyle: ButtonStyle"))
+        #expect(card.contains(".buttonStyle(ExerciseCardButtonStyle())"))
     }
 }
