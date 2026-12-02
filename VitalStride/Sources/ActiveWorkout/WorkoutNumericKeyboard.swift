@@ -54,6 +54,27 @@ enum LeftKeyAction: String, Equatable, Sendable, CaseIterable {
     case addPyramidSet
 }
 
+enum KeyboardBottomCornerStrategy: String, CaseIterable, Sendable {
+    case safeAreaYielded
+
+    static let horizontalPadding: CGFloat = 14
+    static let topPadding: CGFloat = 8
+    static let bottomPadding: CGFloat = 8
+    static let intrinsicContentHeight: CGFloat = 242
+
+    var bottomPadding: CGFloat {
+        Self.bottomPadding
+    }
+
+    var intrinsicContentHeight: CGFloat {
+        Self.intrinsicContentHeight
+    }
+
+    func preferredHeight(bottomSafeAreaInset: CGFloat = 0) -> CGFloat {
+        Self.intrinsicContentHeight + max(0, bottomSafeAreaInset)
+    }
+}
+
 // MARK: - SwiftUI content view
 
 #if canImport(UIKit) && !os(macOS)
@@ -75,6 +96,7 @@ struct WorkoutNumericKeyboardContentView: View {
     /// theme itself (seed: teal, isDark: from trait collection) and pushes it
     /// through the environment for descendants (e.g. `NumericKeypad`).
     let theme: Theme
+    let cornerStrategy: KeyboardBottomCornerStrategy
     let onKeyPress: @MainActor (NumericKeypadKey) -> Void
     let onLeftAction: @MainActor (LeftKeyAction) -> Void
     let onPresetReps: @MainActor (_ weightKg: Double?, _ reps: Int) -> Void
@@ -125,6 +147,7 @@ struct WorkoutNumericKeyboardContentView: View {
         suggestedWeightKg: Double? = nil,
         suggestedReps: Int? = nil,
         theme: Theme = Theme(seed: .teal, neutral: .slate),
+        cornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded,
         onKeyPress: @escaping @MainActor (NumericKeypadKey) -> Void,
         onLeftAction: @escaping @MainActor (LeftKeyAction) -> Void,
         onPresetReps: @escaping @MainActor (_ weightKg: Double?, _ reps: Int) -> Void,
@@ -137,6 +160,7 @@ struct WorkoutNumericKeyboardContentView: View {
         self.suggestedWeightKg = suggestedWeightKg
         self.suggestedReps = suggestedReps
         self.theme = theme
+        self.cornerStrategy = cornerStrategy
         self.onKeyPress = onKeyPress
         self.onLeftAction = onLeftAction
         self.onPresetReps = onPresetReps
@@ -206,9 +230,9 @@ struct WorkoutNumericKeyboardContentView: View {
             }
             .frame(width: Self.sideColumnWidth, height: NumericKeypad.totalGridHeight)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 8)
-        .padding(.bottom, 38)
+        .padding(.horizontal, KeyboardBottomCornerStrategy.horizontalPadding)
+        .padding(.top, KeyboardBottomCornerStrategy.topPadding)
+        .padding(.bottom, cornerStrategy.bottomPadding)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(Color(uiColor: .secondarySystemBackground).ignoresSafeArea(.all, edges: .bottom))
         .overlay(alignment: .top) {
@@ -292,6 +316,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
     private var recentWeightKg: Double?
     private var suggestedWeightKg: Double?
     private var suggestedReps: Int?
+    private let cornerStrategy: KeyboardBottomCornerStrategy
     private let onKeyPress: @MainActor (NumericKeypadKey) -> Void
     private let onLeftAction: @MainActor (LeftKeyAction) -> Void
     private let onPresetReps: @MainActor (_ weightKg: Double?, _ reps: Int) -> Void
@@ -325,6 +350,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         recentWeightKg: Double?,
         suggestedWeightKg: Double? = nil,
         suggestedReps: Int? = nil,
+        cornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded,
         onKeyPress: @escaping @MainActor (NumericKeypadKey) -> Void,
         onLeftAction: @escaping @MainActor (LeftKeyAction) -> Void,
         onPresetReps: @escaping @MainActor (_ weightKg: Double?, _ reps: Int) -> Void,
@@ -336,6 +362,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         self.recentWeightKg = recentWeightKg
         self.suggestedWeightKg = suggestedWeightKg
         self.suggestedReps = suggestedReps
+        self.cornerStrategy = cornerStrategy
         self.onKeyPress = onKeyPress
         self.onLeftAction = onLeftAction
         self.onPresetReps = onPresetReps
@@ -368,6 +395,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
             recentWeightKg: recentWeightKg,
             suggestedWeightKg: suggestedWeightKg,
             suggestedReps: suggestedReps,
+            cornerStrategy: cornerStrategy,
             onKeyPress: clickingKeyPress,
             onLeftAction: clickingLeft,
             onPresetReps: clickingPreset,
@@ -431,7 +459,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
             bottomOverhangView.heightAnchor.constraint(equalToConstant: 64)
         ])
 
-        let height = Self.preferredHeight()
+        let height = Self.preferredHeight(cornerStrategy, bottomSafeAreaInset: resolvedBottomSafeAreaInset)
         let constraint = heightAnchor.constraint(equalToConstant: height)
         constraint.priority = .required
         constraint.isActive = true
@@ -442,6 +470,17 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         // sampled at init time, e.g. when the host presents in a scene whose
         // interface style overrides the app default).
         refreshTheme()
+    }
+
+    private var resolvedBottomSafeAreaInset: CGFloat {
+        safeAreaInsets.bottom > 0 ? safeAreaInsets.bottom : (window?.safeAreaInsets.bottom ?? 0)
+    }
+
+    private func updateHeightConstraintForSafeArea() {
+        let newHeight = Self.preferredHeight(cornerStrategy, bottomSafeAreaInset: resolvedBottomSafeAreaInset)
+        if heightConstraint?.constant != newHeight {
+            heightConstraint?.constant = newHeight
+        }
     }
 
     // MARK: Trait / colorScheme bridging
@@ -463,9 +502,15 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         bottomOverhangView.backgroundColor = background
     }
 
+    override func safeAreaInsetsDidChange() {
+        super.safeAreaInsetsDidChange()
+        updateHeightConstraintForSafeArea()
+    }
+
     override func didMoveToWindow() {
         super.didMoveToWindow()
         refreshTheme()
+        updateHeightConstraintForSafeArea()
         layoutSubviews()
     }
 
@@ -475,6 +520,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         backgroundColor = background
         host.view.backgroundColor = background
         bottomOverhangView.backgroundColor = background
+        updateHeightConstraintForSafeArea()
     }
 
     // MARK: Public API — updating context between key presses
@@ -510,6 +556,7 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
             suggestedWeightKg: suggestedWeightKg,
             suggestedReps: suggestedReps,
             theme: existing.theme,
+            cornerStrategy: cornerStrategy,
             onKeyPress: existing.onKeyPress,
             onLeftAction: existing.onLeftAction,
             onPresetReps: existing.onPresetReps,
@@ -520,21 +567,20 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         host.view.backgroundColor = background
         bottomOverhangView.backgroundColor = background
 
-        let newHeight = Self.preferredHeight()
-        if heightConstraint?.constant != newHeight {
-            heightConstraint?.constant = newHeight
-        }
+        updateHeightConstraintForSafeArea()
     }
 
     // MARK: Height policy
 
-    /// The restored 5×4 grid keeps four equal rows plus bottom corner/Home Indicator safe-area clearance.
-    private static let iPhonePreferredHeight: CGFloat = 290
-    private static let iPadPreferredHeight: CGFloat = 292
+    static let intrinsicContentHeight: CGFloat = KeyboardBottomCornerStrategy.intrinsicContentHeight
 
-    static func preferredHeight() -> CGFloat {
-        let isPad = UIDevice.current.userInterfaceIdiom == .pad
-        return isPad ? iPadPreferredHeight : iPhonePreferredHeight
+    /// Intrinsic 242pt keyboard content height plus the live system bottom safe-area inset
+    /// (e.g. 34pt on Face ID iPhone, 20pt on iPad, 0pt on SE/Duo).
+    static func preferredHeight(
+        _ strategy: KeyboardBottomCornerStrategy = .safeAreaYielded,
+        bottomSafeAreaInset: CGFloat = 0
+    ) -> CGFloat {
+        strategy.preferredHeight(bottomSafeAreaInset: bottomSafeAreaInset)
     }
 }
 

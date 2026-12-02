@@ -13,12 +13,13 @@ import VitalModels
     )
 }
 
-#Preview("3b. 训练底栏 · 键盘上方双层独立悬浮") {
+#Preview("3b. 训练数字键盘 · 完全让出底部 SafeArea (已定稿)") {
     ActiveWorkoutPreview(
         largeMode: false,
         initialVariant: .v01CleanStream,
         dockToggleVariant: .v01SingleIconOrbToggle,
         initialSimulationAction: .none,
-        initialKeyboardVisible: true
+        initialKeyboardVisible: true,
+        keyboardBottomCornerStrategy: .safeAreaYielded
     )
 }

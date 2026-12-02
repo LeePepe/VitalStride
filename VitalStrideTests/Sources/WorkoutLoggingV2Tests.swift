@@ -456,4 +456,22 @@ struct WorkoutLoggingV2Tests {
         #expect(!pyramid.canAddDropSet)
         #expect(!pyramid.canAddPyramidSet)
     }
+
+    @Test("KeyboardBottomCornerStrategy uses intrinsic 242pt content height plus dynamic system bottom safe area")
+    func keyboardBottomCornerStrategies() {
+        #expect(KeyboardBottomCornerStrategy.allCases == [.safeAreaYielded])
+        #expect(KeyboardBottomCornerStrategy.horizontalPadding == 14)
+        #expect(KeyboardBottomCornerStrategy.topPadding == 8)
+        #expect(KeyboardBottomCornerStrategy.safeAreaYielded.bottomPadding == 8)
+        #expect(KeyboardBottomCornerStrategy.intrinsicContentHeight == 242)
+        #expect(KeyboardBottomCornerStrategy.safeAreaYielded.preferredHeight(bottomSafeAreaInset: 0) == 242)
+        #expect(KeyboardBottomCornerStrategy.safeAreaYielded.preferredHeight(bottomSafeAreaInset: 20) == 262)
+        #expect(KeyboardBottomCornerStrategy.safeAreaYielded.preferredHeight(bottomSafeAreaInset: 34) == 276)
+        #if canImport(UIKit) && !os(macOS)
+        #expect(WorkoutNumericKeyboard.intrinsicContentHeight == 242)
+        #expect(WorkoutNumericKeyboard.preferredHeight(.safeAreaYielded, bottomSafeAreaInset: 0) == 242)
+        #expect(WorkoutNumericKeyboard.preferredHeight(.safeAreaYielded, bottomSafeAreaInset: 20) == 262)
+        #expect(WorkoutNumericKeyboard.preferredHeight(.safeAreaYielded, bottomSafeAreaInset: 34) == 276)
+        #endif
+    }
 }
