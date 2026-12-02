@@ -234,6 +234,138 @@ struct ExercisePickerTests {
         #expect(trainedCount >= 3)
         #expect(untrainedCount > 0)
     }
+
+    @Test("Persistent filter single-button toggle stays expanded across scroll, card tap, and chip tap until toggled again")
+    func persistentSideFilterToggleStaysExpandedAcrossScrollAndTaps() throws {
+        var isExpanded = true
+        ExercisePickerDockStateMachine.handleScrollInteraction(isSideFilterExpanded: &isExpanded)
+        #expect(isExpanded)
+        ExercisePickerDockStateMachine.handleCardTap(isSideFilterExpanded: &isExpanded)
+        #expect(isExpanded)
+        ExercisePickerDockStateMachine.handleChipTap(isSideFilterExpanded: &isExpanded)
+        #expect(isExpanded)
+
+        ExercisePickerDockStateMachine.toggleSideFilter(&isExpanded)
+        #expect(!isExpanded)
+        ExercisePickerDockStateMachine.toggleSideFilter(&isExpanded)
+        #expect(isExpanded)
+
+        let thisFile = URL(fileURLWithPath: #filePath)
+        let repoRoot = thisFile.deletingLastPathComponent().deletingLastPathComponent()
+        let pickerURL = repoRoot.appendingPathComponent("VitalStride/Sources/ExercisePicker/ExercisePickerView.swift")
+        let source = try String(contentsOf: pickerURL, encoding: .utf8)
+        #expect(!source.contains("collapseSideFilter()"))
+    }
+
+    @Test("Single-row 4-orb default dock vs search-exclusive expanded dock transitions")
+    func dockModeTransitionAndControlVisibility() {
+        let defaultEmpty = ExercisePickerDockStateMachine.resolveDockState(
+            isSearchExpanded: false,
+            searchText: "",
+            isSideFilterExpanded: false,
+            hasActiveSideFilter: true
+        )
+        #expect(defaultEmpty.showsCollapsedSearchOrb)
+        #expect(!defaultEmpty.showsCompactSearchQueryPill)
+        #expect(defaultEmpty.showsFilterToggleOrb)
+        #expect(defaultEmpty.showsFilterActiveDot)
+        #expect(!defaultEmpty.isFilterToggleHighlighted)
+        #expect(defaultEmpty.showsCreateOrb)
+        #expect(defaultEmpty.showsConfirmOrb)
+        #expect(!defaultEmpty.showsExpandedSearchInput)
+        #expect(!defaultEmpty.showsExitSearchOrb)
+
+        let defaultWithQuery = ExercisePickerDockStateMachine.resolveDockState(
+            isSearchExpanded: false,
+            searchText: "卧推",
+            isSideFilterExpanded: true,
+            hasActiveSideFilter: true
+        )
+        #expect(!defaultWithQuery.showsCollapsedSearchOrb)
+        #expect(defaultWithQuery.showsCompactSearchQueryPill)
+        #expect(defaultWithQuery.showsFilterToggleOrb)
+        #expect(!defaultWithQuery.showsFilterActiveDot)
+        #expect(defaultWithQuery.isFilterToggleHighlighted)
+        #expect(defaultWithQuery.showsCreateOrb)
+        #expect(defaultWithQuery.showsConfirmOrb)
+        #expect(!defaultWithQuery.showsExpandedSearchInput)
+        #expect(!defaultWithQuery.showsExitSearchOrb)
+
+        var searchExpanded = false
+        var query = "卧推"
+        var debounced = "卧推"
+
+        ExercisePickerDockStateMachine.enterSearch(&searchExpanded)
+        #expect(searchExpanded)
+
+        let expandedState = ExercisePickerDockStateMachine.resolveDockState(
+            isSearchExpanded: searchExpanded,
+            searchText: query,
+            isSideFilterExpanded: true,
+            hasActiveSideFilter: false
+        )
+        #expect(!expandedState.showsCreateOrb)
+        #expect(!expandedState.showsConfirmOrb)
+        #expect(expandedState.showsFilterToggleOrb)
+        #expect(expandedState.showsExpandedSearchInput)
+        #expect(expandedState.showsExitSearchOrb)
+
+        ExercisePickerDockStateMachine.submitOrExitSearch(&searchExpanded)
+        #expect(!searchExpanded)
+
+        let restoredAfterExit = ExercisePickerDockStateMachine.resolveDockState(
+            isSearchExpanded: searchExpanded,
+            searchText: query,
+            isSideFilterExpanded: false,
+            hasActiveSideFilter: false
+        )
+        #expect(restoredAfterExit.showsCompactSearchQueryPill)
+        #expect(restoredAfterExit.showsCreateOrb)
+        #expect(restoredAfterExit.showsConfirmOrb)
+
+        ExercisePickerDockStateMachine.clearCompactSearchQuery(
+            searchText: &query,
+            debouncedSearchText: &debounced
+        )
+        #expect(query.isEmpty)
+        #expect(debounced.isEmpty)
+    }
+    #if canImport(UIKit)
+    @Test("Render 4a..4d single-row 4-orb and search-exclusive picker 390x844 snapshots")
+    func renderPickerFourVariantSnapshots() async throws {
+        let pickerContainer = ContentViewPreviewFixtures.makeSeededPickerContainer()
+        for (name, sideExpanded, searchExpanded, query, appearance) in [
+            ("picker-4a-default-filter-on-light-390x844.png", true, false, "", ColorScheme.light),
+            ("picker-4b-search-expanded-dark-390x844.png", false, true, "卧推", ColorScheme.dark),
+            ("picker-4c-default-filter-off-light-390x844.png", false, false, "", ColorScheme.light),
+            ("picker-4d-query-pill-restored-dark-390x844.png", false, false, "卧推", ColorScheme.dark)
+        ] {
+            let picker = ExercisePickerView(
+                initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
+                initialSideFilterExpanded: sideExpanded,
+                initialSearchExpanded: searchExpanded,
+                initialSearchText: query,
+                onConfirm: { _ in }
+            )
+            .modelContainer(pickerContainer)
+            .preferredColorScheme(appearance)
+            .designThemePreview()
+            let image = try await TK1SnapshotRenderer.render(
+                AnyView(picker),
+                size: CGSize(width: 390, height: 844),
+                appearance: appearance
+            )
+            let data = try #require(image.pngData())
+            #expect(image.cgImage?.width == 1170)
+            #expect(image.cgImage?.height == 2532)
+            #expect(data.count > 15_000)
+            let output = TK1SnapshotRenderer.outputDirectory
+            try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+            try data.write(to: output.appendingPathComponent(name), options: .atomic)
+            Attachment.record(Array(data), named: name)
+        }
+    }
+    #endif
 }
 
 @Suite("ActiveWorkout Decoupled Footer & Layout Demo Variants", .serialized)
@@ -355,14 +487,17 @@ struct ActiveWorkoutSnackbarLayoutTests {
         }
 
         let pickerContainer = ContentViewPreviewFixtures.makeSeededPickerContainer()
-        for (name, sideExpanded, appearance) in [
-            ("picker-bottom-glass-collapsed-light-390x844.png", false, ColorScheme.light),
-            ("picker-bottom-glass-expanded-dark-390x844.png", true, ColorScheme.dark),
-            ("picker-bottom-glass-expanded-light-390x844.png", true, ColorScheme.light)
+        for (name, sideExpanded, searchExpanded, query, appearance) in [
+            ("picker-4a-default-filter-on-light-390x844.png", true, false, "", ColorScheme.light),
+            ("picker-4b-search-expanded-dark-390x844.png", true, true, "卧推", ColorScheme.dark),
+            ("picker-4c-default-filter-off-light-390x844.png", false, false, "", ColorScheme.light),
+            ("picker-4d-query-pill-restored-dark-390x844.png", false, false, "卧推", ColorScheme.dark)
         ] {
             let picker = ExercisePickerView(
                 initialSelectedPresetIDs: ["550e8400-e29b-41d4-a716-446655440001"],
                 initialSideFilterExpanded: sideExpanded,
+                initialSearchExpanded: searchExpanded,
+                initialSearchText: query,
                 onConfirm: { _ in }
             )
             .modelContainer(pickerContainer)

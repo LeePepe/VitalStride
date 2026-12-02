@@ -231,7 +231,10 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         XCTAssertFalse(dismissedField.exists, "Cancel did not dismiss the picker sheet")
     }
 
-    /// T5b: Clear resets the query and dismisses focus; the dock stays mounted.
+    /// T5b: Clear inside expanded search resets the query while keeping
+    /// the search-exclusive dock mounted (`+` & `✓` hidden, `✕` visible);
+    /// tapping `✕` (`exercise_picker_search_collapse`) exits search mode
+    /// and restores `+` & `✓`.
     @MainActor
     func test_searchFocus_clearButtonResetsSearch() throws {
         let app = launchPicker(mode: "single")
@@ -240,12 +243,20 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         usleep(300_000)
         XCTAssertTrue(waitForKeyboardOrFocusedField(in: app, field: searchField),
                       "Keyboard missing before clear")
+        XCTAssertFalse(app.buttons["exercise_picker_create"].exists)
+        XCTAssertFalse(app.buttons["exercise_picker_confirm"].exists)
+        XCTAssertTrue(app.buttons["exercise_picker_search_collapse"].exists)
 
         let clearButton = app.buttons["exercise_picker_search_clear"]
         XCTAssertTrue(clearButton.waitForExistence(timeout: UITestTimeout.uiSettle))
         XCTAssertTrue(waitForElementTapReadiness(in: app, element: clearButton))
         clearButton.tap()
-        assertSearchReset(in: app)
+        assertExpandedSearchCleared(in: app)
+
+        let collapseButton = app.buttons["exercise_picker_search_collapse"]
+        XCTAssertTrue(waitForElementTapReadiness(in: app, element: collapseButton))
+        collapseButton.tap()
+        assertCollapsedFourOrbDockRestored(in: app, hasQuery: false)
     }
 
     /// T5c: Non-empty search + user swipe on the grid dismisses keyboard
@@ -275,7 +286,9 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         wait(for: [noKeyboard], timeout: UITestTimeout.uiSettle)
     }
 
-    /// T5d: The search return key explicitly dismisses focus.
+    /// T5d: The search return key explicitly dismisses focus, exits search-expanded
+    /// mode (`isSearchExpanded = false`), collapses to the compact query pill,
+    /// and restores `+` & `✓`.
     @MainActor
     func test_searchFocus_returnKeyDismissesFocus() throws {
         let app = launchPicker(mode: "single")
@@ -298,12 +311,13 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
                                     evaluatedWith: app.keyboards.firstMatch,
                                     handler: nil)
         wait(for: [noKeyboard], timeout: UITestTimeout.uiSettle)
+        assertCollapsedFourOrbDockRestored(in: app, hasQuery: true)
     }
 
-    // MARK: T5e — clear an already-unfocused persistent field
+    // MARK: T5e — clear an already-unfocused search field + collapse button restores 4-orb dock
 
-    /// Clearing after a grid drag resets the query without hiding the field
-    /// or bringing the keyboard back. The empty dock remains ready to search.
+    /// Clearing after a grid drag resets the query inside expanded search without
+    /// bringing the keyboard back; tapping `✕` exits search mode and restores `+` & `✓`.
     @MainActor
     func test_searchFocus_clearWhileUnfocusedKeepsSearchVisible() throws {
         let app = launchPicker(mode: "single",
@@ -326,7 +340,13 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         let clearButton = app.buttons["exercise_picker_search_clear"]
         XCTAssertTrue(clearButton.waitForExistence(timeout: UITestTimeout.uiSettle))
         clearButton.tap()
-        assertSearchReset(in: app)
+        assertExpandedSearchCleared(in: app)
+
+        // Exit search mode via [✕] and verify 4-orb dock restoration (`+` and `✓` return).
+        let collapseButton = app.buttons["exercise_picker_search_collapse"]
+        XCTAssertTrue(waitForElementTapReadiness(in: app, element: collapseButton))
+        collapseButton.tap()
+        assertCollapsedFourOrbDockRestored(in: app, hasQuery: false)
 
         let readyField = openSearchField(in: app)
         readyField.typeText("bench")
@@ -361,32 +381,39 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         )
     }
 
-    /// Capture the bottom dock both unfocused-idle (always-visible search + compact create + confirm)
-    /// and focused-typing as visual evidence.
+    /// Capture the bottom dock in both default single-row 4-orb mode (`[🔍] [⏚] ... [+] [✓]`)
+    /// and search-exclusive expanded mode (`[⏚] [Search Input] [✕]`, with `+` and `✓` hidden),
+    /// then verify tapping `✕` restores `+` and `✓`.
     @MainActor
     func test_capturePersistentSearchStateScreenshots() throws {
         let app = launchPicker(mode: "single")
-        let idleSearchField = app.textFields["exercise_picker_search_field"]
-        XCTAssertTrue(idleSearchField.waitForExistence(timeout: UITestTimeout.uiSettle))
-        XCTAssertTrue(waitForElementTapReadiness(in: app, element: idleSearchField))
+        let searchOrb = app.buttons["exercise_picker_search"]
+        XCTAssertTrue(searchOrb.waitForExistence(timeout: UITestTimeout.uiSettle))
+        XCTAssertTrue(waitForElementTapReadiness(in: app, element: searchOrb))
+        XCTAssertTrue(app.buttons["exercise_picker_side_filter_trigger"].isHittable)
         XCTAssertTrue(app.buttons["exercise_picker_create"].isHittable)
         XCTAssertTrue(app.buttons["exercise_picker_confirm"].isHittable)
+        XCTAssertFalse(app.textFields["exercise_picker_search_field"].exists)
         XCTAssertFalse(app.keyboards.firstMatch.exists)
         let idleScreenshot = XCUIScreen.main.screenshot()
         let idleAttachment = XCTAttachment(screenshot: idleScreenshot)
-        idleAttachment.name = "persistent_search_idle_iPhone17"
+        idleAttachment.name = "picker_4orb_idle_iPhone17"
         idleAttachment.lifetime = .keepAlways
         add(idleAttachment)
 
-        // Focus the always-visible search field before capturing the typing state.
+        // Expand and focus search before capturing the search-exclusive state.
         let searchField = openSearchField(in: app)
         searchField.typeText("bench")
         XCTAssertTrue(waitForFocusedSearchFieldReady(in: app, text: "bench"),
                       "Focused search field was not ready with 'bench' before capture")
+        XCTAssertFalse(app.buttons["exercise_picker_create"].exists)
+        XCTAssertFalse(app.buttons["exercise_picker_confirm"].exists)
+        XCTAssertTrue(app.buttons["exercise_picker_side_filter_trigger"].exists)
+        XCTAssertTrue(app.buttons["exercise_picker_search_collapse"].isHittable)
 
         let focusedScreenshot = XCUIScreen.main.screenshot()
         let focusedAttachment = XCTAttachment(screenshot: focusedScreenshot)
-        focusedAttachment.name = "persistent_search_focused_iPhone17"
+        focusedAttachment.name = "picker_search_exclusive_focused_iPhone17"
         focusedAttachment.lifetime = .keepAlways
         add(focusedAttachment)
 
@@ -394,6 +421,10 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
                       "Search field should have focus while typing")
         XCTAssertTrue(waitForKeyboardOrFocusedField(in: app, field: searchField),
                       "Keyboard should be visible while typing")
+
+        // Tap [✕] to exit search mode and verify compact query pill + restored `+` and `✓`.
+        app.buttons["exercise_picker_search_collapse"].tap()
+        assertCollapsedFourOrbDockRestored(in: app, hasQuery: true)
     }
 
     // MARK: helpers
@@ -408,10 +439,18 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         return app
     }
 
-    /// Focus the always-expanded bottom search input.
+    /// Expand search from the collapsed `[🔍]` orb if needed, then focus `exercise_picker_search_field`.
     @MainActor
     private func openSearchField(in app: XCUIApplication) -> XCUIElement {
         _ = app.navigationBars.firstMatch.waitForExistence(timeout: UITestTimeout.uiSettle)
+        if !app.textFields["exercise_picker_search_field"].exists {
+            let searchTrigger = app.buttons["exercise_picker_search"]
+            if searchTrigger.waitForExistence(timeout: UITestTimeout.uiSettle),
+               waitForElementTapReadiness(in: app, element: searchTrigger) {
+                searchTrigger.tap()
+            }
+        }
+
         let deadline = Date().addingTimeInterval(UITestTimeout.uiSettle)
         var lastFieldExists = false
         var lastFieldFrame: CGRect = .zero
@@ -456,7 +495,7 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
     }
 
     @MainActor
-    private func assertSearchReset(in app: XCUIApplication) {
+    private func assertExpandedSearchCleared(in app: XCUIApplication) {
         let searchField = app.textFields["exercise_picker_search_field"]
         let fieldReady = expectation(
             for: NSPredicate(format: "exists == true"),
@@ -466,8 +505,27 @@ final class ExercisePickerSearchFocusUITests: XCTestCase {
         wait(for: [fieldReady, noKeyboard], timeout: UITestTimeout.uiSettle)
         XCTAssertTrue(waitForElementTapReadiness(in: app, element: searchField))
         XCTAssertFalse(app.buttons["exercise_picker_search_clear"].exists)
+        XCTAssertTrue(app.buttons["exercise_picker_search_collapse"].isHittable)
+        XCTAssertFalse(app.buttons["exercise_picker_create"].exists)
+        XCTAssertFalse(app.buttons["exercise_picker_confirm"].exists)
+    }
+
+    @MainActor
+    private func assertCollapsedFourOrbDockRestored(in app: XCUIApplication, hasQuery: Bool) {
+        let searchTrigger = app.buttons["exercise_picker_search"]
+        let triggerReady = expectation(
+            for: NSPredicate(format: "exists == true"),
+            evaluatedWith: searchTrigger, handler: nil)
+        let noField = expectation(
+            for: NSPredicate(format: "exists == false"),
+            evaluatedWith: app.textFields["exercise_picker_search_field"], handler: nil)
+        wait(for: [triggerReady, noField], timeout: UITestTimeout.uiSettle)
+        XCTAssertTrue(waitForElementTapReadiness(in: app, element: searchTrigger))
+        XCTAssertTrue(app.buttons["exercise_picker_side_filter_trigger"].isHittable)
         XCTAssertTrue(app.buttons["exercise_picker_create"].isHittable)
         XCTAssertTrue(app.buttons["exercise_picker_confirm"].isHittable)
+        XCTAssertFalse(app.buttons["exercise_picker_search_collapse"].exists)
+        XCTAssertEqual(app.buttons["exercise_picker_search_clear"].exists, hasQuery)
     }
 
     @MainActor
