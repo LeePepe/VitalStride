@@ -1,0 +1,133 @@
+{
+  "schema": "skill-eval-cases/v1",
+  "version": 1,
+  "updated": "2026-12-02",
+  "trigger_evals": [
+    {
+      "id": "TR-001",
+      "query": "Audit VitalStride AerobicEfficiencyCalculator 20m gap segmentation, ±60s HR overlap weighting, EF/Pa:Hr midpoint distance conservation, and HRV 30d/14d nil baseline.",
+      "should_trigger": true
+    },
+    {
+      "id": "TR-002",
+      "query": "Verify VitalStride Critical Power (CP) and W′ balance differential expenditure/τ recovery model, 9-field provenance DTO, and nil power dropout guard.",
+      "should_trigger": true
+    },
+    {
+      "id": "TR-003",
+      "query": "Check Banister TRIMP vs strength RPE load separation, calendar-window ACWR rest-day zero-fill, and 7d/14d sleep debt missingNightCount in VitalStride.",
+      "should_trigger": true
+    },
+    {
+      "id": "TR-004",
+      "query": "Redesign SwiftUI Liquid Glass bottom floating tab bar typography and dark mode color tokens.",
+      "should_trigger": false,
+      "near_miss_skill": "my-designer"
+    },
+    {
+      "id": "TR-005",
+      "query": "Configure SwiftData VersionedSchema migration stages and NavigationStack deep-link routing.",
+      "should_trigger": false,
+      "near_miss_skill": "ios-architecture-testing"
+    }
+  ],
+  "active_cases": [
+    {
+      "id": "EV-001",
+      "title": "Built-in numerical oracle self-test passes all PHYS-001..008 and CPW-001..006 invariants",
+      "tags": ["physiology", "wprime", "oracle", "self-test"],
+      "layers": ["HealthKitService", "VitalModels"],
+      "symptom": "Physiological or W' balance calculators drift from 20m gap, ±60s HR weighting, midpoint conservation, ACWR zero-fill, 30d/14d HRV nil, or tau reconstitution rules.",
+      "fix_rule": "Run audit_physiology_modeling.py self-test --strict and check-contract-coverage --strict to verify all 51 KA/KB points.",
+      "cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py self-test --strict",
+      "expect_exit": 0,
+      "expect_stdout_contains": ["\"ok\": true", "PHYS-004", "CPW-004"],
+      "negative_cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py verify-oracle --case ef-valid --actual-json '{\"ef\":0.0}' --strict",
+      "expect_fail_exit": 2,
+      "registered_at": "2026-12-02"
+    },
+    {
+      "id": "EV-002",
+      "title": "CPW-004: Ban coalescing missing power sample to 0 W (powerWatts ?? 0.0) in W' balance loops",
+      "tags": ["wprime", "cpw-004", "dropout"],
+      "layers": ["VitalModels", "HealthKitService"],
+      "symptom": "Coalescing optional power to 0 W (`powerWatts ?? 0.0`) treats sensor dropouts as maximal sub-CP rest and fabricates rapid W' battery recharge.",
+      "fix_rule": "Unwrap optional powerWatts explicitly and hold/interpolate/invalidate balance on nil instead of substituting 0 W.",
+      "forbidden_regex": "\\b(?:power\\w*|watts\\w*|sample\\.power\\w*)\\s*\\?\\?\\s*0(?:\\.0+)?\\b",
+      "bad_snippet": "func stepWPrime(powerWatts: Double?, cpWatts: Double, wPrimeBalance: Double, dtSeconds: Double) -> Double {\n    let power = powerWatts ?? 0.0\n    return max(0.0, wPrimeBalance - (power - cpWatts) * dtSeconds)\n}",
+      "good_snippet": "func stepWPrime(powerWatts: Double?, cpWatts: Double, wPrimeBalance: Double, dtSeconds: Double) -> Double {\n    guard let power = powerWatts, power.isFinite else { return wPrimeBalance }\n    return max(0.0, wPrimeBalance - (power - cpWatts) * dtSeconds)\n}",
+      "cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py audit-source --strict --snippet 'func stepWPrime(powerWatts: Double?, cpWatts: Double, wPrimeBalance: Double, dtSeconds: Double) -> Double { guard let power = powerWatts, power.isFinite else { return wPrimeBalance }; return max(0.0, wPrimeBalance - (power - cpWatts) * dtSeconds) }'",
+      "expect_exit": 0,
+      "negative_cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py audit-source --strict --snippet 'func stepWPrime(powerWatts: Double?, cpWatts: Double, wPrimeBalance: Double, dtSeconds: Double) -> Double { let power = powerWatts ?? 0.0; return max(0.0, wPrimeBalance - (power - cpWatts) * dtSeconds) }'",
+      "expect_fail_exit": 2,
+      "negative_stdout_contains": ["CPW-004"],
+      "registered_at": "2026-12-02"
+    },
+    {
+      "id": "EV-003",
+      "title": "CPW-001 & CPW-002: Ban universal hardcoded defaultWPrime = 20_000 J and enforce 9-field provenance DTO",
+      "tags": ["wprime", "cpw-001", "cpw-002", "provenance"],
+      "layers": ["VitalModels"],
+      "symptom": "Hardcoding a universal 20 kJ W' constant or omitting provenance fields hides athlete/protocol/sampling variance.",
+      "fix_rule": "Define CriticalPowerWPrimeModel with all 9 provenance fields and athlete-specific fitted wPrimeJoules.",
+      "forbidden_regex": "\\b(?:defaultWPrime\\w*|universalWPrime\\w*|wPrimeDefault\\w*)\\b.*=\\s*(?:20_?000(?:\\.0+)?|20(?:\\.0+)?\\s*\\*\\s*1_?000)",
+      "bad_snippet": "struct CriticalPowerWPrimeModel: Sendable {\n    let cpWatts: Double\n    let defaultWPrimeJoules: Double = 20_000\n    let tauSeconds: Double\n}",
+      "good_snippet": "struct CriticalPowerWPrimeModel: Codable, Sendable, Equatable {\n    let sourceSessionID: String\n    let estimatedAt: Date\n    let fittingProtocol: String\n    let cpWatts: Double\n    let wPrimeJoules: Double\n    let tauSeconds: Double\n    let sampleRateHz: Double\n    let missingSampleRatio: Double\n    let modelVersion: String\n}",
+      "cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py audit-source --strict --snippet 'struct CriticalPowerWPrimeModel: Codable, Sendable, Equatable { let sourceSessionID: String; let estimatedAt: Date; let fittingProtocol: String; let cpWatts: Double; let wPrimeJoules: Double; let tauSeconds: Double; let sampleRateHz: Double; let missingSampleRatio: Double; let modelVersion: String }'",
+      "expect_exit": 0,
+      "negative_cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py audit-source --strict --snippet 'struct CriticalPowerWPrimeModel: Sendable { let cpWatts: Double; let defaultWPrimeJoules: Double = 20_000; let tauSeconds: Double }'",
+      "expect_fail_exit": 2,
+      "negative_stdout_contains": ["CPW-001", "CPW-002"],
+      "registered_at": "2026-12-02"
+    },
+    {
+      "id": "EV-004",
+      "title": "CPW-003: Ban instant W' full reset when P <= CP; require exponential tau reconstitution",
+      "tags": ["wprime", "cpw-003", "tau-recovery"],
+      "layers": ["VitalModels", "HealthKitService"],
+      "symptom": "Resetting wPrimeBalance = wPrimeJoules immediately when power drops below CP violates Skiba/GoldenCheetah exponential recovery kinetics.",
+      "fix_rule": "Reconstitute W' balance progressively using wPrimeJoules - (wPrimeJoules - wPrimeBalance) * exp(-dtSeconds / tauSeconds).",
+      "forbidden_regex": "if\\s+powerWatts\\s*<=\\s*cpWatts\\s*\\{\\s*return\\s+wPrimeJoules\\s*\\}",
+      "bad_snippet": "func updateWPrimeBalance(powerWatts: Double, cpWatts: Double, wPrimeBalance: Double, wPrimeJoules: Double, tauSeconds: Double, dtSeconds: Double) -> Double {\n    if powerWatts <= cpWatts { return wPrimeJoules }\n    return max(0.0, wPrimeBalance - (powerWatts - cpWatts) * dtSeconds)\n}",
+      "good_snippet": "func updateWPrimeBalance(powerWatts: Double, cpWatts: Double, wPrimeBalance: Double, wPrimeJoules: Double, tauSeconds: Double, dtSeconds: Double) -> Double {\n    if powerWatts <= cpWatts { return min(wPrimeJoules, wPrimeJoules - (wPrimeJoules - wPrimeBalance) * exp(-dtSeconds / tauSeconds)) }\n    return max(0.0, wPrimeBalance - (powerWatts - cpWatts) * dtSeconds)\n}",
+      "cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py audit-source --strict --snippet 'func updateWPrimeBalance(powerWatts: Double, cpWatts: Double, wPrimeBalance: Double, wPrimeJoules: Double, tauSeconds: Double, dtSeconds: Double) -> Double { if powerWatts <= cpWatts { return min(wPrimeJoules, wPrimeJoules - (wPrimeJoules - wPrimeBalance) * exp(-dtSeconds / tauSeconds)) }; return max(0.0, wPrimeBalance - (powerWatts - cpWatts) * dtSeconds) }'",
+      "expect_exit": 0,
+      "negative_cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py audit-source --strict --snippet 'func updateWPrimeBalance(powerWatts: Double, cpWatts: Double, wPrimeBalance: Double, wPrimeJoules: Double, tauSeconds: Double, dtSeconds: Double) -> Double { if powerWatts <= cpWatts { return wPrimeJoules }; return max(0.0, wPrimeBalance - (powerWatts - cpWatts) * dtSeconds) }'",
+      "expect_fail_exit": 2,
+      "negative_stdout_contains": ["CPW-003"],
+      "registered_at": "2026-12-02"
+    },
+    {
+      "id": "EV-005",
+      "title": "PHYS-008: Ban fabricating 0 baseline on sparse HRV (<14 days) and ban logging raw HealthKit values",
+      "tags": ["physiology", "phys-008", "hrv", "privacy"],
+      "layers": ["HealthKitService"],
+      "symptom": "Coalescing nil HRV baseline to 0 (`hrvBaseline ?? 0`) or interpolating raw `todayMean` into Logger violates PHYS-008 and Constitution Principle I.",
+      "fix_rule": "Return nil when sampleDays < 14 and log only metadata counts (`sample_days=\\(dailyMeans.count)`).",
+      "forbidden_regex": "\\b(?:hrv\\w*|sdnn\\w*|baseline\\w*|efficiencyFactor\\w*)\\s*\\?\\?\\s*0(?:\\.0+)?\\b",
+      "bad_snippet": "func evaluateHRV(dailyMeans: [Double], hrvBaseline: Double?, todayMean: Double) -> Double {\n    logger.info(\"hrv_evaluated today=\\(todayMean) days=\\(dailyMeans.count)\")\n    return hrvBaseline ?? 0.0\n}",
+      "good_snippet": "func evaluateHRV(dailyMeans: [Double], hrvBaseline: Double?, todayMean: Double) -> Double? {\n    logger.info(\"hrv_evaluated sample_days=\\(dailyMeans.count)\")\n    guard dailyMeans.count >= 14, let validBaseline = hrvBaseline else { return nil }\n    return (todayMean - validBaseline) / validBaseline * 100.0\n}",
+      "cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py audit-source --strict --path Packages/HealthKitService",
+      "expect_exit": 0,
+      "expect_stdout_contains": ["\"ok\": true", "\"findings_count\": 0"],
+      "negative_cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py audit-source --strict --snippet 'func evaluateHRV(dailyMeans: [Double], hrvBaseline: Double?, todayMean: Double) -> Double { logger.info(\"hrv=\\(todayMean)\"); return hrvBaseline ?? 0.0 }'",
+      "expect_fail_exit": 2,
+      "negative_stdout_contains": ["PHYS-008"],
+      "registered_at": "2026-12-02"
+    },
+    {
+      "id": "EV-006",
+      "title": "PHYS-004 & 51-Point Coverage: Midpoint distance conservation oracle & full KA1..KA34 + KB1..KB17 verification",
+      "tags": ["physiology", "phys-004", "midpoint", "coverage"],
+      "layers": ["HealthKitService", "VitalModels"],
+      "symptom": "Distance sample crossing session duration midpoint fails d_first_half + d_second_half == d_total conservation.",
+      "fix_rule": "Clip midpoint-straddling distance samples proportionally by overlap duration and verify with verify-oracle --case ef-midpoint-conservation.",
+      "cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py verify-oracle --case ef-midpoint-conservation --actual-json '{\"first_half_m\":300.0,\"second_half_m\":300.0,\"total_m\":600.0,\"ef\":0.08}' --strict",
+      "expect_exit": 0,
+      "expect_stdout_contains": ["\"ok\": true", "PHYS-004"],
+      "negative_cmd": "python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py verify-oracle --case ef-midpoint-conservation --actual-json '{\"first_half_m\":600.0,\"second_half_m\":0.0,\"total_m\":600.0,\"ef\":0.08}' --strict",
+      "expect_fail_exit": 2,
+      "registered_at": "2026-12-02"
+    }
+  ]
+}

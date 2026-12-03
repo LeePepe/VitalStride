@@ -53,6 +53,7 @@ xcodegen generate
 ## Key Conventions
 
 - HealthKit 健康数值禁止出现在任何日志中（隐私合规）
+- 凡涉及生理计算、HealthKit 负荷、`EF` / `Pa:Hr` 去耦合、Banister `TRIMP` vs 力量 RPE 负荷、日历窗口 `ACWR`、`7d/14d` 睡眠债、`30d/14d` HRV 基线，或 `Critical Power (CP)` / `W′ balance` / `τ` 微分恢复建模时，必先读取 `skills/vitalstride-physiology-modeling/SKILL.md`（详见 `AGENTS.md` Read Contract）并运行 `python3 skills/vitalstride-physiology-modeling/scripts/audit_physiology_modeling.py self-test --strict`
 - 详见 CONTEXT.md 的架构决策
 
 ## Git Workflow (PR-required)
