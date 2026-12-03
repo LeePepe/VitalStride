@@ -37,10 +37,18 @@ public enum ModelContainerConfiguration {
 
     public static func makeContainer() throws -> ModelContainer {
         let trainingSchema = Schema(trainingModelTypes)
+        #if os(watchOS)
+        let trainingConfig = ModelConfiguration(
+            "Training",
+            schema: trainingSchema,
+            cloudKitDatabase: .none
+        )
+        #else
         let trainingConfig = ModelConfiguration(
             "Training",
             schema: trainingSchema
         )
+        #endif
 
         let healthCacheSchema = Schema(healthCacheModelTypes)
         let healthCacheConfig = ModelConfiguration(
