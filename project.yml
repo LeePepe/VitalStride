@@ -277,10 +277,6 @@ targets:
       properties:
         com.apple.developer.healthkit: true
         com.apple.developer.healthkit.access: []
-        com.apple.developer.icloud-container-identifiers:
-          - iCloud.com.leepepe.VitalStride
-        com.apple.developer.icloud-services:
-          - CloudKit
     sources:
       - path: "VitalStrideWatch Watch App"
         excludes:
