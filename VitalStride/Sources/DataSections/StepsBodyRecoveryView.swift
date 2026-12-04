@@ -41,7 +41,7 @@ final class StepsBodyRecoveryState {
         defer { isRefreshing = false }
 
         loadState = .loading; hasLoaded = false
-        let interval = DateInterval(start: Calendar.current.date(byAdding: .day, value: -59, to: generatedAt) ?? generatedAt, end: generatedAt)
+        let interval = HolisticDashboardState.canonicalQueryInterval(for: generatedAt)
         let requested: Set<HealthSampleType> = [.stepCount, .activeEnergyBurned, .basalEnergyBurned, .appleStandTime, .flightsClimbed, .bodyMass, .bodyFatPercentage, .leanBodyMass, .bodyMassIndex, .restingHeartRate, .heartRateVariabilitySDNN, .heartRate, .sleepAnalysis, .distanceWalkingRunning, .vo2Max]
         var points: [HealthDataPoint] = []
         for type in requested {
@@ -77,6 +77,7 @@ final class StepsBodyRecoveryState {
             report = try await FourLayerAdviceEngine(provider: configuration.makeProvider()).generateCancellable(snapshot: synthesized.aiSnapshot, model: configuration.modelID)
             loadState = .populated; hasLoaded = true
         } catch {
+            if error is CancellationError || Task.isCancelled { return }
             report = nil; loadState = .error; hasLoaded = true
             onRetry = { [weak self, cache] in
                 guard let self, !self.isRefreshing else { return }

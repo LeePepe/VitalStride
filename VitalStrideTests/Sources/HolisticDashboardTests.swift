@@ -106,14 +106,53 @@ struct HolisticDashboardTests {
         defaults.removePersistentDomain(forName: "holistic-dashboard-tests")
     }
 
-    @Test("quick drill-down destinations cover all app tabs")
+    @Test("quick drill-down destinations push detail views without mutating selectedTab")
     @MainActor
-    func quickDrillDownDestinations() {
-        let navigation = AppNavigation()
-        for tab in [AppTab.data, .workout, .settings] {
-            navigation.selectedTab = tab
-            #expect(navigation.selectedTab == tab)
-        }
+    func quickDrillDownDestinations() throws {
+        let source = try String(contentsOfFile: holisticDashboardSourcePath(), encoding: .utf8)
+        #expect(source.contains("HeartSleepCouplingDetailView()"))
+        #expect(source.contains("WorkoutLoadProgressionView()"))
+        #expect(source.contains("StepsBodyRecoveryView()"))
+        #expect(source.contains("NavigationLink(destination: destination)"))
+        #expect(!source.contains("navigation.selectedTab = .data"))
+        #expect(!source.contains("navigation.showWorkoutLoadProgression = true"))
+        #expect(!source.contains("navigation.showStepsBodySettings = true"))
+    }
+
+    @Test("canonicalQueryInterval aligns to natural day boundaries and shares cache across overview and detail states")
+    @MainActor
+    func canonicalQueryIntervalDayAlignmentSharesCache() async throws {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 8 * 3600) ?? .current
+        let morning = Date(timeIntervalSince1970: 1_700_010_123.456)
+        let afternoon = morning.addingTimeInterval(3_723.789)
+
+        let firstInterval = HolisticDashboardState.canonicalQueryInterval(for: morning, calendar: calendar)
+        let secondInterval = HolisticDashboardState.canonicalQueryInterval(for: afternoon, calendar: calendar)
+        #expect(firstInterval == secondInterval)
+        #expect(firstInterval.start == calendar.date(byAdding: .day, value: -59, to: calendar.startOfDay(for: morning)))
+        #expect(firstInterval.end == calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: morning)))
+
+        let point = HealthDataPoint(
+            id: UUID(),
+            sampleType: .restingHeartRate,
+            startDate: morning.addingTimeInterval(-600),
+            endDate: morning.addingTimeInterval(-540),
+            value: 54,
+            unit: "count/min",
+            sleepStage: nil,
+            sourceName: "Test"
+        )
+        let cache = HealthDataCache(dataProvider: StubHealthProvider(points: [point]))
+        let overviewState = HolisticDashboardState(configuration: UserAIModelConfiguration(provider: .deterministicFallback))
+        await overviewState.load(cache: cache, workouts: [], generatedAt: morning)
+
+        let heartDetailState = HeartSleepCouplingState()
+        await heartDetailState.load(cache: cache, workouts: [], generatedAt: afternoon)
+
+        let telemetry = await cache.telemetry(for: .restingHeartRate)
+        #expect(telemetry.misses == 1)
+        #expect(telemetry.hits >= 1)
     }
 
     @Test("rendered dashboard copy and hierarchy keep negative assertions")

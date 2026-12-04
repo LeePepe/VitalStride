@@ -41,10 +41,7 @@ final class WorkoutLoadProgressionState {
 
         loadState = .loading
         hasLoaded = false
-        let interval = DateInterval(
-            start: Calendar.current.date(byAdding: .day, value: -59, to: generatedAt) ?? generatedAt,
-            end: generatedAt
-        )
+        let interval = HolisticDashboardState.canonicalQueryInterval(for: generatedAt)
         let requested: Set<HealthSampleType> = [
             .heartRate, .restingHeartRate, .heartRateVariabilitySDNN, .distanceWalkingRunning,
             .vo2Max, .sleepAnalysis, .stepCount, .activeEnergyBurned
@@ -87,6 +84,7 @@ final class WorkoutLoadProgressionState {
             loadState = .populated
             hasLoaded = true
         } catch {
+            if error is CancellationError || Task.isCancelled { return }
             report = await FourLayerAdviceEngine().generate(snapshot: aiSnapshot, model: configuration.modelID)
             provider = .deterministicFallback
             loadState = .error
