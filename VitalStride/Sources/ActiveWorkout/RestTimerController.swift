@@ -50,12 +50,20 @@ final class RestTimerController {
             }
         }
         liveActivityStartTask?.cancel()
-        liveActivityStartTask = Task {
-            guard !Task.isCancelled else { return }
-            await liveActivityManager.startActivity(
+        liveActivityStartTask = Task { [weak self] in
+            guard let self, !Task.isCancelled, self.restGeneration == generation, self.phase == .resting else {
+                return
+            }
+            await self.liveActivityManager.startActivity(
                 totalDuration: duration,
                 endDate: endDate
             )
+            if Task.isCancelled || self.restGeneration != generation || self.phase != .resting {
+                guard self.phase != .resting else { return }
+                await self.liveActivityManager.endActivity(
+                    reason: self.phase == .completed ? .completed : .skipped
+                )
+            }
         }
         telemetry.trackNonisolated(
             .restTimerStarted(durationSeconds: max(0, Int(duration)))
@@ -80,8 +88,9 @@ final class RestTimerController {
                     notificationScheduler.cancelPendingRestNotification()
                 }
             }
-            Task {
-                await liveActivityManager.updateActivity(
+            Task { [weak self] in
+                guard let self, self.restGeneration == generation, self.phase == .resting else { return }
+                await self.liveActivityManager.updateActivity(
                     endDate: newEnd,
                     totalDuration: newTotal
                 )
@@ -146,6 +155,9 @@ final class RestTimerController {
             } catch { return }
         }
         guard restEndDate == restEnd else { return }
+        restGeneration += 1
+        liveActivityStartTask?.cancel()
+        liveActivityStartTask = nil
         phase = .completed
         await liveActivityManager.endActivity(reason: .completed)
         telemetry.trackNonisolated(.restTimerCompleted)

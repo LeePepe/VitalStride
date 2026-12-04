@@ -8,8 +8,16 @@ final class MockLiveActivityManager: RestLiveActivityManaging {
     var startCalls: [(totalDuration: TimeInterval, endDate: Date)] = []
     var updateCalls: [(endDate: Date, totalDuration: TimeInterval)] = []
     var endCalls: [RestLiveActivityEndReason] = []
+    var startDelay: Duration?
+    var observeCancellationDuringStart = false
 
     func startActivity(totalDuration: TimeInterval, endDate: Date) async {
+        if let startDelay {
+            try? await Task.sleep(for: startDelay)
+            if observeCancellationDuringStart, Task.isCancelled {
+                return
+            }
+        }
         startCalls.append((totalDuration, endDate))
     }
 
@@ -359,5 +367,34 @@ struct RestTimerLiveActivityIntegrationTests {
         #expect(mock.startCalls.isEmpty, "Cancelled start should not reach the manager")
         #expect(mock.endCalls.count == 1)
         #expect(mock.endCalls[0] == .workoutEnded)
+    }
+
+    @MainActor
+    @Test("skipRest while startActivity is suspended across await prevents zombie Live Activity")
+    func skipRestDuringSuspendedStartCleansUpZombieActivity() async throws {
+        let mock = MockLiveActivityManager()
+        mock.startDelay = .milliseconds(40)
+        let controller = RestTimerController(
+            completedDisplayDuration: 0.1,
+            notificationScheduler: MockNotificationScheduler(),
+            liveActivityManager: mock
+        )
+
+        controller.startRest(duration: 60)
+        try? await Task.sleep(for: .milliseconds(10))
+        controller.skipRest()
+        try? await Task.sleep(for: .milliseconds(80))
+
+        #expect(controller.phase == .idle)
+        #expect(mock.endCalls.last == .skipped)
+        #expect(mock.endCalls.count >= 2, "Post-await guard must end any late-started activity")
+
+        let sourcePath = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("VitalStride/Sources/ActiveWorkout/RestLiveActivityManager.swift")
+        let source = try String(contentsOf: sourcePath, encoding: .utf8)
+        #expect(source.contains("await endAllActivities()\n        guard !Task.isCancelled else { return }"))
     }
 }

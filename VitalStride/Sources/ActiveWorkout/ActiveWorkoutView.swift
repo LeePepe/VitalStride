@@ -133,6 +133,7 @@ struct ActiveWorkoutView: View {
     @State private var draggedSidebarExerciseID: PersistentIdentifier?
     @State private var showingFinishAlert = false
     @State private var showingDiscardAlert = false
+    @State private var isFinishingWorkout = false
     @State private var exerciseToReplace: WorkoutExercise?
     @State private var exerciseToSubstitute: WorkoutExercise?
     @State private var substituteManualFallback: WorkoutExercise?
@@ -231,6 +232,7 @@ struct ActiveWorkoutView: View {
     }
 
     private func requestFinish() {
+        guard !isFinishingWorkout else { return }
         showingFinishAlert = true
     }
 
@@ -273,12 +275,14 @@ struct ActiveWorkoutView: View {
             .toolbar {
                 ToolbarItem(placement: .topBarTrailing) {
                     workoutOptionsMenuButton
+                        .disabled(isFinishingWorkout)
                 }
                 ToolbarItem(placement: .topBarTrailing) {
                     Button(String(localized: "完成", comment: "Finish workout"), action: requestFinish)
                         .fontWeight(.semibold)
                         .foregroundStyle(Color.accentColor)
                         .frame(minWidth: 44, minHeight: 44)
+                        .disabled(isFinishingWorkout)
                 }
             }
             .sheet(isPresented: $showingExercisePicker, onDismiss: {
@@ -308,10 +312,12 @@ struct ActiveWorkoutView: View {
             }
             .alert(String(localized: "完成训练？", comment: "Finish workout alert title"), isPresented: $showingFinishAlert) {
                 Button(String(localized: "完成", comment: "Confirm finish")) { finishWorkout() }
+                    .disabled(isFinishingWorkout)
                 Button(String(localized: "取消", comment: "Cancel"), role: .cancel) {}
             } message: { Text(String(localized: "未完成的组将标记为完成并保存训练。", comment: "Finish workout message")) }
             .alert(String(localized: "放弃训练？", comment: "Discard workout alert title"), isPresented: $showingDiscardAlert) {
                 Button(String(localized: "放弃", comment: "Confirm discard"), role: .destructive) { discardWorkout() }
+                    .disabled(isFinishingWorkout)
                 Button(String(localized: "继续训练", comment: "Continue workout"), role: .cancel) {}
             } message: { Text(String(localized: "训练数据将不会保存。", comment: "Discard workout message")) }
             .onAppear {
@@ -846,6 +852,7 @@ struct ActiveWorkoutView: View {
             }
         }
         .overlay { Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75) }
+        .disabled(isFinishingWorkout)
         .accessibilityIdentifier("workout_bottom_cockpit_left_group")
     }
 
@@ -891,6 +898,7 @@ struct ActiveWorkoutView: View {
         }
         .background { detachedCircleGlassBackground }
         .overlay { Circle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75) }
+        .disabled(isFinishingWorkout)
         .accessibilityLabel(String(localized: "训练选项", comment: "Workout options"))
     }
 
@@ -925,6 +933,7 @@ struct ActiveWorkoutView: View {
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
+        .disabled(isFinishingWorkout)
     }
 
     /// Independent Bottom Overlay Layer 2: Rest / Undo Snackbar.
@@ -1417,8 +1426,10 @@ struct ActiveWorkoutView: View {
         }
         Divider()
         Button(String(localized: "放弃训练", comment: "Discard workout"), role: .destructive) {
+            guard !isFinishingWorkout else { return }
             showingDiscardAlert = true
         }
+        .disabled(isFinishingWorkout)
     }
 
     private var workoutOptionsMenuButton: some View {
@@ -1434,6 +1445,7 @@ struct ActiveWorkoutView: View {
                 .padding(4)
                 .contentShape(Rectangle())
         }
+        .disabled(isFinishingWorkout)
         .accessibilityLabel(String(localized: "训练选项", comment: "Workout options"))
     }
 
@@ -2335,7 +2347,8 @@ struct ActiveWorkoutView: View {
     }
 
     private func finishWorkout() {
-        guard let workout else { return }
+        guard !isFinishingWorkout, let workout else { return }
+        isFinishingWorkout = true
         restTimer.cancelRestForWorkoutEnd()
         // MY-1420: an undo pending at finish would try to reinsert into a
         // workout that is already closed out — close the window instead.
@@ -2358,12 +2371,20 @@ struct ActiveWorkoutView: View {
 
         #if !os(macOS)
         pushWatchWorkoutStateIfNeeded()
+        if workout.healthKitUUID != nil {
+            dismiss()
+            return
+        }
         let manager = sessionManager
         let service = healthKitService
         let workoutStartDate = startTime
         let workoutEndDate = workout.endDate ?? finishDate
         let sampleCount = receivedHRSampleCount
         Task { @MainActor in
+            if workout.healthKitUUID != nil {
+                dismiss()
+                return
+            }
             TelemetryService.shared.trackNonisolated(
                 .watchHeartRateStreamEvent(event: "session_ended", sampleCount: sampleCount)
             )
@@ -2406,6 +2427,7 @@ struct ActiveWorkoutView: View {
     }
 
     private func discardWorkout() {
+        guard !isFinishingWorkout else { return }
         restTimer.cancelRestForWorkoutEnd()
         // MY-1420: same reasoning as `finishWorkout` — the workout the
         // snapshot belongs to is about to be deleted.

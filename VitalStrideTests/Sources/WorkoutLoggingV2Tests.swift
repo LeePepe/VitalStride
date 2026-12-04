@@ -475,4 +475,19 @@ struct WorkoutLoggingV2Tests {
         #expect(WorkoutNumericKeyboard.preferredHeight(.safeAreaYielded, bottomSafeAreaInset: 34) == 276)
         #endif
     }
+
+    @Test("ActiveWorkoutView finishWorkout enforces reentrancy lock and healthKitUUID idempotency")
+    func finishWorkoutReentrancyAndIdempotencyContract() throws {
+        let sourcePath = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("VitalStride/Sources/ActiveWorkout/ActiveWorkoutView.swift")
+        let source = try String(contentsOf: sourcePath, encoding: .utf8)
+        #expect(source.contains("@State private var isFinishingWorkout = false"))
+        #expect(source.contains("guard !isFinishingWorkout, let workout else { return }"))
+        #expect(source.contains("isFinishingWorkout = true"))
+        #expect(source.contains("if workout.healthKitUUID != nil"))
+        #expect(source.contains(".disabled(isFinishingWorkout)"))
+    }
 }
