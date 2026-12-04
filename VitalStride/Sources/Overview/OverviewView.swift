@@ -66,6 +66,11 @@ struct OverviewView: View {
             .navigationTitle(String(localized: "overview_title", defaultValue: "概览"))
             .refreshable {
                 await snapshotState.load(cache: healthDataCache, service: healthKitService, forceRefresh: true)
+                guard snapshotState.isAuthorized || hasWorkoutData else {
+                    dynamicState.resetForAuthorizationRevoked()
+                    holisticState.markEmpty()
+                    return
+                }
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
                 await dynamicState.refresh(
                     container: modelContext.container,
@@ -76,10 +81,20 @@ struct OverviewView: View {
             .task(id: authCheckRevision) {
                 dynamicState.signalStore = signalStore
                 await snapshotState.load(cache: healthDataCache, service: healthKitService)
+                if !snapshotState.isAuthorized {
+                    dynamicState.resetForAuthorizationRevoked()
+                    if !hasWorkoutData {
+                        holisticState.markEmpty()
+                    }
+                }
             }
             .task(id: snapshotState.isLoading) {
                 guard !snapshotState.isLoading else { return }
-                guard snapshotState.isAuthorized || hasWorkoutData else { return }
+                guard snapshotState.isAuthorized || hasWorkoutData else {
+                    dynamicState.resetForAuthorizationRevoked()
+                    holisticState.markEmpty()
+                    return
+                }
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts)
                 await dynamicState.loadInitial(
                     container: modelContext.container,
@@ -295,11 +310,26 @@ private struct HeadlineBar: View {
 struct HealthSnapshotData: Sendable {
     let todaySteps: Int?
     let averageBPM: Int?
+    let restingBPM: Int?
     let lastNightSleep: TimeInterval?
     let latestWeight: Double?
 
+    init(
+        todaySteps: Int?,
+        averageBPM: Int?,
+        restingBPM: Int? = nil,
+        lastNightSleep: TimeInterval?,
+        latestWeight: Double?
+    ) {
+        self.todaySteps = todaySteps
+        self.averageBPM = averageBPM
+        self.restingBPM = restingBPM
+        self.lastNightSleep = lastNightSleep
+        self.latestWeight = latestWeight
+    }
+
     var hasAnyData: Bool {
-        todaySteps != nil || averageBPM != nil || lastNightSleep != nil || latestWeight != nil
+        todaySteps != nil || averageBPM != nil || restingBPM != nil || lastNightSleep != nil || latestWeight != nil
     }
 }
 
@@ -308,7 +338,7 @@ struct HealthSnapshotData: Sendable {
 final class HealthSnapshotState {
     var isLoading = true
     var isAuthorized = false
-    var snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, lastNightSleep: nil, latestWeight: nil)
+    var snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
 
     var hasAnyHealthData: Bool { snapshot.hasAnyData }
 
@@ -316,13 +346,28 @@ final class HealthSnapshotState {
         isLoading = true
         do {
             let status = try await service.authorizationStatus()
-            isAuthorized = (status == .unnecessary)
+            if status == .unnecessary {
+                let hasReadAccess = await service.probeReadAccess(for: HealthSampleType.overviewTypes)
+                if hasReadAccess {
+                    isAuthorized = true
+                } else {
+                    await cache.handleAuthorizationRevoked()
+                    service.clearAllAnchors()
+                    isAuthorized = false
+                }
+            } else {
+                await cache.handleAuthorizationRevoked()
+                service.clearAllAnchors()
+                isAuthorized = false
+            }
         } catch {
+            await cache.handleAuthorizationRevoked()
+            service.clearAllAnchors()
             isAuthorized = false
         }
 
         guard isAuthorized else {
-            snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, lastNightSleep: nil, latestWeight: nil)
+            snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
             isLoading = false
             return
         }
@@ -335,14 +380,32 @@ final class HealthSnapshotState {
     private nonisolated static func fetchAllHealthData(cache: HealthDataCache, forceRefresh: Bool) async -> HealthSnapshotData {
         async let steps = fetchSteps(cache: cache, forceRefresh: forceRefresh)
         async let heart = fetchHeartRate(cache: cache, forceRefresh: forceRefresh)
+        async let restingHeart = fetchRestingHeartRate(cache: cache, forceRefresh: forceRefresh)
         async let sleep = fetchSleep(cache: cache, forceRefresh: forceRefresh)
         async let weight = fetchWeight(cache: cache, forceRefresh: forceRefresh)
         return await HealthSnapshotData(
             todaySteps: steps,
             averageBPM: heart,
+            restingBPM: restingHeart,
             lastNightSleep: sleep,
             latestWeight: weight
         )
+    }
+
+    private nonisolated static func fetchRestingHeartRate(cache: HealthDataCache, forceRefresh: Bool) async -> Int? {
+        let interval = TimeRange.month.dateInterval()
+        do {
+            let dataPoints = forceRefresh
+                ? try await cache.refresh(.restingHeartRate, in: interval)
+                : try await cache.data(for: .restingHeartRate, in: interval)
+            let filtered = HeartRateStats.filtered(dataPoints, in: interval)
+            guard let latest = filtered.max(by: { $0.startDate < $1.startDate }) else {
+                return nil
+            }
+            return Int(latest.value.rounded())
+        } catch {
+            return nil
+        }
     }
 
     private nonisolated static func fetchSteps(cache: HealthDataCache, forceRefresh: Bool) async -> Int? {

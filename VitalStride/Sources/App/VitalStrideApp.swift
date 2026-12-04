@@ -100,13 +100,14 @@ struct VitalStrideApp: App {
 
             let persistence = SwiftDataCachePersistence(modelContainer: modelContainer)
             let store = RoutingSignalStore(container: modelContainer)
+            let aiCacheRevocation = AICacheRevocationHandler(container: modelContainer)
             routingSignalStore = store
             healthDataCache = HealthDataCache(
                 dataProvider: service,
                 workoutProvider: service,
                 persistence: persistence,
                 typesProber: service,
-                revocationHandlers: [store]
+                revocationHandlers: [store, aiCacheRevocation]
             )
 
             let cache = healthDataCache

@@ -108,6 +108,13 @@ final class OverviewDynamicState {
         pendingResponse = nil
     }
 
+    func resetForAuthorizationRevoked() {
+        layoutState = .loading
+        pendingResponse = nil
+        refreshErrorType = nil
+        showRefreshError = false
+    }
+
     func applyBackgroundRefreshResult(_ response: AIAnalysisResponse, container: ModelContainer) {
         if response.headline != nil {
             pendingResponse = response
@@ -270,7 +277,7 @@ final class OverviewDynamicState {
         try? context.save()
     }
 
-    private func buildContext(snapshot: HealthSnapshotData, workouts: [Workout]) -> OverviewContext {
+    func buildContext(snapshot: HealthSnapshotData, workouts: [Workout]) -> OverviewContext {
         let sevenDaysAgo = Calendar.current.date(byAdding: .day, value: -7, to: Date()) ?? Date()
         let recentWorkouts = workouts.filter { $0.startDate >= sevenDaysAgo && $0.endDate != nil }
 
@@ -290,7 +297,7 @@ final class OverviewDynamicState {
 
         return OverviewContext(
             todaySteps: snapshot.todaySteps,
-            restingHeartRate: snapshot.averageBPM,
+            restingHeartRate: snapshot.restingBPM,
             lastNightSleepHours: sleepHours,
             latestWeight: snapshot.latestWeight,
             recentWorkoutCount: recentWorkouts.count,
