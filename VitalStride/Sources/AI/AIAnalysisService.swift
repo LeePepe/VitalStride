@@ -3,6 +3,7 @@
 // String(localized:). Rule silenced at file scope pending ASCII-key migration.
 import AIService
 import Foundation
+import HealthKitService
 import OSLog
 import SwiftData
 import TelemetryKit
@@ -11,6 +12,33 @@ import os
 
 private let logger = Logger(subsystem: "com.vitalstride", category: "AIAnalysisService")
 private let signposter = OSSignposter(subsystem: "com.vitalstride", category: "AIAnalysisService")
+
+public final class AICacheRevocationHandler: AuthorizationRevocationHandling, Sendable {
+    private static let logger = Logger(
+        subsystem: "com.vitalstride",
+        category: "AICacheRevocationHandler"
+    )
+    private struct NoOpAIProvider: AIProvider, Sendable {
+        func chat(messages: [ChatMessage], model: String?) async throws -> ChatResponse {
+            throw AIServiceError.noProviderAvailable
+        }
+        func chatStream(messages: [ChatMessage], model: String?) -> AsyncThrowingStream<ChatStreamChunk, Error> {
+            AsyncThrowingStream(bufferingPolicy: .unbounded) { $0.finish(throwing: AIServiceError.noProviderAvailable) }
+        }
+    }
+
+    private let container: ModelContainer
+
+    public init(container: ModelContainer) {
+        self.container = container
+    }
+
+    public func purgeOnAuthorizationRevoked() async throws {
+        let service = AIAnalysisService(modelContainer: container, provider: NoOpAIProvider())
+        await service.clearAllCaches()
+        Self.logger.info("ai_cache_entries_purged")
+    }
+}
 
 private enum AICacheOperation {
     static let decode: TelemetryIdentifier = "decode"

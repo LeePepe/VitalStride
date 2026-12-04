@@ -23,6 +23,7 @@ final class RestLiveActivityManager: RestLiveActivityManaging {
 
     func startActivity(totalDuration: TimeInterval, endDate: Date) async {
         await endAllActivities()
+        guard !Task.isCancelled else { return }
 
         let attributes = RestTimerAttributes(totalDuration: totalDuration)
         let state = RestTimerAttributes.ContentState(

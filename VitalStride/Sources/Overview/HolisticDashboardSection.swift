@@ -51,6 +51,13 @@ final class HolisticDashboardState {
         return UserAIModelConfiguration(provider: .deterministicFallback)
     }
 
+    static func canonicalQueryInterval(for referenceDate: Date, calendar: Calendar = .current) -> DateInterval {
+        let startOfToday = calendar.startOfDay(for: referenceDate)
+        let start = calendar.date(byAdding: .day, value: -59, to: startOfToday) ?? startOfToday
+        let end = calendar.date(byAdding: .day, value: 1, to: startOfToday) ?? max(referenceDate, start)
+        return DateInterval(start: start, end: max(end, referenceDate))
+    }
+
     func load(
         cache: HealthDataCache,
         workouts: [Workout],
@@ -64,10 +71,7 @@ final class HolisticDashboardState {
         if report == nil {
             loadState = .loading
         }
-        let interval = DateInterval(
-            start: Calendar.current.date(byAdding: .day, value: -30, to: generatedAt) ?? generatedAt,
-            end: generatedAt
-        )
+        let interval = Self.canonicalQueryInterval(for: generatedAt)
         var points: [HealthDataPoint] = []
         let requestedTypes: Set<HealthSampleType> = [
             .restingHeartRate, .heartRateVariabilitySDNN, .heartRate,
@@ -112,6 +116,7 @@ final class HolisticDashboardState {
                 report = try await engine.generateCancellable(snapshot: snapshot, model: configuration.modelID)
                 self.provider = configuration.provider
             } catch {
+                if error is CancellationError || Task.isCancelled { return }
                 report = await FourLayerAdviceEngine().generate(snapshot: snapshot, model: configuration.modelID)
                 self.provider = .deterministicFallback
                 loadState = .error
@@ -418,26 +423,31 @@ private struct AIProvenanceBadge: View {
 }
 
 private struct QuickDrillDownSection: View {
-    @Environment(AppNavigation.self) private var navigation
     var body: some View {
         VStack(alignment: .leading, spacing: Space.sm) {
             SectionHeader(L4Copy.drillDown, icon: "arrow.forward")
-            DrillDownEntry(title: L4Copy.heartSleep, subtitle: L4Copy.heartSleepSubtitle, icon: "heart.text.square") { navigation.selectedTab = .data }
-            DrillDownEntry(title: L4Copy.workoutLoad, subtitle: L4Copy.workoutLoadSubtitle, icon: "figure.strengthtraining.traditional") { navigation.selectedTab = .workout; navigation.showWorkoutLoadProgression = true }
-            DrillDownEntry(title: L4Copy.stepsAI, subtitle: L4Copy.stepsAISubtitle, icon: "brain") { navigation.selectedTab = .settings; navigation.showStepsBodySettings = true }
+            DrillDownEntry(title: L4Copy.heartSleep, subtitle: L4Copy.heartSleepSubtitle, icon: "heart.text.square") {
+                HeartSleepCouplingDetailView()
+            }
+            DrillDownEntry(title: L4Copy.workoutLoad, subtitle: L4Copy.workoutLoadSubtitle, icon: "figure.strengthtraining.traditional") {
+                WorkoutLoadProgressionView()
+            }
+            DrillDownEntry(title: L4Copy.stepsAI, subtitle: L4Copy.stepsAISubtitle, icon: "brain") {
+                StepsBodyRecoveryView()
+            }
         }
     }
 }
 
-private struct DrillDownEntry: View {
+private struct DrillDownEntry<Destination: View>: View {
     @Environment(\.theme) private var theme
     let title: String
     let subtitle: String
     let icon: String
-    let action: () -> Void
+    @ViewBuilder let destination: () -> Destination
 
     var body: some View {
-        Button(action: action) {
+        NavigationLink(destination: destination) {
             HStack(spacing: Space.sm) {
                 Image(systemName: icon).foregroundStyle(theme.accent).accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: Space.xxs) {

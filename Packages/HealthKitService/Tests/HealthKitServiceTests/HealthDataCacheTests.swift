@@ -1,5 +1,7 @@
 import Testing
 import Foundation
+import SwiftData
+import VitalModels
 @testable import HealthKitService
 
 // MARK: - Mock
@@ -2270,5 +2272,60 @@ private actor GatedRefreshProvider: HealthDataProviding {
             return HealthFetchResult(dataPoints: explicitRefreshPoints, deletedObjectIDs: [])
         }
         return HealthFetchResult(dataPoints: [], deletedObjectIDs: [])
+    }
+}
+
+@Suite("SwiftDataCachePersistence upsert deduplication")
+struct SwiftDataCachePersistenceTests {
+    @Test("upsert replaces previous entries for the same sampleType across different millisecond ranges")
+    func upsertDeduplicatesBySampleType() async throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let persistence = SwiftDataCachePersistence(modelContainer: container)
+
+        let base = Date(timeIntervalSince1970: 1_700_000_000)
+        let firstPoint = makeDataPoint(.stepCount, date: base, value: 1_000)
+        let secondPoint = makeDataPoint(.stepCount, date: base.addingTimeInterval(60), value: 2_500)
+        let otherTypePoint = makeDataPoint(.heartRate, date: base, value: 60)
+
+        let firstEntry = PersistedCacheEntry(
+            sampleType: HealthSampleType.stepCount.rawValue,
+            dataPointsData: try JSONEncoder().decodeAndReencode([firstPoint]),
+            fetchedAt: base,
+            coveredRangeStart: base.addingTimeInterval(-30 * 86_400),
+            coveredRangeEnd: base.addingTimeInterval(0.123)
+        )
+        let secondEntry = PersistedCacheEntry(
+            sampleType: HealthSampleType.stepCount.rawValue,
+            dataPointsData: try JSONEncoder().decodeAndReencode([firstPoint, secondPoint]),
+            fetchedAt: base.addingTimeInterval(5),
+            coveredRangeStart: base.addingTimeInterval(-59 * 86_400),
+            coveredRangeEnd: base.addingTimeInterval(5.789)
+        )
+        let heartEntry = PersistedCacheEntry(
+            sampleType: HealthSampleType.heartRate.rawValue,
+            dataPointsData: try JSONEncoder().decodeAndReencode([otherTypePoint]),
+            fetchedAt: base,
+            coveredRangeStart: base.addingTimeInterval(-86_400),
+            coveredRangeEnd: base
+        )
+
+        try await persistence.upsert(firstEntry)
+        try await persistence.upsert(secondEntry)
+        try await persistence.upsert(heartEntry)
+
+        let allEntries = try await persistence.loadAll()
+        let stepEntries = allEntries.filter { $0.sampleType == HealthSampleType.stepCount.rawValue }
+        let heartEntries = allEntries.filter { $0.sampleType == HealthSampleType.heartRate.rawValue }
+
+        #expect(stepEntries.count == 1)
+        #expect(heartEntries.count == 1)
+        #expect(stepEntries.first?.coveredRangeStart == secondEntry.coveredRangeStart)
+        #expect(stepEntries.first?.coveredRangeEnd == secondEntry.coveredRangeEnd)
+    }
+}
+
+private extension JSONEncoder {
+    func decodeAndReencode(_ points: [HealthDataPoint]) throws -> Data {
+        try encode(points)
     }
 }

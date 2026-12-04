@@ -318,6 +318,117 @@ struct HealthSnapshotStateTests {
         await state.load(cache: cache, service: service, forceRefresh: true)
         #expect(state.snapshot.todaySteps == 10000, "forceRefresh should bypass cache and return fresh data")
     }
+
+    @Test("Runtime revocation detected by probeReadAccess clears cache, anchors, and AICache even when status is unnecessary")
+    @MainActor
+    func runtimeRevocationProbeClearsAllCachesAndAnchors() async throws {
+        let mock = MockHealthStore()
+        mock.authorizationRequestStatus = .unnecessary
+        let now = todayAnchor()
+        let stepSample = HKQuantitySample(
+            type: HKQuantityType(.stepCount),
+            quantity: HKQuantity(unit: .count(), doubleValue: 4_500),
+            start: now.addingTimeInterval(-600),
+            end: now
+        )
+        mock.queryResults[HKQuantityType(.stepCount)] = AnchoredQueryResult(
+            samples: [stepSample], deletedObjectUUIDs: [], newAnchor: HKQueryAnchor(fromValue: 1)
+        )
+        setupEmptyResults(for: mock, except: .stepCount)
+
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        context.insert(OverviewInsightCache(contentJSON: "[]", generatedAt: now, expiresAt: now.addingTimeInterval(3600)))
+        context.insert(TrainingAdviceCache(contentJSON: "{}", generatedAt: now, expiresAt: now.addingTimeInterval(3600)))
+        context.insert(DataAnalysisCache(sampleType: "stepCount", contentJSON: "{}", generatedAt: now, expiresAt: now.addingTimeInterval(3600)))
+        try context.save()
+
+        let defaults = UserDefaults(suiteName: "SnapshotTest_\(UUID().uuidString)")!
+        let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
+        let service = HealthKitService(healthStore: mock, anchorStore: anchors, deviceIdentifier: "test")
+        let persistence = SwiftDataCachePersistence(modelContainer: container)
+        let aiRevocation = AICacheRevocationHandler(container: container)
+        let cache = HealthDataCache(
+            dataProvider: service,
+            persistence: persistence,
+            revocationHandlers: [aiRevocation]
+        )
+
+        let state = HealthSnapshotState()
+        await state.load(cache: cache, service: service)
+        #expect(state.isAuthorized)
+        #expect(state.snapshot.todaySteps == 4_500)
+        anchors.setAnchor(AnchorRecord(anchorData: Data([1]), lastSyncDate: now), for: .stepCount, deviceIdentifier: "test")
+        #expect(anchors.anchor(for: .stepCount, deviceIdentifier: "test") != nil)
+
+        // Simulate user revoking all HealthKit read permissions in iOS Settings:
+        // statusForAuthorizationRequest still returns .unnecessary, but anchored queries fail.
+        mock.queryError = NSError(domain: HKErrorDomain, code: HKError.Code.errorAuthorizationDenied.rawValue)
+
+        await state.load(cache: cache, service: service)
+
+        #expect(!state.isAuthorized)
+        #expect(!state.hasAnyHealthData)
+        #expect(await cache.cachedTypes().isEmpty)
+        #expect(anchors.anchor(for: .stepCount, deviceIdentifier: "test") == nil)
+
+        let verifyContext = ModelContext(container)
+        #expect(try verifyContext.fetch(FetchDescriptor<OverviewInsightCache>()).isEmpty)
+        #expect(try verifyContext.fetch(FetchDescriptor<TrainingAdviceCache>()).isEmpty)
+        #expect(try verifyContext.fetch(FetchDescriptor<DataAnalysisCache>()).isEmpty)
+    }
+
+    @Test("OverviewContext uses true restingHeartRate sample instead of active heartRate average")
+    @MainActor
+    func overviewContextUsesTrueRestingHeartRate() async {
+        let mock = MockHealthStore()
+        mock.authorizationRequestStatus = .unnecessary
+        setupEmptyResults(for: mock)
+        let now = todayAnchor()
+
+        let workoutHR = HKQuantitySample(
+            type: HKQuantityType(.heartRate),
+            quantity: HKQuantity(unit: HKUnit.count().unitDivided(by: .minute()), doubleValue: 158),
+            start: now.addingTimeInterval(-1200),
+            end: now.addingTimeInterval(-1140)
+        )
+        let restingHR = HKQuantitySample(
+            type: HKQuantityType(.restingHeartRate),
+            quantity: HKQuantity(unit: HKUnit.count().unitDivided(by: .minute()), doubleValue: 54),
+            start: now.addingTimeInterval(-3600),
+            end: now.addingTimeInterval(-3540)
+        )
+        mock.queryResults[HKQuantityType(.heartRate)] = AnchoredQueryResult(
+            samples: [workoutHR], deletedObjectUUIDs: [], newAnchor: HKQueryAnchor(fromValue: 1)
+        )
+        mock.queryResults[HKQuantityType(.restingHeartRate)] = AnchoredQueryResult(
+            samples: [restingHR], deletedObjectUUIDs: [], newAnchor: HKQueryAnchor(fromValue: 1)
+        )
+
+        let defaults = UserDefaults(suiteName: "SnapshotTest_\(UUID().uuidString)")!
+        let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
+        let service = HealthKitService(healthStore: mock, anchorStore: anchors, deviceIdentifier: "test")
+        let cache = HealthDataCache(dataProvider: service)
+
+        let snapshotState = HealthSnapshotState()
+        await snapshotState.load(cache: cache, service: service)
+        #expect(snapshotState.snapshot.averageBPM == 158)
+        #expect(snapshotState.snapshot.restingBPM == 54)
+
+        let dynamicState = OverviewDynamicState()
+        let contextWithResting = dynamicState.buildContext(snapshot: snapshotState.snapshot, workouts: [])
+        #expect(contextWithResting.restingHeartRate == 54)
+
+        let snapshotWithoutResting = HealthSnapshotData(
+            todaySteps: 6000,
+            averageBPM: 162,
+            restingBPM: nil,
+            lastNightSleep: nil,
+            latestWeight: nil
+        )
+        let contextWithoutResting = dynamicState.buildContext(snapshot: snapshotWithoutResting, workouts: [])
+        #expect(contextWithoutResting.restingHeartRate == nil)
+    }
 }
 
 // swiftlint:disable force_unwrapping

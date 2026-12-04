@@ -52,11 +52,12 @@ struct VitalStrideMacApp: App {
             let modelContainer = try ModelContainerConfiguration.makeContainer()
             let persistence = SwiftDataCachePersistence(modelContainer: modelContainer)
             let store = RoutingSignalStore(container: modelContainer)
+            let aiCacheRevocation = AICacheRevocationHandler(container: modelContainer)
             let cache = HealthDataCache(
                 dataProvider: service,
                 persistence: persistence,
                 typesProber: service,
-                revocationHandlers: [store]
+                revocationHandlers: [store, aiCacheRevocation]
             )
             Task {
                 ExerciseSeeder.seedIfNeeded(context: modelContainer.mainContext)
