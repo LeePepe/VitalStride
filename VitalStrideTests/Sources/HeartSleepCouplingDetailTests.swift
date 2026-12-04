@@ -79,6 +79,14 @@ struct HeartSleepCouplingDetailTests {
         #expect(!summarySource.contains("displayLimit = 200"))
     }
 
+    @Test("Single-line heart and sleep metrics use adaptive scaling")
+    func adaptiveMetricScaling() throws {
+        let source = try String(contentsOf: URL(fileURLWithPath: Self.sourcePath("HeartSleepCouplingDetailView.swift")), encoding: .utf8)
+        #expect(source.components(separatedBy: ".lineLimit(1)").count - 1 == 13)
+        #expect(source.components(separatedBy: ".minimumScaleFactor(0.75)").count - 1 == 13)
+        #expect(source.components(separatedBy: ".allowsTightening(true)").count - 1 == 13)
+    }
+
     @Test("Loading a real cache maps empty and populated heart-sleep evidence")
     func loadFromHealthDataCache() async {
         let generatedAt = Date(timeIntervalSinceReferenceDate: 800_000_000)

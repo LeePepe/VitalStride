@@ -106,6 +106,13 @@ struct HolisticDashboardTests {
         defaults.removePersistentDomain(forName: "holistic-dashboard-tests")
     }
 
+    @Test("Dashboard large metrics use adaptive scaling")
+    func adaptiveMetricScaling() throws {
+        let source = try String(contentsOfFile: holisticDashboardSourcePath(), encoding: .utf8)
+        #expect(source.components(separatedBy: ".minimumScaleFactor(0.75)").count - 1 == 5)
+        #expect(source.components(separatedBy: ".allowsTightening(true)").count - 1 == 5)
+    }
+
     @Test("quick drill-down destinations push detail views without mutating selectedTab")
     @MainActor
     func quickDrillDownDestinations() throws {
