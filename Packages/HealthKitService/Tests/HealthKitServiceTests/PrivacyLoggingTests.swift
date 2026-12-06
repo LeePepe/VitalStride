@@ -59,6 +59,12 @@ struct PrivacyLoggingTests {
         try assertSourceHasNoBannedLogging(at: sourcePath)
     }
 
+    @Test("HeartRateZoneCalculator.swift does not log raw health numeric values")
+    func heartRateZoneCalculatorSourceIsClean() throws {
+        let sourcePath = Self.sourceFile("HeartRateZoneCalculator.swift")
+        try assertSourceHasNoBannedLogging(at: sourcePath)
+    }
+
     @Test("multiline logger invocations are checked end-to-end")
     func multilineLoggerInvocationsAreChecked() {
         let safeMessage = """

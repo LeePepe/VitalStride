@@ -317,7 +317,7 @@ public struct HealthMetricsCalculator: Sendable {
             }
         }
 
-        var durations = Dictionary(uniqueKeysWithValues: HeartRateZone.allCases.map { ($0, 0.0) })
+        var durations = Dictionary(uniqueKeysWithValues: VitalModels.HeartRateZone.allCases.map { ($0, 0.0) })
         var cursor: Date?
 
         for segment in rawSegments {
@@ -760,7 +760,7 @@ public struct HealthMetricsCalculator: Sendable {
         }
     }
 
-    private func classifyZone(bpm: Double, maximumHeartRate: Double) -> HeartRateZone {
+    private func classifyZone(bpm: Double, maximumHeartRate: Double) -> VitalModels.HeartRateZone {
         let fraction = bpm / maximumHeartRate
         switch fraction {
         case ..<0.60: return .zone1

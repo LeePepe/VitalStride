@@ -62,11 +62,20 @@ public protocol WorkoutSessionManaging: Sendable {
     /// instantiating a second `DefaultWatchToPhoneSender` that would clobber
     /// `WCSession.default.delegate`.
     var watchToPhoneSender: any WatchToPhoneSending { get }
+
+    /// Actively re-evaluate the underlying WatchConnectivity session state
+    /// (activating if needed), broadcast any change to active
+    /// `observeConnectionState()` subscribers, and return the latest state.
+    func refreshWatchConnectionState() async -> WatchConnectionState
 }
 
 extension WorkoutSessionManaging {
     public var watchToPhoneSender: any WatchToPhoneSending {
         NoopWatchToPhoneSender()
+    }
+
+    public func refreshWatchConnectionState() async -> WatchConnectionState {
+        .unsupported
     }
 
     public func observeInboundWorkoutState() async -> AsyncStream<WorkoutStateSnapshot> {
@@ -366,6 +375,7 @@ public final class WorkoutSessionManager: NSObject, WorkoutSessionManaging, @unc
     private var session: HKWorkoutSession?
     private var builder: HKLiveWorkoutBuilder?
     private var activeBuilderID: ObjectIdentifier?
+    private var isMirroringToCompanion = false
     private var pushedHRSampleCount = 0
 
     public init(
@@ -448,7 +458,26 @@ public final class WorkoutSessionManager: NSObject, WorkoutSessionManaging, @unc
             self.session = newSession
             self.builder = newBuilder
             self.activeBuilderID = ObjectIdentifier(newBuilder)
+            self.isMirroringToCompanion = false
             self.pushedHRSampleCount = 0
+        }
+
+        // Best-effort companion mirroring (watchOS 10+): keeps a low-latency
+        // HealthKit remote workout channel alive while the wrist is lowered.
+        // Failure on simulator or unpaired devices MUST NOT roll back the
+        // local workout session and MUST NOT log any health values (§I).
+        if #available(watchOS 10.0, *) {
+            do {
+                try await newSession.startMirroringToCompanionDevice()
+                lock.withLock {
+                    if self.session === newSession {
+                        self.isMirroringToCompanion = true
+                    }
+                }
+                logger.info("workout_session_mirroring status=started")
+            } catch {
+                logger.info("workout_session_mirroring status=unavailable")
+            }
         }
 
         logger.info("workout_session_started activityType=traditionalStrengthTraining")
@@ -460,6 +489,7 @@ public final class WorkoutSessionManager: NSObject, WorkoutSessionManaging, @unc
             session = nil
             builder = nil
             activeBuilderID = nil
+            isMirroringToCompanion = false
             pushedHRSampleCount = 0
             return result
         }
@@ -536,9 +566,32 @@ public final class WorkoutSessionManager: NSObject, WorkoutSessionManaging, @unc
             try sender.send(.liveHeartRate(payload))
             lock.withLock { pushedHRSampleCount += 1 }
             logger.info("workout_hr_pushed sampleType=heartRate count=1")
+        } catch WatchConnectivityBridgeError.notReachable {
+            // Do not log the value. `.notReachable` is expected when phone is
+            // asleep or wrist is down — best-effort fallback through the
+            // mirrored HKWorkoutSession channel if active.
+            logger.info("workout_hr_push_failed reason=notReachable")
+            if #available(watchOS 10.0, *) {
+                let (currentSession, mirroringActive) = lock.withLock {
+                    (self.session, self.isMirroringToCompanion)
+                }
+                if mirroringActive,
+                   let currentSession,
+                   let data = try? WatchConnectivityCodec.encode(.liveHeartRate(payload))
+                {
+                    let logger = self.logger
+                    Task {
+                        do {
+                            try await currentSession.sendToRemoteWorkoutSession(data: data)
+                            logger.info("workout_hr_mirror_pushed sampleType=heartRate count=1")
+                        } catch {
+                            logger.info("workout_hr_mirror_push_failed sampleType=heartRate")
+                        }
+                    }
+                }
+            }
         } catch {
-            // Do not log the value. `.notReachable` is expected when phone
-            // is asleep/out of range — record kind only.
+            // Do not log the value — record kind only.
             logger.info("workout_hr_push_failed reason=\(String(describing: error), privacy: .public)")
         }
     }
@@ -570,6 +623,7 @@ extension WorkoutSessionManager: HKWorkoutSessionDelegate {
             session = nil
             builder = nil
             activeBuilderID = nil
+            isMirroringToCompanion = false
         }
     }
 }
