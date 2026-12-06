@@ -98,6 +98,7 @@ struct WatchInWorkoutCore: View {
         // Tier 1 · Top Safe Band: left-aligned Aqua Splash timer pill ONLY;
         // strictly yields top-right to watchOS system clock (`design.md` §3.1 & §6).
         topSafeTimerBand
+        Spacer(minLength: 4)
 
         // Tier 2 · Primary `#141919` Exercise Basalt Bento Card
         if display.config.enabledModules.contains(.nextSet) {
@@ -107,6 +108,7 @@ struct WatchInWorkoutCore: View {
                 progress: display.progress,
                 showDots: false
             )
+            Spacer(minLength: 4)
         }
 
         // Tier 3 · Secondary `#1E2525` Heart Rate & Z1–Z5 Zone Slot
