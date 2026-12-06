@@ -98,17 +98,6 @@ struct ActiveWorkoutPreviewSimulationCommand: Equatable, Sendable {
     var action: ActiveWorkoutPreviewSimulationAction = .none
 }
 
-private struct NoOpRestNotificationScheduler: RestNotificationScheduling {
-    func scheduleRestComplete(afterSeconds seconds: TimeInterval) async {}
-    func cancelPendingRestNotification() {}
-}
-
-private struct NoOpRestLiveActivityManager: RestLiveActivityManaging {
-    func startActivity(totalDuration: TimeInterval, endDate: Date) async {}
-    func updateActivity(endDate: Date, totalDuration: TimeInterval) async {}
-    func endActivity(reason: RestLiveActivityEndReason) async {}
-}
-
 struct ActiveWorkoutView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.theme) private var theme
@@ -125,10 +114,10 @@ struct ActiveWorkoutView: View {
     // user applies or cancels a suggestion.
     @Environment(\.routingSignalStore) private var signalStore
     @Environment(\.flightStore) private var flightStore
-    @State private var workout: Workout?
+    @Environment(ActiveWorkoutCoordinator.self) private var environmentCoordinator: ActiveWorkoutCoordinator?
+    @State private var fallbackCoordinator = ActiveWorkoutCoordinator()
     @State private var showingExercisePicker = false
     @State private var pickerInitialMuscleGroup: MuscleGroup?
-    @State private var selectedExerciseID: PersistentIdentifier?
     @State private var isSidebarReordering = false
     @State private var draggedSidebarExerciseID: PersistentIdentifier?
     @State private var showingFinishAlert = false
@@ -139,25 +128,6 @@ struct ActiveWorkoutView: View {
     @State private var substituteManualFallback: WorkoutExercise?
     @State private var substituteSheetState: ExerciseSubstituteSheet.ViewState = .loading
     @State private var substituteLoadTask: Task<Void, Never>?
-    @State private var restTimer = Self.isRunningUnderXCTest
-        ? RestTimerController(
-            notificationScheduler: NoOpRestNotificationScheduler(),
-            liveActivityManager: NoOpRestLiveActivityManager()
-        )
-        : RestTimerController()
-    /// MY-1420: owns the 5s undo window for set deletion. Held at view level
-    /// (not per section) so one delete anywhere in the workout replaces any
-    /// other pending undo — undos never stack — and so a single bottom
-    /// snackbar can arbitrate against the rest timer.
-    @State private var undoController = SetDeletionUndoController()
-    // MY-1283: three-state HR model (T003). `hrConnectionState` reflects the
-    // WatchConnectivity link driven by T001 (unpaired/unreachable → not
-    // connected); `hrLastValue` + `heartRateReceivedAt` gate the `awaiting`
-    // vs `value` UI transitions. When the connection state is not `.reachable`
-    // we always render the disconnected state regardless of the last value.
-    @State private var currentHeartRate: Double?
-    @State private var heartRateReceivedAt: Date?
-    @State private var hrConnectionState: WatchConnectionState = .unsupported
     // MY-1245 / TIA-1136: track custom-numeric-keyboard visibility & real-time bottom overlap
     // (`UIResponder.keyboardWillChangeFrameNotification` / `keyboardWillHideNotification`)
     // so both independent bottom `.overlay(alignment: .bottom)` layers float directly
@@ -168,29 +138,69 @@ struct ActiveWorkoutView: View {
     // the old SnackbarModifier's @AccessibilityFocusState behavior).
     @AccessibilityFocusState private var isBottomSnackbarFocused: Bool
     @AccessibilityFocusState private var isTopSnackbarFocused: Bool
-    // MY-1446 P0-1: buffered rest-completed presentation. Extracted to a
-    // testable presenter so lifecycle (buffer capture, controller clear survival,
-    // undo interruption, fresh 2s countdown) can be verified deterministically.
-    @State private var restCompletedPresenter = RestCompletedPresenter()
     #if !os(macOS)
-    @State private var sessionManager: (any WorkoutSessionManaging)?
-    @State private var watchBridgeState = ActiveWorkoutWatchBridgeState()
-    @State private var receivedHRSampleCount = 0
-    @State private var userMaxHeartRate: Int = HeartRateZoneCalculator.defaultFallbackMaxHR
     @State private var showingWatchConnectionGuide: Bool = WatchConnectionGuideModel.initialPresentationState
     #endif
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
     @Query(sort: \Exercise.nameEn) private var exerciseCatalog: [Exercise]
     @State private var displayMode: WorkoutDisplayMode = .tiled
-    @State private var focusedSetID: PersistentIdentifier?
-    @State private var inlineRestExerciseID: PersistentIdentifier?
     @State private var simulatedUndoActive = false
+
+    private let explicitCoordinator: ActiveWorkoutCoordinator?
+
+    private var coordinator: ActiveWorkoutCoordinator {
+        explicitCoordinator ?? environmentCoordinator ?? fallbackCoordinator
+    }
+
+    private var workout: Workout? { coordinator.workout }
+    private var startTime: Date { coordinator.startTime }
+    private var restTimer: RestTimerController { coordinator.restTimer }
+    private var undoController: SetDeletionUndoController { coordinator.undoController }
+    private var restCompletedPresenter: RestCompletedPresenter { coordinator.restCompletedPresenter }
+
+    private var selectedExerciseID: PersistentIdentifier? {
+        get { coordinator.selectedExerciseID }
+        nonmutating set { coordinator.selectedExerciseID = newValue }
+    }
+
+    private var selectedExerciseIDBinding: Binding<PersistentIdentifier?> {
+        Binding(
+            get: { coordinator.selectedExerciseID },
+            set: { coordinator.selectedExerciseID = $0 }
+        )
+    }
+
+    private var focusedSetID: PersistentIdentifier? {
+        get { coordinator.focusedSetID }
+        nonmutating set { coordinator.focusedSetID = newValue }
+    }
+
+    private var focusedSetIDBinding: Binding<PersistentIdentifier?> {
+        Binding(
+            get: { coordinator.focusedSetID },
+            set: { coordinator.focusedSetID = $0 }
+        )
+    }
+
+    private var inlineRestExerciseID: PersistentIdentifier? {
+        get { coordinator.inlineRestExerciseID }
+        nonmutating set { coordinator.inlineRestExerciseID = newValue }
+    }
+
+    #if !os(macOS)
+    private var sessionManager: (any WorkoutSessionManaging)? { coordinator.sessionManager }
+    private var hrConnectionState: WatchConnectionState {
+        get { coordinator.hrConnectionState }
+        nonmutating set { coordinator.hrConnectionState = newValue }
+    }
+    private var receivedHRSampleCount: Int { coordinator.receivedHRSampleCount }
+    private var userMaxHeartRate: Int { coordinator.userMaxHeartRate }
+    #endif
 
     private var legacyLayoutLarge: Bool { displayMode == .focus }
     private static var isRunningUnderXCTest: Bool {
         ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
     }
-    @State private var startTime = Date()
     let source: WorkoutStartSource
     let layoutVariant: ActiveWorkoutLayoutDemoVariant
     let dockToggleVariant: WorkoutDockToggleVariant
@@ -201,6 +211,7 @@ struct ActiveWorkoutView: View {
     let keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy
 
     init(
+        coordinator: ActiveWorkoutCoordinator? = nil,
         source: WorkoutStartSource = .blank,
         layoutVariant: ActiveWorkoutLayoutDemoVariant = .v02GlassCockpit,
         dockToggleVariant: WorkoutDockToggleVariant = .v01SingleIconOrbToggle,
@@ -210,6 +221,7 @@ struct ActiveWorkoutView: View {
         simulatedKeyboardVisible: Bool = false,
         keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded
     ) {
+        self.explicitCoordinator = coordinator
         self.source = source
         self.layoutVariant = layoutVariant
         self.dockToggleVariant = dockToggleVariant
@@ -275,6 +287,9 @@ struct ActiveWorkoutView: View {
                 for: .navigationBar
             )
             .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    minimizeHeaderButton
+                }
                 ToolbarItem(placement: .topBarTrailing) {
                     workoutOptionsMenuButton
                         .disabled(isFinishingWorkout)
@@ -350,7 +365,10 @@ struct ActiveWorkoutView: View {
             .onChange(of: displayMode) { _, mode in
                 UserDefaults.standard.set(mode.rawValue, forKey: "activeWorkoutDisplayMode")
             }
-            .task(id: restTimer.restEndDate) { await restTimer.handleTimerTask() }
+            .task(id: restTimer.restEndDate) {
+                guard !coordinator.isRootManaged else { return }
+                await restTimer.handleTimerTask()
+            }
             .onChange(of: restTimer.phase) { _, phase in
                 if phase == .completed {
                     HapticManager.trigger(.restCompleted)
@@ -395,9 +413,9 @@ struct ActiveWorkoutView: View {
             }
             #if !os(macOS)
             .task(id: workout?.persistentModelID) {
-                await runWatchWorkoutObservers()
+                guard !coordinator.isRootManaged else { return }
+                await coordinator.runWatchWorkoutObservers(healthKitService: healthKitService)
             }
-            .task { await monitorHeartRateStaleness() }
             .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { notification in
                 handleKeyboardFrameChange(notification)
             }
@@ -421,8 +439,8 @@ struct ActiveWorkoutView: View {
         } else if displayMode == .focus, let workout {
             ActiveWorkoutFocusStageView(
                 workout: workout,
-                focusedSetID: $focusedSetID,
-                selectedExerciseID: $selectedExerciseID,
+                focusedSetID: focusedSetIDBinding,
+                selectedExerciseID: selectedExerciseIDBinding,
                 restTimer: restTimer,
                 weightUnit: weightUnit,
                 heartRateText: focusHeartRateText,
@@ -430,6 +448,7 @@ struct ActiveWorkoutView: View {
                 maxHeartRate: focusMaxHeartRate,
                 canPresentWatchGuide: canPresentWatchConnectionGuide,
                 onTapHeartRateGuide: { showingWatchConnectionGuide = true },
+                onMinimize: minimizeWorkout,
                 layoutVariant: focusStageVariant,
                 onAddExercise: { showingExercisePicker = true },
                 onAddSet: addFocusedSet,
@@ -1481,9 +1500,67 @@ struct ActiveWorkoutView: View {
         workoutTelemetryHeader
     }
 
+    private var minimizeHeaderButton: some View {
+        Button(action: minimizeWorkout) {
+            HStack(spacing: 4) {
+                Image(systemName: "chevron.down")
+                    .font(.caption.weight(.bold))
+                Text(
+                    String(
+                        localized: "active_workout.minimize",
+                        defaultValue: "Minimize",
+                        comment: "Minimize active workout into floating mini bar"
+                    )
+                )
+                .font(.caption.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            }
+            .foregroundStyle(theme.foreground)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background(theme.surfaceSubtle, in: Capsule())
+            .overlay {
+                Capsule().strokeBorder(theme.border, lineWidth: 0.75)
+            }
+            .padding(.vertical, 6)
+            .frame(minWidth: 44, minHeight: 44)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .disabled(isFinishingWorkout)
+        .accessibilityLabel(
+            String(
+                localized: "active_workout.minimize.a11y",
+                defaultValue: "Minimize workout",
+                comment: "VoiceOver label for top-left minimize workout button"
+            )
+        )
+        .accessibilityHint(
+            String(
+                localized: "active_workout.minimize.a11y_hint",
+                defaultValue: "Collapses workout into the floating bar while keeping timers active",
+                comment: "VoiceOver hint for top-left minimize workout button"
+            )
+        )
+        .accessibilityIdentifier("activeWorkout.minimizeButton")
+    }
+
+    private func minimizeWorkout() {
+        guard !isFinishingWorkout else { return }
+        HapticManager.trigger(.setCompleted)
+        coordinator.minimize()
+        if !coordinator.isRootManaged {
+            dismiss()
+        }
+    }
+
     private var workoutTelemetryHeader: some View {
         VStack(spacing: 6) {
             HStack(alignment: .center, spacing: 8) {
+                if layoutVariant.hidesSystemNavigationBarInTiledMode {
+                    minimizeHeaderButton
+                }
                 compactDurationItem
                 #if !os(macOS)
                 compactHeartRateItem
@@ -1511,7 +1588,7 @@ struct ActiveWorkoutView: View {
             .frame(height: 3)
             .padding(.horizontal, 14)
         }
-        .padding(.top, 6)
+        .padding(.top, 2)
         .padding(.bottom, 8)
         .background(Color(uiColor: .systemGroupedBackground))
         .accessibilityIdentifier("workout_telemetry_header")
@@ -1916,260 +1993,20 @@ struct ActiveWorkoutView: View {
 
     #if !os(macOS)
     /// MY-1283: derive the three-state display via the pure
-    /// `HeartRateStateResolver`. Kept as a thin adapter so the view code
-    /// reads naturally and the resolver stays unit-testable in isolation.
+    /// `HeartRateStateResolver` hoisted inside `ActiveWorkoutCoordinator`.
     private var heartRateDisplayState: HeartRateDisplayState {
-        HeartRateStateResolver.resolve(
-            connection: hrConnectionState,
-            lastValue: currentHeartRate,
-            lastTimestamp: heartRateReceivedAt,
-            now: Date(),
-            freshnessLimit: HeartRateStateResolver.defaultFreshnessLimit
-        )
-    }
-
-    /// Consume the realtime Watch → iPhone HR stream exposed by T001
-    /// (`PhoneWorkoutSessionManager.observeLiveWorkoutHeartRate()`) instead
-    /// of passively polling the local HealthKit store. Falls back to the
-    /// pre-existing local anchored query for platforms / managers that
-    /// don't implement the live stream (default protocol impl returns a
-    /// finished stream — the `for await` loop simply exits then, and the
-    /// legacy passive read below fills in).
-    ///
-    /// Freshness is stamped from the payload's own `timestamp`, NOT from
-    /// receipt-time (`Date()`): a payload that was queued while the phone
-    /// was asleep must not render as "just now" the instant it arrives.
-    /// The resolver's freshness window is compared against this sample-time
-    /// stamp, so an old payload immediately resolves to `.awaiting`.
-    /// Coordinate the session lifecycle and all three Watch streams
-    /// (`observeConnectionState`, `observeLiveWorkoutHeartRate`,
-    /// `observeSetCompleted`) in a single `.task(id: workout?.persistentModelID)`
-    /// scope so `sessionManager` is guaranteed to exist and be started before
-    /// any stream subscribes. Eliminates the race where `.task` fired before
-    /// `.onAppear { setupWorkout() }` and exited immediately with `sessionManager == nil`.
-    private func runWatchWorkoutObservers() async {
-        guard workout != nil, !Self.isRunningUnderXCTest else { return }
-        let manager: any WorkoutSessionManaging
-        if let existing = sessionManager {
-            manager = existing
-        } else {
-            let created = healthKitService.makeWorkoutSessionManager()
-            sessionManager = created
-            manager = created
-        }
-
-        try? await healthKitService.requestAuthorization()
-        userMaxHeartRate = healthKitService.resolveUserMaxHeartRate()
-        try? await manager.startSession()
-        TelemetryService.shared.trackNonisolated(
-            .watchHeartRateStreamEvent(event: "session_started", sampleCount: 0)
-        )
-        if let diag = await manager.watchConnectivityDiagnosticsSummary(),
-           let id = TelemetryIdentifier(validating: diag) {
-            TelemetryService.shared.trackNonisolated(.watchConnectionChanged(state: id))
-        }
-        Task {
-            let started = await healthKitService.startWatchAppForStrengthWorkout()
-            TelemetryService.shared.trackNonisolated(
-                .watchHeartRateStreamEvent(
-                    event: started ? "hk_start_watch_app_success" : "hk_start_watch_app_failed",
-                    sampleCount: 0
-                )
-            )
-        }
-        pushWatchWorkoutStateIfNeeded()
-
-        async let connectionTask: Void = observeHeartRateConnection(using: manager)
-        async let heartRateTask: Void = observeHeartRate(using: manager)
-        async let setCompletedTask: Void = observeWatchSetCompleted(using: manager)
-        _ = await (connectionTask, heartRateTask, setCompletedTask)
-    }
-
-    private func observeHeartRate(using manager: (any WorkoutSessionManaging)? = nil) async {
-        let activeManager = manager ?? sessionManager
-        async let liveTask: Void = observeLiveWatchHeartRate(using: activeManager)
-        async let passiveTask: Void = observePassiveHealthKitHeartRate()
-        _ = await (liveTask, passiveTask)
-    }
-
-    private func observeLiveWatchHeartRate(using activeManager: (any WorkoutSessionManaging)?) async {
-        guard let activeManager else { return }
-        let stream = await activeManager.observeLiveWorkoutHeartRate()
-        await HeartRateStreamAdapter.consumeLiveHeartRate(
-            stream,
-            setValue: { newValue in
-                currentHeartRate = newValue
-                if newValue != nil {
-                    receivedHRSampleCount += 1
-                    if receivedHRSampleCount == 1 {
-                        TelemetryService.shared.trackNonisolated(
-                            .watchHeartRateStreamEvent(event: "first_sample", sampleCount: 1)
-                        )
-                    }
-                }
-            },
-            setTimestamp: { heartRateReceivedAt = $0 }
-        )
-    }
-
-    private func observePassiveHealthKitHeartRate() async {
-        for await dataPoint in healthKitService.observeHeartRate() {
-            let age = Date().timeIntervalSince(dataPoint.startDate)
-            guard age <= HeartRateStateResolver.defaultFreshnessLimit else { continue }
-            guard dataPoint.value.isFinite, dataPoint.value > 0, dataPoint.value <= 300 else { continue }
-            currentHeartRate = dataPoint.value
-            heartRateReceivedAt = dataPoint.startDate
-            receivedHRSampleCount += 1
-            if receivedHRSampleCount == 1 {
-                TelemetryService.shared.trackNonisolated(
-                    .watchHeartRateStreamEvent(event: "passive_hk_first_sample", sampleCount: 1)
-                )
-            }
-        }
-    }
-
-    /// Track the T001 WatchConnectivity connection-state stream so the UI
-    /// can drop to the honest "not connected" state when no Watch is paired
-    /// or installed, while preserving fresh passive HealthKit samples across
-    /// transient `.unreachable` wrist-sleep transitions.
-    private func observeHeartRateConnection(using manager: (any WorkoutSessionManaging)? = nil) async {
-        guard let activeManager = manager ?? sessionManager else { return }
-        let stream = await activeManager.observeConnectionState()
-        await HeartRateStreamAdapter.consumeConnectionState(
-            stream,
-            setConnection: { newState in
-                let changed = hrConnectionState != newState
-                hrConnectionState = newState
-                if changed {
-                    TelemetryService.shared.trackNonisolated(
-                        .watchConnectionChanged(state: TelemetryHelpers.watchConnectionStateIdentifier(newState))
-                    )
-                    Task {
-                        if let diag = await activeManager.watchConnectivityDiagnosticsSummary(),
-                           let id = TelemetryIdentifier(validating: diag) {
-                            TelemetryService.shared.trackNonisolated(.watchConnectionChanged(state: id))
-                        }
-                    }
-                }
-            },
-            setValue: { currentHeartRate = $0 },
-            setTimestamp: { heartRateReceivedAt = $0 }
-        )
-    }
-
-    private func observeWatchSetCompleted(using manager: (any WorkoutSessionManaging)? = nil) async {
-        guard let activeManager = manager ?? sessionManager else { return }
-        let stream = await activeManager.observeSetCompleted()
-        for await event in stream {
-            handleWatchSetCompleted(event)
-        }
-    }
-
-    private func handleWatchSetCompleted(_ event: SetCompletedEvent) {
-        guard let workout else { return }
-        if let applied = watchBridgeState.applyWatchSetCompleted(
-            event,
-            in: workout,
-            selectedExerciseID: selectedExerciseID
-        ) {
-            HapticManager.trigger(.setCompleted)
-            restTimer.startRest(
-                duration: applied.completedSet.restDuration ?? applied.completedSet.setType.defaultRestDuration
-            )
-            selectedExerciseID = WorkoutDualModeEngine.activeExerciseIDAfterSetCompletion(
-                in: applied.exercise,
-                workout: workout
-            )
-            TelemetryService.shared.trackNonisolated(
-                .setCompleted(exerciseName: TelemetryHelpers.exerciseIdentifier(applied.exercise.exercise))
-            )
-            TelemetryService.shared.trackNonisolated(
-                .watchSetCompletedReceived(status: "applied")
-            )
-            pushWatchWorkoutStateIfNeeded()
-        } else {
-            TelemetryService.shared.trackNonisolated(
-                .watchSetCompletedReceived(status: "ignored_not_found")
-            )
-        }
+        coordinator.heartRateDisplayState
     }
 
     private func pushWatchWorkoutStateIfNeeded() {
-        #if !os(macOS)
-        guard let workout, let manager = sessionManager else { return }
-        let activeRestEndDate: Date? = restTimer.phase == .resting ? restTimer.restEndDate : nil
-        let snapshot = watchBridgeState.makeSnapshot(
-            for: workout,
-            selectedExerciseID: selectedExerciseID,
-            startTime: startTime,
-            now: Date(),
-            restEndsAt: activeRestEndDate
-        )
-        Task {
-            await manager.updateWorkoutState(snapshot)
-        }
-        #endif
-    }
-
-    private func monitorHeartRateStaleness() async {
-        // Realtime stream should surface staleness faster than the historic
-        // 120 s window. `heartRateDisplayState` already down-grades to
-        // `.awaiting` after the resolver's freshness window; here we just
-        // clear the held value+timestamp so stale numbers can't linger in
-        // memory across a long silence. Preserves ADR-0010: no fabricated
-        // values. Compared against the sample-time timestamp (not receipt
-        // time) so a stalled stream can't hide behind a fresh receipt clock.
-        let freshnessLimit = HeartRateStateResolver.defaultFreshnessLimit
-        let checkInterval: Duration = .seconds(5)
-        while !Task.isCancelled {
-            try? await Task.sleep(for: checkInterval)
-            if let receivedAt = heartRateReceivedAt,
-               Date().timeIntervalSince(receivedAt) > freshnessLimit {
-                currentHeartRate = nil
-                heartRateReceivedAt = nil
-                TelemetryService.shared.trackNonisolated(
-                    .watchHeartRateStreamEvent(
-                        event: "stale_timeout",
-                        sampleCount: receivedHRSampleCount
-                    )
-                )
-            }
-        }
+        coordinator.pushWatchWorkoutStateIfNeeded()
     }
     #endif
 
     private func setupWorkout() {
-        guard workout == nil else { return }
-
-        let result = WorkoutResolver.resolve(
-            source: source,
-            startTime: startTime,
-            using: modelContext
-        )
-        workout = result.workout
-        let ordered = (result.workout.exercises ?? []).sorted { $0.order < $1.order }
-        selectedExerciseID = ordered.first(where: { ($0.sets ?? []).contains(where: { !$0.isCompleted }) })?.persistentModelID
-            ?? ordered.last?.persistentModelID
-        startTime = result.startTime
-
-        if case .resume = source {
-            let exerciseCount = result.workout.exercises?.count ?? 0
-            let setCount = result.workout.exercises?
-                .reduce(0) { $0 + ($1.sets?.count ?? 0) } ?? 0
-            logger.info("Workout resumed: exerciseCount=\(exerciseCount), setCount=\(setCount)")
-        }
-
-        TelemetryService.shared.trackNonisolated(
-            .workoutStarted(source: TelemetryHelpers.sourceIdentifier(source))
-        )
-
+        coordinator.ensureWorkoutResolved(source: source, using: modelContext)
         #if !os(macOS)
-        userMaxHeartRate = healthKitService.resolveUserMaxHeartRate()
-        if !Self.isRunningUnderXCTest {
-            let manager = healthKitService.makeWorkoutSessionManager()
-            sessionManager = manager
-            pushWatchWorkoutStateIfNeeded()
-        }
+        coordinator.prepareWatchSessionIfNeeded(healthKitService: healthKitService)
         #endif
     }
 
@@ -2435,6 +2272,7 @@ struct ActiveWorkoutView: View {
     private func finishWorkout() {
         guard !isFinishingWorkout, let workout else { return }
         isFinishingWorkout = true
+        coordinator.isFinishingWorkout = true
         restTimer.cancelRestForWorkoutEnd()
         // MY-1420: an undo pending at finish would try to reinsert into a
         // workout that is already closed out — close the window instead.
@@ -2458,6 +2296,7 @@ struct ActiveWorkoutView: View {
         #if !os(macOS)
         pushWatchWorkoutStateIfNeeded()
         if workout.healthKitUUID != nil {
+            coordinator.clearCompletedOrDiscardedSession()
             dismiss()
             return
         }
@@ -2468,6 +2307,7 @@ struct ActiveWorkoutView: View {
         let sampleCount = receivedHRSampleCount
         Task { @MainActor in
             if workout.healthKitUUID != nil {
+                coordinator.clearCompletedOrDiscardedSession()
                 dismiss()
                 return
             }
@@ -2504,32 +2344,19 @@ struct ActiveWorkoutView: View {
                     .healthKitWorkoutSaved(source: saveSource, status: statusIdentifier)
                 )
             }
+            coordinator.clearCompletedOrDiscardedSession()
             dismiss()
         }
         return
         #else
+        coordinator.clearCompletedOrDiscardedSession()
         dismiss()
         #endif
     }
 
     private func discardWorkout() {
         guard !isFinishingWorkout else { return }
-        restTimer.cancelRestForWorkoutEnd()
-        // MY-1420: same reasoning as `finishWorkout` — the workout the
-        // snapshot belongs to is about to be deleted.
-        undoController.clear()
-        #if !os(macOS)
-        if let manager = sessionManager {
-            Task { await manager.endSession(save: false) }
-        }
-        #endif
-        if let workout {
-            modelContext.delete(workout)
-            // MY-1088: pre-existing behavior, tracked separately.
-            // swiftlint:disable:next silent_model_save
-            try? modelContext.save()
-        }
-        TelemetryService.shared.trackNonisolated(.workoutDiscarded)
+        coordinator.discardActiveWorkout(using: modelContext)
         dismiss()
     }
 }

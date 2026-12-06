@@ -26,10 +26,24 @@ struct CrashRecoveryModifier: ViewModifier {
     /// in the chain sit outside that writer and would receive a fresh
     /// `AppNavigation`. Taking the dependency by value avoids that gap.
     let navigation: AppNavigation
+    /// Optional root active-workout coordinator. When provided, "Resume"
+    /// routes directly into `workoutCoordinator.resume(workout, using: modelContext)`
+    /// so crash recovery uses the single root presentation pipeline.
+    let workoutCoordinator: ActiveWorkoutCoordinator?
     /// Injectable persistence hook so tests can simulate `modelContext.save()`
     /// failure without mocking SwiftData. `nil` (the default) uses the real
     /// `modelContext.save()`.
     var saveOverride: (() throws -> Void)?
+
+    init(
+        navigation: AppNavigation,
+        workoutCoordinator: ActiveWorkoutCoordinator? = nil,
+        saveOverride: (() throws -> Void)? = nil
+    ) {
+        self.navigation = navigation
+        self.workoutCoordinator = workoutCoordinator
+        self.saveOverride = saveOverride
+    }
     @State private var didCheck = false
     @State private var pendingOrphan: Workout?
     @State private var showAlert = false
@@ -133,7 +147,9 @@ struct CrashRecoveryModifier: ViewModifier {
         guard !didCheck else { return }
         didCheck = true
 
+        let activeWorkoutID = workoutCoordinator?.workout?.persistentModelID
         let orphans = CrashRecoveryService.findOrphans(in: modelContext)
+            .filter { $0.persistentModelID != activeWorkoutID }
         logger.info("Crash recovery check: unfinishedCount=\(orphans.count, privacy: .public)")
         guard !orphans.isEmpty else { return }
 
@@ -165,8 +181,12 @@ struct CrashRecoveryModifier: ViewModifier {
     private func handleResume() {
         guard let workout = pendingOrphan else { return }
         logger.info("Crash recovery action: choice=resume")
-        navigation.crashRecoveryResume = workout
-        navigation.selectedTab = .workout
+        if let workoutCoordinator {
+            workoutCoordinator.resume(workout, using: modelContext)
+        } else {
+            navigation.crashRecoveryResume = workout
+            navigation.selectedTab = .workout
+        }
         clearAlertState()
     }
 
@@ -277,11 +297,19 @@ struct CrashRecoveryModifier: ViewModifier {
 extension View {
     /// Attaches the crash recovery detection + alert to a view.
     ///
-    /// - Parameter navigation: The shared navigation observable. Pass the
-    ///   same instance you supply to `.environment(navigation)` so that the
-    ///   "Resume" choice can route through `crashRecoveryResume` /
-    ///   `selectedTab`.
-    func detectsCrashRecovery(navigation: AppNavigation) -> some View {
-        modifier(CrashRecoveryModifier(navigation: navigation))
+    /// - Parameters:
+    ///   - navigation: The shared navigation observable.
+    ///   - workoutCoordinator: Optional root `ActiveWorkoutCoordinator` so
+    ///     resuming routes directly into the single root presentation pipeline.
+    func detectsCrashRecovery(
+        navigation: AppNavigation,
+        workoutCoordinator: ActiveWorkoutCoordinator? = nil
+    ) -> some View {
+        modifier(
+            CrashRecoveryModifier(
+                navigation: navigation,
+                workoutCoordinator: workoutCoordinator
+            )
+        )
     }
 }
