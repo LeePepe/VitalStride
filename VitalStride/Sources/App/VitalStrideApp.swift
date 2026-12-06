@@ -150,6 +150,7 @@ struct VitalStrideApp: App {
                     DataStoreErrorView(errorMessage: containerError ?? "Unknown error")
                 }
             }
+            .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
             .environment(\.flightStore, flightStore)
             .onChange(of: scenePhase) { _, newPhase in
                 guard newPhase == .background, let blobTelemetryProvider else { return }
