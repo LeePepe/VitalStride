@@ -175,6 +175,43 @@ struct ActiveWorkoutFocusStageView: View {
                             onAddSet: onAddSet
                         )
                     } else {
+                        if let onMinimize {
+                            HStack {
+                                Button(action: onMinimize) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "chevron.down")
+                                            .font(.caption.weight(.bold))
+                                        Text(
+                                            String(
+                                                localized: "active_workout.minimize",
+                                                defaultValue: "Minimize",
+                                                comment: "Minimize active workout into floating mini bar"
+                                            )
+                                        )
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(workoutSecondaryGroupedBackground.opacity(0.85), in: Capsule())
+                                    .padding(.vertical, 6)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(
+                                    String(
+                                        localized: "active_workout.minimize.a11y",
+                                        defaultValue: "Minimize workout",
+                                        comment: "VoiceOver label for top-left minimize workout button"
+                                    )
+                                )
+                                .accessibilityIdentifier("activeWorkout.minimizeButton")
+                                Spacer(minLength: 0)
+                            }
+                        }
                         FocusCompletedCard(
                             layoutVariant: layoutVariant,
                             palette: palette,

@@ -261,7 +261,7 @@ struct ActiveWorkoutView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if displayMode != .focus || dockToggleVariant == .v03HeaderRightTogglePureDock {
+                if displayMode != .focus || sortedExercises.isEmpty || dockToggleVariant == .v03HeaderRightTogglePureDock {
                     workoutTopChrome
                 }
                 workoutContent
@@ -370,19 +370,19 @@ struct ActiveWorkoutView: View {
                 await restTimer.handleTimerTask()
             }
             .onChange(of: restTimer.phase) { _, phase in
-                if phase == .completed {
-                    HapticManager.trigger(.restCompleted)
-                    restCompletedPresenter.captureCompleted()
-                    if displayMode == .focus, let workout {
-                        focusedSetID = WorkoutDualModeEngine.nextIncompleteStep(after: focusedSetID, in: workout)?.set.persistentModelID
-                    }
-                } else if phase == .resting, restCompletedPresenter.isBuffered {
-                    restCompletedPresenter.dismiss()
+                if !coordinator.isRootManaged {
+                    coordinator.handleRestPhaseChange(phase, isFocusMode: displayMode == .focus)
+                    #if !os(macOS)
+                    pushWatchWorkoutStateIfNeeded()
+                    #endif
                 }
-                pushWatchWorkoutStateIfNeeded()
             }
             .onChange(of: restTimer.restEndDate) { _, _ in
-                pushWatchWorkoutStateIfNeeded()
+                if !coordinator.isRootManaged {
+                    #if !os(macOS)
+                    pushWatchWorkoutStateIfNeeded()
+                    #endif
+                }
             }
             .onChange(of: bottomSnackbarSlot) { _, newSlot in
                 if newSlot == .rest {

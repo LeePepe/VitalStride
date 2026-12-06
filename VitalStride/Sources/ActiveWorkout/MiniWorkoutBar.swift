@@ -50,6 +50,9 @@ struct MiniWorkoutBar: View {
 
                             if let restRemainingSeconds {
                                 restCountdownPill(remainingSeconds: restRemainingSeconds)
+                            } else if coordinator.restTimer.phase == .completed
+                                || coordinator.restCompletedPresenter.isBuffered {
+                                restCompletedPill
                             }
                         }
                     }
@@ -131,6 +134,29 @@ struct MiniWorkoutBar: View {
             Capsule().strokeBorder(theme.primary.primaryBorder.opacity(0.6), lineWidth: 0.75)
         }
         .accessibilityIdentifier("miniWorkoutBar.restBadge")
+    }
+
+    private var restCompletedPill: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "checkmark.circle.fill")
+                .font(.caption2.weight(.semibold))
+                .accessibilityHidden(true)
+            Text(
+                String(
+                    localized: "mini_workout_bar.rest_completed",
+                    defaultValue: "Rest Done",
+                    comment: "Short rest-completed badge inside mini workout bar"
+                )
+            )
+                .font(.caption2.weight(.semibold))
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+        }
+        .foregroundStyle(theme.success)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 3)
+        .background(theme.success.opacity(0.14), in: Capsule())
+        .accessibilityIdentifier("miniWorkoutBar.restCompletedBadge")
     }
 
     private var resumePillBadge: some View {

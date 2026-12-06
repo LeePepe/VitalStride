@@ -220,6 +220,41 @@ struct ActiveWorkoutCoordinatorTests {
         #expect(MiniWorkoutBar.formatRestCountdown(remainingSeconds: 125) == "02:05")
     }
 
+    @Test("Rest timer completion while minimized buffers completion state and advances focus cursor")
+    func minimizedRestTimerExpiryCapturesCompletion() throws {
+        let (_, context) = try makeTestContext()
+        let coordinator = ActiveWorkoutCoordinator()
+        coordinator.start(source: .blank, using: context)
+        let workout = try #require(coordinator.workout)
+
+        let exercise = seedExercise(in: context)
+        let we = WorkoutExercise(order: 0, exercise: exercise)
+        we.workout = workout
+        let set1 = ExerciseSet(order: 0, weight: 60, reps: 10, setType: .working, isCompleted: true)
+        let set2 = ExerciseSet(order: 1, weight: 65, reps: 8, setType: .working, isCompleted: false)
+        set1.workoutExercise = we
+        set2.workoutExercise = we
+        context.insert(we)
+        context.insert(set1)
+        context.insert(set2)
+        try context.save()
+
+        coordinator.selectedExerciseID = we.persistentModelID
+        coordinator.focusedSetID = set1.persistentModelID
+        coordinator.restTimer.startRest(duration: 60)
+        coordinator.minimize()
+
+        // Simulate rest timer reaching .completed while ActiveWorkoutView is dismissed
+        coordinator.handleRestPhaseChange(.completed, isFocusMode: true)
+        #expect(coordinator.hasMinimizedWorkout == true)
+        #expect(coordinator.restCompletedPresenter.isBuffered == true)
+        #expect(coordinator.focusedSetID == set2.persistentModelID)
+
+        // Starting a fresh rest timer dismisses buffered completion state
+        coordinator.handleRestPhaseChange(.resting, isFocusMode: true)
+        #expect(coordinator.restCompletedPresenter.isBuffered == false)
+    }
+
     @Test("Single root presentation pipeline and privacy logging compliance")
     func singleRootPresentationAndPrivacyCompliance() throws {
         let repoRoot = URL(fileURLWithPath: #filePath)

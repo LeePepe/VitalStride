@@ -300,6 +300,22 @@ final class ActiveWorkoutCoordinator {
         #endif
     }
 
+    /// Handles rest-timer phase transitions regardless of whether
+    /// `ActiveWorkoutView` is currently expanded or minimized.
+    func handleRestPhaseChange(_ phase: RestPhase, isFocusMode: Bool = false) {
+        if phase == .completed {
+            HapticManager.trigger(.restCompleted)
+            restCompletedPresenter.captureCompleted()
+            if isFocusMode, let workout {
+                focusedSetID = WorkoutDualModeEngine
+                    .nextIncompleteStep(after: focusedSetID, in: workout)?
+                    .set.persistentModelID
+            }
+        } else if phase == .resting, restCompletedPresenter.isBuffered {
+            restCompletedPresenter.dismiss()
+        }
+    }
+
     // MARK: - Internal Session Activation
 
     private func resolveAndActivate(

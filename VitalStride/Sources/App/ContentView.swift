@@ -173,6 +173,19 @@ struct ContentView: View {
         .task(id: workoutCoordinator.restTimer.restEndDate) {
             await workoutCoordinator.restTimer.handleTimerTask()
         }
+        .onChange(of: workoutCoordinator.restTimer.phase) { _, phase in
+            let storedMode = UserDefaults.standard.string(forKey: "activeWorkoutDisplayMode")
+            let isFocus = storedMode == WorkoutDisplayMode.focus.rawValue
+            workoutCoordinator.handleRestPhaseChange(phase, isFocusMode: isFocus)
+            #if !os(macOS)
+            workoutCoordinator.pushWatchWorkoutStateIfNeeded()
+            #endif
+        }
+        #if !os(macOS)
+        .onChange(of: workoutCoordinator.restTimer.restEndDate) { _, _ in
+            workoutCoordinator.pushWatchWorkoutStateIfNeeded()
+        }
+        #endif
         #if !os(macOS)
         .task(id: workoutCoordinator.workout?.persistentModelID) {
             await workoutCoordinator.runWatchWorkoutObservers(healthKitService: healthKitService)

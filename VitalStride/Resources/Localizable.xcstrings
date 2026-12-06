@@ -5432,6 +5432,23 @@
         }
       }
     },
+    "mini_workout_bar.rest_completed": {
+      "comment": "Short rest-completed badge inside mini workout bar",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Rest Done"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "休息结束"
+          }
+        }
+      }
+    },
     "mini_workout_bar.rest_prefix": {
       "comment": "Short rest countdown prefix inside mini workout bar",
       "localizations": {
