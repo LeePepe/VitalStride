@@ -7,9 +7,13 @@ enum ExerciseSeeder {
     private static let logger = Logger(subsystem: "com.vitalstride", category: "ExerciseSeeder")
     private static let upstreamSource = "hasaneyldrm/exercises-dataset"
     private static let vitalStrideSource = "vitalstride"
-    private static let validatedCatalogVersions: Set<String> = ["5", "6"]
-    private static let pruningCatalogVersions: Set<String> = ["6"]
+    private static let validatedCatalogVersions: Set<String> = ["5", "6", "7"]
+    private static let pruningCatalogVersions: Set<String> = ["6", "7"]
+    private static let vitalStrideEquipmentSyncVersions: Set<String> = ["7"]
+    private static let splitSourceDataVersions: Set<String> = ["7"]
     private static let requiredInstructionLanguages: Set<String> = ["en", "es", "fr", "hi", "it", "ko", "pl", "ru", "tr", "zh"]
+    static let catalogResourceName = "exercises-catalog"
+    static let sourceDataResourceName = "exercises-source-data"
     private static let boundedV5ChineseNameIDs: Set<String> = [
         "bb6fc1a3-3e20-557f-99ff-60748b8e9e4e",
         "965212cf-b562-5e0b-b3c5-6af8c49b3562",
@@ -40,6 +44,8 @@ enum ExerciseSeeder {
     struct ExerciseCatalog: Decodable {
         let version: String
         let exercises: [ExerciseDTO]
+        let equipmentKeywords: [String: [String]]?
+        let searchSynonymGroups: [[String]]?
     }
 
     struct ExerciseDTO: Decodable {
@@ -55,6 +61,7 @@ enum ExerciseSeeder {
         let defaultWeightHigh: Double?
         let mediaKey: String?
         let legacyNames: [String]?
+        let searchKeywords: [String]?
         let source: String?
         let sourceData: ExerciseSourceDTO?
     }
@@ -100,8 +107,8 @@ enum ExerciseSeeder {
         userDefaults: UserDefaults = .standard,
         bundle: Bundle = .main
     ) {
-        guard let url = bundle.url(forResource: "exercises", withExtension: "json") else {
-            logger.error("exercises.json not found in bundle")
+        guard let url = bundle.url(forResource: catalogResourceName, withExtension: "json") else {
+            logger.error("exercises-catalog.json not found in bundle")
             return
         }
         do {
@@ -115,12 +122,14 @@ enum ExerciseSeeder {
     static func seed(
         context: ModelContext,
         userDefaults: UserDefaults,
-        catalogData: Data
+        catalogData: Data,
+        sourceData: Data? = nil
     ) throws {
         try seed(
             context: context,
             userDefaults: userDefaults,
             catalogData: catalogData,
+            sourceData: sourceData,
             save: { try $0.save() }
         )
     }
@@ -129,11 +138,15 @@ enum ExerciseSeeder {
         context: ModelContext,
         userDefaults: UserDefaults,
         catalogData: Data,
+        sourceData: Data? = nil,
         save: (ModelContext) throws -> Void
     ) throws {
         let storedVersion = userDefaults.string(forKey: seedVersionKey)
         let catalog = try JSONDecoder().decode(ExerciseCatalog.self, from: catalogData)
-        try validateCatalogIfNeeded(catalog)
+        let externalSourceDataByID = try sourceData.map {
+            try JSONDecoder().decode([String: ExerciseSourceDTO].self, from: $0)
+        }
+        try validateCatalogIfNeeded(catalog, externalSourceDataByID: externalSourceDataByID)
         let catalogIDs = Set(catalog.exercises.map(\.id))
 
         do {
@@ -141,10 +154,11 @@ enum ExerciseSeeder {
                 try migrateExistingPresets(context: context, dtos: catalog.exercises)
             }
 
-            // Run before the same-version fast path so existing v5 installations
-            // and later CloudKit arrivals receive the narrowly scoped correction.
+            // Run before the same-version fast path so existing installations
+            // and later CloudKit arrivals receive narrowly scoped corrections.
             let repairedCalfMuscles = try repairCalfRaiseMuscles(context: context, catalog: catalog)
             let repairedChineseNames = try repairBoundedV5ChineseNames(context: context, catalog: catalog)
+            let repairedVitalStrideEquipment = try syncVitalStrideEquipment(context: context, catalog: catalog)
             if storedVersion == catalog.version {
                 let presetDescriptor = FetchDescriptor<Exercise>(
                     predicate: #Predicate { $0.presetId != nil }
@@ -170,7 +184,9 @@ enum ExerciseSeeder {
                         && existingIDs == catalogIDs
                 }
                 if isSameVersionReady {
-                    if repairedCalfMuscles || repairedChineseNames { try save(context) }
+                    if repairedCalfMuscles || repairedChineseNames || repairedVitalStrideEquipment {
+                        try save(context)
+                    }
                     logger.debug("Seed skipped: version \(catalog.version) unchanged")
                     return
                 }
@@ -360,7 +376,7 @@ enum ExerciseSeeder {
                     continue
                 }
             }
-            if version == "6", !hasProtectedWorkoutSource,
+            if version == "6" || version == "7", !hasProtectedWorkoutSource,
                exercise.nameZh == exercise.nameEn || exercise.nameZh.contains("в°") || exercise.nameEn.contains("в°") {
                 exercise.nameZh = dto.nameZh
             }
@@ -426,11 +442,46 @@ enum ExerciseSeeder {
         return insertedCount
     }
 
-    private static func validateCatalogIfNeeded(_ catalog: ExerciseCatalog) throws {
+    private static func syncVitalStrideEquipment(
+        context: ModelContext,
+        catalog: ExerciseCatalog
+    ) throws -> Bool {
+        guard vitalStrideEquipmentSyncVersions.contains(catalog.version) else { return false }
+
+        let equipmentByID = Dictionary(
+            catalog.exercises.compactMap { dto -> (String, Equipment)? in
+                guard dto.source == vitalStrideSource else { return nil }
+                return (dto.id, dto.equipment)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard !equipmentByID.isEmpty else { return false }
+
+        let descriptor = FetchDescriptor<Exercise>(
+            predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
+        )
+        var changed = false
+        for exercise in try context.fetch(descriptor) {
+            guard let presetID = exercise.presetId,
+                  let canonicalEquipment = equipmentByID[presetID],
+                  exercise.equipment != canonicalEquipment else {
+                continue
+            }
+            exercise.equipment = canonicalEquipment
+            changed = true
+        }
+        return changed
+    }
+
+    private static func validateCatalogIfNeeded(
+        _ catalog: ExerciseCatalog,
+        externalSourceDataByID: [String: ExerciseSourceDTO]?
+    ) throws {
         guard validatedCatalogVersions.contains(catalog.version) else { return }
 
         var seenExerciseIDs = Set<String>()
         var seenSourceIDs = Set<String>()
+        let allowsSplitSourceData = splitSourceDataVersions.contains(catalog.version)
 
         for dto in catalog.exercises {
             guard seenExerciseIDs.insert(dto.id).inserted else {
@@ -443,7 +494,11 @@ enum ExerciseSeeder {
 
             switch source {
             case upstreamSource:
-                guard let sourceData = dto.sourceData else {
+                let resolvedSourceData = dto.sourceData ?? externalSourceDataByID?[dto.id]
+                guard let sourceData = resolvedSourceData else {
+                    if allowsSplitSourceData && externalSourceDataByID == nil {
+                        continue
+                    }
                     throw SeedError.missingSourceData(dto.id)
                 }
 

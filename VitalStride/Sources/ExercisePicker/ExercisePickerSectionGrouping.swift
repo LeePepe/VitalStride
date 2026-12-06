@@ -9,6 +9,7 @@ struct ExerciseTrainingHistoryStats: Equatable, Sendable {
 
 struct ExercisePickerCardSnapshot: Identifiable, Equatable, Sendable {
     let id: PersistentIdentifier
+    let presetId: String?
     let nameEn: String
     let nameZh: String
     let localizedName: String
@@ -26,6 +27,7 @@ struct ExercisePickerCardSnapshot: Identifiable, Equatable, Sendable {
         trainingStats: ExerciseTrainingHistoryStats? = nil
     ) {
         self.id = exercise.persistentModelID
+        self.presetId = exercise.presetId
         self.nameEn = exercise.nameEn
         self.nameZh = exercise.nameZh
         self.localizedName = exercise.localizedName
@@ -97,7 +99,8 @@ enum ExercisePickerSectionGrouping {
     static func groupedSnapshotSections(
         from snapshots: [ExercisePickerCardSnapshot],
         muscleGroup: MuscleGroup? = nil,
-        searchText: String = ""
+        searchText: String = "",
+        aliasIndex: ExerciseSearchAliasIndex = .shared
     ) -> [(ExerciseSection, [ExercisePickerCardSnapshot])] {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasSearch = !trimmed.isEmpty
@@ -111,9 +114,13 @@ enum ExercisePickerSectionGrouping {
             }
 
             if hasSearch {
-                let matchesSearch =
-                    snapshot.nameEn.localizedCaseInsensitiveContains(trimmed) ||
-                    snapshot.nameZh.localizedCaseInsensitiveContains(trimmed)
+                let matchesSearch = aliasIndex.matches(
+                    query: trimmed,
+                    nameEn: snapshot.nameEn,
+                    nameZh: snapshot.nameZh,
+                    equipment: snapshot.equipment,
+                    presetId: snapshot.presetId
+                )
                 if !matchesSearch {
                     continue
                 }
@@ -131,7 +138,8 @@ enum ExercisePickerSectionGrouping {
     static func groupedSections(
         from exercises: [Exercise],
         muscleGroup: MuscleGroup? = nil,
-        searchText: String = ""
+        searchText: String = "",
+        aliasIndex: ExerciseSearchAliasIndex = .shared
     ) -> [(ExerciseSection, [Exercise])] {
         let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         let hasSearch = !trimmed.isEmpty
@@ -145,9 +153,13 @@ enum ExercisePickerSectionGrouping {
             }
 
             if hasSearch {
-                let matchesSearch =
-                    exercise.nameEn.localizedCaseInsensitiveContains(trimmed) ||
-                    exercise.nameZh.localizedCaseInsensitiveContains(trimmed)
+                let matchesSearch = aliasIndex.matches(
+                    query: trimmed,
+                    nameEn: exercise.nameEn,
+                    nameZh: exercise.nameZh,
+                    equipment: exercise.equipment,
+                    presetId: exercise.presetId
+                )
                 if !matchesSearch {
                     continue
                 }
