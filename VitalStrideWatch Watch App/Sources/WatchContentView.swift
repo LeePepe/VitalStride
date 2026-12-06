@@ -301,6 +301,12 @@ final class WatchWorkoutLifecycleViewModel: ObservableObject {
         }
     }
 
+    /// Synchronize lifecycle back to `.idle` when the in-workout Controls page
+    /// ends and saves the session directly through `WatchWorkoutViewModel`.
+    func markSessionEnded() {
+        state = .idle
+    }
+
     private func isFailed(_ state: State) -> Bool {
         if case .failed = state { return true }
         return false
@@ -423,24 +429,11 @@ struct StrengthWorkoutView: View {
     var body: some View {
         Group {
             if viewModel.state == .active {
-                WatchInWorkoutView(viewModel: displayModel)
-                    .navigationBarBackButtonHidden(true)
-                    .toolbar {
-                        ToolbarItem(placement: .cancellationAction) {
-                            Button(role: .destructive) {
-                                viewModel.endWorkoutTapped(save: true)
-                            } label: {
-                                Image(systemName: "stop.fill")
-                                    .accessibilityLabel(
-                                        String(
-                                            localized: "watch.controls.end",
-                                            defaultValue: "End workout",
-                                            comment: "Watch: end workout toolbar"
-                                        )
-                                    )
-                            }
-                        }
-                    }
+                WatchInWorkoutView(
+                    viewModel: displayModel,
+                    onSessionEnded: { viewModel.markSessionEnded() }
+                )
+                .navigationBarBackButtonHidden(true)
             } else {
                 VStack(spacing: 12) {
                     headerView

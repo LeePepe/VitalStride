@@ -318,4 +318,45 @@ final class WatchWorkoutDisplayStateTests: XCTestCase {
         XCTAssertEqual(after.averageBPM, 115)
         XCTAssertEqual(after.peakBPM, 135)
     }
+
+    // MARK: Vertical paging extensions (activeEnergyKcal, isPaused, restEndsAt, upNext)
+
+    func test_withSnapshot_projectsUpNextAndRestEndsAt_andPreservesEnergyAndPaused() {
+        let restEnd = Date(timeIntervalSince1970: 1_700_000_075)
+        let extended = WorkoutStateSnapshot(
+            workoutID: UUID(),
+            currentExerciseID: UUID(),
+            currentExerciseName: "Back Squat",
+            sets: [setAlpha, setBeta, setGamma],
+            elapsedSeconds: 320,
+            progress: WorkoutStateSnapshot.Progress(completedSetCount: 5, totalSetCount: 12),
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            nextExerciseName: "Romanian Deadlift",
+            nextExerciseSummary: "4 sets · 80 kg × 10",
+            restEndsAt: restEnd
+        )
+        let seeded = WatchWorkoutDisplayState.initial
+            .with(activeEnergyKcal: 246)
+            .with(isPaused: true)
+        let projected = seeded.with(snapshot: extended)
+
+        XCTAssertEqual(projected.nextExerciseName, "Romanian Deadlift")
+        XCTAssertEqual(projected.nextExerciseSummary, "4 sets · 80 kg × 10")
+        XCTAssertEqual(projected.restEndsAt, restEnd)
+        XCTAssertEqual(projected.activeEnergyKcal, 246)
+        XCTAssertTrue(projected.isPaused)
+    }
+
+    func test_withActiveEnergyAndPaused_replaceOnlyNamedSlice() {
+        let seeded = WatchWorkoutDisplayState.initial.with(snapshot: snapshot)
+        let withEnergy = seeded.with(activeEnergyKcal: 185)
+        XCTAssertEqual(withEnergy.activeEnergyKcal, 185)
+        XCTAssertFalse(withEnergy.isPaused)
+        XCTAssertEqual(withEnergy.elapsedSeconds, 42)
+
+        let paused = withEnergy.with(isPaused: true)
+        XCTAssertTrue(paused.isPaused)
+        XCTAssertEqual(paused.activeEnergyKcal, 185)
+        XCTAssertEqual(paused.elapsedSeconds, 42)
+    }
 }
