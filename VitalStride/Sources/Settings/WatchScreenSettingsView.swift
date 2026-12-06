@@ -343,7 +343,7 @@ struct WatchScreenSettingsView: View {
         switch status {
         case .ok: return theme.success
         case .warning: return theme.warning
-        case .error: return theme.heartAlertText
+        default: return theme.heartAlertText
         }
     }
 
