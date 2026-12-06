@@ -1,4 +1,3 @@
-// swiftlint:disable no_hardcoded_chinese
 import AptabaseAdapter
 import DesignKit
 import HealthKit
@@ -73,13 +72,27 @@ struct VitalStrideWatchApp: App {
                         .modelContainer(container)
                 } else {
                     VStack(spacing: 8) {
-                        DataStoreErrorView(errorMessage: containerError ?? "Unknown error")
-                        Button(String(localized: "重试", comment: "Retry loading watch data store"), action: retryLoadContainer)
-                            .buttonStyle(.borderedProminent)
+                        DataStoreErrorView(
+                            errorMessage: containerError
+                                ?? String(
+                                    localized: "watch.error.unknown",
+                                    defaultValue: "Unknown error",
+                                    comment: "Watch fallback data store error"
+                                )
+                        )
+                        Button(
+                            String(
+                                localized: "watch.common.retry",
+                                defaultValue: "Retry",
+                                comment: "Retry loading watch data store"
+                            ),
+                            action: retryLoadContainer
+                        )
+                        .buttonStyle(.borderedProminent)
                     }
                 }
             }
-            .designTheme(seed: .teal, neutral: .slate)
+            .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
         }
     }
 }

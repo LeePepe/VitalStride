@@ -63,6 +63,7 @@ public final class WatchWorkoutViewModel: ObservableObject {
 
     private let manager: any WorkoutSessionManaging
     private let sender: any WatchSetCompletedSending
+    private let maxHeartRate: Int
     private let clock: @Sendable () -> Date
     private let logger = Logger(subsystem: "com.vitalstride", category: "WatchWorkoutVM")
 
@@ -89,10 +90,12 @@ public final class WatchWorkoutViewModel: ObservableObject {
     public init(
         manager: any WorkoutSessionManaging,
         sender: any WatchSetCompletedSending,
+        maxHeartRate: Int = HeartRateZoneCalculator.defaultFallbackMaxHR,
         clock: @escaping @Sendable () -> Date = Date.init
     ) {
         self.manager = manager
         self.sender = sender
+        self.maxHeartRate = maxHeartRate
         self.clock = clock
     }
 
@@ -101,11 +104,13 @@ public final class WatchWorkoutViewModel: ObservableObject {
     /// manager) and set-completed (outward from the VM).
     public convenience init(
         manager: any WorkoutSessionManaging,
-        toPhoneSender: any WatchToPhoneSending
+        toPhoneSender: any WatchToPhoneSending,
+        maxHeartRate: Int = HeartRateZoneCalculator.defaultFallbackMaxHR
     ) {
         self.init(
             manager: manager,
-            sender: WatchToPhoneSetCompletedAdapter(underlying: toPhoneSender)
+            sender: WatchToPhoneSetCompletedAdapter(underlying: toPhoneSender),
+            maxHeartRate: maxHeartRate
         )
     }
 
@@ -237,8 +242,8 @@ public final class WatchWorkoutViewModel: ObservableObject {
     }
 
     private func applyLocalHR(_ payload: LiveHeartRatePayload) {
-        // Never log bpm. HR aggregate maintenance runs on the main
-        // actor because the VM's snapshot lives here.
+        // Never log bpm, age, or maxHeartRate (§Constitution I). HR aggregate
+        // maintenance runs on the main actor because the VM's snapshot lives here.
         guard payload.isPhysiologicallyPlausible else {
             logger.info("watch_vm_hr_rejected reason=implausible")
             return
@@ -248,34 +253,34 @@ public final class WatchWorkoutViewModel: ObservableObject {
         hrSampleSum += payload.bpm
         let mean = Int((hrSampleSum / Double(hrSampleCount)).rounded())
         let peak = max(display.peakBPM ?? bpmInt, bpmInt)
-        // Zone is not carried by the local stream — the iPhone would
-        // push zone alongside HR post-MY-1290; until then, .connected
-        // renders with a nil zone (pill hidden per spec §6a).
-        let nextHR: HRDisplayState = .connected(bpm: bpmInt, zone: nil)
+        let zone = HeartRateZoneCalculator.zone(
+            forBPM: bpmInt,
+            maxHeartRate: maxHeartRate
+        ).rawValue
+        let nextHR: HRDisplayState = .connected(bpm: bpmInt, zone: zone)
         display = display.with(hr: nextHR).withAvgPeak(bpm: bpmInt, runningMean: mean, peak: peak)
-        logger.info("watch_vm_hr_sample count=\(self.hrSampleCount, privacy: .public)")
+        logger.info("watch_vm_hr_sample count=\(self.hrSampleCount, privacy: .public) zone=\(zone, privacy: .public)")
     }
 
     private func applyConnectionState(_ state: WatchConnectionState) {
         display = display.with(connection: state)
-        // Emit the three-state HR transition per spec §6a. Connection is
-        // the sole signal for `.notConnected` / `.connectedNoData`; a
-        // `.connected(bpm, zone)` value is only produced by `applyLocalHR`.
-        //
-        //   * reachable + no sample seen yet  → .connectedNoData
-        //   * reachable + sample already seen → keep last-good .connected
-        //   * !reachable                      → .notConnected (drop bpm)
-        //
-        // "Last-good on drop" would mask a real transport failure on the
-        // watch's own screen, so we surface `.notConnected` as soon as
-        // the connection is not reachable regardless of prior samples.
+        // Emit the three-state HR transition per spec §4 & design §7:
+        //   * If the Watch's own local sensor has already produced a live
+        //     sample (`.connected`), NEVER clobber it to `.notConnected`
+        //     merely because the companion phone screen locked
+        //     (`.unreachable`).
+        //   * Otherwise (no local sample yet):
+        //       - `.reachable` → `.connectedNoData` ("Collecting…")
+        //       - non-reachable → `.notConnected`
+        if case .connected = display.hr {
+            logger.info(
+                "watch_vm_connection_state state=\(String(describing: state), privacy: .public) preservedLocalHR=true"
+            )
+            return
+        }
         switch state {
         case .reachable:
-            if case .connected = display.hr {
-                // keep last-good bpm; a subsequent HR sample will refresh it
-            } else {
-                display = display.with(hr: .connectedNoData)
-            }
+            display = display.with(hr: .connectedNoData)
         case .unsupported, .notPaired, .notInstalled, .unreachable:
             display = display.with(hr: .notConnected)
         }

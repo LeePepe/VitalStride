@@ -88,26 +88,37 @@ final class WatchWorkoutViewModelTests: XCTestCase {
         XCTAssertEqual(vm.display.hr, .connectedNoData)
     }
 
-    func test_connection_unreachable_yieldsNotConnected_dropsBpm() async throws {
-        // Prime with a live HR sample so we can watch it drop on unreach.
-        await manager.yieldLocalHR(makeHR(bpm: 130))
-        try await waitForDisplay { $0.hr == .connected(bpm: 130, zone: nil) }
+    func test_connection_unreachable_beforeLocalSample_yieldsNotConnected() async throws {
+        await manager.yieldConnection(.reachable)
+        try await waitForDisplay { $0.hr == .connectedNoData }
 
         await manager.yieldConnection(.unreachable)
         try await waitForDisplay { $0.hr == .notConnected }
         XCTAssertEqual(vm.display.hr, .notConnected)
     }
 
+    func test_connection_unreachable_preservesLocalLiveHRAndZone() async throws {
+        // Spec §4 & Design §7: once the Watch's own local sensor has
+        // produced a live HR sample, companion phone `.unreachable`
+        // (e.g. phone screen locked) MUST NOT clobber the watch's local
+        // HR readout to `.notConnected`.
+        // Default fallback maxHR = 190 → 130 / 190 = 68.4% → Zone 2.
+        await manager.yieldLocalHR(makeHR(bpm: 130))
+        try await waitForDisplay { $0.hr == .connected(bpm: 130, zone: 2) }
+
+        await manager.yieldConnection(.unreachable)
+        try await waitForDisplay { $0.connection == .unreachable }
+        XCTAssertEqual(vm.display.hr, .connected(bpm: 130, zone: 2))
+    }
+
     func test_connection_reachableAfterLiveSample_keepsLastGoodHR() async throws {
+        // 128 / 190 = 67.3% → Zone 2.
         await manager.yieldLocalHR(makeHR(bpm: 128))
-        try await waitForDisplay { $0.hr == .connected(bpm: 128, zone: nil) }
+        try await waitForDisplay { $0.hr == .connected(bpm: 128, zone: 2) }
 
         await manager.yieldConnection(.reachable)
-        // Wait for the connection reducer to actually run (it writes
-        // `display.connection`), then assert HR was NOT clobbered.
-        // No fixed-time sleep — we key off a real state transition.
         try await waitForDisplay { $0.connection == .reachable }
-        XCTAssertEqual(vm.display.hr, .connected(bpm: 128, zone: nil))
+        XCTAssertEqual(vm.display.hr, .connected(bpm: 128, zone: 2))
     }
 
     func test_localHR_recomputesRunningAvgPeak() async throws {
@@ -122,17 +133,70 @@ final class WatchWorkoutViewModelTests: XCTestCase {
     }
 
     func test_localHR_rejectsImplausiblePayload() async throws {
-        // isPhysiologicallyPlausible: 30 <= bpm <= 220. Send an
-        // out-of-range value first, then a valid one. AsyncStream
-        // guarantees FIFO delivery, so once the valid follow-up lands
-        // we know the reducer already processed (and dropped) the
-        // implausible one. No fixed wall-clock wait.
+        // isPhysiologicallyPlausible: 30 <= bpm <= 220.
+        // 80 / 190 = 42.1% → Zone 1.
         await manager.yieldLocalHR(makeHR(bpm: 500))
         await manager.yieldLocalHR(makeHR(bpm: 80))
         try await waitForDisplay { $0.averageBPM == 80 }
         XCTAssertEqual(vm.display.averageBPM, 80)
         XCTAssertEqual(vm.display.peakBPM, 80)
-        XCTAssertEqual(vm.display.hr, .connected(bpm: 80, zone: nil))
+        XCTAssertEqual(vm.display.hr, .connected(bpm: 80, zone: 1))
+    }
+
+    func test_localHR_mapsZ1ThroughZ5Boundaries_defaultMaxHR190() async throws {
+        // Default fallback maxHR = 190:
+        //   Z1 (<60%):   113 bpm (59.47%) → zone 1
+        //   Z2 (60-69%): 114 bpm (60.00%) → zone 2
+        //   Z3 (70-79%): 133 bpm (70.00%) → zone 3
+        //   Z4 (80-89%): 152 bpm (80.00%) → zone 4
+        //   Z5 (>=90%):  171 bpm (90.00%) → zone 5
+        let cases: [(bpm: Double, expectedZone: Int)] = [
+            (113, 1),
+            (114, 2),
+            (133, 3),
+            (152, 4),
+            (171, 5),
+        ]
+        for (bpm, expectedZone) in cases {
+            await manager.yieldLocalHR(makeHR(bpm: bpm))
+            let bpmInt = Int(bpm)
+            try await waitForDisplay { $0.hr == .connected(bpm: bpmInt, zone: expectedZone) }
+            XCTAssertEqual(vm.display.hr, .connected(bpm: bpmInt, zone: expectedZone))
+        }
+    }
+
+    func test_localHR_usesInjectedCustomMaxHeartRate() async throws {
+        let customManager = FakeWorkoutSessionManager()
+        let customVM = WatchWorkoutViewModel(
+            manager: customManager,
+            sender: sender,
+            maxHeartRate: 180,
+            clock: { [fixedClock] in fixedClock }
+        )
+        customVM.start()
+        defer { customVM.stop() }
+
+        try await withTimeout(seconds: 2.0) {
+            try await customManager.awaitAllSubscribersReady()
+        }
+
+        // At maxHR = 180:
+        //   126 / 180 = 70.0% → Zone 3
+        //   162 / 180 = 90.0% → Zone 5
+        await customManager.yieldLocalHR(makeHR(bpm: 126))
+        let deadline1 = Date().addingTimeInterval(2.0)
+        while customVM.display.hr != .connected(bpm: 126, zone: 3) && Date() < deadline1 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(customVM.display.hr, .connected(bpm: 126, zone: 3))
+
+        await customManager.yieldLocalHR(makeHR(bpm: 162))
+        let deadline2 = Date().addingTimeInterval(2.0)
+        while customVM.display.hr != .connected(bpm: 162, zone: 5) && Date() < deadline2 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(customVM.display.hr, .connected(bpm: 162, zone: 5))
+        await customManager.finishAll()
     }
 
     // MARK: Config + snapshot reducers
@@ -260,6 +324,201 @@ final class WatchWorkoutViewModelTests: XCTestCase {
         }
         factoryVM.sendCompleteSet(actualReps: 10)
         XCTAssertEqual(customSender.sentMessages.count, 1)
+    }
+
+    // MARK: arm64_32 `%lld` formatting regression tests (TIA-1229)
+
+    func test_formatters_arm64_32_int64Safety_neverCorruptZeroOrOrdinals() {
+        let corruptedSentinel = "4294967297"
+
+        // 1. Sets band: nil (0/0) and populated (2/4)
+        let nilBand = WatchWorkoutFormatters.formatSetsBand(nil)
+        XCTAssertEqual(nilBand, "0/0")
+        XCTAssertFalse(nilBand.contains(corruptedSentinel))
+
+        let activeBand = WatchWorkoutFormatters.formatSetsBand(
+            WatchProgressDisplay(completedSetCount: 2, totalSetCount: 4)
+        )
+        XCTAssertEqual(activeBand, "2/4")
+        XCTAssertFalse(activeBand.contains(corruptedSentinel))
+
+        // 2. Set target: reps × weight
+        let target = WatchWorkoutFormatters.formatSetTarget(reps: 12, weightKg: 15)
+        XCTAssertTrue(target.contains("12"))
+        XCTAssertTrue(target.contains("15"))
+        XCTAssertFalse(target.contains(corruptedSentinel))
+
+        // 3. v01 Bento set meta: planned load, bodyweight, weight-only, freeform
+        let plannedSet = WatchNextSetDisplay(
+            id: UUID(),
+            index: 2,
+            total: 4,
+            exerciseName: "Lateral Raise",
+            targetReps: 12,
+            targetWeightKg: 15,
+            isLastSetOfWorkout: false
+        )
+        let bentoMeta = WatchWorkoutFormatters.formatBentoSetMeta(plannedSet)
+        XCTAssertTrue(bentoMeta.contains("2"))
+        XCTAssertTrue(bentoMeta.contains("4"))
+        XCTAssertTrue(bentoMeta.contains("15"))
+        XCTAssertTrue(bentoMeta.contains("12"))
+        XCTAssertFalse(bentoMeta.contains(corruptedSentinel))
+
+        let bodyweightSet = WatchNextSetDisplay(
+            id: UUID(),
+            index: 1,
+            total: 3,
+            exerciseName: "Pull-Up",
+            targetReps: 10,
+            targetWeightKg: nil,
+            isLastSetOfWorkout: false
+        )
+        let bwMeta = WatchWorkoutFormatters.formatBentoSetMeta(bodyweightSet)
+        XCTAssertTrue(bwMeta.contains("1"))
+        XCTAssertTrue(bwMeta.contains("3"))
+        XCTAssertTrue(bwMeta.contains("10"))
+        XCTAssertFalse(bwMeta.contains(corruptedSentinel))
+
+        let freeformMeta = WatchWorkoutFormatters.formatBentoSetMeta(nil)
+        XCTAssertFalse(freeformMeta.isEmpty)
+        XCTAssertFalse(freeformMeta.contains("0/0"))
+        XCTAssertFalse(freeformMeta.contains(corruptedSentinel))
+
+        // 4. Zone & Avg/Peak & Next-set progress formatters
+        for z in 1...5 {
+            let shortZone = WatchWorkoutFormatters.formatZoneShort(z)
+            let longZone = WatchWorkoutFormatters.formatZoneLong(z)
+            let semanticZone = WatchWorkoutFormatters.formatZoneSemantic(z)
+            XCTAssertTrue(shortZone.contains("\(z)"))
+            XCTAssertTrue(longZone.contains("\(z)"))
+            XCTAssertTrue(semanticZone.contains("Z\(z)"))
+            XCTAssertFalse(shortZone.contains(corruptedSentinel))
+            XCTAssertFalse(longZone.contains(corruptedSentinel))
+            XCTAssertFalse(semanticZone.contains(corruptedSentinel))
+        }
+
+        let avgPeak = WatchWorkoutFormatters.formatAvgPeak(avg: 122, peak: 141)
+        XCTAssertTrue(avgPeak.contains("122"))
+        XCTAssertTrue(avgPeak.contains("141"))
+        XCTAssertFalse(avgPeak.contains(corruptedSentinel))
+
+        let progress = WatchWorkoutFormatters.formatNextSetProgress(index: 2, total: 4)
+        XCTAssertTrue(progress.contains("2"))
+        XCTAssertTrue(progress.contains("4"))
+        XCTAssertFalse(progress.contains(corruptedSentinel))
+
+        // 5. Primary CTA copy: indexed set, final set, freeform
+        let ctaIndexed = WatchWorkoutFormatters.formatPrimaryActionLabel(for: plannedSet)
+        XCTAssertTrue(ctaIndexed.contains("2"))
+        XCTAssertFalse(ctaIndexed.contains(corruptedSentinel))
+
+        let finalSet = WatchNextSetDisplay(
+            id: UUID(),
+            index: 4,
+            total: 4,
+            exerciseName: "Lateral Raise",
+            targetReps: 12,
+            targetWeightKg: 15,
+            isLastSetOfWorkout: true
+        )
+        let ctaFinish = WatchWorkoutFormatters.formatPrimaryActionLabel(for: finalSet)
+        XCTAssertNotEqual(ctaFinish, ctaIndexed)
+        XCTAssertFalse(ctaFinish.contains(corruptedSentinel))
+
+        let ctaFreeform = WatchWorkoutFormatters.formatPrimaryActionLabel(for: nil)
+        XCTAssertNotEqual(ctaFreeform, ctaIndexed)
+        XCTAssertFalse(ctaFreeform.contains(corruptedSentinel))
+    }
+
+    // MARK: Lifecycle non-blocking auth & maxHeartRate propagation tests
+
+    func test_lifecycleVM_skipsAuthPromptWhenAlreadyAuthorized_andPropagatesMaxHR() async throws {
+        let authStub = StubWatchWorkoutAuthCoordinator(
+            needsPrompt: false,
+            maxHeartRate: 182
+        )
+        let sessionStub = CountingSessionManager()
+        let lifecycleVM = WatchWorkoutLifecycleViewModel(
+            manager: sessionStub,
+            authCoordinator: authStub
+        )
+
+        XCTAssertEqual(lifecycleVM.maxHeartRate, 182)
+        lifecycleVM.startWorkoutIfNeeded()
+
+        let deadline = Date().addingTimeInterval(2.0)
+        while lifecycleVM.state != .active && Date() < deadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+
+        XCTAssertEqual(lifecycleVM.state, .active)
+        let requestCalls = authStub.requestCallCount
+        let startCalls = await sessionStub.startCount
+        XCTAssertEqual(requestCalls, 0, "Should not invoke requestAuthorization when already determined")
+        XCTAssertEqual(startCalls, 1)
+    }
+
+    func test_lifecycleVM_autoStartDoesNotDeadlockOnHangingAuthPrompt() async throws {
+        let hangingAuth = StubWatchWorkoutAuthCoordinator(
+            needsPrompt: true,
+            hangDurationSeconds: 10.0,
+            maxHeartRate: 185
+        )
+        let sessionStub = CountingSessionManager()
+        let lifecycleVM = WatchWorkoutLifecycleViewModel(
+            manager: sessionStub,
+            authCoordinator: hangingAuth,
+            autoStartAuthTimeoutSeconds: 0.08
+        )
+
+        lifecycleVM.startWorkoutIfNeeded()
+
+        let deadline = Date().addingTimeInterval(1.5)
+        while lifecycleVM.state != .active && Date() < deadline {
+            try await Task.sleep(nanoseconds: 15_000_000)
+        }
+
+        XCTAssertEqual(
+            lifecycleVM.state,
+            .active,
+            "Companion-woken auto-start must proceed to startSession after bounded auth timeout"
+        )
+        let startCalls = await sessionStub.startCount
+        XCTAssertEqual(startCalls, 1)
+    }
+
+    func test_lifecycleVM_surfacesFailedStateWhenWorkoutSharingDenied_andRecoversOnRetry() async throws {
+        let authStub = StubWatchWorkoutAuthCoordinator(
+            needsPrompt: false,
+            sharingDenied: true,
+            maxHeartRate: 190
+        )
+        let sessionStub = CountingSessionManager()
+        let lifecycleVM = WatchWorkoutLifecycleViewModel(
+            manager: sessionStub,
+            authCoordinator: authStub
+        )
+
+        lifecycleVM.startWorkoutTapped()
+        let deadline1 = Date().addingTimeInterval(1.5)
+        while lifecycleVM.failureReason == nil && Date() < deadline1 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertNotNil(lifecycleVM.failureReason)
+        let startCalls1 = await sessionStub.startCount
+        XCTAssertEqual(startCalls1, 0)
+
+        // User grants permission in Settings and taps Retry
+        authStub.setSharingDenied(false)
+        lifecycleVM.startWorkoutTapped()
+        let deadline2 = Date().addingTimeInterval(1.5)
+        while lifecycleVM.state != .active && Date() < deadline2 {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        XCTAssertEqual(lifecycleVM.state, .active)
+        let startCalls2 = await sessionStub.startCount
+        XCTAssertEqual(startCalls2, 1)
     }
 
     // MARK: Readiness-timeout regression (MY-1300)
@@ -681,5 +940,78 @@ final class RecordingWatchToPhoneSenderOnWatch: WatchToPhoneSending {
 
     func send(_ message: WatchConnectivityMessage) throws {
         storage.withLock { $0.append(message) }
+    }
+}
+
+final class StubWatchWorkoutAuthCoordinator: WatchWorkoutAuthCoordinating {
+    private struct State: Sendable {
+        var needsPrompt: Bool
+        var sharingDenied: Bool
+        var hangDurationSeconds: TimeInterval
+        var maxHeartRate: Int
+        var requestCallCount: Int = 0
+    }
+
+    private let storage: OSAllocatedUnfairLock<State>
+
+    init(
+        needsPrompt: Bool,
+        sharingDenied: Bool = false,
+        hangDurationSeconds: TimeInterval = 0,
+        maxHeartRate: Int = 190
+    ) {
+        self.storage = OSAllocatedUnfairLock(
+            initialState: State(
+                needsPrompt: needsPrompt,
+                sharingDenied: sharingDenied,
+                hangDurationSeconds: hangDurationSeconds,
+                maxHeartRate: maxHeartRate
+            )
+        )
+    }
+
+    var requestCallCount: Int {
+        storage.withLock { $0.requestCallCount }
+    }
+
+    func setSharingDenied(_ denied: Bool) {
+        storage.withLock { $0.sharingDenied = denied }
+    }
+
+    func needsAuthorizationPrompt() async -> Bool {
+        storage.withLock { $0.needsPrompt }
+    }
+
+    func requestWorkoutAuthorization() async throws {
+        let hang = storage.withLock { state -> TimeInterval in
+            state.requestCallCount += 1
+            return state.hangDurationSeconds
+        }
+        if hang > 0 {
+            try await Task.sleep(nanoseconds: UInt64(hang * 1_000_000_000))
+        }
+    }
+
+    func isWorkoutSharingDenied() -> Bool {
+        storage.withLock { $0.sharingDenied }
+    }
+
+    func resolveUserMaxHeartRate() -> Int {
+        storage.withLock { $0.maxHeartRate }
+    }
+}
+
+final actor CountingSessionManager: WorkoutSessionManaging {
+    private(set) var startCount = 0
+    private(set) var endCount = 0
+
+    func startSession() async throws {
+        startCount += 1
+    }
+
+    @discardableResult
+    func endSession(save _: Bool) async -> String? {
+        endCount += 1
+        return nil
     }
 }
