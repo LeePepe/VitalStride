@@ -483,7 +483,7 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
             forbidden.extend(root.rglob("*.gif"))
         self.assertEqual(forbidden, [])
 
-    def test_importer_dual_file_load_and_split_round_trip(self) -> None:
+    def test_importer_dual_file_load_reconcile_guard_and_split(self) -> None:
         module = load_module()
         hydrated = module.load_existing_catalog()
         self.assertEqual(hydrated["version"], "7")
@@ -494,14 +494,38 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
         ]
         self.assertEqual(len(upstream_with_sd), 82)
 
+        # Guard: legacy v5 full-dataset importer must refuse to overwrite curated v7 catalog by default.
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite curated catalog v7"):
+            module.ensure_writable_target_version(hydrated)
+
+        # Reconcile + split preserves searchKeywords on upstream rows and keeps version accurate ("5").
+        sample_upstream = upstream_with_sd[0]
+        source_row = sample_upstream["sourceData"]
+        existing_subset = {
+            "version": "7",
+            "equipmentKeywords": hydrated["equipmentKeywords"],
+            "searchSynonymGroups": hydrated["searchSynonymGroups"],
+            "exercises": [
+                {
+                    **sample_upstream,
+                    "searchKeywords": ["龙门架", "cable"],
+                }
+            ],
+        }
+        provenance = {
+            "sha256": hashlib.sha256(json.dumps([source_row], ensure_ascii=False).encode("utf-8")).hexdigest(),
+            "legacyImportedSourceIds": [source_row["id"]],
+        }
+        reconciled, _ = module.reconcile_catalog(existing_subset, [source_row], provenance)
         lightweight, source_data = module.split_catalog_for_storage(
-            {"version": "5", "exercises": hydrated["exercises"]},
-            preserve_from=hydrated,
+            reconciled,
+            preserve_from=existing_subset,
         )
-        self.assertEqual(lightweight["version"], "7")
-        self.assertEqual(len(lightweight["exercises"]), 340)
-        self.assertTrue(all("sourceData" not in row for row in lightweight["exercises"]))
-        self.assertEqual(len(source_data), 82)
+        self.assertEqual(lightweight["version"], "5")
+        self.assertEqual(len(lightweight["exercises"]), 1)
+        self.assertEqual(lightweight["exercises"][0].get("searchKeywords"), ["龙门架", "cable"])
+        self.assertNotIn("sourceData", lightweight["exercises"][0])
+        self.assertEqual(set(source_data.keys()), {sample_upstream["id"]})
         self.assertIn("equipmentKeywords", lightweight)
         self.assertIn("searchSynonymGroups", lightweight)
 

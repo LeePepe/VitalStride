@@ -47,7 +47,7 @@ SOURCE_DATA_KEYS = (
     "attribution",
     "created_at",
 )
-PRESERVED_OPTIONAL_FIELDS = ("mediaKey",)
+PRESERVED_OPTIONAL_FIELDS = ("mediaKey", "searchKeywords")
 APP_REQUIRED_FIELDS = (
     "id",
     "nameEn",
@@ -214,15 +214,25 @@ def split_catalog_for_storage(
         "exercises": lightweight_rows,
     }
     if preserve_from:
-        existing_ver = str(preserve_from.get("version", "")).strip()
-        if existing_ver.isdigit() and str(catalog["version"]).isdigit():
-            if int(existing_ver) > int(catalog["version"]):
-                lightweight_catalog["version"] = existing_ver
         for key in ("equipmentKeywords", "searchSynonymGroups"):
             if key in preserve_from and key not in lightweight_catalog:
                 lightweight_catalog[key] = preserve_from[key]
 
     return lightweight_catalog, source_data_by_id
+
+
+def ensure_writable_target_version(existing_catalog: dict[str, Any], *, allow_overwrite: bool = False) -> None:
+    existing_ver = str(existing_catalog.get("version", "")).strip()
+    if (
+        not allow_overwrite
+        and existing_ver.isdigit()
+        and TARGET_VERSION.isdigit()
+        and int(existing_ver) > int(TARGET_VERSION)
+    ):
+        raise ValueError(
+            f"Refusing to overwrite curated catalog v{existing_ver} with uncurated v{TARGET_VERSION} "
+            "full-upstream import; pass --allow-uncurated-overwrite only for deliberate re-imports."
+        )
 
 
 def load_source_bytes(source: str | None, provenance: dict[str, Any]) -> bytes:
@@ -551,6 +561,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="verify and reconcile without writing files")
     parser.add_argument("--source", help="path to a pinned exercises.json snapshot")
+    parser.add_argument(
+        "--allow-uncurated-overwrite",
+        action="store_true",
+        help="allow overwriting a curated catalog newer than v5",
+    )
     args = parser.parse_args()
 
     provenance = load_provenance()
@@ -575,6 +590,15 @@ def main() -> int:
     if args.dry_run:
         print("info: --dry-run; not writing catalog or reconciliation report", file=sys.stderr)
         return 0
+
+    try:
+        ensure_writable_target_version(
+            existing_catalog,
+            allow_overwrite=args.allow_uncurated_overwrite,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
     lightweight_catalog, source_data_by_id = split_catalog_for_storage(
         catalog,
