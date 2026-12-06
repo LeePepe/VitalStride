@@ -5,40 +5,30 @@ import SwiftUI
 // MARK: - WatchWorkoutModules
 //
 // Reusable, preset-agnostic display modules for the watch in-workout
-// screen (spec §5–§9). MY-1291 delivers the module vocabulary; MY-1292
-// composes them into the four presets (`fullInfo` / `hrFocus` / `list` /
-// `nextFocus`) and wires the real WCSession-backed `WatchWorkoutViewModel`
-// (MY-1290) in.
+// screen (`v01 · Dual-Layer Basalt Bento` + Pantone 2027 Scheme C
+// "Poolside Play" tokens).
 //
-// Design contract
-// ---------------
+// Design & Engineering Contract
+// -----------------------------
 // * Every module accepts pure value inputs — no view-model handle, no
-//   closure to a service. Callers pass either a slice of
-//   `WatchWorkoutDisplayState` or the individual fields the module needs.
-// * Modules are preset-agnostic. The compose layer decides which modules
-//   render in which tier for which preset. Modules never inspect the
-//   preset directly.
-// * Token-only styling. Colors from `Theme` (never raw hex); fonts from
-//   `TypeScale` (never `.system(size:)` per view — HR heroes use
-//   `TypeScale.metricXL` / `metricXXL` from MY-1287). Radius from
-//   `Radius.inner`, padding from `Space.cardPadding` where applicable.
-// * Numbers are tabular (`.monospacedDigit()` fonts already are).
-// * Every user-facing string routes through `String(localized:)` against
-//   the `watch.*` xcstrings keys shipped in this same commit (spec §8).
-//   No hardcoded Chinese anywhere.
-// * Accessibility: each numeric module carries an accessibility label +
-//   value pair; the primary action exposes a 44pt hit target per HIG.
-// * Privacy §I: HR values are display-only. This file never emits an
-//   `os_log` / `print` / telemetry call carrying a bpm. Callers must not
-//   log the display state either.
+//   closure to a service.
+// * Token-only styling from `Theme` (`watchCanvas`, `watchCard`,
+//   `watchSlot`, `watchTrack`, `watchText1..3`, `watchAccent`,
+//   `heartAlert`, `interactiveFill`, `onInteractiveFill`,
+//   `heartRateZoneForeground/Background/Border`). Zero raw hex!
+// * `arm64_32` `%lld` Safety: EVERY integer argument passed to a `%lld`
+//   placeholder in `String(format:)` MUST be explicitly cast to
+//   `Int64(...)` to prevent 32-bit stack slot over-read (`4294967297`).
+// * Zero pulse dot adjacent to BPM digits (`heart.fill` in `#E63946`
+//   replaces any leading dot so `68` never reads as `.68`).
+// * Zero hardcoded Chinese string literals (`String(localized:)` with
+//   English `defaultValue:` only).
+// * Privacy §I: HR values are display-only; never logged or persisted.
 
-// MARK: - Formatters (shared, deterministic)
+// MARK: - Formatters (shared, deterministic, arm64_32-safe)
 
 enum WatchWorkoutFormatters {
-    /// "24:18" (< 1h `mm:ss`) or "01:24:18" (≥ 1h `HH:MM:SS`). Spec §8
-    /// duration range: 3–4h max, `HH:MM` for hero copy but the runtime
-    /// element (which ticks per-second) uses `mm:ss` / `HH:MM:SS` for
-    /// legibility. Nil → "00:00".
+    /// "24:18" (< 1h `mm:ss`) or "01:24:18" (≥ 1h `HH:MM:SS`). Nil → "00:00".
     static func formatElapsed(_ seconds: TimeInterval?) -> String {
         let total = max(0, Int(seconds ?? 0))
         let s = total % 60
@@ -50,20 +40,22 @@ enum WatchWorkoutFormatters {
         return String(format: "%02d:%02d", m, s)
     }
 
-    /// "6/12". Nil-progress collapses to "0/0" so callers can hide the
-    /// module upstream (bandItems drop it entirely when disabled).
+    /// "6/12". Explicit `Int64` casts guarantee `arm64_32` `%lld` safety.
     static func formatSetsBand(_ progress: WatchProgressDisplay?) -> String {
-        let done = progress?.completedSetCount ?? 0
-        let total = progress?.totalSetCount ?? 0
+        let done = Int64(max(0, progress?.completedSetCount ?? 0))
+        let total = Int64(max(0, progress?.totalSetCount ?? 0))
         return String(
-            format: String(localized: "watch.band.sets", defaultValue: "%lld/%lld"),
+            format: String(
+                localized: "watch.band.sets",
+                defaultValue: "%lld/%lld",
+                comment: "Watch session band: completed/total sets"
+            ),
             done,
             total
         )
     }
 
-    /// 24h clock "HH:MM". Uses `DateFormatter` (not `Date.formatted`) so
-    /// spec §8 24h invariant is honored regardless of user 12/24h locale.
+    /// 24h clock "HH:MM".
     static func formatClock(_ date: Date) -> String {
         let f = DateFormatter()
         f.dateFormat = "HH:mm"
@@ -71,143 +63,661 @@ enum WatchWorkoutFormatters {
         return f.string(from: date)
     }
 
-    /// "60kg" / "—". iPhone would normally pre-format (§11.2) but until
-    /// that lands the watch shows `kg` with 0/1 decimal places.
+    /// "15 kg" / "17.5 kg" / "—".
     static func formatWeight(_ kg: Double?) -> String {
-        guard let kg else { return "—" }
+        guard let kg, kg > 0 else { return "—" }
         if kg == kg.rounded() {
-            return "\(Int(kg))kg"
+            return String(
+                format: String(
+                    localized: "watch.weight.kgInt",
+                    defaultValue: "%lld kg",
+                    comment: "Watch integer weight in kilograms"
+                ),
+                Int64(kg.rounded())
+            )
         }
-        return String(format: "%.1fkg", kg)
+        return String(
+            format: String(
+                localized: "watch.weight.kgDecimal",
+                defaultValue: "%.1f kg",
+                comment: "Watch 1-decimal weight in kilograms"
+            ),
+            kg
+        )
     }
 
-    /// "8次 × 60kg" — reps + weight combined form used by fullInfo
-    /// tier-3 next-set right column.
+    /// "8 reps × 60 kg" — reps + weight combined form.
     static func formatSetTarget(reps: Int?, weightKg: Double?) -> String {
-        let repsCount = reps ?? 0
+        let repsCount = Int64(max(0, reps ?? 0))
         let weight = formatWeight(weightKg)
         return String(
-            format: String(localized: "watch.set.format", defaultValue: "%lld reps × %@"),
+            format: String(
+                localized: "watch.set.format",
+                defaultValue: "%lld reps × %@",
+                comment: "Watch next-set target format (reps × weight)"
+            ),
             repsCount,
             weight
         )
+    }
+
+    /// `v01` Tier-2 Row-2 combined meta line:
+    /// - With weight + reps: `"Set 2 / 4 · 15 kg × 12"`
+    /// - With reps only (bodyweight / nil weight): `"Set 2 / 4 · 12 reps"`
+    /// - With weight only: `"Set 2 / 4 · 15 kg"`
+    /// - Without target load/reps: `"Set 2 / 4"`
+    static func formatBentoSetMeta(_ nextSet: WatchNextSetDisplay?) -> String {
+        guard let nextSet, nextSet.total > 0 else {
+            return WatchModuleStrings.bentoNoPlanMeta
+        }
+        let index64 = Int64(max(1, nextSet.index))
+        let total64 = Int64(max(1, nextSet.total))
+        let hasWeight = (nextSet.targetWeightKg ?? 0) > 0
+        let hasReps = (nextSet.targetReps ?? 0) > 0
+
+        if hasWeight, let reps = nextSet.targetReps, hasReps {
+            let weightText = formatWeight(nextSet.targetWeightKg)
+            return String(
+                format: String(
+                    localized: "watch.bento.setLoadMeta",
+                    defaultValue: "Set %lld / %lld · %@ × %lld",
+                    comment: "Watch v01 primary card row 2: set ordinal + weight × reps"
+                ),
+                index64,
+                total64,
+                weightText,
+                Int64(reps)
+            )
+        }
+
+        if let reps = nextSet.targetReps, hasReps {
+            return String(
+                format: String(
+                    localized: "watch.bento.setRepsMeta",
+                    defaultValue: "Set %lld / %lld · %lld reps",
+                    comment: "Watch v01 primary card row 2: set ordinal + bodyweight reps"
+                ),
+                index64,
+                total64,
+                Int64(reps)
+            )
+        }
+
+        if hasWeight {
+            let weightText = formatWeight(nextSet.targetWeightKg)
+            return String(
+                format: String(
+                    localized: "watch.bento.setWeightMeta",
+                    defaultValue: "Set %lld / %lld · %@",
+                    comment: "Watch v01 primary card row 2: set ordinal + weight only"
+                ),
+                index64,
+                total64,
+                weightText
+            )
+        }
+
+        return WatchModuleStrings.nextSetProgress(index: nextSet.index, total: nextSet.total)
+    }
+
+    /// Primary CTA label for `WatchPrimaryActionModule` (`v01` Tier 4):
+    /// - Freeform / nil `nextSet` → `"Log Set"`
+    /// - Final set of workout → `"Finish Workout"`
+    /// - Active planned set N → `"Complete Set N"`
+    static func formatPrimaryActionLabel(for nextSet: WatchNextSetDisplay?) -> String {
+        guard let nextSet else {
+            return WatchModuleStrings.actionLogSet
+        }
+        if nextSet.isLastSetOfWorkout {
+            return WatchModuleStrings.actionFinish
+        }
+        return WatchModuleStrings.actionCompleteSetIndexed(nextSet.index)
+    }
+
+    /// Semantic `Z1–Z5` zone label (`"Z3 Aerobic"`).
+    static func formatZoneSemantic(_ zone: Int) -> String {
+        WatchModuleStrings.hrZoneSemantic(zone)
+    }
+
+    /// Short `Z1–Z5` zone label (`"Z3"`).
+    static func formatZoneShort(_ zone: Int) -> String {
+        WatchModuleStrings.hrZoneShort(zone)
+    }
+
+    /// Long `Zone 1–5` label (`"Zone 3"`).
+    static func formatZoneLong(_ zone: Int) -> String {
+        WatchModuleStrings.hrZoneLong(zone)
+    }
+
+    /// Average / peak HR summary (`"avg 122 · peak 141"`).
+    static func formatAvgPeak(avg: Int, peak: Int) -> String {
+        WatchModuleStrings.hrAvgPeak(avg: avg, peak: peak)
+    }
+
+    /// Set ordinal (`"Set 2 of 4"`).
+    static func formatNextSetProgress(index: Int, total: Int) -> String {
+        WatchModuleStrings.nextSetProgress(index: index, total: total)
     }
 }
 
 // MARK: - Localized helpers
 
-private enum WatchModuleStrings {
+enum WatchModuleStrings {
     static var hrNotConnected: String {
-        String(localized: "watch.hr.notConnected", defaultValue: "Not connected")
+        String(
+            localized: "watch.hr.notConnected",
+            defaultValue: "Not Connected",
+            comment: "Watch HR pill: sensor/session not connected"
+        )
+    }
+    static var hrCollecting: String {
+        String(
+            localized: "watch.hr.collecting",
+            defaultValue: "Collecting…",
+            comment: "Watch HR pill: session active, awaiting first heart rate sample"
+        )
     }
     static var hrConnecting: String {
-        String(localized: "watch.hr.connecting", defaultValue: "Connecting")
+        String(
+            localized: "watch.hr.connecting",
+            defaultValue: "Connecting",
+            comment: "Watch HR pill: legacy connecting copy"
+        )
     }
     static var hrHintStart: String {
-        String(localized: "watch.hr.hint.start", defaultValue: "Start a workout to connect HR")
+        String(
+            localized: "watch.hr.hint.start",
+            defaultValue: "Start a workout to connect HR",
+            comment: "Watch HR hero sub-label when not connected"
+        )
     }
     static var nextSetLabel: String {
-        String(localized: "watch.nextSet.label", defaultValue: "Next set")
+        String(
+            localized: "watch.nextSet.label",
+            defaultValue: "Next set",
+            comment: "Watch next-set block header"
+        )
     }
     static var nextSetFreeform: String {
-        String(localized: "watch.nextSet.freeform", defaultValue: "Freeform")
+        String(
+            localized: "watch.nextSet.freeform",
+            defaultValue: "Freeform Workout",
+            comment: "Watch exercise card fallback title when in freeform mode"
+        )
     }
     static var nextSetNoPlan: String {
-        String(localized: "watch.nextSet.noplan", defaultValue: "No planned session")
+        String(
+            localized: "watch.nextSet.noplan",
+            defaultValue: "No planned sets",
+            comment: "Watch next-set block: freeform session body copy"
+        )
+    }
+    static var bentoNoPlanMeta: String {
+        String(
+            localized: "watch.bento.noPlanMeta",
+            defaultValue: "No planned sets · sync on iPhone",
+            comment: "Watch v01 primary card row 2 fallback when no planned sets exist"
+        )
+    }
+    static var bentoAllSetsDoneMeta: String {
+        String(
+            localized: "watch.bento.allSetsDoneMeta",
+            defaultValue: "All planned sets completed",
+            comment: "Watch v01 primary card row 2 when all planned sets are done"
+        )
     }
     static var nextSetLast: String {
-        String(localized: "watch.nextSet.last", defaultValue: "Last set 💪")
+        String(
+            localized: "watch.nextSet.last",
+            defaultValue: "Last set",
+            comment: "Watch next-set block header for the final set of the workout"
+        )
     }
     static var listHR: String {
-        String(localized: "watch.list.hr", defaultValue: "HR")
+        String(
+            localized: "watch.list.hr",
+            defaultValue: "HR",
+            comment: "Watch list preset row label: heart rate"
+        )
     }
     static var listNextSet: String {
-        String(localized: "watch.list.nextSet", defaultValue: "Next")
+        String(
+            localized: "watch.list.nextSet",
+            defaultValue: "Next",
+            comment: "Watch list preset row label: next set"
+        )
     }
     static var listDuration: String {
-        String(localized: "watch.list.duration", defaultValue: "Duration")
+        String(
+            localized: "watch.list.duration",
+            defaultValue: "Duration",
+            comment: "Watch list preset row label: elapsed duration"
+        )
     }
     static var listAvgPeak: String {
-        String(localized: "watch.list.avgPeak", defaultValue: "Avg / Peak")
+        String(
+            localized: "watch.list.avgPeak",
+            defaultValue: "Avg / Peak",
+            comment: "Watch list preset row label: HR avg/peak"
+        )
     }
     static var actionCompleteSet: String {
-        String(localized: "watch.action.completeSet", defaultValue: "Complete set")
+        String(
+            localized: "watch.action.completeSet",
+            defaultValue: "Complete Set",
+            comment: "Watch primary action: complete current set"
+        )
+    }
+    static func actionCompleteSetIndexed(_ index: Int) -> String {
+        String(
+            format: String(
+                localized: "watch.action.completeSetIndexed",
+                defaultValue: "Complete Set %lld",
+                comment: "Watch v01 primary CTA: complete set N"
+            ),
+            Int64(max(1, index))
+        )
     }
     static var actionLogSet: String {
-        String(localized: "watch.action.logSet", defaultValue: "Log set")
+        String(
+            localized: "watch.action.logSet",
+            defaultValue: "Log Set",
+            comment: "Watch primary action: log a set in freeform mode"
+        )
     }
     static var actionFinish: String {
-        String(localized: "watch.action.finish", defaultValue: "Finish workout")
+        String(
+            localized: "watch.action.finish",
+            defaultValue: "Finish Workout",
+            comment: "Watch primary action: finish workout on final set"
+        )
     }
     static var saving: String {
-        String(localized: "watch.saving", defaultValue: "Saving workout…")
+        String(
+            localized: "watch.saving",
+            defaultValue: "Saving workout…",
+            comment: "Watch saving overlay"
+        )
     }
     static var bpmUnit: String {
-        // "BPM" is unit — same in all locales.
         "BPM"
+    }
+
+    static func hrZoneSemantic(_ z: Int) -> String {
+        let clamped = min(5, max(1, z))
+        switch clamped {
+        case 1:
+            return String(
+                localized: "watch.hr.zone1Semantic",
+                defaultValue: "Z1 Recovery",
+                comment: "Watch Z1 heart rate zone badge (<60% MaxHR)"
+            )
+        case 2:
+            return String(
+                localized: "watch.hr.zone2Semantic",
+                defaultValue: "Z2 Fat Burn",
+                comment: "Watch Z2 heart rate zone badge (60-69% MaxHR)"
+            )
+        case 3:
+            return String(
+                localized: "watch.hr.zone3Semantic",
+                defaultValue: "Z3 Aerobic",
+                comment: "Watch Z3 heart rate zone badge (70-79% MaxHR)"
+            )
+        case 4:
+            return String(
+                localized: "watch.hr.zone4Semantic",
+                defaultValue: "Z4 Threshold",
+                comment: "Watch Z4 heart rate zone badge (80-89% MaxHR)"
+            )
+        default:
+            return String(
+                localized: "watch.hr.zone5Semantic",
+                defaultValue: "Z5 Max",
+                comment: "Watch Z5 heart rate zone badge (>=90% MaxHR)"
+            )
+        }
     }
 
     static func hrZoneLong(_ z: Int) -> String {
         String(
-            format: String(localized: "watch.hr.zone", defaultValue: "Zone %lld"),
-            z
+            format: String(
+                localized: "watch.hr.zone",
+                defaultValue: "Zone %lld",
+                comment: "Watch HR zone pill long form"
+            ),
+            Int64(min(5, max(1, z)))
         )
     }
+
     static func hrZoneShort(_ z: Int) -> String {
         String(
-            format: String(localized: "watch.hr.zoneShort", defaultValue: "Z%lld"),
-            z
+            format: String(
+                localized: "watch.hr.zoneShort",
+                defaultValue: "Z%lld",
+                comment: "Watch HR zone pill compact form"
+            ),
+            Int64(min(5, max(1, z)))
         )
     }
+
     static func hrAvgPeak(avg: Int, peak: Int) -> String {
         String(
-            format: String(localized: "watch.hr.avgPeak", defaultValue: "avg %lld · peak %lld"),
-            avg,
-            peak
+            format: String(
+                localized: "watch.hr.avgPeak",
+                defaultValue: "avg %lld · peak %lld",
+                comment: "Watch HR avg/peak inline line"
+            ),
+            Int64(avg),
+            Int64(peak)
         )
     }
+
     static func nextSetProgress(index: Int, total: Int) -> String {
         String(
-            format: String(localized: "watch.nextSet.progress", defaultValue: "Set %lld of %lld"),
-            index,
-            total
+            format: String(
+                localized: "watch.nextSet.progress",
+                defaultValue: "Set %lld of %lld",
+                comment: "Watch next-set block progress ordinal"
+            ),
+            Int64(max(0, index)),
+            Int64(max(0, total))
         )
     }
 }
 
-// MARK: - Zone → color/tone
+// MARK: - Zone → Scheme C color/tone
 
-/// Maps an HR zone (1…5) to the DesignKit pill tone spec §6a assigns.
-/// Kept a free function so composition-side call sites can render the
-/// same tone in whatever container they need.
+/// Maps an HR zone (1…5) to DesignKit `PillTone` for legacy pill callers.
 func watchZoneTone(_ zone: Int) -> PillTone {
     switch zone {
     case 1: return .neutral
-    case 2: return .primary
-    case 3: return .success
+    case 2, 3: return .primary
     case 4: return .warning
     default: return .danger
     }
 }
 
-/// Maps an HR zone to the accent color used for the pulse dot / list-row
-/// tint. Reads directly from `theme` (semantic tokens, never raw hex).
+/// Maps an HR zone (1…5) to the Pantone Scheme C `Z1–Z5` foreground token.
 func watchZoneColor(_ zone: Int, theme: Theme) -> Color {
-    switch zone {
-    case 1: return theme.chart(5)
-    case 2: return theme.primary.primary
-    case 3: return theme.success
-    case 4: return theme.warning
-    default: return theme.danger
+    theme.heartRateZoneForeground(zone)
+}
+
+// MARK: - Tier 1 · Top Safe Band Timer Pill (`v01` Aqua Splash Capsule)
+
+/// Left-aligned Aqua Splash (`theme.watchAccent` `#87CED2`) timer pill with
+/// `16%` translucent fill and `45%` 1pt border. Yields the top-right safe
+/// area strictly to the watchOS system clock (`design.md` §3 Tier 1 & §6).
+public struct WatchTopTimerPillModule: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.isLuminanceReduced) private var dimmed
+    let elapsedSeconds: TimeInterval?
+
+    public init(elapsedSeconds: TimeInterval?) {
+        self.elapsedSeconds = elapsedSeconds
+    }
+
+    public var body: some View {
+        TimelineView(.periodic(from: Date(), by: 1)) { _ in
+            let text = WatchWorkoutFormatters.formatElapsed(elapsedSeconds)
+            Text(text)
+                .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                .foregroundStyle(dimmed ? theme.watchText2 : theme.watchAccent)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 2.5)
+                .background(
+                    Capsule()
+                        .fill(theme.watchAccent.opacity(dimmed ? 0.08 : 0.16))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            theme.watchAccent.opacity(dimmed ? 0.24 : 0.45),
+                            lineWidth: 1
+                        )
+                )
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(WatchModuleStrings.listDuration)
+                .accessibilityValue(text)
+        }
     }
 }
 
-// MARK: - Band modules (clock · elapsed · sets)
+// MARK: - Tier 2 · Primary Exercise Basalt Card (`v01` `#141919` Card)
 
-/// 24h clock "HH:MM" that live-updates every 30s (once per minute would
-/// drift up to a minute; 30s keeps the visible tick within ±30s of the
-/// wall clock). Uses `TimelineView(.periodic(...))` so the update happens
-/// off the model, cheap, and honors AOD (SwiftUI throttles automatically).
+/// Primary `#141919` (`theme.watchCard`) Bento card (`16pt` radius, `10pt`
+/// padding, `Color.white.opacity(0.05)` 1pt hairline):
+/// - Row 1: Adaptive 2-line exercise name (`15pt` bold, `.lineLimit(2)` +
+///   `.minimumScaleFactor(0.82)` + `.fixedSize(horizontal: false, vertical: true)`)
+/// - Row 2: Tabular Aqua Splash sets & load line (`11.5pt` bold `.monospacedDigit()`),
+///   gracefully falling back when in freeform / all sets completed.
+public struct WatchExerciseBentoCardModule: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.isLuminanceReduced) private var dimmed
+    let exerciseName: String?
+    let nextSet: WatchNextSetDisplay?
+    let progress: WatchProgressDisplay?
+    let showDots: Bool
+
+    public init(
+        exerciseName: String?,
+        nextSet: WatchNextSetDisplay?,
+        progress: WatchProgressDisplay? = nil,
+        showDots: Bool = false
+    ) {
+        self.exerciseName = exerciseName
+        self.nextSet = nextSet
+        self.progress = progress
+        self.showDots = showDots
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text(resolvedTitle)
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(dimmed ? theme.watchText2 : theme.watchText1)
+                .lineLimit(2)
+                .minimumScaleFactor(0.82)
+                .fixedSize(horizontal: false, vertical: true)
+
+            Text(resolvedMeta)
+                .font(.system(size: 11.5, weight: .bold).monospacedDigit())
+                .foregroundStyle(dimmed ? theme.watchText3 : metaColor)
+                .lineLimit(1)
+                .minimumScaleFactor(0.8)
+
+            if showDots, let nextSet, nextSet.total > 0 {
+                WatchSetDotsModule(currentIndex: nextSet.index, total: nextSet.total)
+                    .padding(.top, 1)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(10)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(dimmed ? theme.watchCanvas : theme.watchCard)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    dimmed ? theme.watchTrack : Color.white.opacity(0.05),
+                    lineWidth: 1
+                )
+        )
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(resolvedTitle)
+        .accessibilityValue(resolvedMeta)
+    }
+
+    private var resolvedTitle: String {
+        if let nextSet, !nextSet.exerciseName.isEmpty {
+            return nextSet.exerciseName
+        }
+        if let exerciseName, !exerciseName.isEmpty {
+            return exerciseName
+        }
+        return WatchModuleStrings.nextSetFreeform
+    }
+
+    private var resolvedMeta: String {
+        if let nextSet {
+            return WatchWorkoutFormatters.formatBentoSetMeta(nextSet)
+        }
+        if let progress, progress.totalSetCount > 0, progress.completedSetCount >= progress.totalSetCount {
+            return WatchModuleStrings.bentoAllSetsDoneMeta
+        }
+        return WatchModuleStrings.bentoNoPlanMeta
+    }
+
+    private var metaColor: Color {
+        nextSet != nil ? theme.watchAccent : theme.watchText2
+    }
+}
+
+// MARK: - Tier 3 · Secondary Heart Rate & Zone Slot (`v01` `#1E2525` Slot)
+
+/// Explicit red `heart.fill` icon (`theme.heartAlert` `#E63946`). Replaces
+/// the legacy pulse circle dot everywhere so BPM digits never suffer from
+/// the `.68` decimal point illusion (`design.md` §3 Tier 3 & §6).
+public struct WatchHeartIconModule: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.isLuminanceReduced) private var dimmed
+    let size: CGFloat
+
+    public init(size: CGFloat = 11.5) {
+        self.size = size
+    }
+
+    public var body: some View {
+        Image(systemName: "heart.fill")
+            .font(.system(size: size, weight: .bold))
+            .foregroundStyle(dimmed ? theme.heartAlert.opacity(0.65) : theme.heartAlert)
+            .accessibilityHidden(true)
+    }
+}
+
+/// Secondary `#1E2525` (`theme.watchSlot`) Heart Rate & Zone slot (`13pt`
+/// radius, `horizontal: 8, vertical: 7` padding, `HStack` space-between):
+/// - Left: `#E63946` `heart.fill` (`4pt` spacing) + tabular `16.5pt` bold
+///   BPM (`#F5F3EE`) + `BPM` unit (`#7D8889`, `9.5pt` bold).
+/// - Right: Colored `Z1–Z5` capsule (`theme.heartRateZoneForeground/Background/Border`)
+///   or honest status pill (`Collecting…` / `Not Connected`).
+public struct WatchHRBentoSlotModule: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.isLuminanceReduced) private var dimmed
+    let hr: HRDisplayState
+    let showZonePill: Bool
+    let averageBPM: Int?
+    let peakBPM: Int?
+    let showAvgPeak: Bool
+
+    public init(
+        hr: HRDisplayState,
+        showZonePill: Bool = true,
+        averageBPM: Int? = nil,
+        peakBPM: Int? = nil,
+        showAvgPeak: Bool = false
+    ) {
+        self.hr = hr
+        self.showZonePill = showZonePill
+        self.averageBPM = averageBPM
+        self.peakBPM = peakBPM
+        self.showAvgPeak = showAvgPeak
+    }
+
+    public var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(alignment: .center, spacing: 4) {
+                leftReadout
+                Spacer(minLength: 4)
+                rightBadge
+            }
+            if showAvgPeak, averageBPM != nil || peakBPM != nil {
+                WatchHRAvgPeakModule(averageBPM: averageBPM, peakBPM: peakBPM)
+            }
+        }
+        .padding(.horizontal, 8)
+        .padding(.vertical, 7)
+        .frame(maxWidth: .infinity)
+        .background(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .fill(dimmed ? theme.watchCanvas : theme.watchSlot)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 13, style: .continuous)
+                .strokeBorder(
+                    dimmed ? theme.watchTrack : Color.white.opacity(0.04),
+                    lineWidth: 1
+                )
+        )
+    }
+
+    @ViewBuilder
+    private var leftReadout: some View {
+        switch hr {
+        case .connected(let bpm, _):
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                WatchHeartIconModule(size: 11.5)
+                Text("\(bpm)")
+                    .font(.system(size: 17, weight: .bold).monospacedDigit())
+                    .foregroundStyle(dimmed ? theme.watchText2 : theme.watchText1)
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                Text(WatchModuleStrings.bpmUnit)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(theme.watchText3)
+                    .lineLimit(1)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(WatchModuleStrings.listHR)
+            .accessibilityValue("\(bpm) \(WatchModuleStrings.bpmUnit)")
+
+        case .connectedNoData:
+            HStack(alignment: .center, spacing: 4) {
+                WatchHeartIconModule(size: 11.5)
+                Text("···")
+                    .font(.system(size: 15, weight: .bold).monospacedDigit())
+                    .foregroundStyle(theme.watchText2)
+                Text(WatchModuleStrings.bpmUnit)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(theme.watchText3)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(WatchModuleStrings.listHR)
+            .accessibilityValue(WatchModuleStrings.hrCollecting)
+
+        case .notConnected:
+            HStack(alignment: .center, spacing: 5) {
+                WatchHeartIconModule(size: 11.5)
+                Text(WatchModuleStrings.listHR)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(theme.watchText2)
+            }
+            .accessibilityHidden(true)
+        }
+    }
+
+    @ViewBuilder
+    private var rightBadge: some View {
+        switch hr {
+        case .connected(_, let zone):
+            if showZonePill, let z = zone {
+                WatchHRZonePillModule(hr: .connected(bpm: 0, zone: z), variant: .semantic)
+            }
+        case .connectedNoData:
+            WatchHRZonePillModule(hr: .connectedNoData, variant: .semantic)
+        case .notConnected:
+            WatchHRZonePillModule(hr: .notConnected, variant: .semantic)
+        }
+    }
+}
+
+// MARK: - Secondary Band & Preset Modules (clock · elapsed · sets)
+
+/// 24h clock "HH:MM" for non-default presets if explicitly requested;
+/// never placed on the top-right so watchOS system clock stays clear.
 public struct WatchClockModule: View {
     @Environment(\.theme) private var theme
 
@@ -219,15 +729,14 @@ public struct WatchClockModule: View {
             Text(text)
                 .font(TypeScale.meta)
                 .fontWeight(.semibold)
-                .foregroundStyle(theme.neutrals.text1) // brightest of band
+                .foregroundStyle(theme.watchText2)
                 .monospacedDigit()
                 .accessibilityLabel(text)
         }
     }
 }
 
-/// Elapsed training time. Live-updates every second (session runtime is
-/// short-lived so per-second is fine here). Nil ⇒ "00:00" placeholder.
+/// Elapsed training time module.
 public struct WatchElapsedModule: View {
     @Environment(\.theme) private var theme
     let elapsedSeconds: TimeInterval?
@@ -241,43 +750,23 @@ public struct WatchElapsedModule: View {
     }
 
     public var body: some View {
-        TimelineView(.periodic(from: Date(), by: 1)) { context in
-            let ticked = tickedSeconds(now: context.date)
-            let text = WatchWorkoutFormatters.formatElapsed(ticked)
-            switch variant {
-            case .band:
-                Label(text, systemImage: "timer")
-                    .font(TypeScale.meta.monospacedDigit())
-                    .foregroundStyle(theme.neutrals.text2)
-                    .labelStyle(.titleAndIcon)
-                    .accessibilityElement(children: .ignore)
-                    .accessibilityLabel(WatchModuleStrings.listDuration)
-                    .accessibilityValue(text)
-            case .hero:
+        switch variant {
+        case .band:
+            WatchTopTimerPillModule(elapsedSeconds: elapsedSeconds)
+        case .hero:
+            TimelineView(.periodic(from: Date(), by: 1)) { _ in
+                let text = WatchWorkoutFormatters.formatElapsed(elapsedSeconds)
                 Text(text)
                     .font(TypeScale.metricXL)
-                    .foregroundStyle(theme.neutrals.text1)
+                    .foregroundStyle(theme.watchText1)
                     .accessibilityLabel(WatchModuleStrings.listDuration)
                     .accessibilityValue(text)
             }
         }
     }
-
-    /// The elapsed value we render at `now`. Because the timeline ticks
-    /// every second, we advance the base value by the offset from when
-    /// the snapshot was materialized. Nil-safe: nil ⇒ 0.
-    private func tickedSeconds(now: Date) -> TimeInterval {
-        // We don't have an anchor Date here (display state carries
-        // elapsedSeconds, not startedAt). Composition layer refreshes the
-        // display state at least once per WC event; the TimelineView just
-        // interpolates between refreshes. So we render the base value
-        // and let the next state push move the visible integer.
-        return elapsedSeconds ?? 0
-    }
 }
 
-/// Total-sets progress badge in the session band. Renders "6/12" with
-/// the half-filled circle icon. Nil progress renders "0/0".
+/// Total-sets progress badge ("6/12").
 public struct WatchSetsBandModule: View {
     @Environment(\.theme) private var theme
     let progress: WatchProgressDisplay?
@@ -290,66 +779,23 @@ public struct WatchSetsBandModule: View {
         let text = WatchWorkoutFormatters.formatSetsBand(progress)
         Label(text, systemImage: "circle.lefthalf.filled")
             .font(TypeScale.meta.monospacedDigit())
-            .foregroundStyle(theme.neutrals.text2)
+            .foregroundStyle(theme.watchText2)
             .labelStyle(.titleAndIcon)
             .accessibilityElement(children: .ignore)
-            .accessibilityLabel(String(localized: "watch.a11y.setsProgress", defaultValue: "Sets progress"))
+            .accessibilityLabel(
+                String(
+                    localized: "watch.a11y.setsProgress",
+                    defaultValue: "Sets progress",
+                    comment: "Watch band a11y label for sets progress module"
+                )
+            )
             .accessibilityValue(text)
     }
 }
 
-// MARK: - Heart-rate modules
+// MARK: - Heart-rate modules (Preset-shared, zero leading dot)
 
-/// Pulse dot — a small (8pt) colored circle. Pulses 0.35↔1.0 at 1s when
-/// state is `connectedNoData`, 0.55↔1.0 when `connected(_)`, and stays
-/// dim (0.3 or 0.6 under AOD) when `notConnected`.
-public struct WatchHRPulseDotModule: View {
-    @Environment(\.theme) private var theme
-    @Environment(\.isLuminanceReduced) private var dimmed
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var toggle = false
-    let hr: HRDisplayState
-    let size: CGFloat
-
-    public init(hr: HRDisplayState, size: CGFloat = 8) {
-        self.hr = hr
-        self.size = size
-    }
-
-    public var body: some View {
-        Circle()
-            .fill(dotColor)
-            .frame(width: size, height: size)
-            .opacity(opacityValue)
-            .animation(
-                (dimmed || reduceMotion) ? nil
-                    : .easeInOut(duration: 1).repeatForever(autoreverses: true),
-                value: toggle
-            )
-            .onAppear { toggle.toggle() }
-            .accessibilityHidden(true)
-    }
-
-    private var dotColor: Color {
-        if case .connected(_, let zone) = hr, let z = zone {
-            return watchZoneColor(z, theme: theme)
-        }
-        return theme.neutrals.text3
-    }
-
-    private var opacityValue: Double {
-        if dimmed { return 0.6 }
-        switch hr {
-        case .connected: return toggle ? 1.0 : 0.55
-        case .connectedNoData: return toggle ? 1.0 : 0.35
-        case .notConnected: return 0.3
-        }
-    }
-}
-
-/// HR number rendered in whichever font the caller passes. Handles all
-/// three states (spec §6a): live bpm, `···` placeholder while connecting,
-/// `--` (a11y-hidden) when not connected.
+/// HR number rendered in tabular digits. Never preceded by a circle dot.
 public struct WatchHRNumberModule: View {
     @Environment(\.theme) private var theme
     @Environment(\.isLuminanceReduced) private var dimmed
@@ -365,37 +811,39 @@ public struct WatchHRNumberModule: View {
         switch hr {
         case .connected(let bpm, _):
             Text("\(bpm)")
-                .font(font)
-                .foregroundStyle(dimmed ? theme.neutrals.text2 : theme.neutrals.text1)
-                .contentTransition(.numericText())
+                .font(font.monospacedDigit())
+                .foregroundStyle(dimmed ? theme.watchText2 : theme.watchText1)
                 .accessibilityLabel(WatchModuleStrings.listHR)
                 .accessibilityValue("\(bpm) \(WatchModuleStrings.bpmUnit)")
         case .connectedNoData:
             Text("···")
-                .font(font)
-                .foregroundStyle(theme.neutrals.text3)
+                .font(font.monospacedDigit())
+                .foregroundStyle(theme.watchText3)
                 .accessibilityLabel(WatchModuleStrings.listHR)
-                .accessibilityValue(WatchModuleStrings.hrConnecting)
+                .accessibilityValue(WatchModuleStrings.hrCollecting)
         case .notConnected:
-            // Spec §6a: HR not-connected state renders NO digits (no
-            // placeholder "--" that reads as a fake bpm). Callers (Hero,
-            // Centered, BandChip) render the neutral status pill + start
-            // hint stack instead. Emit an EmptyView so surrounding layouts
-            // simply omit the number slot.
             EmptyView()
         }
     }
 }
 
-/// The HR zone pill (spec §6a). Long form ("Zone 3") for the primary
-/// column, short form ("Z3") for the compressed band chip.
+/// Scheme C `Z1–Z5` Heart Rate Zone capsule (`design.md` §2.4 & §3 Tier 3).
+/// Uses `theme.heartRateZoneForeground/Background/Border` tokens and
+/// renders honest status pills (`Collecting…` / `Not Connected`) when no
+/// live sample has arrived.
 public struct WatchHRZonePillModule: View {
+    @Environment(\.theme) private var theme
+    @Environment(\.isLuminanceReduced) private var dimmed
     let hr: HRDisplayState
     let variant: Variant
 
-    public enum Variant { case long, short }
+    public enum Variant {
+        case semantic
+        case long
+        case short
+    }
 
-    public init(hr: HRDisplayState, variant: Variant = .long) {
+    public init(hr: HRDisplayState, variant: Variant = .semantic) {
         self.hr = hr
         self.variant = variant
     }
@@ -404,26 +852,92 @@ public struct WatchHRZonePillModule: View {
         switch hr {
         case .connected(_, let zone):
             if let z = zone {
-                let text = variant == .long
-                    ? WatchModuleStrings.hrZoneLong(z)
-                    : WatchModuleStrings.hrZoneShort(z)
-                StatusPill(text, tone: watchZoneTone(z))
-                    .accessibilityLabel(WatchModuleStrings.hrZoneLong(z))
+                let text = zoneText(for: z)
+                Text(text)
+                    .font(.system(size: 9.5, weight: .bold))
+                    .foregroundStyle(
+                        dimmed ? theme.watchText2 : theme.heartRateZoneForeground(z)
+                    )
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 6.5)
+                    .padding(.vertical, 2.5)
+                    .background(
+                        Capsule()
+                            .fill(
+                                dimmed
+                                    ? Color.clear
+                                    : theme.heartRateZoneBackground(z)
+                            )
+                    )
+                    .overlay(
+                        Capsule()
+                            .strokeBorder(
+                                dimmed
+                                    ? theme.watchTrack
+                                    : theme.heartRateZoneBorder(z),
+                                lineWidth: 1
+                            )
+                    )
+                    .accessibilityLabel(WatchModuleStrings.hrZoneSemantic(z))
             } else {
-                EmptyView() // spec §6a: hide pill when zone is unknown
+                EmptyView()
             }
+
         case .connectedNoData:
-            StatusPill(WatchModuleStrings.hrConnecting, tone: .primary)
-                .accessibilityLabel(WatchModuleStrings.hrConnecting)
+            Text(WatchModuleStrings.hrCollecting)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(dimmed ? theme.watchText2 : theme.watchAccent)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2.5)
+                .background(
+                    Capsule()
+                        .fill(dimmed ? Color.clear : theme.watchAccent.opacity(0.14))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            dimmed ? theme.watchTrack : theme.watchAccent.opacity(0.36),
+                            lineWidth: 1
+                        )
+                )
+                .accessibilityLabel(WatchModuleStrings.hrCollecting)
+
         case .notConnected:
-            StatusPill(WatchModuleStrings.hrNotConnected, tone: .neutral)
+            Text(WatchModuleStrings.hrNotConnected)
+                .font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(theme.watchText2)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .padding(.horizontal, 6.5)
+                .padding(.vertical, 2.5)
+                .background(
+                    Capsule()
+                        .fill(dimmed ? Color.clear : theme.watchTrack.opacity(0.65))
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(theme.watchTrack, lineWidth: 1)
+                )
                 .accessibilityLabel(WatchModuleStrings.hrNotConnected)
+        }
+    }
+
+    private func zoneText(for z: Int) -> String {
+        switch variant {
+        case .semantic:
+            return WatchModuleStrings.hrZoneSemantic(z)
+        case .long:
+            return WatchModuleStrings.hrZoneLong(z)
+        case .short:
+            return WatchModuleStrings.hrZoneShort(z)
         }
     }
 }
 
-/// Avg/peak inline line. "均 122 · 峰 141" with em-dash placeholders when
-/// a value is nil.
+/// Avg/peak inline line (`"avg 122 · peak 141"`).
 public struct WatchHRAvgPeakModule: View {
     @Environment(\.theme) private var theme
     let averageBPM: Int?
@@ -437,9 +951,9 @@ public struct WatchHRAvgPeakModule: View {
     public var body: some View {
         let text = displayText
         Text(text)
-            .font(TypeScale.meta)
-            .foregroundStyle(theme.neutrals.text3)
-            .monospacedDigit()
+            .font(.system(size: 10, weight: .medium).monospacedDigit())
+            .foregroundStyle(theme.watchText3)
+            .lineLimit(1)
             .accessibilityLabel(WatchModuleStrings.listAvgPeak)
             .accessibilityValue(text)
     }
@@ -448,24 +962,21 @@ public struct WatchHRAvgPeakModule: View {
         if let avg = averageBPM, let peak = peakBPM {
             return WatchModuleStrings.hrAvgPeak(avg: avg, peak: peak)
         }
-        // Show the format shell even before samples arrive so the shape
-        // is legible; use em-dash for missing values. Route through the
-        // catalog so zh/en render the correct connective ("均"/"avg").
         let avg = averageBPM.map { String($0) } ?? "—"
         let peak = peakBPM.map { String($0) } ?? "—"
-        // Reuse the format shell with placeholder ints as sentinels: fall
-        // back to a locale-neutral compact form here to avoid hardcoded CJK.
         return String(
-            format: String(localized: "watch.hr.avgPeakPlaceholder", defaultValue: "avg %@ · peak %@"),
+            format: String(
+                localized: "watch.hr.avgPeakPlaceholder",
+                defaultValue: "avg %@ · peak %@",
+                comment: "Watch HR avg/peak placeholder form when either value is nil"
+            ),
             avg,
             peak
         )
     }
 }
 
-/// Full HR hero row (fullInfo tier 2): pulse dot + number left, "BPM" or
-/// "开始训练以连接心率" sub-label below the number. Optional right column
-/// (zone pill + avg/peak) rendered by the caller alongside.
+/// Full HR hero row using `#E63946` `heart.fill` (never a leading dot).
 public struct WatchHRHeroModule: View {
     @Environment(\.theme) private var theme
     let hr: HRDisplayState
@@ -478,34 +989,32 @@ public struct WatchHRHeroModule: View {
 
     public var body: some View {
         if case .notConnected = hr {
-            // Spec §6a: not-connected state — neutral status pill above
-            // the start-workout hint, no HR digits at all.
             VStack(alignment: .leading, spacing: 4) {
-                StatusPill(WatchModuleStrings.hrNotConnected, tone: .neutral)
-                    .accessibilityLabel(WatchModuleStrings.hrNotConnected)
+                WatchHRZonePillModule(hr: .notConnected, variant: .semantic)
                 Text(WatchModuleStrings.hrHintStart)
                     .font(TypeScale.meta)
-                    .foregroundStyle(theme.neutrals.text3)
+                    .foregroundStyle(theme.watchText3)
             }
         } else {
-            VStack(alignment: .leading, spacing: 0) {
-                HStack(alignment: .firstTextBaseline, spacing: 6) {
-                    WatchHRPulseDotModule(hr: hr)
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    WatchHeartIconModule(size: 14)
                     WatchHRNumberModule(hr: hr, font: font)
                 }
                 Text(WatchModuleStrings.bpmUnit)
-                    .font(TypeScale.meta)
-                    .foregroundStyle(theme.neutrals.text3)
-                    .padding(.leading, 14)
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(theme.watchText3)
+                    .padding(.leading, 18)
             }
         }
     }
 }
 
-/// Centered oversized HR hero for the `hrFocus` preset (2·1): pulse dot
-/// + XXL number centered, zone pill + avg-inline row beneath.
+/// Centered oversized HR hero for the `hrFocus` preset (`#141919` basalt card,
+/// red `heart.fill`, Z1–Z5 semantic pill).
 public struct WatchHRHeroCenteredModule: View {
     @Environment(\.theme) private var theme
+    @Environment(\.isLuminanceReduced) private var dimmed
     let hr: HRDisplayState
     let showZonePill: Bool
     let averageBPM: Int?
@@ -524,39 +1033,58 @@ public struct WatchHRHeroCenteredModule: View {
     }
 
     public var body: some View {
-        if case .notConnected = hr {
-            // Spec §6a: not-connected renders neutral status pill above
-            // the start hint — no HR digits, no pulse dot.
-            VStack(spacing: 6) {
-                StatusPill(WatchModuleStrings.hrNotConnected, tone: .neutral)
-                    .accessibilityLabel(WatchModuleStrings.hrNotConnected)
-                Text(WatchModuleStrings.hrHintStart)
-                    .font(TypeScale.meta)
-                    .foregroundStyle(theme.neutrals.text3)
-                    .multilineTextAlignment(.center)
-            }
-            .frame(maxWidth: .infinity)
-        } else {
-            VStack(spacing: 5) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    WatchHRPulseDotModule(hr: hr)
-                    WatchHRNumberModule(hr: hr, font: TypeScale.metricXXL)
+        Group {
+            if case .notConnected = hr {
+                VStack(spacing: 6) {
+                    WatchHRZonePillModule(hr: .notConnected, variant: .semantic)
+                    Text(WatchModuleStrings.hrHintStart)
+                        .font(.system(size: 11))
+                        .foregroundStyle(theme.watchText3)
+                        .multilineTextAlignment(.center)
                 }
-                HStack(spacing: 8) {
-                    if showZonePill {
-                        WatchHRZonePillModule(hr: hr, variant: .long)
+                .frame(maxWidth: .infinity)
+            } else {
+                VStack(spacing: 5) {
+                    HStack(alignment: .firstTextBaseline, spacing: 5) {
+                        WatchHeartIconModule(size: 15)
+                        WatchHRNumberModule(
+                            hr: hr,
+                            font: .system(size: 38, weight: .bold).monospacedDigit()
+                        )
+                        Text(WatchModuleStrings.bpmUnit)
+                            .font(.system(size: 10, weight: .bold))
+                            .foregroundStyle(theme.watchText3)
                     }
-                    WatchHRAvgPeakModule(averageBPM: averageBPM, peakBPM: peakBPM)
+                    HStack(spacing: 6) {
+                        if showZonePill {
+                            WatchHRZonePillModule(hr: hr, variant: .semantic)
+                        }
+                        if averageBPM != nil || peakBPM != nil {
+                            WatchHRAvgPeakModule(averageBPM: averageBPM, peakBPM: peakBPM)
+                        }
+                    }
                 }
+                .frame(maxWidth: .infinity)
             }
-            .frame(maxWidth: .infinity)
         }
+        .padding(.vertical, 8)
+        .padding(.horizontal, 10)
+        .background(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(dimmed ? theme.watchCanvas : theme.watchCard)
+        )
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    dimmed ? theme.watchTrack : Color.white.opacity(0.05),
+                    lineWidth: 1
+                )
+        )
     }
 }
 
-/// Compact band-row HR chip for the `nextFocus` preset (1·2 inverted).
-/// Pulse dot + smaller number + short-zone chip on the left, optional
-/// elapsed timer on the right.
+/// Compact band-row HR chip for `nextFocus` preset — keeps top-right empty
+/// for the watchOS system clock (`design.md` §6).
 public struct WatchHRBandChipModule: View {
     @Environment(\.theme) private var theme
     let hr: HRDisplayState
@@ -577,41 +1105,39 @@ public struct WatchHRBandChipModule: View {
     }
 
     public var body: some View {
-        HStack {
+        HStack(spacing: 6) {
+            if showElapsed {
+                WatchTopTimerPillModule(elapsedSeconds: elapsedSeconds)
+            }
             if case .notConnected = hr {
-                // Spec §6a: not-connected — neutral pill only in the
-                // compressed band; no digits, no pulse dot.
-                StatusPill(WatchModuleStrings.hrNotConnected, tone: .neutral)
-                    .accessibilityLabel(WatchModuleStrings.hrNotConnected)
+                WatchHRZonePillModule(hr: .notConnected, variant: .short)
             } else {
-                HStack(spacing: 5) {
-                    WatchHRPulseDotModule(hr: hr)
-                    WatchHRNumberModule(hr: hr, font: TypeScale.title.monospacedDigit())
-                    if showZonePill, case .connected(_, let zone) = hr, let z = zone {
-                        StatusPill(WatchModuleStrings.hrZoneShort(z), tone: watchZoneTone(z))
-                            .accessibilityLabel(WatchModuleStrings.hrZoneLong(z))
+                HStack(alignment: .firstTextBaseline, spacing: 4) {
+                    WatchHeartIconModule(size: 10.5)
+                    WatchHRNumberModule(
+                        hr: hr,
+                        font: .system(size: 14, weight: .bold).monospacedDigit()
+                    )
+                    if showZonePill {
+                        WatchHRZonePillModule(hr: hr, variant: .short)
                     }
                 }
             }
-            Spacer()
-            if showElapsed {
-                WatchElapsedModule(elapsedSeconds: elapsedSeconds, variant: .band)
-            }
+            Spacer(minLength: 0)
         }
     }
 }
 
 // MARK: - Next-set modules
 
-/// Set-progress dot array (spec §5 next-set block). Renders `total`
-/// small circles; positions `< index` are filled with primary (done),
-/// `== index` is filled with primary + subtle halo (current), the rest
-/// are the border tone (todo).
+/// Set-progress dot rail (capped to fit compact watch width without overflow).
 public struct WatchSetDotsModule: View {
     @Environment(\.theme) private var theme
     @Environment(\.isLuminanceReduced) private var dimmed
     let currentIndex: Int
     let total: Int
+
+    private static let maxVisibleDots = 8
 
     public init(currentIndex: Int, total: Int) {
         self.currentIndex = currentIndex
@@ -619,45 +1145,50 @@ public struct WatchSetDotsModule: View {
     }
 
     public var body: some View {
-        HStack(spacing: 5) {
-            ForEach(1...max(total, 1), id: \.self) { i in
-                Circle()
-                    .fill(fill(for: i))
-                    .frame(width: 8, height: 8)
-                    .overlay(
-                        Circle()
-                            .stroke(
-                                theme.primary.primary.opacity(i == currentIndex && !dimmed ? 0.25 : 0),
-                                lineWidth: 3
-                            )
-                    )
+        let clampedTotal = max(total, 1)
+        let dotCount = min(clampedTotal, Self.maxVisibleDots)
+        ScrollView(.horizontal, showsIndicators: false) {
+            HStack(spacing: 4) {
+                ForEach(1...dotCount, id: \.self) { i in
+                    Circle()
+                        .fill(fill(for: i))
+                        .frame(width: 6, height: 6)
+                        .overlay(
+                            Circle()
+                                .stroke(
+                                    theme.watchAccent.opacity(i == currentIndex && !dimmed ? 0.35 : 0),
+                                    lineWidth: 2
+                                )
+                        )
+                }
             }
         }
+        .scrollDisabled(true)
         .accessibilityElement(children: .ignore)
-        .accessibilityLabel(String(localized: "watch.a11y.setDots", defaultValue: "Set dots"))
+        .accessibilityLabel(
+            String(
+                localized: "watch.a11y.setDots",
+                defaultValue: "Set dots",
+                comment: "Watch next-set a11y label for the set dots array"
+            )
+        )
         .accessibilityValue(
-            WatchModuleStrings.nextSetProgress(index: currentIndex, total: max(total, 1))
+            WatchModuleStrings.nextSetProgress(index: currentIndex, total: clampedTotal)
         )
     }
 
     private func fill(for i: Int) -> Color {
         if dimmed {
-            return i <= currentIndex ? theme.neutrals.text3 : theme.neutrals.border
+            return i <= currentIndex ? theme.watchText3 : theme.watchTrack
         }
         if i <= currentIndex {
-            return theme.primary.primary
+            return theme.watchAccent
         }
-        return theme.neutrals.border
+        return theme.watchTrack
     }
 }
 
-/// Next-set block. Two rendering variants:
-///   - `.regular` (fullInfo tier 3): exercise + reps×weight side-by-side,
-///     dots below.
-///   - `.hero` (nextFocus tier 2 hero): exercise name bigger, reps × weight
-///     each in its own oversized numeric block, dots below.
-///
-/// A nil `nextSet` swaps in the freeform "自由训练 / 无预定计划" state.
+/// Next-set block used by secondary presets (`hrFocus` / `nextFocus`).
 public struct WatchNextSetBlockModule: View {
     @Environment(\.theme) private var theme
     @Environment(\.isLuminanceReduced) private var dimmed
@@ -678,9 +1209,8 @@ public struct WatchNextSetBlockModule: View {
     }
 
     public var body: some View {
-        VStack(alignment: .leading, spacing: variant == .hero ? 7 : 4) {
+        VStack(alignment: .leading, spacing: variant == .hero ? 6 : 4) {
             if let s = nextSet {
-                header(for: s)
                 if variant == .hero {
                     heroBody(for: s)
                 } else {
@@ -690,116 +1220,96 @@ public struct WatchNextSetBlockModule: View {
                     WatchSetDotsModule(currentIndex: s.index, total: s.total)
                 }
             } else {
-                // Spec §6b: no-plan / freeform state renders a neutral
-                // StatusPill (`自由训练` / `Freeform`) + localized no-plan
-                // body copy — not a SectionHeader, which would style this
-                // as a titled section rather than a status label.
-                StatusPill(WatchModuleStrings.nextSetFreeform, tone: .neutral)
-                    .accessibilityLabel(WatchModuleStrings.nextSetFreeform)
-                Text(WatchModuleStrings.nextSetNoPlan)
-                    .font(TypeScale.body)
-                    .foregroundStyle(theme.neutrals.text3)
+                Text(WatchModuleStrings.nextSetFreeform)
+                    .font(.system(size: 14, weight: .bold))
+                    .foregroundStyle(dimmed ? theme.watchText2 : theme.watchText1)
+                Text(WatchModuleStrings.bentoNoPlanMeta)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(theme.watchText3)
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(variant == .hero ? Space.cardPadding : 11)
+        .padding(10)
         .background(
-            theme.neutrals.inner,
-            in: RoundedRectangle(cornerRadius: Radius.inner)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .fill(dimmed ? theme.watchCanvas : theme.watchCard)
         )
-        .frame(maxHeight: variant == .hero ? .infinity : nil)
+        .overlay(
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
+                .strokeBorder(
+                    dimmed ? theme.watchTrack : Color.white.opacity(0.05),
+                    lineWidth: 1
+                )
+        )
         .accessibilityElement(children: .contain)
-    }
-
-    private func header(for s: WatchNextSetDisplay) -> some View {
-        HStack {
-            SectionHeader(s.isLastSetOfWorkout ? WatchModuleStrings.nextSetLast : WatchModuleStrings.nextSetLabel)
-            Spacer()
-            Text(WatchModuleStrings.nextSetProgress(index: s.index, total: s.total))
-                .font(TypeScale.meta)
-                .foregroundStyle(theme.neutrals.text3)
-                .monospacedDigit()
-        }
     }
 
     private func heroBody(for s: WatchNextSetDisplay) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             Text(s.exerciseName)
-                .font(TypeScale.title)
+                .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(nsText1)
-                .accessibilityLabel(s.exerciseName)
-            HStack(alignment: .firstTextBaseline, spacing: 2) {
-                Text("\(s.targetReps ?? 0)")
-                    .font(TypeScale.metricXL.monospacedDigit())
-                    .foregroundStyle(nsText1)
-                Text(String(localized: "watch.set.reps.unit", defaultValue: "reps"))
-                    .font(TypeScale.meta)
-                    .foregroundStyle(theme.neutrals.text3)
-                Text("×")
-                    .font(TypeScale.body)
-                    .foregroundStyle(theme.neutrals.text3)
-                    .padding(.horizontal, 2)
-                Text(WatchWorkoutFormatters.formatWeight(s.targetWeightKg))
-                    .font(TypeScale.metricXL.monospacedDigit())
-                    .foregroundStyle(nsText1)
-            }
-            .accessibilityElement(children: .ignore)
-            .accessibilityLabel(WatchModuleStrings.nextSetLabel)
-            .accessibilityValue(
-                WatchWorkoutFormatters.formatSetTarget(reps: s.targetReps, weightKg: s.targetWeightKg)
-            )
+                .lineLimit(2)
+                .minimumScaleFactor(0.82)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(WatchWorkoutFormatters.formatBentoSetMeta(s))
+                .font(.system(size: 12, weight: .bold).monospacedDigit())
+                .foregroundStyle(dimmed ? theme.watchText3 : theme.watchAccent)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
         }
     }
 
     private func regularBody(for s: WatchNextSetDisplay) -> some View {
-        HStack(alignment: .firstTextBaseline) {
+        VStack(alignment: .leading, spacing: 3) {
             Text(s.exerciseName)
-                .font(TypeScale.body)
+                .font(.system(size: 13.5, weight: .bold))
                 .foregroundStyle(nsText1)
-            Spacer()
-            Text(
-                WatchWorkoutFormatters.formatSetTarget(reps: s.targetReps, weightKg: s.targetWeightKg)
-            )
-            .font(TypeScale.title.monospacedDigit())
-            .foregroundStyle(nsText1)
+                .lineLimit(2)
+                .minimumScaleFactor(0.82)
+                .fixedSize(horizontal: false, vertical: true)
+            Text(WatchWorkoutFormatters.formatBentoSetMeta(s))
+                .font(.system(size: 11, weight: .bold).monospacedDigit())
+                .foregroundStyle(dimmed ? theme.watchText3 : theme.watchAccent)
+                .lineLimit(1)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("\(WatchModuleStrings.nextSetLabel) \(s.exerciseName)")
-        .accessibilityValue(
-            WatchWorkoutFormatters.formatSetTarget(reps: s.targetReps, weightKg: s.targetWeightKg)
-        )
     }
 
     private var nsText1: Color {
-        dimmed ? theme.neutrals.text2 : theme.neutrals.text1
+        dimmed ? theme.watchText2 : theme.watchText1
     }
 }
 
 // MARK: - List preset rows
 
-/// Shared list-row visual (label uppercase left, value right, bottom
-/// hairline). Used by the four `WatchListXxxRow` modules; kept private
-/// so composers pick from the typed row set rather than assembling ad-hoc.
 private struct WatchListRow: View {
     @Environment(\.theme) private var theme
     let label: String
     let value: String
     let tint: Color?
+    var leadingHeart: Bool = false
 
     var body: some View {
-        HStack {
+        HStack(spacing: 4) {
             Text(label.uppercased())
-                .font(TypeScale.meta)
-                .foregroundStyle(theme.neutrals.text3)
-            Spacer()
-            Text(value)
-                .font(TypeScale.title.monospacedDigit())
-                .foregroundStyle(tint ?? theme.neutrals.text1)
+                .font(.system(size: 10.5, weight: .semibold))
+                .foregroundStyle(theme.watchText3)
+            Spacer(minLength: 4)
+            HStack(alignment: .firstTextBaseline, spacing: 3) {
+                if leadingHeart {
+                    WatchHeartIconModule(size: 10)
+                }
+                Text(value)
+                    .font(.system(size: 12.5, weight: .bold).monospacedDigit())
+                    .foregroundStyle(tint ?? theme.watchText1)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
         }
-        .padding(.vertical, 6)
+        .padding(.vertical, 5)
         .overlay(
             Rectangle()
-                .fill(theme.neutrals.border)
+                .fill(theme.watchTrack)
                 .frame(height: 1),
             alignment: .bottom
         )
@@ -818,18 +1328,23 @@ public struct WatchListHRRow: View {
     }
 
     public var body: some View {
-        WatchListRow(label: WatchModuleStrings.listHR, value: valueText, tint: tint)
+        WatchListRow(
+            label: WatchModuleStrings.listHR,
+            value: valueText,
+            tint: tint,
+            leadingHeart: true
+        )
     }
 
     private var valueText: String {
         switch hr {
         case .connected(let bpm, let zone):
             if let z = zone {
-                return "\(bpm) · \(WatchModuleStrings.hrZoneLong(z))"
+                return "\(bpm) · \(WatchModuleStrings.hrZoneShort(z))"
             }
             return "\(bpm)"
         case .connectedNoData:
-            return "··· · \(WatchModuleStrings.hrConnecting)"
+            return WatchModuleStrings.hrCollecting
         case .notConnected:
             return WatchModuleStrings.hrNotConnected
         }
@@ -839,11 +1354,12 @@ public struct WatchListHRRow: View {
         if case .connected(_, let zone) = hr, let z = zone {
             return watchZoneColor(z, theme: theme)
         }
-        return nil
+        return theme.watchText2
     }
 }
 
 public struct WatchListNextSetRow: View {
+    @Environment(\.theme) private var theme
     let nextSet: WatchNextSetDisplay?
 
     public init(nextSet: WatchNextSetDisplay?) {
@@ -851,19 +1367,27 @@ public struct WatchListNextSetRow: View {
     }
 
     public var body: some View {
-        WatchListRow(label: WatchModuleStrings.listNextSet, value: valueText, tint: nil)
+        WatchListRow(
+            label: WatchModuleStrings.listNextSet,
+            value: valueText,
+            tint: nextSet != nil ? theme.watchAccent : theme.watchText2
+        )
     }
 
     private var valueText: String {
         guard let s = nextSet else {
             return WatchModuleStrings.nextSetFreeform
         }
-        let target = WatchWorkoutFormatters.formatSetTarget(reps: s.targetReps, weightKg: s.targetWeightKg)
-        return "\(s.exerciseName) \(target)"
+        let target = WatchWorkoutFormatters.formatSetTarget(
+            reps: s.targetReps,
+            weightKg: s.targetWeightKg
+        )
+        return "\(s.exerciseName) · \(target)"
     }
 }
 
 public struct WatchListDurationRow: View {
+    @Environment(\.theme) private var theme
     let elapsedSeconds: TimeInterval?
 
     public init(elapsedSeconds: TimeInterval?) {
@@ -875,7 +1399,7 @@ public struct WatchListDurationRow: View {
             WatchListRow(
                 label: WatchModuleStrings.listDuration,
                 value: WatchWorkoutFormatters.formatElapsed(elapsedSeconds),
-                tint: nil
+                tint: theme.watchAccent
             )
         }
     }
@@ -901,16 +1425,16 @@ public struct WatchListAvgPeakRow: View {
     }
 }
 
-// MARK: - Primary action
+// MARK: - Tier 4 · Inset Lagoon Primary CTA (`v01` `#0B7275` Capsule)
 
-/// Locked-bottom primary action. Copy switches by state (spec §6b):
-///   - no next set (freeform) → "记录一组"
-///   - last set of workout → "完成训练"
-///   - otherwise → "完成这组"
-///
-/// 44pt minimum height per HIG. Under AOD (`isLuminanceReduced`) the
-/// filled background is replaced with a border outline so the seed color
-/// doesn't burn pixels.
+/// Locked-bottom primary CTA (`design.md` §3 Tier 4):
+/// - Outer horizontal inset (`padding(.horizontal, 6)` + `padding(.bottom, 2)`)
+///   protects against 41/42/45/46/49mm curved OLED bezel corner clipping.
+/// - Solid Lagoon Deep capsule (`theme.interactiveFill` `#0B7275`, minHeight 38pt)
+///   with pure white foreground (`theme.onInteractiveFill` `#FFFFFF`, 5.71:1 AA).
+/// - Leading checkmark + localized CTA (`✓ Complete Set N` / `✓ Finish Workout` /
+///   `✓ Log Set`).
+/// - Under AOD (`isLuminanceReduced`), switches to a quiet outlined capsule.
 public struct WatchPrimaryActionModule: View {
     @Environment(\.theme) private var theme
     @Environment(\.isLuminanceReduced) private var dimmed
@@ -933,36 +1457,40 @@ public struct WatchPrimaryActionModule: View {
 
     public var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 4) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 11.5, weight: .heavy))
+                    .accessibilityHidden(true)
                 Text(label)
-                Image(systemName: iconName)
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(.system(size: 13, weight: .bold).monospacedDigit())
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.82)
             }
-            .font(TypeScale.title)
-            .frame(maxWidth: .infinity, minHeight: 44) // HIG 44pt
+            .padding(.horizontal, 10)
+            .frame(maxWidth: .infinity, minHeight: 38)
+            .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .foregroundStyle(dimmed ? theme.neutrals.text2 : theme.primary.onPrimary)
+        .foregroundStyle(dimmed ? theme.watchText2 : theme.onInteractiveFill)
         .background(
-            RoundedRectangle(cornerRadius: Radius.inner)
-                .fill(dimmed ? Color.clear : theme.primary.primary)
+            Capsule()
+                .fill(dimmed ? Color.clear : theme.interactiveFill)
                 .overlay(
-                    RoundedRectangle(cornerRadius: Radius.inner)
-                        .strokeBorder(theme.neutrals.border, lineWidth: dimmed ? 1.5 : 0)
+                    Capsule()
+                        .strokeBorder(
+                            dimmed ? theme.watchTrack : Color.white.opacity(0.18),
+                            lineWidth: dimmed ? 1.2 : 0.75
+                        )
                 )
         )
+        .padding(.horizontal, 6)
+        .padding(.bottom, 2)
         .accessibilityLabel(label)
         .accessibilityAddTraits(.isButton)
     }
 
     private var label: String {
-        if nextSet == nil { return WatchModuleStrings.actionLogSet }
-        if nextSet?.isLastSetOfWorkout == true { return WatchModuleStrings.actionFinish }
-        return WatchModuleStrings.actionCompleteSet
-    }
-
-    private var iconName: String {
-        nextSet == nil ? "plus" : "checkmark"
+        WatchWorkoutFormatters.formatPrimaryActionLabel(for: nextSet)
     }
 
     private func action() {
@@ -978,9 +1506,7 @@ public struct WatchPrimaryActionModule: View {
 
 // MARK: - Saving overlay
 
-/// Full-screen "保存训练…" overlay for `WorkoutSavingState.saving`
-/// (spec §6b). Composers render this above the tier stack when
-/// `state.saving != .idle`.
+/// Full-screen `"Saving workout…"` overlay for `WorkoutSavingState.saving`.
 public struct WatchSavingOverlayModule: View {
     @Environment(\.theme) private var theme
 
@@ -989,130 +1515,77 @@ public struct WatchSavingOverlayModule: View {
     public var body: some View {
         VStack(spacing: 10) {
             ProgressView()
-                .tint(theme.primary.primary)
+                .tint(theme.watchAccent)
             Text(WatchModuleStrings.saving)
                 .font(TypeScale.meta)
-                .foregroundStyle(theme.neutrals.text2)
+                .foregroundStyle(theme.watchText2)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.neutrals.bg)
+        .background(theme.watchCanvas)
         .accessibilityLabel(WatchModuleStrings.saving)
     }
 }
 
-// MARK: - Previews (sanity for module authors; MY-1292 composes them)
+// MARK: - Previews
 
-#Preview("HR hero — connected zone 3") {
-    WatchHRHeroModule(hr: .connected(bpm: 128, zone: 3))
-        .designThemePreview()
-}
-
-#Preview("HR hero — connecting") {
-    WatchHRHeroModule(hr: .connectedNoData)
-        .designThemePreview()
-}
-
-#Preview("HR hero — not connected") {
-    WatchHRHeroModule(hr: .notConnected)
-        .designThemePreview()
-}
-
-#Preview("HR hero centered — XXL") {
-    WatchHRHeroCenteredModule(
-        hr: .connected(bpm: 128, zone: 3),
-        averageBPM: 122,
-        peakBPM: 141
-    )
-    .designThemePreview()
-}
-
-#Preview("HR band chip") {
-    WatchHRBandChipModule(hr: .connected(bpm: 128, zone: 3), elapsedSeconds: 1458)
-        .designThemePreview()
-}
-
-#Preview("Next-set — regular") {
-    WatchNextSetBlockModule(
+#Preview("v01 Exercise Bento Card — active") {
+    WatchExerciseBentoCardModule(
+        exerciseName: "Dumbbell Lateral Raise",
         nextSet: WatchNextSetDisplay(
             id: UUID(),
-            index: 3,
-            total: 5,
-            exerciseName: "Squat",
-            targetReps: 8,
-            targetWeightKg: 60,
+            index: 2,
+            total: 4,
+            exerciseName: "Dumbbell Lateral Raise",
+            targetReps: 12,
+            targetWeightKg: 15,
             isLastSetOfWorkout: false
         )
     )
-    .designThemePreview()
+    .padding(8)
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
 }
 
-#Preview("Next-set — hero") {
-    WatchNextSetBlockModule(
-        nextSet: WatchNextSetDisplay(
-            id: UUID(),
-            index: 3,
-            total: 5,
-            exerciseName: "Squat",
-            targetReps: 8,
-            targetWeightKg: 60,
-            isLastSetOfWorkout: false
-        ),
-        variant: .hero
-    )
-    .designThemePreview()
+#Preview("v01 HR Bento Slot — Zone 3") {
+    WatchHRBentoSlotModule(hr: .connected(bpm: 132, zone: 3))
+        .padding(8)
+        .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
 }
 
-#Preview("Next-set — freeform") {
-    WatchNextSetBlockModule(nextSet: nil)
-        .designThemePreview()
-}
-
-#Preview("List HR row") {
-    VStack(spacing: 0) {
-        WatchListHRRow(hr: .connected(bpm: 128, zone: 3))
-        WatchListNextSetRow(nextSet: WatchNextSetDisplay(
-            id: UUID(), index: 3, total: 5, exerciseName: "Squat",
-            targetReps: 8, targetWeightKg: 60, isLastSetOfWorkout: false
-        ))
-        WatchListDurationRow(elapsedSeconds: 1458)
-        WatchListAvgPeakRow(averageBPM: 122, peakBPM: 141)
+#Preview("v01 HR Bento Slot — collecting & disconnected") {
+    VStack(spacing: 8) {
+        WatchHRBentoSlotModule(hr: .connectedNoData)
+        WatchHRBentoSlotModule(hr: .notConnected)
     }
-    .padding()
-    .designThemePreview()
+    .padding(8)
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
 }
 
-#Preview("Primary action — complete set") {
-    WatchPrimaryActionModule(nextSet: WatchNextSetDisplay(
-        id: UUID(), index: 3, total: 5, exerciseName: "Squat",
-        targetReps: 8, targetWeightKg: 60, isLastSetOfWorkout: false
-    ))
-    .padding()
-    .designThemePreview()
-}
-
-#Preview("Primary action — freeform (log)") {
-    WatchPrimaryActionModule(nextSet: nil)
-        .padding()
-        .designThemePreview()
-}
-
-#Preview("Primary action — finish") {
-    WatchPrimaryActionModule(nextSet: WatchNextSetDisplay(
-        id: UUID(), index: 5, total: 5, exerciseName: "Squat",
-        targetReps: 8, targetWeightKg: 60, isLastSetOfWorkout: true
-    ))
-    .padding()
-    .designThemePreview()
-}
-
-#Preview("Band composed") {
-    HStack {
-        WatchClockModule()
-        Spacer()
-        WatchElapsedModule(elapsedSeconds: 1458)
-        Spacer()
-        WatchSetsBandModule(progress: WatchProgressDisplay(completedSetCount: 6, totalSetCount: 12))
+#Preview("Primary action — complete / finish / freeform") {
+    VStack(spacing: 8) {
+        WatchPrimaryActionModule(
+            nextSet: WatchNextSetDisplay(
+                id: UUID(),
+                index: 2,
+                total: 4,
+                exerciseName: "Squat",
+                targetReps: 8,
+                targetWeightKg: 60,
+                isLastSetOfWorkout: false
+            )
+        )
+        WatchPrimaryActionModule(
+            nextSet: WatchNextSetDisplay(
+                id: UUID(),
+                index: 4,
+                total: 4,
+                exerciseName: "Squat",
+                targetReps: 8,
+                targetWeightKg: 60,
+                isLastSetOfWorkout: true
+            )
+        )
+        WatchPrimaryActionModule(nextSet: nil)
     }
-    .padding()
-    .designThemePreview()
+    .padding(8)
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
 }
