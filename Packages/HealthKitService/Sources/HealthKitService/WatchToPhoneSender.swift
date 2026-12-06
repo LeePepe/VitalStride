@@ -161,12 +161,18 @@ public final class DefaultWatchToPhoneSender: WatchToPhoneSending {
 
     public var isReachable: Bool {
         guard WCSession.isSupported() else { return false }
+        if WCSession.default.activationState != .activated {
+            activate()
+        }
         return WCSession.default.isReachable
     }
 
     public func send(_ message: WatchConnectivityMessage) throws {
         guard WCSession.isSupported() else {
             throw WatchConnectivityBridgeError.notSupported
+        }
+        if WCSession.default.activationState != .activated {
+            activate()
         }
         let dict = try WatchConnectivityCodec.encodeDictionary(message)
         let reachable = WCSession.default.isReachable
@@ -267,6 +273,10 @@ private final class WCDelegateShim: NSObject, WCSessionDelegate, @unchecked Send
         } else {
             logger.info("watch_wcsession_activated state=\(activationState.rawValue, privacy: .public)")
         }
+    }
+
+    func sessionReachabilityDidChange(_ session: WCSession) {
+        logger.info("watch_wcsession_reachability_changed reachable=\(session.isReachable, privacy: .public)")
     }
 
     func session(_ session: WCSession, didReceiveApplicationContext applicationContext: [String: Any]) {

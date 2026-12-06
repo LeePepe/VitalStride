@@ -113,7 +113,9 @@ struct HealthSampleTypeTests {
     @Test("readTypes contains all HealthSampleType cases")
     func readTypesMatchesAllCases() {
         let readTypes = HealthKitService.readTypes
-        let expectedCount = HealthSampleType.allCases.count + 1 // +1 for HKWorkoutType
+        let dobType = HKObjectType.characteristicType(forIdentifier: .dateOfBirth)
+        // +1 for HKWorkoutType, +1 for characteristic .dateOfBirth (when available)
+        let expectedCount = HealthSampleType.allCases.count + 1 + (dobType == nil ? 0 : 1)
         #expect(readTypes.count == expectedCount)
 
         for sampleType in HealthSampleType.allCases {
@@ -121,6 +123,9 @@ struct HealthSampleTypeTests {
             #expect(readTypes.contains(hkType), "readTypes missing \(sampleType.rawValue)")
         }
         #expect(readTypes.contains(HKWorkoutType.workoutType()))
+        if let dobType {
+            #expect(readTypes.contains(dobType))
+        }
     }
 
     // MARK: - Codable roundtrip
