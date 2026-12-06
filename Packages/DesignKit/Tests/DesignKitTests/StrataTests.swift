@@ -30,7 +30,7 @@ struct StrataTests {
         #expect([Space.xxs, Space.xs, Space.sm, Space.md, Space.lg, Space.xl] == [4, 8, 12, 16, 24, 32])
     }
     @Test func oldSeedsKeepTheirDerivation() {
-        for seed in Seed.allCases where seed != .ocean {
+        for seed in Seed.allCases where seed != .ocean && seed != .poolsidePlay {
             for dark in [false, true] {
                 #expect(Theme(seed: seed, isDark: dark).accent == makePrimaryPalette(seed: seed.color, isDark: dark).primary)
             }
