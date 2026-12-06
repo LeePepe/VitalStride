@@ -360,16 +360,14 @@ public struct WatchControlsPageModule: View {
         VStack(alignment: .leading, spacing: 10) {
             WatchTopSectionHeaderModule(title: WatchPagingStrings.sectionControls)
 
-            Spacer(minLength: 4)
+            Spacer(minLength: 6)
 
             pauseResumeButton
             endAndSaveButton
-
-            Spacer(minLength: 4)
         }
         .padding(.horizontal, 8)
         .padding(.top, 2)
-        .padding(.bottom, 6)
+        .padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.watchCanvas)
         .confirmationDialog(
@@ -404,19 +402,19 @@ public struct WatchControlsPageModule: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 54)
+            .frame(maxWidth: .infinity, minHeight: 62, maxHeight: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(dimmed ? theme.watchCanvas : theme.watchSlot)
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(
                         dimmed ? theme.watchTrack : Color.white.opacity(0.06),
                         lineWidth: 1
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isSaving)
@@ -441,19 +439,19 @@ public struct WatchControlsPageModule: View {
                 Spacer(minLength: 0)
             }
             .padding(.horizontal, 14)
-            .frame(maxWidth: .infinity, minHeight: 54)
+            .frame(maxWidth: .infinity, minHeight: 62, maxHeight: .infinity)
             .background(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .fill(dimmed ? theme.watchCanvas : theme.heartAlert.opacity(0.24))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .strokeBorder(
                         dimmed ? theme.watchTrack : theme.heartAlert,
                         lineWidth: 1
                     )
             )
-            .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+            .contentShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
         }
         .buttonStyle(.plain)
         .disabled(isSaving)
@@ -494,18 +492,20 @@ public struct WatchHRMetabolicPageModule: View {
         VStack(alignment: .leading, spacing: 8) {
             WatchTopSectionHeaderModule(title: WatchPagingStrings.sectionHRMetabolic)
 
+            Spacer(minLength: 4)
+
             spectrumCard
+
+            Spacer(minLength: 4)
 
             HStack(spacing: 6) {
                 avgPeakSlot
                 activeEnergySlot
             }
-
-            Spacer(minLength: 2)
         }
         .padding(.horizontal, 8)
         .padding(.top, 2)
-        .padding(.bottom, 6)
+        .padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.watchCanvas)
     }
@@ -518,7 +518,7 @@ public struct WatchHRMetabolicPageModule: View {
     }
 
     private var spectrumCard: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 11) {
             HStack(alignment: .center, spacing: 4) {
                 liveBPMHeader
                 Spacer(minLength: 4)
@@ -526,15 +526,17 @@ public struct WatchHRMetabolicPageModule: View {
             }
 
             zoneSpectrumBar
+
+            zoneAxisTicks
         }
-        .padding(10)
+        .padding(11)
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(dimmed ? theme.watchCanvas : theme.watchCard)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(
                     dimmed ? theme.watchTrack : Color.white.opacity(0.05),
                     lineWidth: 1
@@ -593,21 +595,14 @@ public struct WatchHRMetabolicPageModule: View {
     }
 
     private var zoneSpectrumBar: some View {
-        HStack(alignment: .center, spacing: 3) {
-            ForEach(1...5, id: \.self) { zone in
-                let isCurrent = activeZone == zone
-                let zoneColor = theme.heartRateZoneForeground(zone)
-                RoundedRectangle(cornerRadius: 4, style: .continuous)
-                    .fill(
-                        dimmed
-                            ? (isCurrent ? theme.watchText2 : theme.watchTrack)
-                            : zoneColor.opacity(isCurrent ? 1.0 : 0.28)
-                    )
-                    .frame(height: isCurrent ? 10 : 6)
-                    .frame(maxWidth: .infinity)
-            }
+        HStack(alignment: .center, spacing: 4) {
+            zoneSpectrumSegment(1)
+            zoneSpectrumSegment(2)
+            zoneSpectrumSegment(3)
+            zoneSpectrumSegment(4)
+            zoneSpectrumSegment(5)
         }
-        .frame(height: 10)
+        .frame(height: 12)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(WatchPagingStrings.sectionHRMetabolic)
         .accessibilityValue(
@@ -616,32 +611,68 @@ public struct WatchHRMetabolicPageModule: View {
         )
     }
 
+    private func zoneSpectrumSegment(_ zone: Int) -> some View {
+        let isCurrent = activeZone == zone
+        let zoneColor = theme.heartRateZoneForeground(zone)
+        return RoundedRectangle(cornerRadius: 4, style: .continuous)
+            .fill(
+                dimmed
+                    ? (isCurrent ? theme.watchText2 : theme.watchTrack)
+                    : zoneColor.opacity(isCurrent ? 1.0 : 0.28)
+            )
+            .frame(height: isCurrent ? 12 : 7)
+            .frame(maxWidth: .infinity)
+    }
+
+    private var zoneAxisTicks: some View {
+        HStack(spacing: 4) {
+            zoneAxisTick(1)
+            zoneAxisTick(2)
+            zoneAxisTick(3)
+            zoneAxisTick(4)
+            zoneAxisTick(5)
+        }
+        .accessibilityHidden(true)
+    }
+
+    private func zoneAxisTick(_ zone: Int) -> some View {
+        let isCurrent = activeZone == zone
+        return Text("Z\(zone)")
+            .font(.system(size: 9, weight: isCurrent ? .bold : .medium).monospacedDigit())
+            .foregroundStyle(
+                isCurrent && !dimmed
+                    ? theme.heartRateZoneForeground(zone)
+                    : theme.watchText3
+            )
+            .frame(maxWidth: .infinity)
+    }
+
     private var avgPeakSlot: some View {
         let value = WatchPagingFormatters.formatAvgPeakCompact(
             averageBPM: averageBPM,
             peakBPM: peakBPM
         )
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 5) {
             Text(WatchPagingStrings.metricAvgPeakLabel)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(theme.watchText3)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
             Text(value)
-                .font(.system(size: 14, weight: .bold).monospacedDigit())
+                .font(.system(size: 15, weight: .bold).monospacedDigit())
                 .foregroundStyle(dimmed ? theme.watchText2 : theme.watchText1)
                 .lineLimit(1)
                 .minimumScaleFactor(0.78)
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(dimmed ? theme.watchCanvas : theme.watchSlot)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(
                     dimmed ? theme.watchTrack : Color.white.opacity(0.04),
                     lineWidth: 1
@@ -655,7 +686,7 @@ public struct WatchHRMetabolicPageModule: View {
     private var activeEnergySlot: some View {
         let kcalValue = WatchPagingFormatters.formatActiveEnergyValue(activeEnergyKcal)
         let energyTint = theme.heartRateZoneForeground(4)
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 5) {
             Text(WatchPagingStrings.metricActiveKcalLabel)
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(theme.watchText3)
@@ -663,7 +694,7 @@ public struct WatchHRMetabolicPageModule: View {
                 .minimumScaleFactor(0.8)
             HStack(alignment: .firstTextBaseline, spacing: 2.5) {
                 Text(kcalValue)
-                    .font(.system(size: 14, weight: .bold).monospacedDigit())
+                    .font(.system(size: 15, weight: .bold).monospacedDigit())
                     .foregroundStyle(
                         dimmed
                             ? theme.watchText2
@@ -677,15 +708,15 @@ public struct WatchHRMetabolicPageModule: View {
                     .lineLimit(1)
             }
         }
-        .padding(.horizontal, 9)
-        .padding(.vertical, 8)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.horizontal, 10)
+        .padding(.vertical, 12)
+        .frame(maxWidth: .infinity, minHeight: 62, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(dimmed ? theme.watchCanvas : theme.watchSlot)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(
                     dimmed ? theme.watchTrack : Color.white.opacity(0.04),
                     lineWidth: 1
@@ -727,14 +758,17 @@ public struct WatchProgressUpNextPageModule: View {
         VStack(alignment: .leading, spacing: 8) {
             WatchTopSectionHeaderModule(title: WatchPagingStrings.sectionProgress)
 
-            progressCard
-            upNextCard
+            Spacer(minLength: 4)
 
-            Spacer(minLength: 2)
+            progressCard
+
+            Spacer(minLength: 4)
+
+            upNextCard
         }
         .padding(.horizontal, 8)
         .padding(.top, 2)
-        .padding(.bottom, 6)
+        .padding(.bottom, 10)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .background(theme.watchCanvas)
     }
@@ -779,14 +813,14 @@ public struct WatchProgressUpNextPageModule: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 74, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .fill(dimmed ? theme.watchCanvas : theme.watchCard)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(
                     dimmed ? theme.watchTrack : Color.white.opacity(0.05),
                     lineWidth: 1
@@ -807,14 +841,14 @@ public struct WatchProgressUpNextPageModule: View {
             return hasNext ? "" : WatchPagingStrings.upNextFinalSubtitle
         }()
 
-        return VStack(alignment: .leading, spacing: 4) {
+        return VStack(alignment: .leading, spacing: 5) {
             Text(WatchPagingStrings.upNextEyebrow)
-                .font(.system(size: 9.5, weight: .bold))
+                .font(.system(size: 10, weight: .bold))
                 .foregroundStyle(theme.watchText3)
                 .lineLimit(1)
 
             Text(title)
-                .font(.system(size: 13.5, weight: .bold))
+                .font(.system(size: 14.5, weight: .bold))
                 .foregroundStyle(dimmed ? theme.watchText2 : theme.watchText1)
                 .lineLimit(2)
                 .minimumScaleFactor(0.82)
@@ -822,7 +856,7 @@ public struct WatchProgressUpNextPageModule: View {
 
             if !subtitle.isEmpty {
                 Text(subtitle)
-                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 11.5, weight: .semibold).monospacedDigit())
                     .foregroundStyle(
                         dimmed
                             ? theme.watchText3
@@ -832,14 +866,14 @@ public struct WatchProgressUpNextPageModule: View {
                     .minimumScaleFactor(0.82)
             }
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 76, alignment: .leading)
         .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .fill(dimmed ? theme.watchCanvas : theme.watchSlot)
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(
                     dimmed ? theme.watchTrack : Color.white.opacity(0.04),
                     lineWidth: 1

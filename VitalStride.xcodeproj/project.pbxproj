@@ -238,6 +238,7 @@
 		A7B11091452DBAC1599B3504 /* FourLayerSummaryComponentsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8691F879974A126BAEB8FE40 /* FourLayerSummaryComponentsTests.swift */; };
 		A852815843A816E5EFC283BD /* VitalUI in Frameworks */ = {isa = PBXBuildFile; productRef = B1158D1F2C58CCE12B5E58B9 /* VitalUI */; };
 		A9EFB85A810FDA7E5BF3BD57 /* VitalStrideMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1EC3F9204735BAE46DFFDF0 /* VitalStrideMacApp.swift */; };
+		AB514201F9F777063F59CFB3 /* DesignKit in Frameworks */ = {isa = PBXBuildFile; productRef = C128E398AF9E7816C4EE4510 /* DesignKit */; };
 		AC56A5C455E118D1C33D1315 /* WorkoutDeletionViewRegressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 0FA41165B996BEE1CFBDD1EC /* WorkoutDeletionViewRegressionTests.swift */; };
 		ACFCFCD2F630CFD1D9C8E427 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 28F9B1C238C968D436D8F621 /* Assets.xcassets */; };
 		AD99CE7BBDCBD358C3430AE6 /* OverviewInsight+CardParsing.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3FD2ADEBFF5552DB57E72823 /* OverviewInsight+CardParsing.swift */; };
@@ -285,6 +286,7 @@
 		D70CBB0F61B3F19304653F74 /* WatchWorkoutViewModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 88A5347EDB813E9B0D1E48FB /* WatchWorkoutViewModel.swift */; };
 		D82E57DE761A8C3D3A6DCF4A /* UnifiedWorkout.swift in Sources */ = {isa = PBXBuildFile; fileRef = 43E379EF951B00DF2F648BBF /* UnifiedWorkout.swift */; };
 		D8321350731684555F259463 /* ExerciseSubstituteSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3733398229CA711154A1B284 /* ExerciseSubstituteSheet.swift */; };
+		D9324FF065341B20AB058751 /* WatchVerticalPagingSnapshotTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4307844416F1C58D309E92B2 /* WatchVerticalPagingSnapshotTests.swift */; };
 		DA64CBD334D984E161C8D80D /* SetRow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4496DF13C4E1FEEB2CE40465 /* SetRow.swift */; };
 		DCB4DF92186BD3EE2D34853B /* FlightKit in Frameworks */ = {isa = PBXBuildFile; productRef = 838053D8934AC04E38576C19 /* FlightKit */; };
 		DD65240823A4D2A5B80D2B64 /* UserInterestTracker.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9E7334501B884B82D43A4ADF /* UserInterestTracker.swift */; };
@@ -466,6 +468,7 @@
 		404982AE88B1106CC8493DE0 /* SetDeletionUndoController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SetDeletionUndoController.swift; sourceTree = "<group>"; };
 		4166CCC6993EB6F74152DA72 /* HistoryCalendarPreviews.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HistoryCalendarPreviews.swift; sourceTree = "<group>"; };
 		4230128186A2D9141F683A55 /* WorkoutCalendarDateA11yPluralTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutCalendarDateA11yPluralTests.swift; sourceTree = "<group>"; };
+		4307844416F1C58D309E92B2 /* WatchVerticalPagingSnapshotTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchVerticalPagingSnapshotTests.swift; sourceTree = "<group>"; };
 		4340E51820609A5B245C166D /* HeartRateSection.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = HeartRateSection.swift; sourceTree = "<group>"; };
 		43E379EF951B00DF2F648BBF /* UnifiedWorkout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UnifiedWorkout.swift; sourceTree = "<group>"; };
 		4470AABC140C6C8A9A02158C /* PreviewFixtures.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PreviewFixtures.swift; sourceTree = "<group>"; };
@@ -665,6 +668,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				A5FB19BD9636B8D0BED6EAC7 /* HealthKitService in Frameworks */,
+				AB514201F9F777063F59CFB3 /* DesignKit in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1108,6 +1112,7 @@
 		AE9ACA930C714BD6537AC754 /* Sources */ = {
 			isa = PBXGroup;
 			children = (
+				4307844416F1C58D309E92B2 /* WatchVerticalPagingSnapshotTests.swift */,
 				FEFBCFADAEECB997C22D14EC /* WatchWorkoutDisplayStateTests.swift */,
 				38D90AC17E2AA90E7393ABDB /* WatchWorkoutViewModelTests.swift */,
 			);
@@ -1308,6 +1313,7 @@
 			name = VitalStrideWatchTests;
 			packageProductDependencies = (
 				57DB9D0F7682D6A81573F062 /* HealthKitService */,
+				C128E398AF9E7816C4EE4510 /* DesignKit */,
 			);
 			productName = VitalStrideWatchTests;
 			productReference = ED3945333048E1D5EB372A2A /* VitalStrideWatchTests.xctest */;
@@ -1751,6 +1757,7 @@
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				D9324FF065341B20AB058751 /* WatchVerticalPagingSnapshotTests.swift in Sources */,
 				F852748AF1F5BE250B692B4D /* WatchWorkoutDisplayStateTests.swift in Sources */,
 				C39B2EE05488008CA3D203E9 /* WatchWorkoutViewModelTests.swift in Sources */,
 			);
@@ -2593,6 +2600,10 @@
 		BF9DF2D70B7B69BCE90402AC /* TelemetryKit */ = {
 			isa = XCSwiftPackageProductDependency;
 			productName = TelemetryKit;
+		};
+		C128E398AF9E7816C4EE4510 /* DesignKit */ = {
+			isa = XCSwiftPackageProductDependency;
+			productName = DesignKit;
 		};
 		C44380B390C4B9743AAB1053 /* VitalModels */ = {
 			isa = XCSwiftPackageProductDependency;

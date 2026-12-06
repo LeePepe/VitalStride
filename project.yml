@@ -374,6 +374,7 @@ targets:
     dependencies:
       - target: "VitalStrideWatch Watch App"
       - package: HealthKitService
+      - package: DesignKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.leepepe.vitalstride.watchos.tests
