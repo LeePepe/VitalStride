@@ -1,7 +1,8 @@
 import DesignKit
 import HealthKitService
+import ImageIO
 import SwiftUI
-import UIKit
+import UniformTypeIdentifiers
 import XCTest
 
 @testable import VitalStrideWatch_Watch_App
@@ -133,8 +134,7 @@ final class WatchVerticalPagingSnapshotTests: XCTestCase {
             "\(filename) must keep top-right quadrant 100% clear for watchOS system clock"
         )
 
-        let uiImage = UIImage(cgImage: cgImage)
-        let pngData = try XCTUnwrap(uiImage.pngData(), "Failed to encode PNG data for \(filename)")
+        let pngData = try encodePNG(cgImage, filename: filename)
         XCTAssertGreaterThan(pngData.count, 1024, "\(filename) PNG payload unexpectedly tiny")
 
         if let outputDir, !outputDir.isEmpty {
@@ -142,6 +142,25 @@ final class WatchVerticalPagingSnapshotTests: XCTestCase {
             try pngData.write(to: destination, options: .atomic)
             XCTAssertTrue(FileManager.default.fileExists(atPath: destination.path))
         }
+    }
+
+    private func encodePNG(_ cgImage: CGImage, filename: String) throws -> Data {
+        let mutableData = NSMutableData()
+        guard let destination = CGImageDestinationCreateWithData(
+            mutableData,
+            UTType.png.identifier as CFString,
+            1,
+            nil
+        ) else {
+            XCTFail("Failed to create PNG image destination for \(filename)")
+            return Data()
+        }
+        CGImageDestinationAddImage(destination, cgImage, nil)
+        guard CGImageDestinationFinalize(destination) else {
+            XCTFail("Failed to finalize PNG encoding for \(filename)")
+            return Data()
+        }
+        return mutableData as Data
     }
 
     private func countNonBlackPixels(
