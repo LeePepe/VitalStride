@@ -22,6 +22,8 @@ struct HeartRatePrivacyLoggingTests {
         "WorkoutDetailView.swift",
         "HealthKitWorkoutDetailView.swift",
         "ActiveWorkoutView.swift",
+        "ActiveWorkoutFocusStageView.swift",
+        "WatchConnectionGuideSheet.swift",
     ]
 
     /// Logging call prefixes we grep for. Each hit is inspected as one

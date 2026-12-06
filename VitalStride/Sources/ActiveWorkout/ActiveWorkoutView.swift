@@ -176,6 +176,8 @@ struct ActiveWorkoutView: View {
     @State private var sessionManager: (any WorkoutSessionManaging)?
     @State private var watchBridgeState = ActiveWorkoutWatchBridgeState()
     @State private var receivedHRSampleCount = 0
+    @State private var userMaxHeartRate: Int = HeartRateZoneCalculator.defaultFallbackMaxHR
+    @State private var showingWatchConnectionGuide: Bool = WatchConnectionGuideModel.initialPresentationState
     #endif
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
     @Query(sort: \Exercise.nameEn) private var exerciseCatalog: [Exercise]
@@ -310,6 +312,21 @@ struct ActiveWorkoutView: View {
                     pushWatchWorkoutStateIfNeeded()
                 }
             }
+            #if !os(macOS)
+            .sheet(isPresented: $showingWatchConnectionGuide) {
+                WatchConnectionGuideSheet(
+                    initialState: hrConnectionState,
+                    actions: WatchConnectionActions.live(
+                        healthKitService: healthKitService,
+                        sessionManager: sessionManager
+                    ),
+                    onStateUpdated: { updatedState in
+                        hrConnectionState = updatedState
+                    }
+                )
+                .presentationDetents([.medium, .large])
+            }
+            #endif
             .alert(String(localized: "完成训练？", comment: "Finish workout alert title"), isPresented: $showingFinishAlert) {
                 Button(String(localized: "完成", comment: "Confirm finish")) { finishWorkout() }
                     .disabled(isFinishingWorkout)
@@ -405,6 +422,10 @@ struct ActiveWorkoutView: View {
                 restTimer: restTimer,
                 weightUnit: weightUnit,
                 heartRateText: focusHeartRateText,
+                liveHeartRateZone: liveHeartRateZone,
+                maxHeartRate: focusMaxHeartRate,
+                canPresentWatchGuide: canPresentWatchConnectionGuide,
+                onTapHeartRateGuide: { showingWatchConnectionGuide = true },
                 layoutVariant: focusStageVariant,
                 onAddExercise: { showingExercisePicker = true },
                 onAddSet: addFocusedSet,
@@ -1505,7 +1526,7 @@ struct ActiveWorkoutView: View {
     private var compactDurationItem: some View {
         TimelineView(.periodic(from: startTime, by: 1)) { context in
             let elapsed = context.date.timeIntervalSince(startTime)
-            let totalSeconds = Int(elapsed)
+            let totalSeconds = max(0, Int(elapsed))
             let hours = totalSeconds / 3600
             let minutes = (totalSeconds % 3600) / 60
             let seconds = totalSeconds % 60
@@ -1520,53 +1541,83 @@ struct ActiveWorkoutView: View {
                     .foregroundStyle(Color.primary)
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
-                    .contentTransition(reduceMotion ? .opacity : .numericText())
-                    .animation(
-                        reduceMotion ? nil : .snappy(duration: 0.22),
-                        value: timeString
-                    )
+                    .padding(.vertical, 2)
                     .layoutPriority(1)
             }
             .lineLimit(1)
             .fixedSize(horizontal: true, vertical: false)
+            .padding(.trailing, 2)
             .accessibilityElement(children: .combine)
             .accessibilityLabel(String(localized: "训练时长", comment: "Workout duration a11y label"))
             .accessibilityValue(Text(timeString))
-            .frame(minHeight: 24, alignment: .center)
+            .frame(minHeight: 28, alignment: .center)
         }
     }
 
     #if !os(macOS)
+    @ViewBuilder
     private var compactHeartRateItem: some View {
         let state = heartRateDisplayState
         let bpmText = HeartRateFormatter.displayText(state)
         let isDisconnected = state == .disconnected
-        return HStack(alignment: .center, spacing: 4) {
+        let liveZone = HeartRateZoneDisplay.resolveZone(
+            from: state,
+            maxHeartRate: userMaxHeartRate
+        )
+        let canOpenGuide = WatchConnectionGuideModel.shouldAllowTapToPresentGuide(for: state)
+        let capsulePill = HStack(alignment: .center, spacing: 4) {
             Image(systemName: "heart.fill")
                 .font(.caption)
-                .foregroundStyle(isDisconnected ? Color.secondary : theme.danger)
+                .foregroundStyle(isDisconnected ? Color.secondary : theme.heartAlert)
                 .accessibilityHidden(true)
             Text(bpmText)
                 .font(Font.system(.caption, design: .default).weight(.medium).monospacedDigit())
                 .foregroundStyle(isDisconnected ? Color.secondary : Color.primary)
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .contentTransition(reduceMotion ? .opacity : .numericText())
-                .animation(
-                    reduceMotion ? nil : .snappy(duration: 0.22),
-                    value: bpmText
-                )
                 .layoutPriority(1)
+            if let liveZone {
+                HeartRateZoneBadge(zone: liveZone, isCompact: true)
+            }
         }
         .lineLimit(1)
         .fixedSize(horizontal: true, vertical: false)
         .padding(.horizontal, 8)
         .padding(.vertical, 4)
-        .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel(String(localized: "心率", comment: "Heart rate a11y label"))
-        .accessibilityValue(HeartRateFormatter.accessibilityText(state))
-        .frame(minHeight: 24, alignment: .center)
+        .background(workoutTertiaryFill, in: Capsule())
+
+        if canOpenGuide {
+            Button {
+                showingWatchConnectionGuide = true
+            } label: {
+                capsulePill
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(String(localized: "心率", comment: "Heart rate a11y label"))
+            .accessibilityValue(HeartRateFormatter.accessibilityText(state))
+            .accessibilityHint(
+                String(
+                    localized: "watch_guide.a11y.open_hint",
+                    defaultValue: "Double-tap to view Apple Watch connection and install guide",
+                    comment: "VoiceOver hint on disconnected/awaiting heart rate capsule"
+                )
+            )
+            .accessibilityIdentifier("workout_heart_rate_guide_trigger")
+        } else {
+            let valueSummary: String = if let liveZone {
+                "\(HeartRateFormatter.accessibilityText(state)), \(HeartRateZoneDisplay.fullLabel(for: liveZone))"
+            } else {
+                HeartRateFormatter.accessibilityText(state)
+            }
+            capsulePill
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(String(localized: "心率", comment: "Heart rate a11y label"))
+                .accessibilityValue(valueSummary)
+                .frame(minHeight: 28, alignment: .center)
+        }
     }
     #endif
 
@@ -1781,6 +1832,33 @@ struct ActiveWorkoutView: View {
         #endif
     }
 
+    private var liveHeartRateZone: WorkoutHeartRateZone? {
+        #if !os(macOS)
+        return HeartRateZoneDisplay.resolveZone(
+            from: heartRateDisplayState,
+            maxHeartRate: userMaxHeartRate
+        )
+        #else
+        return nil
+        #endif
+    }
+
+    private var focusMaxHeartRate: Int {
+        #if !os(macOS)
+        return userMaxHeartRate
+        #else
+        return HeartRateZoneCalculator.defaultFallbackMaxHR
+        #endif
+    }
+
+    private var canPresentWatchConnectionGuide: Bool {
+        #if !os(macOS)
+        return WatchConnectionGuideModel.shouldAllowTapToPresentGuide(for: heartRateDisplayState)
+        #else
+        return false
+        #endif
+    }
+
     private func addFocusedSet() {
         guard let target = selectedWorkoutExercise else { return }
         _ = ActiveExerciseSection.insertAppendedMainSet(in: target, using: modelContext)
@@ -1877,6 +1955,7 @@ struct ActiveWorkoutView: View {
         }
 
         try? await healthKitService.requestAuthorization()
+        userMaxHeartRate = healthKitService.resolveUserMaxHeartRate()
         try? await manager.startSession()
         TelemetryService.shared.trackNonisolated(
             .watchHeartRateStreamEvent(event: "session_started", sampleCount: 0)
@@ -2079,6 +2158,7 @@ struct ActiveWorkoutView: View {
         )
 
         #if !os(macOS)
+        userMaxHeartRate = healthKitService.resolveUserMaxHeartRate()
         if !Self.isRunningUnderXCTest {
             let manager = healthKitService.makeWorkoutSessionManager()
             sessionManager = manager
