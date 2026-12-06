@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises.json"
+JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
 
 # Baseline (kg). For single-side movements, values represent single-side load.
 # core / bodyweight already forced to null before this table is consulted.

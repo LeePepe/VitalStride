@@ -88,6 +88,53 @@ struct ExercisePickerSearchLayoutTests {
             #expect(data.count > 15_000)
         }
     }
+
+    @Test("Rendered v7 alias search evidence on iPhone 17 Simulator: 对握, V把, 双头绳, 龙门架")
+    @MainActor
+    func renderCatalogV7AliasSearchEvidence() async throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let suiteName = "com.vitalstride.test.AliasSearchSnapshots.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        ExerciseSeeder.seedIfNeeded(context: container.mainContext, userDefaults: defaults)
+        let seededCount = try container.mainContext.fetchCount(FetchDescriptor<Exercise>())
+        #expect(seededCount == 340)
+
+        let queries: [(slug: String, text: String)] = [
+            ("neutral-grip", "对握"),
+            ("v-bar", "V把"),
+            ("tricep-rope", "双头绳"),
+            ("cable-crossover", "龙门架"),
+        ]
+        let output = TK1SnapshotRenderer.outputDirectory
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+
+        for entry in queries {
+            let view = ExercisePickerView(
+                initialSearchExpanded: true,
+                initialSearchText: entry.text,
+                onSelect: { _ in }
+            )
+            .modelContainer(container)
+            .environment(\.locale, Locale(identifier: "zh-Hans"))
+            .preferredColorScheme(.light)
+            .designTheme()
+
+            let image = try await TK1SnapshotRenderer.render(
+                view,
+                size: CGSize(width: 393, height: 852),
+                appearance: .light
+            )
+            let data = try #require(image.pngData())
+            #expect(image.cgImage?.width == 1179)
+            #expect(image.cgImage?.height == 2556)
+            #expect(data.count > 15_000)
+            let path = output.appendingPathComponent("picker-search-\(entry.slug)-393x852.png")
+            try data.write(to: path)
+            Attachment.record(Array(data), named: "picker-search-\(entry.slug).png")
+        }
+    }
     /// At accessibility sizes the fixture is taller than the viewport. Scroll
     /// the real grid to its final row to verify Cable Row's full title and
     /// metadata, plus the bottom clearance provided by the production dock.

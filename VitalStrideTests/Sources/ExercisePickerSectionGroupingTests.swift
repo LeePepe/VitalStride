@@ -144,6 +144,56 @@ struct ExercisePickerSectionGroupingTests {
             }
         }
     }
+
+    @Test("Gym alias queries match expected new and existing presets via ExerciseSearchAliasIndex")
+    func aliasSearchMatchesGymVocabulary() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let suiteName = "com.vitalstride.test.AliasSearch.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let exercises = try context.fetch(FetchDescriptor<Exercise>(sortBy: [SortDescriptor(\.nameEn)]))
+        #expect(exercises.count == 340)
+        let snapshots = ExercisePickerSectionGrouping.makeSnapshots(from: exercises)
+
+        let expectations: [(query: String, requiredNames: [String])] = [
+            ("对握", ["Neutral-Grip Lat Pulldown", "MAG Medium Neutral-Grip Lat Pulldown", "Neutral-Grip Dumbbell Bench Press", "Neutral-Grip Pull-Up"]),
+            ("V把", ["Seated V-Bar Cable Row", "V-Bar Tricep Pushdown"]),
+            ("三角把", ["Seated V-Bar Cable Row", "V-Bar Tricep Pushdown"]),
+            ("MAG", ["MAG Medium Neutral-Grip Lat Pulldown"]),
+            ("双头绳", ["Rope Straight-Arm Pulldown", "Rope Tricep Pushdown", "Overhead Rope Tricep Extension", "Cable Rope Hammer Curl", "Face Pull"]),
+            ("龙门架", ["High-to-Low Cable Crossover", "Seated Cable Chest Fly", "Behind-the-Back Cable Lateral Raise", "Cable Crossover", "Cable Ankle-Cuff Glute Kickback"]),
+            ("neutral grip", ["Neutral-Grip Lat Pulldown", "Neutral-Grip Dumbbell Shoulder Press"]),
+            ("v-bar", ["Seated V-Bar Cable Row", "V-Bar Tricep Pushdown"]),
+            ("夹胸", ["Cable Crossover", "High-to-Low Cable Crossover", "Seated Cable Chest Fly"]),
+            ("下压", ["Rope Tricep Pushdown", "V-Bar Tricep Pushdown", "Straight-Arm Pulldown", "Rope Straight-Arm Pulldown"]),
+        ]
+
+        for (query, requiredNames) in expectations {
+            let modelMatches = Set(
+                ExercisePickerSectionGrouping.groupedSections(from: exercises, searchText: query)
+                    .flatMap(\.1)
+                    .map(\.nameEn)
+            )
+            let snapshotMatches = Set(
+                ExercisePickerSectionGrouping.groupedSnapshotSections(from: snapshots, searchText: query)
+                    .flatMap(\.1)
+                    .map(\.nameEn)
+            )
+            #expect(modelMatches == snapshotMatches, "Snapshot and model search parity failed for \(query)")
+            for required in requiredNames {
+                #expect(modelMatches.contains(required), "Expected '\(required)' when searching '\(query)'")
+            }
+        }
+
+        // Verify battle ropes are excluded from the cable section when searching "龙门架"
+        let cableSectionItems = ExercisePickerSectionGrouping.groupedSections(from: exercises, searchText: "龙门架")
+            .first(where: { $0.0 == .cable })?.1 ?? []
+        #expect(!cableSectionItems.isEmpty)
+        #expect(cableSectionItems.allSatisfy { !$0.nameEn.localizedCaseInsensitiveContains("battle rope") })
+    }
 }
 
 @Suite("ExercisePicker character index scrubbing")

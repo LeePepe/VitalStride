@@ -33,7 +33,7 @@ from pathlib import Path
 from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises.json"
+JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
 
 # Back-muscle tokens accepted as primary for pull-type exercises.
 # Uses substring match so `latissimus dorsi`, `lats`, `upper trapezius`,

@@ -8,7 +8,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "import_mit_exercises.py"
-CATALOG_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises.json"
+CATALOG_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
+SOURCE_DATA_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-source-data.json"
 PROVENANCE_PATH = REPO_ROOT / "scripts" / "exercises_dataset_provenance.json"
 REPORT_PATH = REPO_ROOT / "docs" / "data" / "exercise-catalog-reconciliation.json"
 
@@ -402,33 +403,40 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
             },
         )
 
-    def test_checked_in_v6_catalog_and_report_are_consistent(self) -> None:
+    def test_checked_in_v7_catalog_and_source_data_are_consistent(self) -> None:
         catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+        source_data = json.loads(SOURCE_DATA_PATH.read_text(encoding="utf-8"))
         report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
 
-        self.assertEqual(catalog["version"], "6")
-        self.assertEqual(len(catalog["exercises"]), 316)
+        self.assertEqual(catalog["version"], "7")
+        self.assertEqual(len(catalog["exercises"]), 340)
+        self.assertLess(CATALOG_PATH.stat().st_size, 300_000)
+        self.assertFalse((REPO_ROOT / "VitalStride" / "Resources" / "exercises.json").exists())
 
         upstream_rows = [row for row in catalog["exercises"] if row["source"] == "hasaneyldrm/exercises-dataset"]
         vital_rows = [row for row in catalog["exercises"] if row["source"] == "vitalstride"]
         self.assertEqual(len(upstream_rows), 82)
-        self.assertEqual(len(vital_rows), 234)
+        self.assertEqual(len(vital_rows), 258)
+        self.assertEqual(len(source_data), 82)
+        self.assertEqual({row["id"] for row in upstream_rows}, set(source_data.keys()))
 
-        source_ids = [row["sourceData"]["id"] for row in upstream_rows]
+        source_ids = [source_data[row["id"]]["id"] for row in upstream_rows]
         self.assertEqual(len(source_ids), 82)
         self.assertEqual(len(set(source_ids)), 82)
 
         for row in catalog["exercises"]:
+            self.assertNotIn("sourceData", row)
             self.assertNotEqual(row["nameZh"], row["nameEn"])
             self.assertNotIn("в°", row["nameEn"])
             self.assertNotIn("в°", row["nameZh"])
 
         for row in upstream_rows:
+            sd = source_data[row["id"]]
             self.assertIn(row["equipment"], APP_EQUIPMENT_VALUES)
-            self.assertEqual(set(row["sourceData"]["instructions"].keys()), set(LANGUAGES))
-            self.assertEqual(set(row["sourceData"]["instruction_steps"].keys()), set(LANGUAGES))
+            self.assertEqual(set(sd["instructions"].keys()), set(LANGUAGES))
+            self.assertEqual(set(sd["instruction_steps"].keys()), set(LANGUAGES))
             self.assertEqual(
-                set(row["sourceData"].keys()),
+                set(sd.keys()),
                 {
                     "id",
                     "name",
