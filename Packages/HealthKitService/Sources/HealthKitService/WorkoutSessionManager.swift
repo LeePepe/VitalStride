@@ -57,6 +57,22 @@ public protocol WorkoutSessionManaging: Sendable {
     /// HR values MUST NOT be logged (§I).
     func observeLocalHeartRate() async -> AsyncStream<LiveHeartRatePayload>
 
+    /// Pause the active workout session (watchOS `HKWorkoutSession.pause()`).
+    func pauseSession() async
+
+    /// Resume a paused workout session (watchOS `HKWorkoutSession.resume()`).
+    func resumeSession() async
+
+    /// Observe whether the active workout session is currently paused.
+    /// Watch-side manager emits `true` on `.paused` and `false` on `.running`.
+    /// Non-watchOS / default returns a finished stream.
+    func observeSessionPaused() async -> AsyncStream<Bool>
+
+    /// Cumulative active energy burned (in kilocalories) collected locally on
+    /// the watch via `HKLiveWorkoutBuilder` (`HKQuantityType(.activeEnergyBurned)`).
+    /// Strictly display-only; values MUST NOT be logged (§I).
+    func observeLocalActiveEnergyKcal() async -> AsyncStream<Double>
+
     /// Outbound watch → iPhone transport owned by the session manager.
     /// Watch UI reuses this instance to send `SetCompletedEvent` without
     /// instantiating a second `DefaultWatchToPhoneSender` that would clobber
@@ -87,6 +103,18 @@ extension WorkoutSessionManaging {
     }
 
     public func observeLocalHeartRate() async -> AsyncStream<LiveHeartRatePayload> {
+        AsyncStream { $0.finish() }
+    }
+
+    public func pauseSession() async {}
+
+    public func resumeSession() async {}
+
+    public func observeSessionPaused() async -> AsyncStream<Bool> {
+        AsyncStream { $0.finish() }
+    }
+
+    public func observeLocalActiveEnergyKcal() async -> AsyncStream<Double> {
         AsyncStream { $0.finish() }
     }
 }
@@ -181,9 +209,13 @@ public actor WatchWorkoutInboundStore: WatchInboundReceiving {
 
     private var latestState: WorkoutStateSnapshot?
     private var latestConfig: WatchScreenConfig?
+    private var latestActiveEnergyKcal: Double?
+    private var latestSessionPaused: Bool = false
     private var stateContinuations: [UUID: AsyncStream<WorkoutStateSnapshot>.Continuation] = [:]
     private var configContinuations: [UUID: AsyncStream<WatchScreenConfig>.Continuation] = [:]
     private var hrContinuations: [UUID: AsyncStream<LiveHeartRatePayload>.Continuation] = [:]
+    private var activeEnergyContinuations: [UUID: AsyncStream<Double>.Continuation] = [:]
+    private var pausedContinuations: [UUID: AsyncStream<Bool>.Continuation] = [:]
 
     public init() {
         self.logger = Logger(subsystem: "com.vitalstride", category: "WatchInboundStore")
@@ -236,6 +268,36 @@ public actor WatchWorkoutInboundStore: WatchInboundReceiving {
         return stream
     }
 
+    public func observeLocalActiveEnergyKcal() -> AsyncStream<Double> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<Double>.makeStream(
+            bufferingPolicy: .bufferingNewest(1)
+        )
+        activeEnergyContinuations[id] = continuation
+        if let latestActiveEnergyKcal {
+            continuation.yield(latestActiveEnergyKcal)
+        }
+        continuation.onTermination = { [weak self] _ in
+            guard let self else { return }
+            Task { await self.removeActiveEnergyContinuation(id) }
+        }
+        return stream
+    }
+
+    public func observeSessionPaused() -> AsyncStream<Bool> {
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<Bool>.makeStream(
+            bufferingPolicy: .bufferingNewest(1)
+        )
+        pausedContinuations[id] = continuation
+        continuation.yield(latestSessionPaused)
+        continuation.onTermination = { [weak self] _ in
+            guard let self else { return }
+            Task { await self.removePausedContinuation(id) }
+        }
+        return stream
+    }
+
     // MARK: Write side (inbound + local HR)
 
     /// Ingest a decoded inbound message. Only iPhone→watch payloads are
@@ -283,15 +345,55 @@ public actor WatchWorkoutInboundStore: WatchInboundReceiving {
         logger.info("watch_local_hr_broadcast sampleType=heartRate count=1")
     }
 
+    /// Broadcast cumulative active energy burned (in kcal) to watch-UI
+    /// subscribers of `observeLocalActiveEnergyKcal()`. Values MUST NOT be
+    /// logged (§I).
+    public func broadcastLocalActiveEnergyKcal(_ kcal: Double) {
+        guard kcal.isFinite, kcal >= 0 else {
+            logger.info("watch_local_energy_rejected reason=out_of_range")
+            return
+        }
+        latestActiveEnergyKcal = kcal
+        for continuation in activeEnergyContinuations.values {
+            continuation.yield(kcal)
+        }
+        // Privacy §I: log sampleType + count only; NEVER log the kcal value.
+        logger.info("watch_local_energy_broadcast sampleType=activeEnergyBurned count=1")
+    }
+
+    /// Broadcast workout session pause/resume state to watch-UI subscribers of
+    /// `observeSessionPaused()`.
+    public func broadcastSessionPaused(_ isPaused: Bool) {
+        latestSessionPaused = isPaused
+        for continuation in pausedContinuations.values {
+            continuation.yield(isPaused)
+        }
+        logger.info("watch_session_paused_broadcast paused=\(isPaused, privacy: .public)")
+    }
+
+    /// Reset transient per-session metrics (active energy + paused state) when
+    /// a session starts or ends so stale readings never bleed into a new workout.
+    public func resetSessionMetrics() {
+        latestActiveEnergyKcal = nil
+        latestSessionPaused = false
+        for continuation in pausedContinuations.values {
+            continuation.yield(false)
+        }
+    }
+
     /// Terminate all outstanding streams. Called on session end or store
     /// tear-down so subscribers observe stream termination deterministically.
     public func finishAllStreams() {
         for continuation in stateContinuations.values { continuation.finish() }
         for continuation in configContinuations.values { continuation.finish() }
         for continuation in hrContinuations.values { continuation.finish() }
+        for continuation in activeEnergyContinuations.values { continuation.finish() }
+        for continuation in pausedContinuations.values { continuation.finish() }
         stateContinuations.removeAll()
         configContinuations.removeAll()
         hrContinuations.removeAll()
+        activeEnergyContinuations.removeAll()
+        pausedContinuations.removeAll()
     }
 
     // MARK: Internal cleanup
@@ -306,6 +408,14 @@ public actor WatchWorkoutInboundStore: WatchInboundReceiving {
 
     private func removeHRContinuation(_ id: UUID) {
         hrContinuations[id] = nil
+    }
+
+    private func removeActiveEnergyContinuation(_ id: UUID) {
+        activeEnergyContinuations[id] = nil
+    }
+
+    private func removePausedContinuation(_ id: UUID) {
+        pausedContinuations[id] = nil
     }
 
     // MARK: WatchInboundReceiving (nonisolated bridge)
@@ -409,6 +519,30 @@ public final class WorkoutSessionManager: NSObject, WorkoutSessionManaging, @unc
         await inboundStore.observeLocalHeartRate()
     }
 
+    public func observeLocalActiveEnergyKcal() async -> AsyncStream<Double> {
+        await inboundStore.observeLocalActiveEnergyKcal()
+    }
+
+    public func observeSessionPaused() async -> AsyncStream<Bool> {
+        await inboundStore.observeSessionPaused()
+    }
+
+    public func pauseSession() async {
+        let currentSession = lock.withLock { session }
+        guard let currentSession else { return }
+        currentSession.pause()
+        await inboundStore.broadcastSessionPaused(true)
+        logger.info("workout_session_pause_requested")
+    }
+
+    public func resumeSession() async {
+        let currentSession = lock.withLock { session }
+        guard let currentSession else { return }
+        currentSession.resume()
+        await inboundStore.broadcastSessionPaused(false)
+        logger.info("workout_session_resume_requested")
+    }
+
     public func startSession() async throws {
         guard lock.withLock({ session == nil }) else {
             logger.info("workout_session_start_skipped reason=already_active")
@@ -461,6 +595,7 @@ public final class WorkoutSessionManager: NSObject, WorkoutSessionManaging, @unc
             self.isMirroringToCompanion = false
             self.pushedHRSampleCount = 0
         }
+        await inboundStore.resetSessionMetrics()
 
         // Best-effort companion mirroring (watchOS 10+): keeps a low-latency
         // HealthKit remote workout channel alive while the wrist is lowered.
@@ -498,6 +633,7 @@ public final class WorkoutSessionManager: NSObject, WorkoutSessionManaging, @unc
             return nil
         }
 
+        await inboundStore.resetSessionMetrics()
         let endDate = Date()
 
         currentSession.end()
@@ -595,6 +731,28 @@ public final class WorkoutSessionManager: NSObject, WorkoutSessionManaging, @unc
             logger.info("workout_hr_push_failed reason=\(String(describing: error), privacy: .public)")
         }
     }
+
+    /// Extract cumulative active energy burned (kcal) from a builder statistics
+    /// update and broadcast locally for Watch Page 2 UI. Privacy §I: NEVER log
+    /// the numeric kcal value; log sampleType/count only inside `inboundStore`.
+    private func broadcastActiveEnergyIfAvailable(
+        collectedTypes: Set<HKSampleType>,
+        from builder: HKLiveWorkoutBuilder
+    ) {
+        let energyType = HKQuantityType(.activeEnergyBurned)
+        guard collectedTypes.contains(energyType) else { return }
+        guard let stats = builder.statistics(for: energyType) else { return }
+        guard let sumQuantity = stats.sumQuantity() else { return }
+
+        let kcal = sumQuantity.doubleValue(for: .kilocalorie())
+        guard kcal.isFinite, kcal >= 0 else {
+            logger.info("workout_energy_rejected reason=out_of_range")
+            return
+        }
+        Task { [inboundStore] in
+            await inboundStore.broadcastLocalActiveEnergyKcal(kcal)
+        }
+    }
 }
 
 // MARK: - HKWorkoutSessionDelegate
@@ -610,6 +768,18 @@ extension WorkoutSessionManager: HKWorkoutSessionDelegate {
         logger.info(
             "workout_session_state from=\(fromState.rawValue) to=\(toState.rawValue)"
         )
+        switch toState {
+        case .paused:
+            Task { [inboundStore] in
+                await inboundStore.broadcastSessionPaused(true)
+            }
+        case .running:
+            Task { [inboundStore] in
+                await inboundStore.broadcastSessionPaused(false)
+            }
+        default:
+            break
+        }
     }
 
     public func workoutSession(
@@ -653,6 +823,7 @@ extension WorkoutSessionManager: HKLiveWorkoutBuilderDelegate {
             return
         }
         pushHRSamplesIfAvailable(collectedTypes: collectedTypes, from: workoutBuilder)
+        broadcastActiveEnergyIfAvailable(collectedTypes: collectedTypes, from: workoutBuilder)
     }
 
     public func workoutBuilderDidCollectEvent(_ workoutBuilder: HKLiveWorkoutBuilder) {

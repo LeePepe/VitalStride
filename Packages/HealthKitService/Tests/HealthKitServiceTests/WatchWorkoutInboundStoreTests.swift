@@ -60,7 +60,7 @@ private enum Fixture {
                 try await Task.sleep(for: timeout)
                 return nil
             }
-            let result = try await group.next()!
+            let result = try await group.next() ?? nil
             group.cancelAll()
             guard let value = result else {
                 throw TimeoutError()
@@ -309,24 +309,87 @@ struct WatchWorkoutInboundStoreTerminationTests {
         let stateStream = await store.observeInboundWorkoutState()
         let configStream = await store.observeInboundWatchScreenConfig()
         let hrStream = await store.observeLocalHeartRate()
+        let energyStream = await store.observeLocalActiveEnergyKcal()
+        let pausedStream = await store.observeSessionPaused()
 
-        // Drain the config default emission so the iterator is positioned
-        // at "waiting for next value".
+        // Drain the initial synchronous emissions so iterators wait for next value.
         var configIterator = configStream.makeAsyncIterator()
         _ = await configIterator.next()
+        var pausedIterator = pausedStream.makeAsyncIterator()
+        _ = await pausedIterator.next()
 
         await store.finishAllStreams()
 
-        // All three iterators should now terminate (return nil).
+        // All five iterators should now terminate (return nil).
         var stateIterator = stateStream.makeAsyncIterator()
         var hrIterator = hrStream.makeAsyncIterator()
+        var energyIterator = energyStream.makeAsyncIterator()
 
         let stateEnd = await stateIterator.next()
         let configEnd = await configIterator.next()
         let hrEnd = await hrIterator.next()
+        let energyEnd = await energyIterator.next()
+        let pausedEnd = await pausedIterator.next()
 
         #expect(stateEnd == nil)
         #expect(configEnd == nil)
         #expect(hrEnd == nil)
+        #expect(energyEnd == nil)
+        #expect(pausedEnd == nil)
+    }
+}
+
+// MARK: - Active energy & session pause streams
+
+@Suite("WatchWorkoutInboundStore.activeEnergyAndPause", .serialized)
+struct WatchWorkoutInboundStoreEnergyPauseTests {
+
+    @Test("broadcastLocalActiveEnergyKcal delivers finite non-negative kcal and replays latest")
+    func energyBroadcastAndReplay() async throws {
+        let store = WatchWorkoutInboundStore()
+        let stream = await store.observeLocalActiveEnergyKcal()
+
+        await store.broadcastLocalActiveEnergyKcal(142.6)
+        let first = try await Fixture.firstValue(stream)
+        #expect(first == 142.6)
+
+        // Late subscriber receives latest cached value immediately.
+        let lateStream = await store.observeLocalActiveEnergyKcal()
+        let replayed = try await Fixture.firstValue(lateStream)
+        #expect(replayed == 142.6)
+    }
+
+    @Test("broadcastLocalActiveEnergyKcal rejects negative and non-finite values")
+    func energyRejectsInvalidValues() async throws {
+        let store = WatchWorkoutInboundStore()
+        await store.broadcastLocalActiveEnergyKcal(-5)
+        await store.broadcastLocalActiveEnergyKcal(.nan)
+        await store.broadcastLocalActiveEnergyKcal(.infinity)
+
+        let stream = await store.observeLocalActiveEnergyKcal()
+        await #expect(throws: Fixture.TimeoutError.self) {
+            _ = try await Fixture.firstValue(stream, timeout: .milliseconds(80))
+        }
+    }
+
+    @Test("observeSessionPaused emits false initially, reflects pause/resume, and resets on session reset")
+    func pauseResumeLifecycle() async throws {
+        let store = WatchWorkoutInboundStore()
+        let stream = await store.observeSessionPaused()
+        var iterator = stream.makeAsyncIterator()
+
+        #expect(await iterator.next() == false)
+
+        await store.broadcastSessionPaused(true)
+        #expect(await iterator.next() == true)
+
+        await store.broadcastSessionPaused(false)
+        #expect(await iterator.next() == false)
+
+        await store.broadcastSessionPaused(true)
+        #expect(await iterator.next() == true)
+
+        await store.resetSessionMetrics()
+        #expect(await iterator.next() == false)
     }
 }
