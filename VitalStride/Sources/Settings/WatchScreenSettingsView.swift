@@ -282,7 +282,7 @@ struct WatchScreenSettingsView: View {
             .accessibilityIdentifier("settings_watch_connection_status_row")
 
             Button {
-                Task { await refreshConnectionSnapshot() }
+                Task { await retryConnectionCheck() }
             } label: {
                 HStack(spacing: 8) {
                     Label(
@@ -325,6 +325,10 @@ struct WatchScreenSettingsView: View {
             }
             .accessibilityIdentifier("settings_watch_connection_guide_button")
         }
+    }
+
+    private func retryConnectionCheck() async {
+        await refreshConnectionSnapshot()
     }
 
     private func refreshConnectionSnapshot() async {
