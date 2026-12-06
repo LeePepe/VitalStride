@@ -483,6 +483,28 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
             forbidden.extend(root.rglob("*.gif"))
         self.assertEqual(forbidden, [])
 
+    def test_importer_dual_file_load_and_split_round_trip(self) -> None:
+        module = load_module()
+        hydrated = module.load_existing_catalog()
+        self.assertEqual(hydrated["version"], "7")
+        self.assertEqual(len(hydrated["exercises"]), 340)
+        upstream_with_sd = [
+            row for row in hydrated["exercises"]
+            if row.get("source") == "hasaneyldrm/exercises-dataset" and "sourceData" in row
+        ]
+        self.assertEqual(len(upstream_with_sd), 82)
+
+        lightweight, source_data = module.split_catalog_for_storage(
+            {"version": "5", "exercises": hydrated["exercises"]},
+            preserve_from=hydrated,
+        )
+        self.assertEqual(lightweight["version"], "7")
+        self.assertEqual(len(lightweight["exercises"]), 340)
+        self.assertTrue(all("sourceData" not in row for row in lightweight["exercises"]))
+        self.assertEqual(len(source_data), 82)
+        self.assertIn("equipmentKeywords", lightweight)
+        self.assertIn("searchSynonymGroups", lightweight)
+
 
 if __name__ == "__main__":
     unittest.main()

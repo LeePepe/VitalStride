@@ -193,6 +193,16 @@ struct ExercisePickerSectionGroupingTests {
             .first(where: { $0.0 == .cable })?.1 ?? []
         #expect(!cableSectionItems.isEmpty)
         #expect(cableSectionItems.allSatisfy { !$0.nameEn.localizedCaseInsensitiveContains("battle rope") })
+
+        // Verify chest-crossover alias search does not leak biceps or rear-delt exercises
+        for chestQuery in ["夹胸", "crossover"] {
+            let matches = ExercisePickerSectionGrouping.groupedSections(from: exercises, searchText: chestQuery)
+                .flatMap(\.1)
+            #expect(!matches.isEmpty)
+            #expect(matches.allSatisfy { $0.muscleGroup == .chest }, "Non-chest exercise matched '\(chestQuery)': \(matches.filter { $0.muscleGroup != .chest }.map(\.nameEn))")
+            #expect(!matches.contains { $0.nameEn == "High Cable Double Bicep Curl" })
+            #expect(!matches.contains { $0.nameEn == "Cable Rear Delt Fly" })
+        }
     }
 }
 

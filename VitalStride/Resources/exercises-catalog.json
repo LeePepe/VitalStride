@@ -2504,10 +2504,7 @@
         "龙门架",
         "拉力器",
         "绳索",
-        "cable",
-        "大飞鸟",
-        "夹胸",
-        "crossover"
+        "cable"
       ]
     },
     {
@@ -6667,7 +6664,6 @@
         "双侧弯举",
         "拉力器",
         "绳索",
-        "crossover",
         "cable"
       ],
       "source": "vitalstride"
