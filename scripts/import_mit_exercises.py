@@ -21,7 +21,8 @@ from typing import Any
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises.json"
+JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
+SOURCE_DATA_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-source-data.json"
 PROVENANCE_PATH = REPO_ROOT / "scripts" / "exercises_dataset_provenance.json"
 REPORT_PATH = REPO_ROOT / "docs" / "data" / "exercise-catalog-reconciliation.json"
 
@@ -46,7 +47,7 @@ SOURCE_DATA_KEYS = (
     "attribution",
     "created_at",
 )
-PRESERVED_OPTIONAL_FIELDS = ("mediaKey",)
+PRESERVED_OPTIONAL_FIELDS = ("mediaKey", "searchKeywords")
 APP_REQUIRED_FIELDS = (
     "id",
     "nameEn",
@@ -185,7 +186,53 @@ def load_provenance() -> dict[str, Any]:
 
 
 def load_existing_catalog() -> dict[str, Any]:
-    return load_json(JSON_PATH)
+    catalog = load_json(JSON_PATH)
+    if SOURCE_DATA_PATH.exists():
+        source_data_by_id = load_json(SOURCE_DATA_PATH)
+        for row in catalog.get("exercises", []):
+            row_id = row.get("id")
+            if row_id in source_data_by_id and "sourceData" not in row:
+                row["sourceData"] = source_data_by_id[row_id]
+    return catalog
+
+
+def split_catalog_for_storage(
+    catalog: dict[str, Any],
+    *,
+    preserve_from: dict[str, Any] | None = None,
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    source_data_by_id: dict[str, Any] = {}
+    lightweight_rows: list[dict[str, Any]] = []
+    for row in catalog.get("exercises", []):
+        copy = {k: v for k, v in row.items() if k != "sourceData"}
+        if row.get("sourceData") is not None:
+            source_data_by_id[row["id"]] = row["sourceData"]
+        lightweight_rows.append(copy)
+
+    lightweight_catalog: dict[str, Any] = {
+        "version": catalog["version"],
+        "exercises": lightweight_rows,
+    }
+    if preserve_from:
+        for key in ("equipmentKeywords", "searchSynonymGroups"):
+            if key in preserve_from and key not in lightweight_catalog:
+                lightweight_catalog[key] = preserve_from[key]
+
+    return lightweight_catalog, source_data_by_id
+
+
+def ensure_writable_target_version(existing_catalog: dict[str, Any], *, allow_overwrite: bool = False) -> None:
+    existing_ver = str(existing_catalog.get("version", "")).strip()
+    if (
+        not allow_overwrite
+        and existing_ver.isdigit()
+        and TARGET_VERSION.isdigit()
+        and int(existing_ver) > int(TARGET_VERSION)
+    ):
+        raise ValueError(
+            f"Refusing to overwrite curated catalog v{existing_ver} with uncurated v{TARGET_VERSION} "
+            "full-upstream import; pass --allow-uncurated-overwrite only for deliberate re-imports."
+        )
 
 
 def load_source_bytes(source: str | None, provenance: dict[str, Any]) -> bytes:
@@ -514,6 +561,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="verify and reconcile without writing files")
     parser.add_argument("--source", help="path to a pinned exercises.json snapshot")
+    parser.add_argument(
+        "--allow-uncurated-overwrite",
+        action="store_true",
+        help="allow overwriting a curated catalog newer than v5",
+    )
     args = parser.parse_args()
 
     provenance = load_provenance()
@@ -539,9 +591,24 @@ def main() -> int:
         print("info: --dry-run; not writing catalog or reconciliation report", file=sys.stderr)
         return 0
 
-    write_json(JSON_PATH, catalog)
+    try:
+        ensure_writable_target_version(
+            existing_catalog,
+            allow_overwrite=args.allow_uncurated_overwrite,
+        )
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    lightweight_catalog, source_data_by_id = split_catalog_for_storage(
+        catalog,
+        preserve_from=existing_catalog,
+    )
+    write_json(JSON_PATH, lightweight_catalog)
+    write_json(SOURCE_DATA_PATH, source_data_by_id)
     write_json(REPORT_PATH, report)
     print(f"info: wrote {JSON_PATH}", file=sys.stderr)
+    print(f"info: wrote {SOURCE_DATA_PATH}", file=sys.stderr)
     print(f"info: wrote {REPORT_PATH}", file=sys.stderr)
     return 0
 

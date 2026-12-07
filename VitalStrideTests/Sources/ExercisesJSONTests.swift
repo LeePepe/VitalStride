@@ -80,6 +80,7 @@ private struct PresetExercise: Decodable {
     let equipment: String
     let primaryMuscles: [String]
     let secondaryMuscles: [String]
+    let searchKeywords: [String]?
     let source: String
     let sourceData: PresetExerciseSourceData?
 }
@@ -87,29 +88,50 @@ private struct PresetExercise: Decodable {
 private struct ExerciseCatalogTestEnvelope: Decodable {
     let version: String
     let exercises: [PresetExercise]
+    let equipmentKeywords: [String: [String]]?
+    let searchSynonymGroups: [[String]]?
 }
 
 @Suite("Exercises JSON")
 struct ExercisesJSONTests {
     private let version: String
+    private let catalogByteCount: Int
     private let exercises: [PresetExercise]
+    private let sourceDataByID: [String: PresetExerciseSourceData]
 
     init() throws {
-        let url = try #require(Bundle.main.url(forResource: "exercises", withExtension: "json"))
-        let data = try Data(contentsOf: url)
-        let catalog = try JSONDecoder().decode(ExerciseCatalogTestEnvelope.self, from: data)
+        let catalogURL = try #require(
+            Bundle.main.url(forResource: ExerciseSeeder.catalogResourceName, withExtension: "json")
+        )
+        let catalogData = try Data(contentsOf: catalogURL)
+        catalogByteCount = catalogData.count
+        let catalog = try JSONDecoder().decode(ExerciseCatalogTestEnvelope.self, from: catalogData)
         version = catalog.version
         exercises = catalog.exercises
+
+        let sourceDataURL = try #require(
+            Bundle.main.url(forResource: ExerciseSeeder.sourceDataResourceName, withExtension: "json")
+        )
+        let rawSourceData = try Data(contentsOf: sourceDataURL)
+        sourceDataByID = try JSONDecoder().decode([String: PresetExerciseSourceData].self, from: rawSourceData)
     }
 
-    @Test("Catalog version is v6")
+    @Test("Catalog version is v7")
     func catalogVersion() {
-        #expect(version == "6")
+        #expect(version == "7")
+    }
+
+    @Test("Dual-file catalog stays lightweight with zero inline sourceData and no legacy monolithic bundle file")
+    func dualFileSplitIntegrity() {
+        #expect(catalogByteCount < 300_000, "exercises-catalog.json must remain <300 KB, got \(catalogByteCount) bytes")
+        #expect(Bundle.main.url(forResource: "exercises", withExtension: "json") == nil)
+        #expect(exercises.allSatisfy { $0.sourceData == nil }, "Catalog rows must not embed inline sourceData")
+        #expect(sourceDataByID.count == 82)
     }
 
     @Test("Catalog contains the curated golden row count")
     func exactCatalogCount() {
-        #expect(exercises.count == 316)
+        #expect(exercises.count == 340)
     }
 
     @Test("Local calf-raise presets exclude the antagonist tibialis anterior")
@@ -127,34 +149,38 @@ struct ExercisesJSONTests {
         }
     }
 
-    @Test("All exercise IDs are unique")
+    @Test("All exercise IDs, English names, and Chinese names are unique")
     func uniqueIds() {
         let ids = exercises.map(\.id)
+        let namesEn = exercises.map { $0.nameEn.lowercased() }
+        let namesZh = exercises.map(\.nameZh)
         #expect(ids.count == Set(ids).count, "Duplicate exercise IDs found")
+        #expect(namesEn.count == Set(namesEn).count, "Duplicate English exercise names found")
+        #expect(namesZh.count == Set(namesZh).count, "Duplicate Chinese exercise names found")
     }
 
-    @Test("Source split is 82 curated upstream-backed and 234 VitalStride-only")
+    @Test("Source split is 82 curated upstream-backed and 258 VitalStride-only")
     func sourceSplit() {
         let upstream = exercises.filter { $0.source == "hasaneyldrm/exercises-dataset" }
         let vitalStrideOnly = exercises.filter { $0.source == "vitalstride" }
 
         #expect(upstream.count == 82)
-        #expect(vitalStrideOnly.count == 234)
-        #expect(upstream.allSatisfy { $0.sourceData != nil })
-        #expect(vitalStrideOnly.allSatisfy { $0.sourceData == nil })
+        #expect(vitalStrideOnly.count == 258)
+        #expect(Set(upstream.map(\.id)) == Set(sourceDataByID.keys))
+        #expect(vitalStrideOnly.allSatisfy { sourceDataByID[$0.id] == nil })
     }
 
     @Test("Upstream source IDs are unique and complete")
     func uniqueSourceIDs() {
-        let sourceIDs = exercises.compactMap(\.sourceData?.id)
+        let sourceIDs = exercises.compactMap { sourceDataByID[$0.id]?.id }
         #expect(sourceIDs.count == 82)
         #expect(sourceIDs.count == Set(sourceIDs).count)
     }
 
-    @Test("Upstream rows preserve all ten instruction languages")
+    @Test("Upstream rows preserve all ten instruction languages in exercises-source-data.json")
     func allInstructionLanguagesPreserved() {
         for exercise in exercises {
-            guard let sourceData = exercise.sourceData else {
+            guard let sourceData = sourceDataByID[exercise.id] else {
                 continue
             }
             #expect(Set(sourceData.instructions.keys) == requiredInstructionLanguages)
@@ -168,7 +194,7 @@ struct ExercisesJSONTests {
 
     @Test("Curated upstream equipment allowlist excludes cardio machines and stretches")
     func allSourceEquipmentValuesRepresented() {
-        let equipmentValues = Set(exercises.compactMap(\.sourceData?.equipment))
+        let equipmentValues = Set(exercises.compactMap { sourceDataByID[$0.id]?.equipment })
         #expect(equipmentValues == expectedCuratedSourceEquipmentValues)
         let appEquipmentValues = Set(exercises.map(\.equipment))
         #expect(appEquipmentValues.isDisjoint(with: forbiddenCardioAndStretchEquipmentValues))
@@ -177,7 +203,7 @@ struct ExercisesJSONTests {
     @Test("App muscle mapping follows upstream target and secondary muscles")
     func sourceMuscleMapping() {
         for exercise in exercises {
-            guard let sourceData = exercise.sourceData else {
+            guard let sourceData = sourceDataByID[exercise.id] else {
                 continue
             }
 
@@ -192,7 +218,7 @@ struct ExercisesJSONTests {
 
     @Test("Lever Front Pulldown keeps lats primary and biceps plus forearms secondary")
     func cablePulldownRegression() throws {
-        let frontPulldown = try #require(exercises.first { $0.sourceData?.id == "0579" })
+        let frontPulldown = try #require(exercises.first { sourceDataByID[$0.id]?.id == "0579" })
         #expect(frontPulldown.primaryMuscles == ["lats"])
         #expect(frontPulldown.secondaryMuscles.contains("biceps"))
     }
@@ -205,7 +231,7 @@ struct ExercisesJSONTests {
         }
     }
 
-    @Test("Every row in v6 has a translated Chinese name and zero encoding glitches or POV/V2 duplicates")
+    @Test("Every row in v7 has a translated Chinese name and zero encoding glitches or POV/V2 duplicates")
     func boundedBandPresetTranslations() throws {
         for exercise in exercises {
             #expect(exercise.nameZh != exercise.nameEn, "Untranslated exercise: \(exercise.nameEn)")
@@ -216,22 +242,35 @@ struct ExercisesJSONTests {
             #expect(!exercise.nameEn.contains("V. 2"))
             #expect(!exercise.nameEn.contains("V. 3"))
         }
-        let sledLegPress = try #require(exercises.first { $0.sourceData?.id == "0739" })
+        let sledLegPress = try #require(exercises.first { sourceDataByID[$0.id]?.id == "0739" })
         #expect(sledLegPress.nameEn == "Sled 45° Leg Press")
         #expect(sledLegPress.nameZh == "45度倒蹬机蹬腿")
+    }
+
+    @Test("All 4 battle-rope presets use rope equipment and zero battle-rope presets remain in cable")
+    func battleRopeEquipmentClassification() {
+        let battleRopes = exercises.filter {
+            $0.nameEn.localizedCaseInsensitiveContains("battle rope")
+                || $0.nameEn.localizedCaseInsensitiveContains("battling ropes")
+                || $0.nameZh.contains("战绳")
+        }
+        #expect(battleRopes.count == 4)
+        #expect(battleRopes.allSatisfy { $0.equipment == "rope" })
+        #expect(battleRopes.filter { $0.equipment == "cable" }.isEmpty)
     }
 
     @Test("Full catalog resolves to the final 12-section nonempty aggregation")
     func fullCatalogSectionDistribution() {
         let workouts = exercises.map { exercise in
-            let rawEquipment = exercise.sourceData?.equipment ?? exercise.equipment
+            let rawEquipment = sourceDataByID[exercise.id]?.equipment ?? exercise.equipment
             return Exercise(
                 nameEn: exercise.nameEn,
                 nameZh: exercise.nameZh,
                 muscleGroup: MuscleGroup(rawValue: exercise.muscleGroup) ?? .fullBody,
                 equipment: equipment(fromSourceValue: rawEquipment),
                 primaryMuscles: exercise.primaryMuscles,
-                secondaryMuscles: exercise.secondaryMuscles
+                secondaryMuscles: exercise.secondaryMuscles,
+                presetId: exercise.id
             )
         }
 
@@ -239,7 +278,7 @@ struct ExercisesJSONTests {
         let counts = Dictionary(uniqueKeysWithValues: grouped.map { ($0.0, $0.1.count) })
 
         #expect(grouped.count == 12)
-        #expect(grouped.reduce(0) { $0 + $1.1.count } == 316)
+        #expect(grouped.reduce(0) { $0 + $1.1.count } == 340)
         #expect(grouped.map(\.0) == [
             .band,
             .barbell,
@@ -258,20 +297,20 @@ struct ExercisesJSONTests {
             .band: 9,
             .barbell: 55,
             .bodyweight: 38,
-            .cable: 41,
-            .dumbbell: 54,
+            .cable: 59,
+            .dumbbell: 57,
             .ezBarbell: 8,
             .kettlebell: 20,
             .leverageMachine: 20,
             .machine: 38,
             .smithMachine: 12,
             .weighted: 8,
-            .other: 13
+            .other: 16
         ])
         #expect(grouped.allSatisfy { section, items in
             !items.isEmpty && items.allSatisfy { $0.section == section }
         })
-        #expect(workouts.filter { $0.equipment == .rope }.count == 2)
+        #expect(workouts.filter { $0.equipment == .rope }.count == 5)
         #expect(
             workouts
                 .filter { [
@@ -293,7 +332,7 @@ struct ExercisesJSONTests {
                     .upperBodyErgometer,
                     .wheelRoller
                 ].contains($0.equipment) }
-                .count == 13
+                .count == 16
         )
     }
 }

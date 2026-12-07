@@ -194,7 +194,9 @@ struct ExerciseSeederTests {
     }
 
     private func loadBundledCatalog() throws -> BundledCatalogEnvelope {
-        let url = try #require(Bundle.main.url(forResource: "exercises", withExtension: "json"))
+        let url = try #require(
+            Bundle.main.url(forResource: ExerciseSeeder.catalogResourceName, withExtension: "json")
+        )
         let data = try Data(contentsOf: url)
         return try JSONDecoder().decode(BundledCatalogEnvelope.self, from: data)
     }
@@ -671,6 +673,117 @@ struct ExerciseSeederTests {
 
         var repeatSaveCount = 0
         try ExerciseSeeder.seed(context: context, userDefaults: defaults, catalogData: catalogV6) {
+            repeatSaveCount += 1
+            try $0.save()
+        }
+        #expect(repeatSaveCount == 0)
+    }
+
+    @Test("Catalog v6 to v7 upgrade inserts 24 new presets, reclassifies battle ropes to rope, and preserves workouts/templates")
+    func v6ToV7UpgradeReclassifiesBattleRopesAndInsertsNewPresets() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        let catalogURL = try #require(
+            Bundle.main.url(forResource: ExerciseSeeder.catalogResourceName, withExtension: "json")
+        )
+        let v7Data = try Data(contentsOf: catalogURL)
+        let v7Object = try #require(JSONSerialization.jsonObject(with: v7Data) as? [String: Any])
+        let v7Rows = try #require(v7Object["exercises"] as? [[String: Any]])
+        #expect(v7Rows.count == 340)
+
+        let sourceDataURL = try #require(
+            Bundle.main.url(forResource: ExerciseSeeder.sourceDataResourceName, withExtension: "json")
+        )
+        let sourceDataBytes = try Data(contentsOf: sourceDataURL)
+        let sourceDataMap = try #require(JSONSerialization.jsonObject(with: sourceDataBytes) as? [String: Any])
+
+        let battleRopeIDs: Set<String> = [
+            "550e8400-e29b-41d4-a716-446655440280",
+            "550e8400-e29b-41d4-a716-446655440281",
+            "550e8400-e29b-41d4-a716-446655440282",
+        ]
+        // Construct a realistic v6 store: original 316 presets with the 3 battle ropes still marked `cable`
+        // and inline `sourceData` on upstream rows.
+        let v6Rows: [[String: Any]] = v7Rows.prefix(316).map { row in
+            var copy = row
+            if let id = copy["id"] as? String {
+                if battleRopeIDs.contains(id) {
+                    copy["equipment"] = "cable"
+                }
+                if let sd = sourceDataMap[id] {
+                    copy["sourceData"] = sd
+                }
+            }
+            copy.removeValue(forKey: "searchKeywords")
+            return copy
+        }
+        let v6Data = makeCatalogData(version: "6", exercises: v6Rows)
+        try ExerciseSeeder.seed(context: context, userDefaults: defaults, catalogData: v6Data)
+
+        #expect(try context.fetchCount(FetchDescriptor<Exercise>()) == 316)
+        let slamBefore = try #require(try fetchExercise(presetId: "550e8400-e29b-41d4-a716-446655440280", context: context))
+        #expect(slamBefore.equipment == .cable)
+        let slamModelID = slamBefore.persistentModelID
+
+        let workout = Workout(
+            type: .strength,
+            startDate: .now,
+            exercises: [WorkoutExercise(order: 0, exercise: slamBefore)]
+        )
+        let template = WorkoutTemplate(
+            name: "Conditioning",
+            exercises: [TemplateExercise(exercise: slamBefore, targetSets: 4, order: 0)]
+        )
+        let custom = Exercise(
+            nameEn: "Custom Cable Move",
+            nameZh: "自定义绳索动作",
+            muscleGroup: .back,
+            equipment: .cable,
+            isCustom: true
+        )
+        context.insert(workout)
+        context.insert(template)
+        context.insert(custom)
+        try context.save()
+
+        // Upgrade to bundled dual-file v7 catalog (validating split sourceData as well).
+        try ExerciseSeeder.seed(
+            context: context,
+            userDefaults: defaults,
+            catalogData: v7Data,
+            sourceData: sourceDataBytes
+        )
+
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "7")
+        let presets = try context.fetch(FetchDescriptor<Exercise>(predicate: #Predicate { $0.isCustom == false }))
+        #expect(presets.count == 340)
+
+        for id in battleRopeIDs {
+            let rope = try #require(try fetchExercise(presetId: id, context: context))
+            #expect(rope.equipment == .rope)
+            #expect(rope.section == .other)
+        }
+
+        let slamAfter = try #require(try fetchExercise(presetId: "550e8400-e29b-41d4-a716-446655440280", context: context))
+        #expect(slamAfter.persistentModelID == slamModelID)
+        #expect(slamAfter.workoutExercises?.count == 1)
+        #expect(slamAfter.templateExercises?.count == 1)
+
+        let neutralPulldown = try #require(try fetchExercise(presetId: "550e8400-e29b-41d4-a716-446655440301", context: context))
+        #expect(neutralPulldown.nameEn == "Neutral-Grip Lat Pulldown")
+        #expect(neutralPulldown.nameZh == "对握高位下拉")
+        #expect(neutralPulldown.equipment == .cable)
+
+        let customs = try context.fetch(FetchDescriptor<Exercise>(predicate: #Predicate { $0.isCustom == true }))
+        #expect(customs.count == 1)
+        #expect(customs.first?.equipment == .cable)
+
+        // Second v7 pass is idempotent with zero saves.
+        var repeatSaveCount = 0
+        try ExerciseSeeder.seed(context: context, userDefaults: defaults, catalogData: v7Data) {
             repeatSaveCount += 1
             try $0.save()
         }

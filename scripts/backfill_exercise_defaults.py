@@ -28,7 +28,7 @@ import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
-JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises.json"
+JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
 
 # Baseline (kg). For single-side movements, values represent single-side load.
 # core / bodyweight already forced to null before this table is consulted.
@@ -77,7 +77,7 @@ def lookup(mg: str, eq: str) -> tuple[float | None, float | None, float | None, 
 
 def main() -> int:
     if not JSON_PATH.exists():
-        print(f"error: exercises.json not found at {JSON_PATH}", file=sys.stderr)
+        print(f"error: exercises-catalog.json not found at {JSON_PATH}", file=sys.stderr)
         return 1
 
     with JSON_PATH.open("r", encoding="utf-8") as f:
@@ -105,8 +105,10 @@ def main() -> int:
         ex["defaultWeightHigh"] = high
         updated += 1
 
-    # bump catalog version to "2"
-    catalog["version"] = "2"
+    # Preserve catalog version >= "2" (only upgrade legacy v1/unversioned files).
+    existing_version = str(catalog.get("version", "")).strip()
+    if not existing_version or existing_version == "1":
+        catalog["version"] = "2"
 
     with JSON_PATH.open("w", encoding="utf-8") as f:
         json.dump(catalog, f, indent=2, ensure_ascii=False)

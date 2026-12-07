@@ -1,0 +1,6812 @@
+{
+  "version": "7",
+  "exercises": [
+    {
+      "id": "2899d392-d722-55cf-ba43-ce6be4e3bcc6",
+      "nameEn": "Assisted Pull-Up",
+      "nameZh": "助力引体向上",
+      "muscleGroup": "back",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "lats"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "bfc4bae6-93e7-5094-88f2-6de8b3eea76c",
+      "nameEn": "Assisted Standing Chin-Up",
+      "nameZh": "助力站姿反握引体向上",
+      "muscleGroup": "back",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "lats"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "81893850-73e5-5983-87b1-b6ce555fe1d6",
+      "nameEn": "Assisted Triceps Dip (kneeling)",
+      "nameZh": "助力三头肌臂屈伸(跪姿)",
+      "muscleGroup": "arms",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "chest",
+        "shoulders"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "bb6fc1a3-3e20-557f-99ff-60748b8e9e4e",
+      "nameEn": "Band Alternating Biceps Curl",
+      "nameZh": "弹力带交替二头肌弯举",
+      "muscleGroup": "arms",
+      "equipment": "band",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "f277a5ec-4f64-5a57-a4dd-f825573bcd06",
+      "nameEn": "Band Assisted Pull-Up",
+      "nameZh": "弹力带辅助引体向上",
+      "muscleGroup": "back",
+      "equipment": "band",
+      "primaryMuscles": [
+        "lats"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "85b5e236-656e-510d-9eb1-754f32a2e6b8",
+      "nameEn": "Band Bench Press",
+      "nameZh": "弹力带卧推",
+      "muscleGroup": "chest",
+      "equipment": "band",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "shoulders"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "7c5349ea-6e2c-5a21-8b2f-614bdb7e27c5",
+      "nameEn": "Band Close-Grip Pulldown",
+      "nameZh": "弹力带窄握下拉",
+      "muscleGroup": "back",
+      "equipment": "band",
+      "primaryMuscles": [
+        "lats"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "331e9cf6-e956-5444-b32d-e110bdddaad6",
+      "nameEn": "Band Horizontal Pallof Press",
+      "nameZh": "弹力带水平帕洛夫抗旋转推",
+      "muscleGroup": "core",
+      "equipment": "band",
+      "primaryMuscles": [
+        "abs"
+      ],
+      "secondaryMuscles": [
+        "obliques",
+        "glutes"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "788c477b-2482-5c28-a3b6-85d925b6708d",
+      "nameEn": "Band Reverse Fly",
+      "nameZh": "弹力带反向飞鸟",
+      "muscleGroup": "shoulders",
+      "equipment": "band",
+      "primaryMuscles": [
+        "delts"
+      ],
+      "secondaryMuscles": [
+        "upper back",
+        "trapezius"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "8f3f3a75-5478-5c3d-92be-76e4cc434d76",
+      "nameEn": "Band Shoulder Press",
+      "nameZh": "弹力带肩推",
+      "muscleGroup": "shoulders",
+      "equipment": "band",
+      "primaryMuscles": [
+        "delts"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "upper back"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "76051f93-da79-5b76-a0e9-194fa827b6fb",
+      "nameEn": "Band Side Triceps Extension",
+      "nameZh": "弹力带侧向三头臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "band",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "shoulders"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "99780c38-dff3-5e03-9e91-e388309e10f7",
+      "nameEn": "Band Squat",
+      "nameZh": "弹力带深蹲",
+      "muscleGroup": "legs",
+      "equipment": "band",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440001",
+      "nameEn": "Barbell Bench Press",
+      "nameZh": "杠铃卧推",
+      "muscleGroup": "chest",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "shoulders"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440011",
+      "nameEn": "Barbell Bent Over Row",
+      "nameZh": "杠铃俯身划船",
+      "muscleGroup": "back",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "upper back"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "legacyNames": [
+        "Barbell Bent-Over Row"
+      ],
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440043",
+      "nameEn": "Barbell Curl",
+      "nameZh": "杠铃弯举",
+      "muscleGroup": "arms",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440031",
+      "nameEn": "Barbell Front Squat",
+      "nameZh": "杠铃前蹲",
+      "muscleGroup": "legs",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "hamstrings",
+        "calves",
+        "core"
+      ],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440036",
+      "nameEn": "Barbell Romanian Deadlift",
+      "nameZh": "杠铃罗马尼亚硬拉",
+      "muscleGroup": "legs",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "lower back"
+      ],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "8dd95a3d-1374-55ce-98c4-61f9a26e2848",
+      "nameEn": "Battling Ropes",
+      "nameZh": "战绳",
+      "muscleGroup": "shoulders",
+      "equipment": "rope",
+      "primaryMuscles": [
+        "delts"
+      ],
+      "secondaryMuscles": [
+        "forearms",
+        "core"
+      ],
+      "defaultWeightLow": 15.0,
+      "defaultWeightMid": 11.0,
+      "defaultWeightHigh": 7.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440046",
+      "nameEn": "Cable Curl",
+      "nameZh": "绳索弯举",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "hasaneyldrm/exercises-dataset",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440025",
+      "nameEn": "Cable Lateral Raise",
+      "nameZh": "绳索侧平举",
+      "muscleGroup": "shoulders",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "delts"
+      ],
+      "secondaryMuscles": [
+        "traps",
+        "triceps"
+      ],
+      "defaultWeightLow": 15.0,
+      "defaultWeightMid": 11.0,
+      "defaultWeightHigh": 7.0,
+      "source": "hasaneyldrm/exercises-dataset",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "侧平举",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "280bcb37-3acb-5411-8439-2872597ee1eb",
+      "nameEn": "Crunch (on Stability Ball)",
+      "nameZh": "健身球卷腹",
+      "muscleGroup": "core",
+      "equipment": "stability_ball",
+      "primaryMuscles": [
+        "abs"
+      ],
+      "secondaryMuscles": [
+        "hip flexors"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440004",
+      "nameEn": "Dumbbell Bench Press",
+      "nameZh": "哑铃卧推",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "shoulders"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440006",
+      "nameEn": "Dumbbell Fly",
+      "nameZh": "哑铃飞鸟",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "shoulders"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440023",
+      "nameEn": "Dumbbell Lateral Raise",
+      "nameZh": "哑铃侧平举",
+      "muscleGroup": "shoulders",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "delts"
+      ],
+      "secondaryMuscles": [
+        "traps"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 9.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "2d6cd5e5-12f4-5989-a8ce-9d24104091bf",
+      "nameEn": "Ez Barbell Close Grip Preacher Curl",
+      "nameZh": "EZ杠窄握牧师凳弯举",
+      "muscleGroup": "arms",
+      "equipment": "ez_barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "3aec33cb-c1b8-5066-8f38-fd561bb91c18",
+      "nameEn": "Ez Barbell Close-Grip Curl",
+      "nameZh": "EZ杠窄握弯举",
+      "muscleGroup": "arms",
+      "equipment": "ez_barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "94bc8eb0-f9ba-5d33-8901-774124d0b6ca",
+      "nameEn": "Ez Barbell Curl",
+      "nameZh": "EZ杠弯举",
+      "muscleGroup": "arms",
+      "equipment": "ez_barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "dc93caf8-f1d0-5706-ac8c-1bdabc96da7e",
+      "nameEn": "Ez Barbell Incline Triceps Extension",
+      "nameZh": "EZ杠上斜臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "ez_barbell",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "shoulders"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "3cda455c-8693-5325-bb13-9344e20e706f",
+      "nameEn": "Ez Barbell Reverse Grip Curl",
+      "nameZh": "EZ杠反握弯举",
+      "muscleGroup": "arms",
+      "equipment": "ez_barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "e38935c0-6fab-5cdd-9dc2-60630d87ce4b",
+      "nameEn": "Ez Barbell Spider Curl",
+      "nameZh": "EZ杠蜘蛛弯举",
+      "muscleGroup": "arms",
+      "equipment": "ez_barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "a3128d39-135a-5ee3-b2a9-ad7dfc41421e",
+      "nameEn": "Ez-Bar Close-Grip Bench Press",
+      "nameZh": "EZ杠窄握卧推",
+      "muscleGroup": "arms",
+      "equipment": "ez_barbell",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "chest",
+        "shoulders"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "1653ac90-3629-5fab-b259-aa34df554a0d",
+      "nameEn": "Ez-Barbell Standing Wide Grip Biceps Curl",
+      "nameZh": "EZ杠站姿宽握二头弯举",
+      "muscleGroup": "arms",
+      "equipment": "ez_barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "94b16c68-ad33-55fe-8928-ee0a85d57efd",
+      "nameEn": "Hack Calf Raise",
+      "nameZh": "哈克提踵",
+      "muscleGroup": "legs",
+      "equipment": "sled_machine",
+      "primaryMuscles": [
+        "calves"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "glutes"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "3ac8b931-8162-5611-9367-65df75c4b9d6",
+      "nameEn": "Jump Rope",
+      "nameZh": "跳绳",
+      "muscleGroup": "fullBody",
+      "equipment": "rope",
+      "primaryMuscles": [
+        "cardiovascular system"
+      ],
+      "secondaryMuscles": [
+        "calves",
+        "quadriceps",
+        "hamstrings",
+        "glutes"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "9161a28a-b1ce-584c-99e5-6a2bb1e06f40",
+      "nameEn": "Lever Chest Press",
+      "nameZh": "器械杠杆坐姿推胸",
+      "muscleGroup": "chest",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "shoulders"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "f9136a2c-87e9-5628-b633-a85016cbc346",
+      "nameEn": "Lever Decline Chest Press",
+      "nameZh": "器械杠杆下斜推胸",
+      "muscleGroup": "chest",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "shoulders"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "c2f4425b-b2a4-56da-a318-94e24ac841ac",
+      "nameEn": "Lever Front Pulldown",
+      "nameZh": "器械杠杆颈前下拉",
+      "muscleGroup": "back",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "lats"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rhomboids",
+        "rear deltoids"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "dadb8a2f-9da4-5858-88f2-691450c1e9da",
+      "nameEn": "Lever High Row",
+      "nameZh": "器械杠杆高位划船",
+      "muscleGroup": "back",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "upper back"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoids"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "df3eb965-1221-5307-8ebe-db0c313f6712",
+      "nameEn": "Lever Incline Chest Press",
+      "nameZh": "器械杠杆上斜推胸",
+      "muscleGroup": "chest",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "shoulders",
+        "triceps"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "46defaed-c509-55df-8fc6-9e0e9337044f",
+      "nameEn": "Lever Leg Extension",
+      "nameZh": "器械杠杆腿屈伸",
+      "muscleGroup": "legs",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "quads"
+      ],
+      "secondaryMuscles": [
+        "hamstrings"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "934acac8-cc62-53a5-99ac-b01138a6a139",
+      "nameEn": "Lever Lying Leg Curl",
+      "nameZh": "器械杠杆俯卧腿弯举",
+      "muscleGroup": "legs",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "calves"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "bab9ac61-5c9a-5fd4-8b5e-2badc917cd47",
+      "nameEn": "Lever Preacher Curl",
+      "nameZh": "器械杠杆牧师凳弯举",
+      "muscleGroup": "arms",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "e7fbeb73-a0ff-5fdc-b9c7-22d701defd13",
+      "nameEn": "Lever Seated Calf Raise",
+      "nameZh": "器械杠杆坐姿提踵",
+      "muscleGroup": "legs",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "calves"
+      ],
+      "secondaryMuscles": [
+        "soleus",
+        "ankle stabilizers"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "72b29078-0e7a-54db-ac62-8e3fbe6cd77a",
+      "nameEn": "Lever Seated Crunch",
+      "nameZh": "器械杠杆坐姿卷腹",
+      "muscleGroup": "core",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "abs"
+      ],
+      "secondaryMuscles": [
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "fd4c490a-da27-5606-8a4d-3966ddd84d8c",
+      "nameEn": "Lever Seated Hip Abduction",
+      "nameZh": "器械杠杆坐姿髋外展",
+      "muscleGroup": "legs",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "abductors"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "hamstrings"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "84e9170f-f942-52a8-974a-84959681b279",
+      "nameEn": "Lever Seated Hip Adduction",
+      "nameZh": "器械杠杆坐姿髋内收",
+      "muscleGroup": "legs",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "adductors"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "glutes"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "e1b1db36-43d3-5a8a-9666-609ca1ae4642",
+      "nameEn": "Lever Seated Leg Curl",
+      "nameZh": "器械杠杆坐姿腿弯举",
+      "muscleGroup": "legs",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "calves"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "18bb4a91-59a9-5112-86d3-62d625f7386f",
+      "nameEn": "Lever Seated Row",
+      "nameZh": "器械杠杆坐姿划船",
+      "muscleGroup": "back",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "upper back"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "3f004cc0-536f-59da-8cb9-83d5dee0a01d",
+      "nameEn": "Lever Shoulder Press",
+      "nameZh": "器械杠杆肩推",
+      "muscleGroup": "shoulders",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "delts"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "chest"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 30.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "416a663b-2d3a-5a7b-b016-e5562fa30995",
+      "nameEn": "Lever T Bar Row",
+      "nameZh": "器械T杠划船",
+      "muscleGroup": "back",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "upper back"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "4b8e55ff-9f2a-5992-91c7-6a92161fcb75",
+      "nameEn": "Lever Unilateral Row",
+      "nameZh": "器械单臂划船",
+      "muscleGroup": "back",
+      "equipment": "leverage_machine",
+      "primaryMuscles": [
+        "upper back"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "33b58634-2c79-5685-b548-2e1065347c3b",
+      "nameEn": "Medicine Ball Chest Pass",
+      "nameZh": "药球胸前推传",
+      "muscleGroup": "chest",
+      "equipment": "medicine_ball",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "shoulders",
+        "triceps"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440013",
+      "nameEn": "Pull-Up",
+      "nameZh": "引体向上",
+      "muscleGroup": "back",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "lats"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440009",
+      "nameEn": "Push-Up",
+      "nameZh": "俯卧撑",
+      "muscleGroup": "chest",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "deltoids",
+        "core"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "3e8b336e-2011-5ca8-826d-5eea1b2cdcb0",
+      "nameEn": "Resistance Band Seated Straight Back Row",
+      "nameZh": "弹力带坐姿划船",
+      "muscleGroup": "back",
+      "equipment": "resistance_band",
+      "primaryMuscles": [
+        "upper back"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "shoulders"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "d8fe735e-3c8a-5fb5-9dee-e2556bd1f35b",
+      "nameEn": "Sled 45 Degrees One Leg Press",
+      "nameZh": "45度倒蹬机单腿蹬腿",
+      "muscleGroup": "legs",
+      "equipment": "sled_machine",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "01215ce3-6aaf-50d8-bb59-d40bddd8f45f",
+      "nameEn": "Sled 45° Calf Press",
+      "nameZh": "45度倒蹬机提踵",
+      "muscleGroup": "legs",
+      "equipment": "sled_machine",
+      "primaryMuscles": [
+        "calves"
+      ],
+      "secondaryMuscles": [
+        "hamstrings"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "1901b9f9-844f-5302-8917-1bcac6e531f2",
+      "nameEn": "Sled 45° Leg Press",
+      "nameZh": "45度倒蹬机蹬腿",
+      "muscleGroup": "legs",
+      "equipment": "sled_machine",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "765543a3-3209-5aa0-b152-c11d6b1416fe",
+      "nameEn": "Sled 45° Leg Wide Press",
+      "nameZh": "45度倒蹬机宽距蹬腿",
+      "muscleGroup": "legs",
+      "equipment": "sled_machine",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "5ad81d31-c41c-508c-a6e7-e147183c6e66",
+      "nameEn": "Sled Hack Squat",
+      "nameZh": "哈克机深蹲",
+      "muscleGroup": "legs",
+      "equipment": "sled_machine",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "999ed0da-4130-5b7d-ab22-07a15d4a23fc",
+      "nameEn": "Smith Bench Press",
+      "nameZh": "史密斯机卧推",
+      "muscleGroup": "chest",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "shoulders"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "e6a6b54d-46be-5f88-b280-e6ece40d02de",
+      "nameEn": "Smith Bent Over Row",
+      "nameZh": "史密斯机俯身划船",
+      "muscleGroup": "back",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "upper back"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "3004d7c1-ee24-522e-8691-e847a80f39eb",
+      "nameEn": "Smith Close-Grip Bench Press",
+      "nameZh": "史密斯机窄握卧推",
+      "muscleGroup": "arms",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "chest",
+        "shoulders"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "eff99675-5c93-57e7-86cb-227f88ed70c2",
+      "nameEn": "Smith Deadlift",
+      "nameZh": "史密斯机硬拉",
+      "muscleGroup": "legs",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "quadriceps",
+        "lower back"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "c60904ed-f483-587c-8b55-537da651ab4d",
+      "nameEn": "Smith Decline Bench Press",
+      "nameZh": "史密斯机下斜卧推",
+      "muscleGroup": "chest",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "shoulders"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "ba5b9740-e3a0-5b23-b7d5-2fc31a8545df",
+      "nameEn": "Smith Front Squat (clean Grip)",
+      "nameZh": "史密斯机前深蹲（翻握）",
+      "muscleGroup": "legs",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "hamstrings",
+        "calves",
+        "core"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "1298bc08-d1f2-5836-a923-81f4c2e019fa",
+      "nameEn": "Smith Hip Raise",
+      "nameZh": "史密斯机臀桥",
+      "muscleGroup": "core",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "abs"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "hamstrings"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "eb384160-c769-56c7-851d-06ae0bf355ea",
+      "nameEn": "Smith Incline Bench Press",
+      "nameZh": "史密斯机上斜卧推",
+      "muscleGroup": "chest",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "shoulders",
+        "triceps"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "15c03fba-4e1b-5ab3-ab53-3645c13e3060",
+      "nameEn": "Smith Seated Shoulder Press",
+      "nameZh": "史密斯机坐姿肩部推举",
+      "muscleGroup": "shoulders",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "delts"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "upper back"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 30.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "7865c3a5-9591-5bc5-a7bc-687138d0e7ca",
+      "nameEn": "Smith Single Leg Split Squat",
+      "nameZh": "史密斯机单腿分腿蹲",
+      "muscleGroup": "legs",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "quads"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "hamstrings"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "0a5c45f0-ebf5-5e43-881e-360e1b75feeb",
+      "nameEn": "Smith Squat",
+      "nameZh": "史密斯机深蹲",
+      "muscleGroup": "legs",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "bf16733d-0f9a-52a0-b9e5-8a59bdf73ba9",
+      "nameEn": "Smith Standing Military Press",
+      "nameZh": "史密斯站姿推举",
+      "muscleGroup": "shoulders",
+      "equipment": "smith_machine",
+      "primaryMuscles": [
+        "delts"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "upper back"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 30.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "382eec3d-78f9-5b23-95b5-8cbb518437b8",
+      "nameEn": "Trap Bar Deadlift",
+      "nameZh": "六角杠硬拉",
+      "muscleGroup": "legs",
+      "equipment": "trap_bar",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "quadriceps",
+        "lower back"
+      ],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "9e698953-16d7-5995-b595-4fce98e417dd",
+      "nameEn": "Weighted Close Grip Chin-Up On Dip Cage",
+      "nameZh": "负重窄距反握引体向上",
+      "muscleGroup": "back",
+      "equipment": "weighted",
+      "primaryMuscles": [
+        "lats"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "c048e8ac-3638-58ec-9c78-cba4b08f68fc",
+      "nameEn": "Weighted Crunch",
+      "nameZh": "负重卷腹",
+      "muscleGroup": "core",
+      "equipment": "weighted",
+      "primaryMuscles": [
+        "abs"
+      ],
+      "secondaryMuscles": [
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "ac598149-07a1-5fcb-8e3e-d99f880e2ce7",
+      "nameEn": "Weighted Drop Push Up",
+      "nameZh": "负重下落俯卧撑",
+      "muscleGroup": "chest",
+      "equipment": "weighted",
+      "primaryMuscles": [
+        "pectorals"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "shoulders"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "aebb2896-60b4-5546-8922-9129770c0188",
+      "nameEn": "Weighted Hanging Leg-Hip Raise",
+      "nameZh": "负重悬垂举腿提髋",
+      "muscleGroup": "core",
+      "equipment": "weighted",
+      "primaryMuscles": [
+        "abs"
+      ],
+      "secondaryMuscles": [
+        "hip flexors",
+        "lower back"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "759995c6-90b0-5efb-b078-dce9f76e95a9",
+      "nameEn": "Weighted Pull-Up",
+      "nameZh": "负重引体向上",
+      "muscleGroup": "back",
+      "equipment": "weighted",
+      "primaryMuscles": [
+        "lats"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "0407e3ca-c3bf-578f-af07-d354f70f3a31",
+      "nameEn": "Weighted Russian Twist",
+      "nameZh": "负重俄罗斯转体",
+      "muscleGroup": "core",
+      "equipment": "weighted",
+      "primaryMuscles": [
+        "abs"
+      ],
+      "secondaryMuscles": [
+        "obliques",
+        "lower back"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "f1b2e5c0-a086-5231-9dcd-828ded8ec72d",
+      "nameEn": "Weighted Squat",
+      "nameZh": "负重深蹲",
+      "muscleGroup": "legs",
+      "equipment": "weighted",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "22a84114-dff0-5c62-8a8d-6b8e79263bfd",
+      "nameEn": "Weighted Tricep Dips",
+      "nameZh": "负重双杠臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "weighted",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "chest",
+        "shoulders"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "fb0772e5-82af-50e1-8709-f6395680bdab",
+      "nameEn": "Wheel Rollerout",
+      "nameZh": "健腹轮推出",
+      "muscleGroup": "core",
+      "equipment": "wheel_roller",
+      "primaryMuscles": [
+        "abs"
+      ],
+      "secondaryMuscles": [
+        "lower back"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "hasaneyldrm/exercises-dataset"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440002",
+      "nameEn": "Incline Barbell Bench Press",
+      "nameZh": "上斜杠铃卧推",
+      "muscleGroup": "chest",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440003",
+      "nameEn": "Decline Barbell Bench Press",
+      "nameZh": "下斜杠铃卧推",
+      "muscleGroup": "chest",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "lower pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440005",
+      "nameEn": "Incline Dumbbell Bench Press",
+      "nameZh": "上斜哑铃卧推",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440007",
+      "nameEn": "Cable Crossover",
+      "nameZh": "绳索夹胸",
+      "muscleGroup": "chest",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "大飞鸟",
+        "夹胸",
+        "拉力器",
+        "绳索",
+        "cable",
+        "crossover"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440008",
+      "nameEn": "Machine Chest Press",
+      "nameZh": "器械推胸",
+      "muscleGroup": "chest",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440010",
+      "nameEn": "Pec Deck Fly",
+      "nameZh": "蝴蝶机夹胸",
+      "muscleGroup": "chest",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440012",
+      "nameEn": "Dumbbell Single-Arm Row",
+      "nameZh": "单臂哑铃划船",
+      "muscleGroup": "back",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rhomboids"
+      ],
+      "defaultWeightLow": 32.0,
+      "defaultWeightMid": 24.0,
+      "defaultWeightHigh": 16.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440015",
+      "nameEn": "Lat Pulldown",
+      "nameZh": "高位下拉",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "高位下拉",
+        "拉力器",
+        "龙门架",
+        "绳索",
+        "cable",
+        "pulldown"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440016",
+      "nameEn": "Seated Cable Row",
+      "nameZh": "坐姿绳索划船",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "坐姿划船",
+        "V把",
+        "三角把",
+        "对握",
+        "龙门架",
+        "拉力器",
+        "v-bar",
+        "v bar",
+        "neutral grip",
+        "cable",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440017",
+      "nameEn": "T-Bar Row",
+      "nameZh": "T杠划船",
+      "muscleGroup": "back",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440018",
+      "nameEn": "Machine Row",
+      "nameZh": "器械划船",
+      "muscleGroup": "back",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rhomboids"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440020",
+      "nameEn": "Straight-Arm Pulldown",
+      "nameZh": "直臂下压",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "直臂下压",
+        "下压",
+        "双头绳",
+        "绳把",
+        "龙门架",
+        "拉力器",
+        "rope",
+        "cable",
+        "绳索",
+        "pushdown"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440021",
+      "nameEn": "Barbell Overhead Press",
+      "nameZh": "杠铃肩上推举",
+      "muscleGroup": "shoulders",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 25.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440022",
+      "nameEn": "Dumbbell Shoulder Press",
+      "nameZh": "哑铃肩推",
+      "muscleGroup": "shoulders",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 9.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440026",
+      "nameEn": "Face Pull",
+      "nameZh": "面拉",
+      "muscleGroup": "shoulders",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "rear deltoid",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius",
+        "infraspinatus"
+      ],
+      "defaultWeightLow": 15.0,
+      "defaultWeightMid": 11.0,
+      "defaultWeightHigh": 7.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "面拉",
+        "双头绳",
+        "绳把",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "face pull",
+        "rope",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440028",
+      "nameEn": "Machine Shoulder Press",
+      "nameZh": "器械肩推",
+      "muscleGroup": "shoulders",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440029",
+      "nameEn": "Reverse Pec Deck Fly",
+      "nameZh": "反向蝴蝶机飞鸟",
+      "muscleGroup": "shoulders",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "rhomboids",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440030",
+      "nameEn": "Barbell Back Squat",
+      "nameZh": "杠铃深蹲",
+      "muscleGroup": "legs",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "erector spinae"
+      ],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440032",
+      "nameEn": "Leg Press",
+      "nameZh": "腿举",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440033",
+      "nameEn": "Dumbbell Walking Lunge",
+      "nameZh": "哑铃行走弓步",
+      "muscleGroup": "legs",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440034",
+      "nameEn": "Leg Extension",
+      "nameZh": "腿屈伸",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "quadriceps"
+      ],
+      "secondaryMuscles": [
+        "hip flexors"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440035",
+      "nameEn": "Lying Leg Curl",
+      "nameZh": "俯卧腿弯举",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "calves",
+        "glutes"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440038",
+      "nameEn": "Bulgarian Split Squat",
+      "nameZh": "保加利亚分腿蹲",
+      "muscleGroup": "legs",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440039",
+      "nameEn": "Machine Calf Raise",
+      "nameZh": "器械提踵",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "calves"
+      ],
+      "secondaryMuscles": [],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440040",
+      "nameEn": "Goblet Squat",
+      "nameZh": "高脚杯深蹲",
+      "muscleGroup": "legs",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "erector spinae"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440041",
+      "nameEn": "Barbell Hip Thrust",
+      "nameZh": "杠铃臀推",
+      "muscleGroup": "legs",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "quadriceps"
+      ],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440042",
+      "nameEn": "Cable Pull-Through",
+      "nameZh": "绳索体前屈",
+      "muscleGroup": "legs",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "glutes",
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "erector spinae"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "双头绳",
+        "绳把",
+        "胯下拉穿",
+        "龙门架",
+        "拉力器",
+        "pull-through",
+        "rope",
+        "cable",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440044",
+      "nameEn": "Dumbbell Curl",
+      "nameZh": "哑铃弯举",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "brachialis",
+        "forearms"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440045",
+      "nameEn": "Hammer Curl",
+      "nameZh": "锤式弯举",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "biceps",
+        "brachialis"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440047",
+      "nameEn": "Close-Grip Bench Press",
+      "nameZh": "窄握卧推",
+      "muscleGroup": "arms",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "pectoralis major",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440048",
+      "nameEn": "Cable Tricep Pushdown",
+      "nameZh": "绳索下压",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "下压",
+        "三头下压",
+        "V把",
+        "双头绳",
+        "龙门架",
+        "拉力器",
+        "pushdown",
+        "cable",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440049",
+      "nameEn": "Dumbbell Overhead Tricep Extension",
+      "nameZh": "哑铃过头臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440050",
+      "nameEn": "Dip",
+      "nameZh": "双杠臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "pectoralis major",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440051",
+      "nameEn": "Preacher Curl",
+      "nameZh": "牧师弯举",
+      "muscleGroup": "arms",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "brachialis",
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440052",
+      "nameEn": "Plank",
+      "nameZh": "平板支撑",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis",
+        "transverse abdominis"
+      ],
+      "secondaryMuscles": [
+        "obliques",
+        "erector spinae"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440053",
+      "nameEn": "Crunch",
+      "nameZh": "卷腹",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440054",
+      "nameEn": "Cable Crunch",
+      "nameZh": "绳索卷腹",
+      "muscleGroup": "core",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440057",
+      "nameEn": "Ab Wheel Rollout",
+      "nameZh": "健腹轮",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "obliques",
+        "latissimus dorsi"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440058",
+      "nameEn": "Cable Woodchop",
+      "nameZh": "绳索伐木",
+      "muscleGroup": "core",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "obliques"
+      ],
+      "secondaryMuscles": [
+        "rectus abdominis",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440059",
+      "nameEn": "Conventional Deadlift",
+      "nameZh": "传统硬拉",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "glutes",
+        "hamstrings",
+        "erector spinae"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "trapezius",
+        "forearms"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440063",
+      "nameEn": "Dumbbell Man Maker",
+      "nameZh": "哑铃综合训练",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "pectoralis major",
+        "anterior deltoid",
+        "quadriceps"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "glutes",
+        "erector spinae"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440064",
+      "nameEn": "Incline Dumbbell Fly",
+      "nameZh": "上斜哑铃飞鸟",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440065",
+      "nameEn": "Decline Dumbbell Bench Press",
+      "nameZh": "下斜哑铃卧推",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "lower pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440066",
+      "nameEn": "Low Cable Fly",
+      "nameZh": "低位绳索飞鸟",
+      "muscleGroup": "chest",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "大飞鸟",
+        "夹胸",
+        "拉力器",
+        "cable",
+        "crossover",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440067",
+      "nameEn": "Landmine Press",
+      "nameZh": "地雷管推举",
+      "muscleGroup": "chest",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "upper pectoralis major",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "serratus anterior"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440068",
+      "nameEn": "Pendlay Row",
+      "nameZh": "潘德莱划船",
+      "muscleGroup": "back",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "erector spinae"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440070",
+      "nameEn": "Wide-Grip Lat Pulldown",
+      "nameZh": "宽握高位下拉",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid",
+        "rhomboids"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440071",
+      "nameEn": "Meadows Row",
+      "nameZh": "梅多斯划船",
+      "muscleGroup": "back",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid",
+        "rhomboids"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440072",
+      "nameEn": "Arnold Press",
+      "nameZh": "阿诺德推举",
+      "muscleGroup": "shoulders",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 9.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440075",
+      "nameEn": "Cable Rear Delt Fly",
+      "nameZh": "绳索反向飞鸟",
+      "muscleGroup": "shoulders",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "rhomboids",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 15.0,
+      "defaultWeightMid": 11.0,
+      "defaultWeightHigh": 7.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440076",
+      "nameEn": "Lu Raise",
+      "nameZh": "Lu式侧平举",
+      "muscleGroup": "shoulders",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "lateral deltoid",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 9.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440077",
+      "nameEn": "Seated Leg Curl",
+      "nameZh": "坐姿腿弯举",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "calves",
+        "glutes"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440078",
+      "nameEn": "Hack Squat",
+      "nameZh": "哈克深蹲",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440080",
+      "nameEn": "Sumo Deadlift",
+      "nameZh": "相扑硬拉",
+      "muscleGroup": "legs",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "glutes",
+        "hamstrings",
+        "quadriceps"
+      ],
+      "secondaryMuscles": [
+        "erector spinae",
+        "forearms"
+      ],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440081",
+      "nameEn": "Concentration Curl",
+      "nameZh": "集中弯举",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "brachialis",
+        "forearms"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440082",
+      "nameEn": "EZ-Bar Curl",
+      "nameZh": "曲杆弯举",
+      "muscleGroup": "arms",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "brachialis",
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440083",
+      "nameEn": "Skull Crusher",
+      "nameZh": "仰卧臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440084",
+      "nameEn": "Tricep Kickback",
+      "nameZh": "哑铃后踢臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440085",
+      "nameEn": "Reverse Curl",
+      "nameZh": "反握弯举",
+      "muscleGroup": "arms",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "brachialis",
+        "forearms"
+      ],
+      "secondaryMuscles": [
+        "biceps"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440086",
+      "nameEn": "Cable Overhead Tricep Extension",
+      "nameZh": "绳索过头臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440087",
+      "nameEn": "Pallof Press",
+      "nameZh": "帕洛夫推",
+      "muscleGroup": "core",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "obliques",
+        "transverse abdominis"
+      ],
+      "secondaryMuscles": [
+        "rectus abdominis",
+        "glutes"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440088",
+      "nameEn": "Bicycle Crunch",
+      "nameZh": "自行车卷腹",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis",
+        "obliques"
+      ],
+      "secondaryMuscles": [
+        "hip flexors"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440090",
+      "nameEn": "Side Plank",
+      "nameZh": "侧平板支撑",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "obliques"
+      ],
+      "secondaryMuscles": [
+        "transverse abdominis",
+        "glutes"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440093",
+      "nameEn": "Hang Clean",
+      "nameZh": "悬垂翻",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "glutes",
+        "hamstrings",
+        "trapezius"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "erector spinae",
+        "forearms"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440094",
+      "nameEn": "Push Press",
+      "nameZh": "借力推举",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "erector spinae",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440095",
+      "nameEn": "Turkish Get-Up",
+      "nameZh": "土耳其起立",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "glutes",
+        "quadriceps"
+      ],
+      "secondaryMuscles": [
+        "obliques",
+        "triceps",
+        "hamstrings"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440096",
+      "nameEn": "Clean and Press",
+      "nameZh": "翻站推举",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "glutes",
+        "trapezius"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "triceps",
+        "erector spinae"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440097",
+      "nameEn": "Farmer's Walk",
+      "nameZh": "农夫行走",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "forearms",
+        "upper trapezius"
+      ],
+      "secondaryMuscles": [
+        "erector spinae",
+        "obliques",
+        "quadriceps"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440098",
+      "nameEn": "Dumbbell Snatch",
+      "nameZh": "哑铃抓举",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "glutes",
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "trapezius",
+        "erector spinae"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440100",
+      "nameEn": "Overhead Squat",
+      "nameZh": "过头深蹲",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "anterior deltoid",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "erector spinae",
+        "upper trapezius",
+        "rectus abdominis"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440102",
+      "nameEn": "Wide Push-Up",
+      "nameZh": "宽距俯卧撑",
+      "muscleGroup": "chest",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440106",
+      "nameEn": "Pike Push-Up",
+      "nameZh": "屈体俯卧撑",
+      "muscleGroup": "chest",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "triceps"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440107",
+      "nameEn": "Spiderman Push-Up",
+      "nameZh": "蜘蛛人俯卧撑",
+      "muscleGroup": "chest",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440108",
+      "nameEn": "Smith Machine Bench Press",
+      "nameZh": "史密斯卧推",
+      "muscleGroup": "chest",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440109",
+      "nameEn": "Smith Machine Incline Press",
+      "nameZh": "史密斯上斜卧推",
+      "muscleGroup": "chest",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440110",
+      "nameEn": "Machine Incline Chest Press",
+      "nameZh": "器械上斜推胸",
+      "muscleGroup": "chest",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440111",
+      "nameEn": "Machine Pec Fly",
+      "nameZh": "器械飞鸟",
+      "muscleGroup": "chest",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440112",
+      "nameEn": "Barbell Floor Press",
+      "nameZh": "杠铃地板卧推",
+      "muscleGroup": "chest",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "pectoralis major",
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440113",
+      "nameEn": "Dumbbell Floor Press",
+      "nameZh": "哑铃地板卧推",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "pectoralis major",
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440114",
+      "nameEn": "Dumbbell Squeeze Press",
+      "nameZh": "哑铃挤压卧推",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440115",
+      "nameEn": "Close-Grip Dumbbell Press",
+      "nameZh": "窄握哑铃卧推",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "pectoralis major",
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440116",
+      "nameEn": "High Cable Fly",
+      "nameZh": "高位绳索飞鸟",
+      "muscleGroup": "chest",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "lower pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "大飞鸟",
+        "夹胸",
+        "拉力器",
+        "cable",
+        "crossover",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440117",
+      "nameEn": "Incline Cable Fly",
+      "nameZh": "上斜绳索飞鸟",
+      "muscleGroup": "chest",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "大飞鸟",
+        "夹胸",
+        "拉力器",
+        "cable",
+        "绳索",
+        "crossover"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440118",
+      "nameEn": "Single-Arm Cable Fly",
+      "nameZh": "单臂绳索飞鸟",
+      "muscleGroup": "chest",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "大飞鸟",
+        "夹胸",
+        "单臂夹胸",
+        "拉力器",
+        "cable",
+        "绳索",
+        "crossover"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440119",
+      "nameEn": "Svend Press",
+      "nameZh": "斯文德推胸",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440120",
+      "nameEn": "Kettlebell Floor Press",
+      "nameZh": "壶铃地板卧推",
+      "muscleGroup": "chest",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440121",
+      "nameEn": "Dumbbell Around the World",
+      "nameZh": "哑铃环绕飞鸟",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440122",
+      "nameEn": "Barbell Guillotine Press",
+      "nameZh": "杠铃颈前卧推",
+      "muscleGroup": "chest",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440123",
+      "nameEn": "Plate Press-Out",
+      "nameZh": "杠铃片前推",
+      "muscleGroup": "chest",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440124",
+      "nameEn": "Cable Crossover (Low to High)",
+      "nameZh": "低位绳索夹胸",
+      "muscleGroup": "chest",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "大飞鸟",
+        "夹胸",
+        "低位夹胸",
+        "拉力器",
+        "绳索",
+        "cable",
+        "crossover"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440125",
+      "nameEn": "Decline Machine Press",
+      "nameZh": "下斜器械推胸",
+      "muscleGroup": "chest",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "lower pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440126",
+      "nameEn": "Isometric Push-Up Hold",
+      "nameZh": "俯卧撑等长支撑",
+      "muscleGroup": "chest",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440127",
+      "nameEn": "Incline Barbell Close-Grip Press",
+      "nameZh": "上斜窄握杠铃卧推",
+      "muscleGroup": "chest",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "upper pectoralis major",
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440128",
+      "nameEn": "Deficit Push-Up",
+      "nameZh": "垫高俯卧撑",
+      "muscleGroup": "chest",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440129",
+      "nameEn": "Barbell Deadlift Row",
+      "nameZh": "杠铃硬拉划船",
+      "muscleGroup": "back",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "erector spinae"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440130",
+      "nameEn": "Close-Grip Lat Pulldown",
+      "nameZh": "窄握高位下拉",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rhomboids"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "V把",
+        "三角把",
+        "对握",
+        "窄握下拉",
+        "龙门架",
+        "拉力器",
+        "v-bar",
+        "v bar",
+        "neutral grip",
+        "cable",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440131",
+      "nameEn": "Reverse-Grip Lat Pulldown",
+      "nameZh": "反握高位下拉",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "rhomboids"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440132",
+      "nameEn": "Single-Arm Lat Pulldown",
+      "nameZh": "单臂高位下拉",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440133",
+      "nameEn": "Cable Face Pull (Back)",
+      "nameZh": "绳索面拉（背部）",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "rhomboids",
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "面拉",
+        "双头绳",
+        "绳把",
+        "龙门架",
+        "拉力器",
+        "face pull",
+        "rope",
+        "cable",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440134",
+      "nameEn": "Machine Lat Pulldown",
+      "nameZh": "器械高位下拉",
+      "muscleGroup": "back",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440135",
+      "nameEn": "Machine Rear Delt Row",
+      "nameZh": "器械反向划船",
+      "muscleGroup": "back",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "rhomboids",
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440136",
+      "nameEn": "Smith Machine Bent-Over Row",
+      "nameZh": "史密斯俯身划船",
+      "muscleGroup": "back",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440137",
+      "nameEn": "Chest-Supported Dumbbell Row",
+      "nameZh": "俯身支撑哑铃划船",
+      "muscleGroup": "back",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps"
+      ],
+      "defaultWeightLow": 32.0,
+      "defaultWeightMid": 24.0,
+      "defaultWeightHigh": 16.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440138",
+      "nameEn": "Seal Row",
+      "nameZh": "海豹划船",
+      "muscleGroup": "back",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440139",
+      "nameEn": "Barbell Shrug (Back)",
+      "nameZh": "杠铃耸肩（背部）",
+      "muscleGroup": "back",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "upper trapezius",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440140",
+      "nameEn": "Dumbbell Rear Delt Row",
+      "nameZh": "哑铃后三角划船",
+      "muscleGroup": "back",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "rear deltoid",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 32.0,
+      "defaultWeightMid": 24.0,
+      "defaultWeightHigh": 16.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440143",
+      "nameEn": "Kettlebell Row",
+      "nameZh": "壶铃划船",
+      "muscleGroup": "back",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440144",
+      "nameEn": "Kettlebell Renegade Row",
+      "nameZh": "壶铃交替划船",
+      "muscleGroup": "back",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "core",
+        "biceps"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440145",
+      "nameEn": "Dumbbell Prone Y Raise",
+      "nameZh": "哑铃俯卧Y举",
+      "muscleGroup": "back",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "lower trapezius",
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "rhomboids"
+      ],
+      "defaultWeightLow": 32.0,
+      "defaultWeightMid": 24.0,
+      "defaultWeightHigh": 16.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440146",
+      "nameEn": "Dumbbell Prone T Raise",
+      "nameZh": "哑铃俯卧T举",
+      "muscleGroup": "back",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "rhomboids",
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "lower trapezius"
+      ],
+      "defaultWeightLow": 32.0,
+      "defaultWeightMid": 24.0,
+      "defaultWeightHigh": 16.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440147",
+      "nameEn": "Single-Arm Cable Row",
+      "nameZh": "单臂绳索划船",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rhomboids"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440148",
+      "nameEn": "Wide-Grip Seated Cable Row",
+      "nameZh": "宽握坐姿划船",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "rhomboids",
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440149",
+      "nameEn": "Machine High Row",
+      "nameZh": "器械高位划船",
+      "muscleGroup": "back",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps"
+      ],
+      "defaultWeightLow": 70.0,
+      "defaultWeightMid": 55.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440150",
+      "nameEn": "Bodyweight Back Extension",
+      "nameZh": "自重背伸展",
+      "muscleGroup": "back",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "erector spinae"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "hamstrings"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440151",
+      "nameEn": "Superman Hold",
+      "nameZh": "超人支撑",
+      "muscleGroup": "back",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "erector spinae"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440152",
+      "nameEn": "Dumbbell Gorilla Row",
+      "nameZh": "哑铃大猩猩划船",
+      "muscleGroup": "back",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rhomboids"
+      ],
+      "defaultWeightLow": 32.0,
+      "defaultWeightMid": 24.0,
+      "defaultWeightHigh": 16.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440153",
+      "nameEn": "Barbell Yates Row",
+      "nameZh": "耶茨划船",
+      "muscleGroup": "back",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "rhomboids"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440154",
+      "nameEn": "Kettlebell Swing Row",
+      "nameZh": "壶铃摆荡划船",
+      "muscleGroup": "back",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440155",
+      "nameEn": "Neutral-Grip Pull-Up",
+      "nameZh": "对握引体向上",
+      "muscleGroup": "back",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "对握",
+        "平行握",
+        "引体",
+        "neutral grip",
+        "neutral",
+        "pull-up"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440157",
+      "nameEn": "Dumbbell Rear Delt Fly",
+      "nameZh": "哑铃反向飞鸟",
+      "muscleGroup": "shoulders",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "rhomboids",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 9.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440158",
+      "nameEn": "Barbell Behind-the-Neck Press",
+      "nameZh": "杠铃颈后推举",
+      "muscleGroup": "shoulders",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 25.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440159",
+      "nameEn": "Smith Machine Overhead Press",
+      "nameZh": "史密斯肩上推举",
+      "muscleGroup": "shoulders",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440160",
+      "nameEn": "Machine Lateral Raise",
+      "nameZh": "器械侧平举",
+      "muscleGroup": "shoulders",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440164",
+      "nameEn": "Barbell Z Press",
+      "nameZh": "杠铃Z推举",
+      "muscleGroup": "shoulders",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "core"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 25.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440165",
+      "nameEn": "Plate Front Raise",
+      "nameZh": "杠铃片前平举",
+      "muscleGroup": "shoulders",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "lateral deltoid",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 25.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440166",
+      "nameEn": "Kettlebell Press",
+      "nameZh": "壶铃推举",
+      "muscleGroup": "shoulders",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440167",
+      "nameEn": "Kettlebell Halo",
+      "nameZh": "壶铃光环",
+      "muscleGroup": "shoulders",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "lateral deltoid",
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius",
+        "core"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440168",
+      "nameEn": "Kettlebell Bottoms-Up Press",
+      "nameZh": "壶铃倒置推举",
+      "muscleGroup": "shoulders",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "forearms",
+        "core"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440169",
+      "nameEn": "Kettlebell Upright Row",
+      "nameZh": "壶铃直立划船",
+      "muscleGroup": "shoulders",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "lateral deltoid",
+        "upper trapezius"
+      ],
+      "secondaryMuscles": [
+        "biceps"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440170",
+      "nameEn": "Kettlebell Lateral Raise",
+      "nameZh": "壶铃侧平举",
+      "muscleGroup": "shoulders",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440171",
+      "nameEn": "Dumbbell Prone Reverse Fly",
+      "nameZh": "哑铃俯卧反向飞鸟",
+      "muscleGroup": "shoulders",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "rhomboids"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 9.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440172",
+      "nameEn": "Dumbbell Scaption",
+      "nameZh": "哑铃肩胛平面举",
+      "muscleGroup": "shoulders",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 9.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440173",
+      "nameEn": "Single-Arm Dumbbell Press",
+      "nameZh": "单臂哑铃肩推",
+      "muscleGroup": "shoulders",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "lateral deltoid",
+        "core"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 9.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440174",
+      "nameEn": "Cable Y Raise",
+      "nameZh": "绳索Y举",
+      "muscleGroup": "shoulders",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "lateral deltoid",
+        "lower trapezius"
+      ],
+      "secondaryMuscles": [
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 15.0,
+      "defaultWeightMid": 11.0,
+      "defaultWeightHigh": 7.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440175",
+      "nameEn": "Dumbbell Bus Driver",
+      "nameZh": "哑铃巴士司机举",
+      "muscleGroup": "shoulders",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 9.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440177",
+      "nameEn": "Machine Reverse Fly",
+      "nameZh": "器械反向飞鸟",
+      "muscleGroup": "shoulders",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "rear deltoid"
+      ],
+      "secondaryMuscles": [
+        "rhomboids",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440178",
+      "nameEn": "Barbell Bradford Press",
+      "nameZh": "杠铃布拉德福推举",
+      "muscleGroup": "shoulders",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 40.0,
+      "defaultWeightHigh": 25.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440180",
+      "nameEn": "Barbell Pause Squat",
+      "nameZh": "杠铃暂停深蹲",
+      "muscleGroup": "legs",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "erector spinae"
+      ],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440181",
+      "nameEn": "Safety Bar Squat",
+      "nameZh": "安全杠深蹲",
+      "muscleGroup": "legs",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "erector spinae"
+      ],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440182",
+      "nameEn": "Barbell Split Squat",
+      "nameZh": "杠铃分腿蹲",
+      "muscleGroup": "legs",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings"
+      ],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440183",
+      "nameEn": "Smith Machine Squat",
+      "nameZh": "史密斯深蹲",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440184",
+      "nameEn": "Smith Machine Split Squat",
+      "nameZh": "史密斯分腿蹲",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440185",
+      "nameEn": "Single-Leg Press",
+      "nameZh": "单腿腿举",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440186",
+      "nameEn": "Pendulum Squat",
+      "nameZh": "钟摆深蹲",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "quadriceps"
+      ],
+      "secondaryMuscles": [
+        "glutes"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440188",
+      "nameEn": "Pistol Squat",
+      "nameZh": "单腿深蹲",
+      "muscleGroup": "legs",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "core"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440189",
+      "nameEn": "Bodyweight Squat",
+      "nameZh": "自重深蹲",
+      "muscleGroup": "legs",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440190",
+      "nameEn": "Bodyweight Lunge",
+      "nameZh": "自重弓步蹲",
+      "muscleGroup": "legs",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440191",
+      "nameEn": "Reverse Lunge",
+      "nameZh": "反向弓步蹲",
+      "muscleGroup": "legs",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440192",
+      "nameEn": "Lateral Lunge",
+      "nameZh": "侧弓步",
+      "muscleGroup": "legs",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "adductors"
+      ],
+      "secondaryMuscles": [
+        "glutes"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.5,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440193",
+      "nameEn": "Cable Hip Abduction",
+      "nameZh": "绳索髋外展",
+      "muscleGroup": "legs",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "gluteus medius"
+      ],
+      "secondaryMuscles": [
+        "hip flexors"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "脚踝扣",
+        "拉力器",
+        "cable",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440196",
+      "nameEn": "Nordic Hamstring Curl",
+      "nameZh": "北欧腿弯举",
+      "muscleGroup": "legs",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "calves"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440199",
+      "nameEn": "Barbell Calf Raise",
+      "nameZh": "杠铃提踵",
+      "muscleGroup": "legs",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "calves"
+      ],
+      "secondaryMuscles": [],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440200",
+      "nameEn": "Seated Calf Raise",
+      "nameZh": "坐姿提踵",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "calves"
+      ],
+      "secondaryMuscles": [],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440202",
+      "nameEn": "Leg Press Calf Raise",
+      "nameZh": "腿举提踵",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "calves"
+      ],
+      "secondaryMuscles": [],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440205",
+      "nameEn": "Kettlebell Deadlift",
+      "nameZh": "壶铃硬拉",
+      "muscleGroup": "legs",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "hamstrings",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "erector spinae"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440207",
+      "nameEn": "Kettlebell Lunge",
+      "nameZh": "壶铃弓步蹲",
+      "muscleGroup": "legs",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440208",
+      "nameEn": "Kettlebell Single-Leg Deadlift",
+      "nameZh": "壶铃单腿硬拉",
+      "muscleGroup": "legs",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "hamstrings",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "core",
+        "erector spinae"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440209",
+      "nameEn": "Kettlebell Sumo Deadlift",
+      "nameZh": "壶铃相扑硬拉",
+      "muscleGroup": "legs",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "adductors",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "erector spinae"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440210",
+      "nameEn": "Hip Adductor Machine",
+      "nameZh": "髋内收器械",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "adductors"
+      ],
+      "secondaryMuscles": [
+        "hip flexors"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440211",
+      "nameEn": "Hip Abductor Machine",
+      "nameZh": "髋外展器械",
+      "muscleGroup": "legs",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "gluteus medius"
+      ],
+      "secondaryMuscles": [
+        "gluteus minimus"
+      ],
+      "defaultWeightLow": 100.0,
+      "defaultWeightMid": 75.0,
+      "defaultWeightHigh": 50.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440212",
+      "nameEn": "Barbell Stiff-Leg Deadlift",
+      "nameZh": "杠铃直腿硬拉",
+      "muscleGroup": "legs",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "erector spinae"
+      ],
+      "defaultWeightLow": 120.0,
+      "defaultWeightMid": 90.0,
+      "defaultWeightHigh": 60.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440213",
+      "nameEn": "Wall Sit",
+      "nameZh": "靠墙深蹲",
+      "muscleGroup": "legs",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "quadriceps"
+      ],
+      "secondaryMuscles": [
+        "glutes"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440214",
+      "nameEn": "Incline Dumbbell Curl",
+      "nameZh": "上斜哑铃弯举",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440215",
+      "nameEn": "Spider Curl",
+      "nameZh": "蜘蛛弯举",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440216",
+      "nameEn": "Cable Hammer Curl",
+      "nameZh": "绳索锤式弯举",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "biceps",
+        "brachioradialis"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "双头绳",
+        "绳把",
+        "对握",
+        "平行握",
+        "龙门架",
+        "拉力器",
+        "rope",
+        "neutral grip",
+        "cable",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440217",
+      "nameEn": "Bayesian Cable Curl",
+      "nameZh": "贝叶斯绳索弯举",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "贝叶斯",
+        "身后绳索弯举",
+        "龙门架",
+        "拉力器",
+        "bayesian",
+        "cable",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440219",
+      "nameEn": "Zottman Curl",
+      "nameZh": "佐特曼弯举",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "biceps",
+        "brachioradialis"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440220",
+      "nameEn": "Cross-Body Hammer Curl",
+      "nameZh": "交叉锤式弯举",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "brachioradialis",
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440221",
+      "nameEn": "EZ-Bar Preacher Curl",
+      "nameZh": "曲杆牧师弯举",
+      "muscleGroup": "arms",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440222",
+      "nameEn": "Machine Bicep Curl",
+      "nameZh": "器械弯举",
+      "muscleGroup": "arms",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440224",
+      "nameEn": "21s Barbell Curl",
+      "nameZh": "21式杠铃弯举",
+      "muscleGroup": "arms",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440226",
+      "nameEn": "Bench Dip",
+      "nameZh": "凳上臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "pectoralis major"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440227",
+      "nameEn": "Diamond Tricep Push-Up",
+      "nameZh": "钻石俯卧撑（肱三头肌）",
+      "muscleGroup": "arms",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "pectoralis major"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440228",
+      "nameEn": "Cable Overhead Tricep Extension (Rope)",
+      "nameZh": "绳索过头臂屈伸（绳索头）",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "双头绳",
+        "绳把",
+        "过头臂屈伸",
+        "龙门架",
+        "拉力器",
+        "rope",
+        "cable",
+        "绳索"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440229",
+      "nameEn": "Single-Arm Cable Pushdown",
+      "nameZh": "单臂绳索下压",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "下压",
+        "单臂下压",
+        "龙门架",
+        "拉力器",
+        "cable",
+        "绳索",
+        "pushdown"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440230",
+      "nameEn": "Cable Tricep Kickback",
+      "nameZh": "绳索后踢臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440231",
+      "nameEn": "EZ-Bar Skull Crusher",
+      "nameZh": "曲杆仰卧臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440232",
+      "nameEn": "Dumbbell French Press",
+      "nameZh": "哑铃法式推举",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440233",
+      "nameEn": "JM Press",
+      "nameZh": "JM推举",
+      "muscleGroup": "arms",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "pectoralis major"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440234",
+      "nameEn": "Machine Tricep Extension",
+      "nameZh": "器械臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440237",
+      "nameEn": "Dumbbell Wrist Curl",
+      "nameZh": "哑铃腕弯举",
+      "muscleGroup": "arms",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "forearms"
+      ],
+      "secondaryMuscles": [
+        "biceps"
+      ],
+      "defaultWeightLow": 16.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440238",
+      "nameEn": "Kettlebell Curl",
+      "nameZh": "壶铃弯举",
+      "muscleGroup": "arms",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440239",
+      "nameEn": "Kettlebell Tricep Extension",
+      "nameZh": "壶铃臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440240",
+      "nameEn": "Machine Preacher Curl",
+      "nameZh": "器械牧师弯举",
+      "muscleGroup": "arms",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440241",
+      "nameEn": "Behind-Back Cable Curl",
+      "nameZh": "体后绳索弯举",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440242",
+      "nameEn": "Hanging Knee Raise",
+      "nameZh": "悬垂屈膝举腿",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis",
+        "hip flexors"
+      ],
+      "secondaryMuscles": [
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440243",
+      "nameEn": "Toes-to-Bar",
+      "nameZh": "悬垂触杠",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "hip flexors",
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440244",
+      "nameEn": "Dragon Flag",
+      "nameZh": "龙旗",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "hip flexors",
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440245",
+      "nameEn": "L-Sit Hold",
+      "nameZh": "L支撑",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis",
+        "hip flexors"
+      ],
+      "secondaryMuscles": [
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440246",
+      "nameEn": "V-Up",
+      "nameZh": "V字仰卧起坐",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "hip flexors"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440247",
+      "nameEn": "Lying Leg Raise",
+      "nameZh": "仰卧举腿",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis",
+        "hip flexors"
+      ],
+      "secondaryMuscles": [
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440248",
+      "nameEn": "Flutter Kick",
+      "nameZh": "交替举腿",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis",
+        "hip flexors"
+      ],
+      "secondaryMuscles": [
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440249",
+      "nameEn": "Hollow Body Hold",
+      "nameZh": "凹体支撑",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "hip flexors",
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440251",
+      "nameEn": "Cable Pallof Press (Core)",
+      "nameZh": "绳索帕洛夫推（抗旋转）",
+      "muscleGroup": "core",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "obliques",
+        "transverse abdominis"
+      ],
+      "secondaryMuscles": [
+        "rectus abdominis"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440253",
+      "nameEn": "Barbell Rollout",
+      "nameZh": "杠铃滚轮",
+      "muscleGroup": "core",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "obliques",
+        "erector spinae"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440254",
+      "nameEn": "Stability Ball Crunch",
+      "nameZh": "瑞士球卷腹",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440255",
+      "nameEn": "Plank Shoulder Tap",
+      "nameZh": "平板支撑拍肩",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "transverse abdominis"
+      ],
+      "secondaryMuscles": [
+        "obliques",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440256",
+      "nameEn": "Copenhagen Plank",
+      "nameZh": "哥本哈根侧平板",
+      "muscleGroup": "core",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "obliques",
+        "adductors"
+      ],
+      "secondaryMuscles": [
+        "transverse abdominis"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440257",
+      "nameEn": "Suitcase Carry",
+      "nameZh": "单手提箱行走",
+      "muscleGroup": "core",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "obliques"
+      ],
+      "secondaryMuscles": [
+        "forearms",
+        "core"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440258",
+      "nameEn": "Turkish Get-Up (Core)",
+      "nameZh": "土耳其起立（核心）",
+      "muscleGroup": "core",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "core",
+        "obliques"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "glutes"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440261",
+      "nameEn": "Cable Chop (High to Low)",
+      "nameZh": "绳索劈砍（高到低）",
+      "muscleGroup": "core",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "obliques",
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440262",
+      "nameEn": "Cable Chop (Low to High)",
+      "nameZh": "绳索劈砍（低到高）",
+      "muscleGroup": "core",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "obliques",
+        "rectus abdominis"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440264",
+      "nameEn": "Dumbbell Woodchop",
+      "nameZh": "哑铃伐木",
+      "muscleGroup": "core",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "obliques"
+      ],
+      "secondaryMuscles": [
+        "rectus abdominis",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440265",
+      "nameEn": "GHD Sit-Up",
+      "nameZh": "GHD仰卧起坐",
+      "muscleGroup": "core",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "rectus abdominis",
+        "hip flexors"
+      ],
+      "secondaryMuscles": [
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440266",
+      "nameEn": "Machine Rotary Torso",
+      "nameZh": "器械旋转训练",
+      "muscleGroup": "core",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "obliques"
+      ],
+      "secondaryMuscles": [
+        "transverse abdominis"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440267",
+      "nameEn": "Kettlebell Clean",
+      "nameZh": "壶铃翻铃",
+      "muscleGroup": "fullBody",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "glutes",
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "forearms",
+        "core"
+      ],
+      "defaultWeightLow": 24.0,
+      "defaultWeightMid": 16.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440268",
+      "nameEn": "Kettlebell Snatch",
+      "nameZh": "壶铃抓举",
+      "muscleGroup": "fullBody",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "glutes",
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "core"
+      ],
+      "defaultWeightLow": 24.0,
+      "defaultWeightMid": 16.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440269",
+      "nameEn": "Kettlebell Clean and Press",
+      "nameZh": "壶铃翻站推举",
+      "muscleGroup": "fullBody",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "glutes",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "core",
+        "triceps"
+      ],
+      "defaultWeightLow": 24.0,
+      "defaultWeightMid": 16.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440271",
+      "nameEn": "Kettlebell Turkish Get-Up",
+      "nameZh": "壶铃土耳其起立",
+      "muscleGroup": "fullBody",
+      "equipment": "kettlebell",
+      "primaryMuscles": [
+        "core",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "quadriceps"
+      ],
+      "defaultWeightLow": 24.0,
+      "defaultWeightMid": 16.0,
+      "defaultWeightHigh": 12.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440272",
+      "nameEn": "Barbell Snatch",
+      "nameZh": "杠铃抓举",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "glutes",
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440273",
+      "nameEn": "Barbell Clean and Jerk",
+      "nameZh": "杠铃挺举",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440274",
+      "nameEn": "Hang Snatch",
+      "nameZh": "悬垂抓举",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "glutes",
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440276",
+      "nameEn": "Man Maker (Barbell)",
+      "nameZh": "杠铃综合训练",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "pectoralis major",
+        "quadriceps"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440277",
+      "nameEn": "Dumbbell Thruster",
+      "nameZh": "哑铃推举深蹲",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "triceps"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440278",
+      "nameEn": "Dumbbell Clean and Press",
+      "nameZh": "哑铃翻站推举",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "glutes",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "core",
+        "triceps"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440279",
+      "nameEn": "Barbell Complex",
+      "nameZh": "杠铃复合训练",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "latissimus dorsi"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440280",
+      "nameEn": "Battle Rope Slam",
+      "nameZh": "战绳砸地",
+      "muscleGroup": "fullBody",
+      "equipment": "rope",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "core"
+      ],
+      "secondaryMuscles": [
+        "latissimus dorsi",
+        "forearms"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "战绳",
+        "体能绳",
+        "battle rope",
+        "rope"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440281",
+      "nameEn": "Battle Rope Wave",
+      "nameZh": "战绳波浪",
+      "muscleGroup": "fullBody",
+      "equipment": "rope",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "core"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "战绳",
+        "体能绳",
+        "battle rope",
+        "rope"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440282",
+      "nameEn": "Battle Rope Alternating Wave",
+      "nameZh": "战绳交替波浪",
+      "muscleGroup": "fullBody",
+      "equipment": "rope",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "core"
+      ],
+      "secondaryMuscles": [
+        "forearms",
+        "obliques"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "战绳",
+        "体能绳",
+        "battle rope",
+        "rope"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440283",
+      "nameEn": "Sled Push",
+      "nameZh": "雪橇推",
+      "muscleGroup": "fullBody",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "calves",
+        "core"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440284",
+      "nameEn": "Sled Pull",
+      "nameZh": "雪橇拉",
+      "muscleGroup": "fullBody",
+      "equipment": "machine",
+      "primaryMuscles": [
+        "hamstrings",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "erector spinae",
+        "forearms"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440286",
+      "nameEn": "Box Jump",
+      "nameZh": "跳箱",
+      "muscleGroup": "fullBody",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "calves",
+        "hamstrings"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440288",
+      "nameEn": "Broad Jump",
+      "nameZh": "立定跳远",
+      "muscleGroup": "fullBody",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "calves",
+        "hamstrings"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440289",
+      "nameEn": "Wall Ball",
+      "nameZh": "药球对墙抛",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "core"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440290",
+      "nameEn": "Medicine Ball Slam",
+      "nameZh": "药球砸地",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "core",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440291",
+      "nameEn": "Dumbbell Renegade Row",
+      "nameZh": "哑铃交替划船",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "core"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440292",
+      "nameEn": "Barbell Hang Clean",
+      "nameZh": "杠铃悬垂翻站",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "glutes",
+        "upper trapezius"
+      ],
+      "secondaryMuscles": [
+        "quadriceps",
+        "forearms"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440293",
+      "nameEn": "Dumbbell Step-Up to Press",
+      "nameZh": "哑铃登台阶推举",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "triceps"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440294",
+      "nameEn": "Single-Arm Dumbbell Snatch",
+      "nameZh": "单臂哑铃抓举",
+      "muscleGroup": "fullBody",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "glutes",
+        "hamstrings"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "core"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440295",
+      "nameEn": "Barbell Lunge to Press",
+      "nameZh": "杠铃弓步推举",
+      "muscleGroup": "fullBody",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "quadriceps",
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "triceps"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440296",
+      "nameEn": "Jump Lunge",
+      "nameZh": "跳跃弓步",
+      "muscleGroup": "fullBody",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "quadriceps",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "calves"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440298",
+      "nameEn": "Sprawl",
+      "nameZh": "俯撑展体",
+      "muscleGroup": "fullBody",
+      "equipment": "bodyweight",
+      "primaryMuscles": [
+        "core",
+        "quadriceps"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "hamstrings"
+      ],
+      "defaultWeightLow": null,
+      "defaultWeightMid": null,
+      "defaultWeightHigh": null,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440299",
+      "nameEn": "Cable Lateral Lunge",
+      "nameZh": "绳索侧弓步",
+      "muscleGroup": "legs",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "quadriceps",
+        "adductors"
+      ],
+      "secondaryMuscles": [
+        "glutes"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "source": "vitalstride",
+      "searchKeywords": [
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ]
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440300",
+      "nameEn": "Barbell Landmine Row",
+      "nameZh": "地雷管划船",
+      "muscleGroup": "back",
+      "equipment": "barbell",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 80.0,
+      "defaultWeightMid": 60.0,
+      "defaultWeightHigh": 40.0,
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440301",
+      "nameEn": "Neutral-Grip Lat Pulldown",
+      "nameZh": "对握高位下拉",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rhomboids",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "searchKeywords": [
+        "对握",
+        "平行握",
+        "V把",
+        "三角把",
+        "高位下拉",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "neutral grip",
+        "neutral",
+        "v-bar",
+        "v bar",
+        "pulldown",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440302",
+      "nameEn": "MAG Medium Neutral-Grip Lat Pulldown",
+      "nameZh": "MAG中距对握高位下拉",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "rhomboids",
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 65.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "searchKeywords": [
+        "MAG",
+        "mag把",
+        "mag grip",
+        "对握",
+        "平行握",
+        "中距对握",
+        "高位下拉",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "neutral grip",
+        "neutral",
+        "pulldown",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440303",
+      "nameEn": "Seated V-Bar Cable Row",
+      "nameZh": "坐姿V把绳索划船",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid",
+        "erector spinae"
+      ],
+      "defaultWeightLow": 65.0,
+      "defaultWeightMid": 50.0,
+      "defaultWeightHigh": 35.0,
+      "searchKeywords": [
+        "V把",
+        "三角把",
+        "对握",
+        "平行握",
+        "坐姿划船",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "v-bar",
+        "v bar",
+        "neutral grip",
+        "neutral",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440304",
+      "nameEn": "Single-Arm Seated Cable Row",
+      "nameZh": "单臂坐姿绳索划船",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid",
+        "core"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "searchKeywords": [
+        "单臂划船",
+        "对握",
+        "平行握",
+        "D把",
+        "马蹄把",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "neutral grip",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440305",
+      "nameEn": "Rope Straight-Arm Pulldown",
+      "nameZh": "双头绳直臂下压",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "rear deltoid",
+        "core"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "searchKeywords": [
+        "双头绳",
+        "绳把",
+        "直臂下压",
+        "下压",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "rope",
+        "pulldown",
+        "cable",
+        "pushdown"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440306",
+      "nameEn": "Cable Neutral-Grip Chest-Supported Row",
+      "nameZh": "绳索胸托对握划船",
+      "muscleGroup": "back",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "latissimus dorsi",
+        "rhomboids"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "rear deltoid"
+      ],
+      "defaultWeightLow": 60.0,
+      "defaultWeightMid": 45.0,
+      "defaultWeightHigh": 30.0,
+      "searchKeywords": [
+        "对握",
+        "平行握",
+        "胸托划船",
+        "MAG",
+        "mag把",
+        "V把",
+        "三角把",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "neutral grip",
+        "neutral",
+        "mag grip",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440307",
+      "nameEn": "High-to-Low Cable Crossover",
+      "nameZh": "高位龙门架夹胸",
+      "muscleGroup": "chest",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "lower pectoralis major",
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "searchKeywords": [
+        "龙门架",
+        "大飞鸟",
+        "夹胸",
+        "高位夹胸",
+        "拉力器",
+        "绳索",
+        "crossover",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440308",
+      "nameEn": "Seated Cable Chest Fly",
+      "nameZh": "坐姿龙门架夹胸",
+      "muscleGroup": "chest",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "searchKeywords": [
+        "龙门架",
+        "大飞鸟",
+        "夹胸",
+        "坐姿夹胸",
+        "坐姿飞鸟",
+        "拉力器",
+        "绳索",
+        "crossover",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440309",
+      "nameEn": "Single-Arm Cable Chest Press",
+      "nameZh": "单臂绳索推胸",
+      "muscleGroup": "chest",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "anterior deltoid",
+        "triceps",
+        "core"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "searchKeywords": [
+        "龙门架",
+        "单臂推胸",
+        "拉力器",
+        "绳索",
+        "大飞鸟",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440310",
+      "nameEn": "Neutral-Grip Dumbbell Bench Press",
+      "nameZh": "对握哑铃平板卧推",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 32.0,
+      "defaultWeightMid": 24.0,
+      "defaultWeightHigh": 16.0,
+      "searchKeywords": [
+        "对握",
+        "平行握",
+        "对握卧推",
+        "neutral grip",
+        "neutral"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440311",
+      "nameEn": "Neutral-Grip Incline Dumbbell Press",
+      "nameZh": "对握上斜哑铃卧推",
+      "muscleGroup": "chest",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "upper pectoralis major"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "anterior deltoid"
+      ],
+      "defaultWeightLow": 28.0,
+      "defaultWeightMid": 20.0,
+      "defaultWeightHigh": 14.0,
+      "searchKeywords": [
+        "对握",
+        "平行握",
+        "上斜对握卧推",
+        "neutral grip",
+        "neutral"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440312",
+      "nameEn": "Rope Tricep Pushdown",
+      "nameZh": "双头绳三头下压",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 30.0,
+      "defaultWeightMid": 22.0,
+      "defaultWeightHigh": 15.0,
+      "searchKeywords": [
+        "双头绳",
+        "绳把",
+        "下压",
+        "三头下压",
+        "对握",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "rope",
+        "pushdown",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440313",
+      "nameEn": "V-Bar Tricep Pushdown",
+      "nameZh": "V把三头下压",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 35.0,
+      "defaultWeightMid": 25.0,
+      "defaultWeightHigh": 18.0,
+      "searchKeywords": [
+        "V把",
+        "三角把",
+        "下压",
+        "三头下压",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "v-bar",
+        "v bar",
+        "pushdown",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440314",
+      "nameEn": "Overhead Rope Tricep Extension",
+      "nameZh": "过头双头绳臂屈伸",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "core",
+        "forearms"
+      ],
+      "defaultWeightLow": 28.0,
+      "defaultWeightMid": 20.0,
+      "defaultWeightHigh": 14.0,
+      "searchKeywords": [
+        "双头绳",
+        "绳把",
+        "过头臂屈伸",
+        "三头臂屈伸",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "rope",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440315",
+      "nameEn": "Single-Arm Neutral-Grip Cable Pushdown",
+      "nameZh": "单臂对握绳索下压",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "triceps"
+      ],
+      "secondaryMuscles": [
+        "forearms"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "searchKeywords": [
+        "对握",
+        "平行握",
+        "下压",
+        "单臂下压",
+        "三头下压",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "neutral grip",
+        "neutral",
+        "pushdown",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440316",
+      "nameEn": "Behind-the-Back Cable Lateral Raise",
+      "nameZh": "身后龙门架侧平举",
+      "muscleGroup": "shoulders",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 12.0,
+      "defaultWeightMid": 8.0,
+      "defaultWeightHigh": 5.0,
+      "searchKeywords": [
+        "龙门架",
+        "身后侧平举",
+        "单臂侧平举",
+        "拉力器",
+        "绳索",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440317",
+      "nameEn": "Cable Rope Front Raise",
+      "nameZh": "双头绳前平举",
+      "muscleGroup": "shoulders",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "anterior deltoid"
+      ],
+      "secondaryMuscles": [
+        "lateral deltoid",
+        "upper pectoralis major"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "searchKeywords": [
+        "双头绳",
+        "绳把",
+        "前平举",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "rope",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440318",
+      "nameEn": "Neutral-Grip Dumbbell Shoulder Press",
+      "nameZh": "对握哑铃肩推",
+      "muscleGroup": "shoulders",
+      "equipment": "dumbbell",
+      "primaryMuscles": [
+        "anterior deltoid",
+        "lateral deltoid"
+      ],
+      "secondaryMuscles": [
+        "triceps",
+        "upper trapezius"
+      ],
+      "defaultWeightLow": 24.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "searchKeywords": [
+        "对握",
+        "平行握",
+        "对握推举",
+        "肩推",
+        "neutral grip",
+        "neutral"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440319",
+      "nameEn": "Cable Rope Hammer Curl",
+      "nameZh": "双头绳锤式弯举",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "brachialis",
+        "brachioradialis"
+      ],
+      "secondaryMuscles": [
+        "biceps",
+        "forearms"
+      ],
+      "defaultWeightLow": 28.0,
+      "defaultWeightMid": 20.0,
+      "defaultWeightHigh": 14.0,
+      "searchKeywords": [
+        "双头绳",
+        "绳把",
+        "对握",
+        "平行握",
+        "锤式弯举",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "rope",
+        "neutral grip",
+        "neutral",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440320",
+      "nameEn": "Single-Arm Cable Bicep Curl",
+      "nameZh": "单臂绳索二头弯举",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "brachialis",
+        "forearms"
+      ],
+      "defaultWeightLow": 18.0,
+      "defaultWeightMid": 12.0,
+      "defaultWeightHigh": 8.0,
+      "searchKeywords": [
+        "单臂弯举",
+        "二头弯举",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440321",
+      "nameEn": "High Cable Double Bicep Curl",
+      "nameZh": "高位龙门架双侧弯举",
+      "muscleGroup": "arms",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "biceps"
+      ],
+      "secondaryMuscles": [
+        "brachialis",
+        "forearms"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "searchKeywords": [
+        "龙门架",
+        "大飞鸟",
+        "高位弯举",
+        "双侧弯举",
+        "拉力器",
+        "绳索",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440322",
+      "nameEn": "Cable Romanian Deadlift",
+      "nameZh": "绳索罗马尼亚硬拉",
+      "muscleGroup": "legs",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "hamstrings",
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "erector spinae",
+        "forearms"
+      ],
+      "defaultWeightLow": 50.0,
+      "defaultWeightMid": 35.0,
+      "defaultWeightHigh": 25.0,
+      "searchKeywords": [
+        "RDL",
+        "罗马尼亚硬拉",
+        "龙门架",
+        "拉力器",
+        "绳索",
+        "双头绳",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440323",
+      "nameEn": "Cable Ankle-Cuff Glute Kickback",
+      "nameZh": "龙门架脚踝扣后踢腿",
+      "muscleGroup": "legs",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "glutes"
+      ],
+      "secondaryMuscles": [
+        "hamstrings",
+        "core"
+      ],
+      "defaultWeightLow": 25.0,
+      "defaultWeightMid": 18.0,
+      "defaultWeightHigh": 12.0,
+      "searchKeywords": [
+        "龙门架",
+        "脚踝扣",
+        "后踢腿",
+        "臀部后踢",
+        "拉力器",
+        "绳索",
+        "cable"
+      ],
+      "source": "vitalstride"
+    },
+    {
+      "id": "550e8400-e29b-41d4-a716-446655440324",
+      "nameEn": "Cable Ankle-Cuff Hip Abduction",
+      "nameZh": "龙门架脚踝扣髋外展",
+      "muscleGroup": "legs",
+      "equipment": "cable",
+      "primaryMuscles": [
+        "gluteus medius"
+      ],
+      "secondaryMuscles": [
+        "glutes",
+        "hip flexors"
+      ],
+      "defaultWeightLow": 20.0,
+      "defaultWeightMid": 14.0,
+      "defaultWeightHigh": 10.0,
+      "searchKeywords": [
+        "龙门架",
+        "脚踝扣",
+        "髋外展",
+        "侧抬腿",
+        "拉力器",
+        "绳索",
+        "cable"
+      ],
+      "source": "vitalstride"
+    }
+  ],
+  "equipmentKeywords": {
+    "cable": [
+      "龙门架",
+      "拉力器",
+      "绳索",
+      "cable"
+    ],
+    "rope": [
+      "战绳",
+      "跳绳",
+      "体能绳",
+      "rope"
+    ]
+  },
+  "searchSynonymGroups": [
+    [
+      "对握",
+      "平行握",
+      "neutral grip",
+      "neutral-grip",
+      "neutral"
+    ],
+    [
+      "v把",
+      "三角把",
+      "v-bar",
+      "v bar"
+    ],
+    [
+      "mag",
+      "mag把",
+      "mag grip"
+    ],
+    [
+      "双头绳",
+      "绳把",
+      "绳索头"
+    ],
+    [
+      "龙门架",
+      "拉力器",
+      "大飞鸟",
+      "绳索",
+      "cable"
+    ],
+    [
+      "夹胸",
+      "crossover"
+    ],
+    [
+      "下压",
+      "pushdown"
+    ],
+    [
+      "面拉",
+      "face pull"
+    ]
+  ]
+}

@@ -8,7 +8,8 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "import_mit_exercises.py"
-CATALOG_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises.json"
+CATALOG_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
+SOURCE_DATA_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-source-data.json"
 PROVENANCE_PATH = REPO_ROOT / "scripts" / "exercises_dataset_provenance.json"
 REPORT_PATH = REPO_ROOT / "docs" / "data" / "exercise-catalog-reconciliation.json"
 
@@ -402,33 +403,40 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
             },
         )
 
-    def test_checked_in_v6_catalog_and_report_are_consistent(self) -> None:
+    def test_checked_in_v7_catalog_and_source_data_are_consistent(self) -> None:
         catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+        source_data = json.loads(SOURCE_DATA_PATH.read_text(encoding="utf-8"))
         report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
 
-        self.assertEqual(catalog["version"], "6")
-        self.assertEqual(len(catalog["exercises"]), 316)
+        self.assertEqual(catalog["version"], "7")
+        self.assertEqual(len(catalog["exercises"]), 340)
+        self.assertLess(CATALOG_PATH.stat().st_size, 300_000)
+        self.assertFalse((REPO_ROOT / "VitalStride" / "Resources" / "exercises.json").exists())
 
         upstream_rows = [row for row in catalog["exercises"] if row["source"] == "hasaneyldrm/exercises-dataset"]
         vital_rows = [row for row in catalog["exercises"] if row["source"] == "vitalstride"]
         self.assertEqual(len(upstream_rows), 82)
-        self.assertEqual(len(vital_rows), 234)
+        self.assertEqual(len(vital_rows), 258)
+        self.assertEqual(len(source_data), 82)
+        self.assertEqual({row["id"] for row in upstream_rows}, set(source_data.keys()))
 
-        source_ids = [row["sourceData"]["id"] for row in upstream_rows]
+        source_ids = [source_data[row["id"]]["id"] for row in upstream_rows]
         self.assertEqual(len(source_ids), 82)
         self.assertEqual(len(set(source_ids)), 82)
 
         for row in catalog["exercises"]:
+            self.assertNotIn("sourceData", row)
             self.assertNotEqual(row["nameZh"], row["nameEn"])
             self.assertNotIn("в°", row["nameEn"])
             self.assertNotIn("в°", row["nameZh"])
 
         for row in upstream_rows:
+            sd = source_data[row["id"]]
             self.assertIn(row["equipment"], APP_EQUIPMENT_VALUES)
-            self.assertEqual(set(row["sourceData"]["instructions"].keys()), set(LANGUAGES))
-            self.assertEqual(set(row["sourceData"]["instruction_steps"].keys()), set(LANGUAGES))
+            self.assertEqual(set(sd["instructions"].keys()), set(LANGUAGES))
+            self.assertEqual(set(sd["instruction_steps"].keys()), set(LANGUAGES))
             self.assertEqual(
-                set(row["sourceData"].keys()),
+                set(sd.keys()),
                 {
                     "id",
                     "name",
@@ -474,6 +482,52 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
             forbidden.extend(root.rglob("*.jpg"))
             forbidden.extend(root.rglob("*.gif"))
         self.assertEqual(forbidden, [])
+
+    def test_importer_dual_file_load_reconcile_guard_and_split(self) -> None:
+        module = load_module()
+        hydrated = module.load_existing_catalog()
+        self.assertEqual(hydrated["version"], "7")
+        self.assertEqual(len(hydrated["exercises"]), 340)
+        upstream_with_sd = [
+            row for row in hydrated["exercises"]
+            if row.get("source") == "hasaneyldrm/exercises-dataset" and "sourceData" in row
+        ]
+        self.assertEqual(len(upstream_with_sd), 82)
+
+        # Guard: legacy v5 full-dataset importer must refuse to overwrite curated v7 catalog by default.
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite curated catalog v7"):
+            module.ensure_writable_target_version(hydrated)
+
+        # Reconcile + split preserves searchKeywords on upstream rows and keeps version accurate ("5").
+        sample_upstream = upstream_with_sd[0]
+        source_row = sample_upstream["sourceData"]
+        existing_subset = {
+            "version": "7",
+            "equipmentKeywords": hydrated["equipmentKeywords"],
+            "searchSynonymGroups": hydrated["searchSynonymGroups"],
+            "exercises": [
+                {
+                    **sample_upstream,
+                    "searchKeywords": ["龙门架", "cable"],
+                }
+            ],
+        }
+        provenance = {
+            "sha256": hashlib.sha256(json.dumps([source_row], ensure_ascii=False).encode("utf-8")).hexdigest(),
+            "legacyImportedSourceIds": [source_row["id"]],
+        }
+        reconciled, _ = module.reconcile_catalog(existing_subset, [source_row], provenance)
+        lightweight, source_data = module.split_catalog_for_storage(
+            reconciled,
+            preserve_from=existing_subset,
+        )
+        self.assertEqual(lightweight["version"], "5")
+        self.assertEqual(len(lightweight["exercises"]), 1)
+        self.assertEqual(lightweight["exercises"][0].get("searchKeywords"), ["龙门架", "cable"])
+        self.assertNotIn("sourceData", lightweight["exercises"][0])
+        self.assertEqual(set(source_data.keys()), {sample_upstream["id"]})
+        self.assertIn("equipmentKeywords", lightweight)
+        self.assertIn("searchSynonymGroups", lightweight)
 
 
 if __name__ == "__main__":
