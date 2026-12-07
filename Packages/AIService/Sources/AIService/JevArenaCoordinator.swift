@@ -358,6 +358,7 @@ public actor JevArenaCoordinator {
     private let contenderOrder: [String]
     private let referenceBackendID: String
     private let shadowSampler: any ShadowSampler
+    private let isShadowRacingEnabled: @Sendable () -> Bool
     private let bandit: AIRoutingBandit
     private let banditRepo: any BanditArmStateRepository
     private let deviceTierProvider: @Sendable () -> DeviceTier
@@ -404,6 +405,7 @@ public actor JevArenaCoordinator {
         primaryBackendID: String? = nil,
         referenceBackendID: String = JevContenderID.falconJev.rawValue,
         shadowSampler: any ShadowSampler = AlwaysShadowSampler(),
+        isShadowRacingEnabled: @escaping @Sendable () -> Bool = { true },
         bandit: AIRoutingBandit = JevArenaCoordinator.defaultBandit(),
         banditRepo: any BanditArmStateRepository = NoOpBanditArmStateRepository(),
         deviceTier: @escaping @Sendable () -> DeviceTier = { DeviceTier.detect() },
@@ -440,6 +442,7 @@ public actor JevArenaCoordinator {
         self.primaryBackendID = primary.id
         self.referenceBackendID = referenceBackendID
         self.shadowSampler = shadowSampler
+        self.isShadowRacingEnabled = isShadowRacingEnabled
         self.bandit = bandit
         self.banditRepo = banditRepo
         self.deviceTierProvider = deviceTier
@@ -456,7 +459,7 @@ public actor JevArenaCoordinator {
     }
 
     public func judge(_ text: String) async throws -> JevVerdict {
-        let shouldRaceShadows = shadowSampler.shouldSample(kind: .chat)
+        let shouldRaceShadows = isShadowRacingEnabled() && shadowSampler.shouldSample(kind: .chat)
         if shouldRaceShadows {
             let verdict = try await arena.judge(text)
             recordBanditFeedback(provider: primaryBackendID, succeeded: true)

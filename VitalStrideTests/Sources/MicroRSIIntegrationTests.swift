@@ -3,25 +3,25 @@ import FlightKit
 import Foundation
 import MicroRSIKit
 import SwiftData
+import Synchronization
 import Testing
 import VitalModels
 
 @testable import VitalStride
 
-private final class InMemorySettingsMutator: IntentSettingsMutating, @unchecked Sendable {
-    private let lock = NSLock()
-    private var mutations: [(key: String, value: String)] = []
+private final class InMemorySettingsMutator: IntentSettingsMutating, Sendable {
+    private let mutations = Mutex<[(key: String, value: String)]>([])
 
     func applySettingMutation(settingKey: String, utterance: String) -> String {
         let value = "\(settingKey):\(utterance)"
-        lock.withLock {
-            mutations.append((settingKey, value))
+        mutations.withLock {
+            $0.append((settingKey, value))
         }
         return value
     }
 
     func snapshot() -> [(key: String, value: String)] {
-        lock.withLock { mutations }
+        mutations.withLock { $0 }
     }
 }
 

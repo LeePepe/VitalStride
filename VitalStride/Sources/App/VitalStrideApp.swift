@@ -55,7 +55,15 @@ struct VitalStrideApp: App {
                     return JevArenaFlight.mlxTinyContender.defaultValue
                 }
             ),
-            shadowSampler: AlwaysShadowSampler()
+            shadowSampler: AlwaysShadowSampler(),
+            isShadowRacingEnabled: {
+                let defaults = UserDefaults(suiteName: FlightStore.defaultSuiteName) ?? .standard
+                let overrides = defaults.dictionary(forKey: "flightkit.overrides") as? [String: String]
+                if let raw = overrides?[JevArenaFlight.shadowRacing.key] {
+                    return raw == FlightOverrideState.forceOn.rawValue
+                }
+                return JevArenaFlight.shadowRacing.defaultValue
+            }
         )
 
         let blobProvider = AppTelemetryBootstrap.makeProvider(

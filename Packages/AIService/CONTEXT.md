@@ -200,4 +200,5 @@ FR-017 的上架红线直接冲突。本节是这批破坏性变更的常驻迁�
 
 ## 依赖
 
-无外部依赖。
+- 外部纯值依赖：`LeePepe/shared-swift-kits` (`MicroRSIKit` @ `f8cc358a3e594369e3a66833673a99414d3f05df`) — 提供 `InstinctReducer`、`PromptInstinctFormatter`、`AppliedRuleSanitizer`、`SafetyClamp`、`FetchUserInstinctsTool`、`IntentTruthTable` 与 `JevArena`。
+- 本地包依赖：`depends_on: []`（不依赖其他本地 `Packages/*`）。

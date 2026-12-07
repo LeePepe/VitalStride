@@ -334,6 +334,7 @@
 		F653D459E368492570627337 /* CrashRecoveryService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 546E198A0B3FFDFA7DBEA865 /* CrashRecoveryService.swift */; };
 		F6F15DEB55614BC14A4EB593 /* InfoPlist.strings in Resources */ = {isa = PBXBuildFile; fileRef = 18AA3D0CBD054FC6EB8E6E36 /* InfoPlist.strings */; };
 		F6F6F8028D1C5A71345AE025 /* StepsBodyRecoveryView.swift in Sources */ = {isa = PBXBuildFile; fileRef = CD536AFC367EC33D420BC830 /* StepsBodyRecoveryView.swift */; };
+		F6FB5368B390E1CD608F6A01 /* IntentRouteCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = A9D54F49637ADB517DBC7B49 /* IntentRouteCoordinator.swift */; };
 		F7C39A192BA57C98AC24E962 /* RouterBackedProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9FD4C9CAAF6318BB65F5451F /* RouterBackedProvider.swift */; };
 		F810022E4E9D6AEF0C0E9A51 /* FlightKit in Frameworks */ = {isa = PBXBuildFile; productRef = A248BB893E69B8A671B618F6 /* FlightKit */; };
 		F852748AF1F5BE250B692B4D /* WatchWorkoutDisplayStateTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFBCFADAEECB997C22D14EC /* WatchWorkoutDisplayStateTests.swift */; };
@@ -1617,6 +1618,7 @@
 				5D0B600D03D5C0120491D98D /* HeartSleepCouplingDetailView.swift in Sources */,
 				5CDBCEE527CBD0C5C08F91D8 /* HolisticDashboardSection.swift in Sources */,
 				0E23F567A1DC0904F00B1CAF /* InstinctLedgerStore.swift in Sources */,
+				F6FB5368B390E1CD608F6A01 /* IntentRouteCoordinator.swift in Sources */,
 				33F32CC3B767F8D4AB763238 /* MacContentView.swift in Sources */,
 				634A600474736466812705CD /* OnboardingView.swift in Sources */,
 				5C2F14BD585175EA3F92A35E /* PlaceholderViews.swift in Sources */,

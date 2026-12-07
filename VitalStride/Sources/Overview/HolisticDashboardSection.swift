@@ -2,6 +2,7 @@
 import AIService
 import DesignKit
 import HealthKitService
+import MicroRSIKit
 import SwiftUI
 import VitalModels
 
@@ -62,7 +63,8 @@ final class HolisticDashboardState {
         cache: HealthDataCache,
         workouts: [Workout],
         forceRefresh: Bool = false,
-        generatedAt: Date = Date()
+        generatedAt: Date = Date(),
+        instinctSnapshot: InstinctSnapshot? = nil
     ) async {
         guard !isRefreshing else { return }
         isRefreshing = true
@@ -101,7 +103,11 @@ final class HolisticDashboardState {
 
         self.snapshot = snapshot
         guard isProviderAvailable else {
-            report = await FourLayerAdviceEngine().generate(snapshot: snapshot, model: configuration.modelID)
+            report = await FourLayerAdviceEngine().generate(
+                snapshot: snapshot,
+                model: configuration.modelID,
+                instinctSnapshot: instinctSnapshot
+            )
             provider = .deterministicFallback
             loadState = .populated
             return
@@ -109,15 +115,27 @@ final class HolisticDashboardState {
         let provider = configuration.makeProvider()
         let engine = FourLayerAdviceEngine(provider: provider)
         if configuration.provider == .deterministicFallback {
-            report = await engine.generate(snapshot: snapshot, model: configuration.modelID)
+            report = await engine.generate(
+                snapshot: snapshot,
+                model: configuration.modelID,
+                instinctSnapshot: instinctSnapshot
+            )
             self.provider = .deterministicFallback
         } else {
             do {
-                report = try await engine.generateCancellable(snapshot: snapshot, model: configuration.modelID)
+                report = try await engine.generateCancellable(
+                    snapshot: snapshot,
+                    model: configuration.modelID,
+                    instinctSnapshot: instinctSnapshot
+                )
                 self.provider = configuration.provider
             } catch {
                 if error is CancellationError || Task.isCancelled { return }
-                report = await FourLayerAdviceEngine().generate(snapshot: snapshot, model: configuration.modelID)
+                report = await FourLayerAdviceEngine().generate(
+                    snapshot: snapshot,
+                    model: configuration.modelID,
+                    instinctSnapshot: instinctSnapshot
+                )
                 self.provider = .deterministicFallback
                 loadState = .error
                 return

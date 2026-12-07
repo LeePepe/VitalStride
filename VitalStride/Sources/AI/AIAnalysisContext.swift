@@ -35,6 +35,9 @@ struct TrainingContext: Sendable {
     let recentWorkouts: [WorkoutSummary]
     let muscleGroupFrequency: [String: Int]
     let daysSinceLastWorkout: Int?
+    let activeInstinctsSummary: String
+    let activeInstinctIDs: [String]
+    let rpeAdaptedSetRecommendation: Int?
 
     struct WorkoutSummary: Sendable {
         let date: Date
@@ -47,11 +50,17 @@ struct TrainingContext: Sendable {
     init(
         recentWorkouts: [WorkoutSummary] = [],
         muscleGroupFrequency: [String: Int] = [:],
-        daysSinceLastWorkout: Int? = nil
+        daysSinceLastWorkout: Int? = nil,
+        activeInstinctsSummary: String = "",
+        activeInstinctIDs: [String] = [],
+        rpeAdaptedSetRecommendation: Int? = nil
     ) {
         self.recentWorkouts = recentWorkouts
         self.muscleGroupFrequency = muscleGroupFrequency
         self.daysSinceLastWorkout = daysSinceLastWorkout
+        self.activeInstinctsSummary = activeInstinctsSummary
+        self.activeInstinctIDs = activeInstinctIDs
+        self.rpeAdaptedSetRecommendation = rpeAdaptedSetRecommendation
     }
 }
 

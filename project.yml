@@ -194,6 +194,7 @@ targets:
       - path: VitalStride/Sources/AI/RoutingSignalStore.swift
       - path: VitalStride/Sources/AI/RoutingSignalStoreEnvironment.swift
       - path: VitalStride/Sources/AI/InstinctLedgerStore.swift
+      - path: VitalStride/Sources/AI/IntentRouteCoordinator.swift
       - path: VitalStride/Sources/Overview/HealthDataCacheEnvironment.swift
       - path: VitalStride/Sources/Overview/FourLayerSummaryComponents.swift
       - path: VitalStride/Sources/Overview/HolisticDashboardSection.swift

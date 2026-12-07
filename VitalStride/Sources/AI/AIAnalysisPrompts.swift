@@ -117,12 +117,13 @@ enum AIAnalysisPrompts {
             content: """
             你是 VitalStride 的力量训练教练。根据用户的训练历史推荐今日训练计划。
             你必须返回一个 JSON 对象，格式如下：
-            {"title":"推荐标题","muscleGroups":["肌群1","肌群2"],"exercises":["动作1","动作2","动作3"],"reasoning":"推荐理由"}
+            {"title":"推荐标题","muscleGroups":["肌群1","肌群2"],"exercises":["动作1","动作2","动作3"],"reasoning":"推荐理由","appliedRuleIDs":["规则ID"]}
 
             规则：
             - muscleGroups 使用英文标识：chest, back, shoulders, legs, arms, core, fullBody
             - exercises 使用中文动作名称
             - reasoning 控制在 100 字以内，说明为什么推荐这些动作
+            - appliedRuleIDs 仅可从下方提供的活跃偏好规则 ID 中选取实际影响本次推荐的 ID，无则返回 []
             - 考虑肌群恢复时间，避免连续训练同一肌群
             - 只返回 JSON 对象，不要包含其他文字
             """
@@ -134,6 +135,17 @@ enum AIAnalysisPrompts {
             dataParts.append("距上次训练：\(days) 天")
         } else {
             dataParts.append("近期无训练记录")
+        }
+
+        if let adaptedSets = context.rpeAdaptedSetRecommendation {
+            dataParts.append("RPE 自适应建议正式组数：\(adaptedSets) 组")
+        }
+
+        if !context.activeInstinctsSummary.isEmpty {
+            let idsLine = context.activeInstinctIDs.isEmpty
+                ? ""
+                : "（候选规则 ID：\(context.activeInstinctIDs.joined(separator: ", "))）"
+            dataParts.append("用户生效偏好\(idsLine)：\n\(context.activeInstinctsSummary)")
         }
 
         if !context.muscleGroupFrequency.isEmpty {

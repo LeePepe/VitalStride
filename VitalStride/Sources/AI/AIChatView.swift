@@ -75,8 +75,12 @@ final class AIChatViewModel {
     // `onAppear` so this VM stays constructible from previews / non-app
     // contexts where the environment is empty.
     var signalStore: RoutingSignalStore?
+    var instinctLedgerStore: InstinctLedgerStore?
+    var jevArenaCoordinator: JevArenaCoordinator?
+    private(set) var lastIntentOutcome: IntentRouteOutcome?
 
     private var streamingTask: Task<Void, Never>?
+    private var intentRouteTask: Task<Void, Never>?
     private var activeStreamToken: UUID?
     private let keychainHelper = KeychainHelper()
     private let apiKeyService = AISettingsSection.apiKeyKeychainService
@@ -94,7 +98,40 @@ final class AIChatViewModel {
         TelemetryService.shared.trackNonisolated(.aiChatMessageSent)
 
         messages.append(AIChatMessage(role: .user, content: text))
+        routeNaturalLanguageIntent(text: text, modelContext: modelContext)
         startStreaming(modelContext: modelContext)
+    }
+
+    func promoteLastEphemeralIntent(modelContext: ModelContext) {
+        guard case let .ephemeralSession(intent, conflictKey, true) = lastIntentOutcome else { return }
+        let store = instinctLedgerStore ?? InstinctLedgerStore(modelContainer: modelContext.container)
+        let arena = jevArenaCoordinator ?? JevArenaCoordinator()
+        let coordinator = IntentRouteCoordinator(arena: arena, instinctStore: store)
+        intentRouteTask?.cancel()
+        intentRouteTask = Task { [weak self] in
+            let promoted = await coordinator.promoteEphemeralToPersistent(
+                intent: intent,
+                conflictKey: conflictKey
+            )
+            guard !Task.isCancelled else { return }
+            self?.lastIntentOutcome = promoted
+        }
+    }
+
+    private func routeNaturalLanguageIntent(text: String, modelContext: ModelContext) {
+        let store = instinctLedgerStore ?? InstinctLedgerStore(modelContainer: modelContext.container)
+        let arena = jevArenaCoordinator ?? JevArenaCoordinator()
+        let coordinator = IntentRouteCoordinator(arena: arena, instinctStore: store)
+        intentRouteTask?.cancel()
+        intentRouteTask = Task { [weak self] in
+            do {
+                let outcome = try await coordinator.route(text)
+                guard !Task.isCancelled else { return }
+                self?.lastIntentOutcome = outcome
+            } catch {
+                logger.error("intent_route_failed category=\(String(describing: type(of: error)), privacy: .public)")
+            }
+        }
     }
 
     func retryLastMessage(modelContext: ModelContext) {
@@ -116,6 +153,8 @@ final class AIChatViewModel {
         activeStreamToken = nil
         streamingTask?.cancel()
         streamingTask = nil
+        intentRouteTask?.cancel()
+        intentRouteTask = nil
         isStreaming = false
     }
 
@@ -123,9 +162,12 @@ final class AIChatViewModel {
         activeStreamToken = nil
         streamingTask?.cancel()
         streamingTask = nil
+        intentRouteTask?.cancel()
+        intentRouteTask = nil
         isStreaming = false
         messages = []
         lastCompletedMessageId = nil
+        lastIntentOutcome = nil
         logger.info("chat_cleared")
     }
 
@@ -297,6 +339,8 @@ struct AIChatView<EmptyContent: View>: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.theme) private var theme
     @Environment(\.routingSignalStore) private var signalStore
+    @Environment(\.instinctLedgerStore) private var instinctLedgerStore
+    @Environment(\.jevArenaCoordinator) private var jevArenaCoordinator
     let emptyContent: EmptyContent
 
     init(viewModel: AIChatViewModel, @ViewBuilder emptyContent: () -> EmptyContent) {
@@ -307,6 +351,32 @@ struct AIChatView<EmptyContent: View>: View {
     var body: some View {
         VStack(spacing: 0) {
             messageArea
+            if case let .ephemeralSession(_, _, canPromote) = viewModel.lastIntentOutcome, canPromote {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    Button {
+                        viewModel.promoteLastEphemeralIntent(modelContext: modelContext)
+                    } label: {
+                        Label(
+                            String(
+                                localized: "instinct.intent.promote_persistent",
+                                defaultValue: "Always Avoid",
+                                comment: "Promote ephemeral session action to persistent explicit instinct"
+                            ),
+                            systemImage: "pin"
+                        )
+                        .font(.caption.weight(.semibold))
+                        .padding(.horizontal, 12)
+                        .frame(minHeight: 36)
+                        .foregroundStyle(theme.primary.primary)
+                        .background(theme.primary.primary.opacity(0.12), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("chat_promote_ephemeral_intent_button")
+                }
+                .padding(.horizontal, 16)
+                .padding(.vertical, 6)
+            }
             Divider()
             inputBar
         }
@@ -316,6 +386,8 @@ struct AIChatView<EmptyContent: View>: View {
             // store — VM's `signalStore` stays `nil` and every accepted
             // retro-write becomes a no-op.
             viewModel.signalStore = signalStore
+            viewModel.instinctLedgerStore = instinctLedgerStore
+            viewModel.jevArenaCoordinator = jevArenaCoordinator
         }
         #if canImport(UIKit)
         .onChange(of: viewModel.lastCompletedMessageId) { _, newId in

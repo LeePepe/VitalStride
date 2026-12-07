@@ -1,4 +1,5 @@
 import Foundation
+import MicroRSIKit
 
 /// Validates the unmodified model wire payload before constructing sanitizing
 /// public DTOs. Transport, availability and schema failures use local rules.
@@ -13,20 +14,66 @@ public struct FourLayerAdviceEngine: Sendable {
 
     /// Source-compatible nonthrowing facade: cancellation returns local advice
     /// immediately. Call `generateCancellable` when cancellation must propagate.
-    public func generate(snapshot: PhysiologicalSnapshot, model: String? = nil) async -> HolisticFourLayerReport {
-        do { return try await generateCancellable(snapshot: snapshot, model: model) }
-        catch { return fallback.makeReport(from: snapshot) }
+    public func generate(
+        snapshot: PhysiologicalSnapshot,
+        model: String? = nil,
+        instinctSnapshot: InstinctSnapshot? = nil,
+        sessionID: String? = nil
+    ) async -> HolisticFourLayerReport {
+        do {
+            return try await generateCancellable(
+                snapshot: snapshot,
+                model: model,
+                instinctSnapshot: instinctSnapshot,
+                sessionID: sessionID
+            )
+        } catch {
+            if let instinctSnapshot {
+                return fallback.makeReport(
+                    from: snapshot,
+                    instinctSnapshot: instinctSnapshot,
+                    sessionID: sessionID
+                )
+            }
+            return fallback.makeReport(from: snapshot)
+        }
     }
 
-    public func generateCancellable(snapshot: PhysiologicalSnapshot, model: String? = nil) async throws -> HolisticFourLayerReport {
+    public func generateCancellable(
+        snapshot: PhysiologicalSnapshot,
+        model: String? = nil,
+        instinctSnapshot: InstinctSnapshot? = nil,
+        sessionID: String? = nil
+    ) async throws -> HolisticFourLayerReport {
         try Task.checkCancellation()
-        let local = fallback.makeReport(from: snapshot)
+        let local: HolisticFourLayerReport
+        if let instinctSnapshot {
+            local = fallback.makeReport(
+                from: snapshot,
+                instinctSnapshot: instinctSnapshot,
+                sessionID: sessionID
+            )
+        } else {
+            local = fallback.makeReport(from: snapshot)
+        }
         guard let provider else { return local }
         do {
             let encoder = JSONEncoder()
             encoder.outputFormatting = [.sortedKeys]
             let snapshotJSON = String(decoding: try encoder.encode(snapshot), as: UTF8.self)
             let example = String(decoding: try encoder.encode(local), as: UTF8.self)
+            let formattedInstincts = instinctSnapshot.map {
+                PromptInstinctFormatter.formatTopActive(
+                    $0,
+                    now: snapshot.generatedAt,
+                    sessionID: sessionID,
+                    limit: 3,
+                    maxCharacters: 240
+                )
+            } ?? ""
+            let instinctBlock = formattedInstincts.isEmpty
+                ? ""
+                : "\nActive user preferences (honor in directive & prioritizedActions):\n\(formattedInstincts)"
             let prompt = """
             Return only a JSON HolisticFourLayerReport with exactly the structure of the example below.
             l1: include every example metric exactly once, preserving domain and metric identifiers;
@@ -40,7 +87,7 @@ public struct FourLayerAdviceEngine: Sendable {
             l4: integer northStarScore 0...100, nonblank cohesive directive, 1...3 nonblank prioritizedActions.
             generatedAt: finite seconds since 2001-01-01, using the snapshot's as-of date.
             Never infer normal recovery from missing data or diagnose disease. Intake and body composition
-            are not supplied: expenditure alone cannot establish caloric balance or body trends.
+            are not supplied: expenditure alone cannot establish caloric balance or body trends.\(instinctBlock)
             Example (also the conservative baseline for this snapshot):
             \(example)
             """

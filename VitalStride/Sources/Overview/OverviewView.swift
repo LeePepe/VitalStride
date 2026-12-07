@@ -24,6 +24,7 @@ struct OverviewView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.routingSignalStore) private var signalStore
+    @Environment(\.instinctLedgerStore) private var instinctLedgerStore
 
     @Query private var recentWorkouts: [Workout]
 
@@ -71,7 +72,13 @@ struct OverviewView: View {
                     holisticState.markEmpty()
                     return
                 }
-                await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
+                let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
+                await holisticState.load(
+                    cache: healthDataCache,
+                    workouts: recentWorkouts,
+                    forceRefresh: true,
+                    instinctSnapshot: instinctSnapshot
+                )
                 await dynamicState.refresh(
                     container: modelContext.container,
                     snapshot: snapshotState.snapshot,
@@ -95,7 +102,12 @@ struct OverviewView: View {
                     holisticState.markEmpty()
                     return
                 }
-                await holisticState.load(cache: healthDataCache, workouts: recentWorkouts)
+                let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
+                await holisticState.load(
+                    cache: healthDataCache,
+                    workouts: recentWorkouts,
+                    instinctSnapshot: instinctSnapshot
+                )
                 await dynamicState.loadInitial(
                     container: modelContext.container,
                     snapshot: snapshotState.snapshot,
@@ -135,7 +147,13 @@ struct OverviewView: View {
     private func retryHolisticDashboard() {
         guard !holisticState.isRefreshing else { return }
         Task {
-            await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
+            let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
+            await holisticState.load(
+                cache: healthDataCache,
+                workouts: recentWorkouts,
+                forceRefresh: true,
+                instinctSnapshot: instinctSnapshot
+            )
         }
     }
 

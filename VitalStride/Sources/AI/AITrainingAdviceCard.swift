@@ -592,6 +592,7 @@ func buildTrainingContext(modelContext: ModelContext) -> TrainingContext {
 
     var muscleGroupFrequency: [String: Int] = [:]
     var recentWorkoutSummaries: [TrainingContext.WorkoutSummary] = []
+    var recentWorkingSets: [ExerciseSet] = []
 
     for workout in workouts {
         let exercises = (workout.exercises ?? []).sorted { $0.order < $1.order }
@@ -609,6 +610,7 @@ func buildTrainingContext(modelContext: ModelContext) -> TrainingContext {
             }
 
             let sets = (exercise.sets ?? []).filter { $0.setType == .working }
+            recentWorkingSets.append(contentsOf: sets)
             for set in sets {
                 totalVolume += set.weight * Double(set.reps)
             }
@@ -645,10 +647,13 @@ func buildTrainingContext(modelContext: ModelContext) -> TrainingContext {
         daysSinceLastWorkout = nil
     }
 
+    let rpeAdaptation = RPEVolumeAdapter.adapt(baselineSets: 4, recentSets: recentWorkingSets)
+
     return TrainingContext(
         recentWorkouts: recentWorkoutSummaries,
         muscleGroupFrequency: muscleGroupFrequency,
-        daysSinceLastWorkout: daysSinceLastWorkout
+        daysSinceLastWorkout: daysSinceLastWorkout,
+        rpeAdaptedSetRecommendation: rpeAdaptation.adjustmentApplied ? rpeAdaptation.recommendedSets.value : nil
     )
 }
 
