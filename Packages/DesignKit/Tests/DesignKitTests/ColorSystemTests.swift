@@ -6,8 +6,9 @@ import SwiftUI
 struct ColorSystemTests {
     @Test("all preset seeds parse to a hex")
     func seeds() {
-        #expect(Seed.allCases.count == 6)
+        #expect(Seed.allCases.count == 7)
         #expect(Seed.blue.hex == "#0090FF")
+        #expect(Seed.poolsidePlay.hex == "#0E7C82")
     }
 
     @Test("primary palette derives distinct light/dark primaries")

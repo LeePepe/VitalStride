@@ -33,7 +33,7 @@ public extension Color {
 // MARK: - Preset seeds (identical to the web port)
 
 public enum Seed: String, CaseIterable, Sendable {
-    case ocean, blue, purple, teal, orange, appleBlue
+    case ocean, blue, purple, teal, orange, appleBlue, poolsidePlay
 
     public var hex: String {
         switch self {
@@ -43,6 +43,7 @@ public enum Seed: String, CaseIterable, Sendable {
         case .teal: return "#12A594"
         case .orange: return "#F76B15"
         case .appleBlue: return "#007AFF"
+        case .poolsidePlay: return "#0E7C82"
         }
     }
 
@@ -56,6 +57,9 @@ public struct PrimaryPalette: Sendable {
     public let primarySubtle, primaryMuted, primaryBorder: Color
     public let primaryText, onPrimary, onPrimarySubtle, ring: Color
     public let interactiveFill, onInteractiveFill: Color
+
+    public var interactiveAccent: Color { interactiveFill }
+    public var onInteractiveAccent: Color { onInteractiveFill }
 }
 
 private func hsbComponents(_ c: Color) -> (h: Double, s: Double, b: Double) {
@@ -177,11 +181,40 @@ public func makePrimaryPalette(seed: Color, isDark: Bool) -> PrimaryPalette {
     }
 }
 
-/// Resolves the paired Ocean accent; existing seed derivation remains unchanged.
+/// Resolves paired accents (Ocean, Poolside Play) and Teal interactive overrides;
+/// existing seed derivation remains unchanged.
 public func makePrimaryPalette(seed: Seed, isDark: Bool) -> PrimaryPalette {
-    guard seed == .ocean else {
+    switch seed {
+    case .ocean:
+        let accent = Color(hex: isDark ? "#6EC0F7" : "#0A6099")
+        let derived = makePrimaryPalette(seed: accent, isDark: isDark)
+        return PrimaryPalette(
+            primary: accent, primaryHover: derived.primaryHover,
+            primaryActive: derived.primaryActive, primarySubtle: derived.primarySubtle,
+            primaryMuted: derived.primaryMuted, primaryBorder: derived.primaryBorder,
+            primaryText: derived.primaryText, onPrimary: contrastChoose(accent),
+            onPrimarySubtle: derived.onPrimarySubtle, ring: accent.opacity(0.65),
+            interactiveFill: derived.interactiveFill, onInteractiveFill: derived.onInteractiveFill
+        )
+    case .poolsidePlay:
+        let accent = Color(hex: isDark ? "#87CED2" : "#0E7C82")
+        let derived = makePrimaryPalette(seed: accent, isDark: isDark)
+        return PrimaryPalette(
+            primary: accent,
+            primaryHover: derived.primaryHover,
+            primaryActive: derived.primaryActive,
+            primarySubtle: derived.primarySubtle,
+            primaryMuted: derived.primaryMuted,
+            primaryBorder: derived.primaryBorder,
+            primaryText: accent,
+            onPrimary: contrastChoose(accent),
+            onPrimarySubtle: accent,
+            ring: accent.opacity(isDark ? 0.65 : 0.55),
+            interactiveFill: Color(hex: "#0B7275"),
+            onInteractiveFill: Color(hex: "#FFFFFF")
+        )
+    case .teal:
         let derived = makePrimaryPalette(seed: seed.color, isDark: isDark)
-        guard seed == .teal else { return derived }
         return PrimaryPalette(
             primary: derived.primary,
             primaryHover: derived.primaryHover,
@@ -196,15 +229,9 @@ public func makePrimaryPalette(seed: Seed, isDark: Bool) -> PrimaryPalette {
             interactiveFill: Color(hex: isDark ? "#2DD4BF" : "#0D7A6D"),
             onInteractiveFill: Color(hex: isDark ? "#111113" : "#FFFFFF")
         )
+    case .blue, .purple, .orange, .appleBlue:
+        return makePrimaryPalette(seed: seed.color, isDark: isDark)
     }
-    let accent = Color(hex: isDark ? "#6EC0F7" : "#0A6099")
-    let derived = makePrimaryPalette(seed: accent, isDark: isDark)
-    return PrimaryPalette(primary: accent, primaryHover: derived.primaryHover,
-        primaryActive: derived.primaryActive, primarySubtle: derived.primarySubtle,
-        primaryMuted: derived.primaryMuted, primaryBorder: derived.primaryBorder,
-        primaryText: derived.primaryText, onPrimary: contrastChoose(accent),
-        onPrimarySubtle: derived.onPrimarySubtle, ring: accent.opacity(0.65),
-        interactiveFill: derived.interactiveFill, onInteractiveFill: derived.onInteractiveFill)
 }
 
 /// On-brand chart palette — walk the hue wheel from the seed (same offsets as web).
@@ -227,7 +254,18 @@ public struct Neutrals: Sendable {
 }
 
 public enum Neutral: String, CaseIterable, Sendable {
-    case slate, neutral
+    case slate, neutral, warmBasalt
+
+    /// Watch OLED dual-layer basalt surfaces and inks (shared across watchOS and cross-platform previews/tests).
+    public static let watchOLED = Neutrals(
+        bg: Color(hex: "#000000"),
+        card: Color(hex: "#141919"),
+        inner: Color(hex: "#1E2525"),
+        text1: Color(hex: "#F5F3EE"),
+        text2: Color(hex: "#A9B4B5"),
+        text3: Color(hex: "#7D8889"),
+        border: Color(hex: "#252C2C")
+    )
 
     public func palette(isDark: Bool) -> Neutrals {
         switch (self, isDark) {
@@ -247,6 +285,22 @@ public enum Neutral: String, CaseIterable, Sendable {
             return Neutrals(bg: Color(hex: "#171717"), card: Color(hex: "#262626"), inner: Color(hex: "#353535"),
                             text1: Color(hex: "#FAFAFA"), text2: Color(hex: "#A3A3A3"), text3: Color(hex: "#737373"),
                             border: Color(hex: "#404040"))
+        case (.warmBasalt, false):
+            #if os(watchOS)
+            return Self.watchOLED
+            #else
+            return Neutrals(bg: Color(hex: "#FAF7F2"), card: Color(hex: "#FFFFFF"), inner: Color(hex: "#F2EDE4"),
+                            text1: Color(hex: "#181715"), text2: Color(hex: "#2B2926"), text3: Color(hex: "#7A746B"),
+                            border: Color(hex: "#E6DFD3"))
+            #endif
+        case (.warmBasalt, true):
+            #if os(watchOS)
+            return Self.watchOLED
+            #else
+            return Neutrals(bg: Color(hex: "#101212"), card: Color(hex: "#181C1C"), inner: Color(hex: "#202626"),
+                            text1: Color(hex: "#F2EFE9"), text2: Color(hex: "#A9A49B"), text3: Color(hex: "#8C857B"),
+                            border: Color(hex: "#2C3434"))
+            #endif
         }
     }
 }
@@ -257,6 +311,52 @@ public enum Semantic {
     public static func success(isDark: Bool) -> Color { Color(hex: isDark ? "#30D158" : "#34C759") }
     public static func warning(isDark: Bool) -> Color { Color(hex: isDark ? "#FF9F0A" : "#FF9500") }
     public static func danger(isDark: Bool) -> Color { Color(hex: isDark ? "#FF453A" : "#FF3B30") }
+
+    // Solid caution / secondary pause action fill (5.02:1 AA with white foreground).
+    public static let cautionInteractiveFill = Color(hex: "#B45309")
+    public static let onCautionInteractiveFill = Color(hex: "#FFFFFF")
+    public static var secondaryActionFill: Color { cautionInteractiveFill }
+
+    // Independent heart icon & critical alert tokens.
+    public static let heartAccent = Color(hex: "#E63946")
+    public static var heartAlert: Color { heartAccent }
+    public static var heartIcon: Color { heartAccent }
+    public static let heartAlertText = Color(hex: "#C92A37")
+
+    public static func heartAlertText(isDark: Bool) -> Color {
+        isDark ? heartAccent : heartAlertText
+    }
+
+    // Clamps any zone index into the canonical 1...5 heart rate zone range.
+    static func clampedHeartRateZone(_ zone: Int) -> Int {
+        min(5, max(1, zone))
+    }
+
+    /// Core/dark heart rate zone spectrum color for zones 1...5.
+    public static func heartRateZoneCoreColor(_ zone: Int) -> Color {
+        switch clampedHeartRateZone(zone) {
+        case 1: return Color(hex: "#8C857B")
+        case 2: return Color(hex: "#2FA4AA")
+        case 3: return Color(hex: "#87CED2")
+        case 4: return Color(hex: "#F5B82E")
+        default: return Color(hex: "#FF6F61")
+        }
+    }
+
+    /// Adaptive heart rate zone color (core hex in dark/watchOS, readable ink in light mode).
+    public static func heartRateZoneColor(_ zone: Int, isDark: Bool) -> Color {
+        let clamped = clampedHeartRateZone(zone)
+        if isDark {
+            return heartRateZoneCoreColor(clamped)
+        }
+        switch clamped {
+        case 1: return Color(hex: "#5C574F")
+        case 2: return Color(hex: "#0E7C82")
+        case 3: return Color(hex: "#0E7C82")
+        case 4: return Color(hex: "#C87D0A")
+        default: return Color(hex: "#C8372D")
+        }
+    }
 }
 
 // MARK: - OS-Native Dynamic Adaptive Color Resolution

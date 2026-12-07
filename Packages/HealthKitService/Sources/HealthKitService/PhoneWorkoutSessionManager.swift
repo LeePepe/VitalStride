@@ -34,6 +34,7 @@ public protocol WatchConnectivitySessionProviding: AnyObject, Sendable {
 /// tests don't have to fabricate `WCSessionActivationState`.
 public protocol WatchConnectivitySessionDelegateHandling: AnyObject, Sendable {
     func sessionDidChangeReachability(isReachable: Bool)
+    func sessionDidChangeWatchState()
     func sessionDidReceiveMessage(_ dictionary: [String: Any])
     func sessionDidReceiveApplicationContext(_ dictionary: [String: Any])
     func sessionDidActivate(
@@ -43,6 +44,10 @@ public protocol WatchConnectivitySessionDelegateHandling: AnyObject, Sendable {
         isReachable: Bool,
         error: (any Error)?
     )
+}
+
+extension WatchConnectivitySessionDelegateHandling {
+    public func sessionDidChangeWatchState() {}
 }
 
 // MARK: - WatchConnectivityDiagnostics
@@ -76,6 +81,13 @@ public struct WatchConnectivityDiagnostics: Sendable, Equatable {
 }
 
 extension WorkoutSessionManaging {
+    public func watchConnectivityDiagnostics() async -> WatchConnectivityDiagnostics? {
+        if let phoneManager = self as? PhoneWorkoutSessionManager {
+            return await phoneManager.diagnosticsSnapshot()
+        }
+        return nil
+    }
+
     public func watchConnectivityDiagnosticsSummary() async -> String? {
         if let phoneManager = self as? PhoneWorkoutSessionManager {
             return await phoneManager.diagnosticsSummary()
@@ -125,6 +137,7 @@ public actor PhoneWorkoutSessionManager: WorkoutSessionManaging {
     private var connectionContinuations: [UUID: AsyncStream<WatchConnectionState>.Continuation] = [:]
     private var setCompletedContinuations: [UUID: AsyncStream<SetCompletedEvent>.Continuation] = [:]
     private var lastConnectionState: WatchConnectionState = .unsupported
+    private var isActivated = false
     private var forwardedHRCount = 0
 
     public init(session: any WatchConnectivitySessionProviding) {
@@ -194,19 +207,41 @@ public actor PhoneWorkoutSessionManager: WorkoutSessionManaging {
 
     public func observeConnectionState() async -> AsyncStream<WatchConnectionState> {
         let id = UUID()
-        let initialState = lastConnectionState
+        if !isActivated {
+            session.activate()
+        }
+        let freshState = computeConnectionState()
+        updateConnectionState(freshState)
         // Bounded newest-value: connection-state is idempotent; only the
         // latest value ever matters to UI.
         let (stream, continuation) = AsyncStream<WatchConnectionState>.makeStream(
             bufferingPolicy: .bufferingNewest(1)
         )
         connectionContinuations[id] = continuation
-        continuation.yield(initialState)
+        continuation.yield(lastConnectionState)
         continuation.onTermination = { [weak self] _ in
             guard let self else { return }
             Task { await self.removeConnectionContinuation(id) }
         }
         return stream
+    }
+
+    /// Re-activate the underlying WCSession if needed, recompute the live
+    /// `WatchConnectionState`, broadcast any change to active subscribers,
+    /// and return the latest state.
+    @discardableResult
+    public func refreshConnectionState() -> WatchConnectionState {
+        session.activate()
+        let latest = computeConnectionState()
+        updateConnectionState(latest)
+        logger.info(
+            "phone_workout_connection_refreshed supported=\(self.session.isSupported, privacy: .public) paired=\(self.session.isPaired, privacy: .public) installed=\(self.session.isWatchAppInstalled, privacy: .public) reachable=\(self.session.isReachable, privacy: .public)"
+        )
+        return latest
+    }
+
+    public func refreshWatchConnectionState() async -> WatchConnectionState {
+        refreshConnectionState()
     }
 
     public func observeSetCompleted() async -> AsyncStream<SetCompletedEvent> {
@@ -292,7 +327,14 @@ public actor PhoneWorkoutSessionManager: WorkoutSessionManaging {
         updateConnectionState(computeConnectionState())
     }
 
-    fileprivate func handleActivationCompleted() {
+    fileprivate func handleWatchStateChange() {
+        updateConnectionState(computeConnectionState())
+    }
+
+    fileprivate func handleActivationCompleted(succeeded: Bool) {
+        if succeeded {
+            isActivated = true
+        }
         updateConnectionState(computeConnectionState())
     }
 
@@ -383,6 +425,10 @@ extension PhoneWorkoutSessionManager: WatchConnectivitySessionDelegateHandling {
         Task { await self.handleReachabilityChange() }
     }
 
+    public nonisolated func sessionDidChangeWatchState() {
+        Task { await self.handleWatchStateChange() }
+    }
+
     public nonisolated func sessionDidReceiveMessage(_ dictionary: [String: Any]) {
         // Decode outside the actor. `WatchConnectivityMessage` is Sendable,
         // so it crosses the boundary safely; `[String: Any]` does not.
@@ -392,6 +438,21 @@ extension PhoneWorkoutSessionManager: WatchConnectivitySessionDelegateHandling {
         } catch {
             logger.info(
                 "phone_workout_bridge_decode_failed source=message reason=\(String(describing: error), privacy: .public)"
+            )
+            return
+        }
+        Task { await self.handleIncomingMessage(decoded) }
+    }
+
+    /// Decode and route a `WatchConnectivityMessage` payload delivered over a
+    /// mirrored `HKWorkoutSession` remote data channel (watchOS 10+ / iOS 17+).
+    public nonisolated func handleMirroredWorkoutData(_ data: Data) {
+        let decoded: WatchConnectivityMessage
+        do {
+            decoded = try WatchConnectivityCodec.decode(data)
+        } catch {
+            logger.info(
+                "phone_workout_bridge_decode_failed source=mirroredSession reason=\(String(describing: error), privacy: .public)"
             )
             return
         }
@@ -423,7 +484,8 @@ extension PhoneWorkoutSessionManager: WatchConnectivitySessionDelegateHandling {
                 "phone_workout_bridge_activation_failed error=\(error.localizedDescription, privacy: .private)"
             )
         }
-        Task { await self.handleActivationCompleted() }
+        let succeeded = error == nil
+        Task { await self.handleActivationCompleted(succeeded: succeeded) }
     }
 }
 
@@ -571,10 +633,15 @@ private final class DelegateShim: NSObject, WCSessionDelegate, @unchecked Sendab
     func sessionDidDeactivate(_ session: WCSession) {
         // Per Apple guidance re-activate to allow switching watches.
         WCSession.default.activate()
+        currentHandler()?.sessionDidChangeWatchState()
     }
 
     func sessionReachabilityDidChange(_ session: WCSession) {
         currentHandler()?.sessionDidChangeReachability(isReachable: session.isReachable)
+    }
+
+    func sessionWatchStateDidChange(_ session: WCSession) {
+        currentHandler()?.sessionDidChangeWatchState()
     }
 
     func session(_ session: WCSession, didReceiveMessage message: [String: Any]) {

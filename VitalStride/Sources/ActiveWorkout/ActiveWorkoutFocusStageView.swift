@@ -1,6 +1,7 @@
 // swiftlint:disable no_hardcoded_chinese
 import DesignKit
 import Foundation
+import HealthKitService
 import SwiftData
 import SwiftUI
 import VitalModels
@@ -74,6 +75,20 @@ struct HeartRateCadenceResolver: Sendable {
     static func resolvedBPM(liveText: String, simulatedBPM: Int) -> Int {
         bpm(from: liveText) ?? simulatedBPM
     }
+
+    static func resolvedLiveZone(
+        liveZone: WorkoutHeartRateZone?,
+        liveText: String,
+        maxHeartRate: Int = HeartRateZoneCalculator.defaultFallbackMaxHR
+    ) -> WorkoutHeartRateZone? {
+        if let liveZone {
+            return liveZone
+        }
+        guard let parsedBPM = bpm(from: liveText) else {
+            return nil
+        }
+        return HeartRateZoneDisplay.resolveZone(forBPM: parsedBPM, maxHeartRate: maxHeartRate)
+    }
 }
 
 struct ActiveWorkoutFocusStageView: View {
@@ -86,6 +101,10 @@ struct ActiveWorkoutFocusStageView: View {
     @Bindable var restTimer: RestTimerController
     let weightUnit: WeightUnit
     let heartRateText: String
+    var liveHeartRateZone: WorkoutHeartRateZone?
+    var maxHeartRate: Int = HeartRateZoneCalculator.defaultFallbackMaxHR
+    var canPresentWatchGuide: Bool = false
+    var onTapHeartRateGuide: (() -> Void)?
     let layoutVariant: FocusStageLayoutVariant
     let onAddExercise: () -> Void
     let onAddSet: () -> Void
@@ -111,6 +130,11 @@ struct ActiveWorkoutFocusStageView: View {
             stageMode: mode
         )
         let phase = FocusPetPhase.resolve(step: current, isCompleted: isCompleted, restPhase: restTimer.phase)
+        let resolvedLiveZone = HeartRateCadenceResolver.resolvedLiveZone(
+            liveZone: liveHeartRateZone,
+            liveText: heartRateText,
+            maxHeartRate: maxHeartRate
+        )
 
         ZStack(alignment: .top) {
             atmosphereBackground(palette: palette)
@@ -124,6 +148,9 @@ struct ActiveWorkoutFocusStageView: View {
                             workout: workout,
                             palette: palette,
                             heartRateText: heartRateText,
+                            liveHeartRateZone: resolvedLiveZone,
+                            canPresentWatchGuide: canPresentWatchGuide,
+                            onTapHeartRateGuide: onTapHeartRateGuide,
                             onOutline: onOutline
                         )
                         FocusHeroCard(
@@ -133,6 +160,7 @@ struct ActiveWorkoutFocusStageView: View {
                             layoutVariant: layoutVariant,
                             weightUnit: weightUnit,
                             heartRateText: heartRateText,
+                            liveHeartRateZone: resolvedLiveZone,
                             simulatedBPM: $simulatedBPM,
                             restTimer: restTimer,
                             onFocus: { nextSetID in
@@ -149,6 +177,7 @@ struct ActiveWorkoutFocusStageView: View {
                             layoutVariant: layoutVariant,
                             palette: palette,
                             heartRateText: heartRateText,
+                            liveHeartRateZone: resolvedLiveZone,
                             simulatedBPM: $simulatedBPM,
                             onFinish: onFinish
                         )
@@ -199,10 +228,14 @@ struct ActiveWorkoutFocusStageView: View {
 }
 
 private struct FocusStageHeader: View {
+    @Environment(\.theme) private var theme
     let step: FocusStep
     let workout: Workout
     let palette: FocusAtmosphereTheme
     let heartRateText: String
+    let liveHeartRateZone: WorkoutHeartRateZone?
+    let canPresentWatchGuide: Bool
+    let onTapHeartRateGuide: (() -> Void)?
     let onOutline: () -> Void
 
     var body: some View {
@@ -217,7 +250,7 @@ private struct FocusStageHeader: View {
                     .padding(.horizontal, 12)
                     .padding(.vertical, 6)
                     .background(
-                        Color(uiColor: .secondarySystemGroupedBackground).opacity(0.85),
+                        workoutSecondaryGroupedBackground.opacity(0.85),
                         in: Capsule()
                     )
                     .frame(minHeight: 44)
@@ -226,12 +259,14 @@ private struct FocusStageHeader: View {
 
                 Spacer(minLength: 8)
 
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     TimelineView(.periodic(from: workout.startDate, by: 1)) { context in
                         Text("⏱ \(elapsedText(at: context.date))")
+                            .lineLimit(1)
+                            .fixedSize(horizontal: true, vertical: false)
                     }
                     Text("·")
-                    Text("♥ \(heartRateText)")
+                    headerHeartRateView
                     let menuAvailability = SetRow.setTypeMenuAvailability(for: step.set.setType)
                     Menu {
                         Button(String(localized: "设为热身组", comment: "Set warmup menu item")) { step.set.setType = .warmup }
@@ -265,6 +300,43 @@ private struct FocusStageHeader: View {
                     setKindTag
                 }
             }
+        }
+    }
+
+    @ViewBuilder
+    private var headerHeartRateView: some View {
+        let content = HStack(alignment: .center, spacing: 4) {
+            Image(systemName: "heart.fill")
+                .font(.caption2)
+                .foregroundStyle(liveHeartRateZone != nil ? theme.heartAlert : Color.secondary)
+                .accessibilityHidden(true)
+            Text(heartRateText)
+                .foregroundStyle(liveHeartRateZone != nil ? Color.primary : Color.secondary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            if let liveHeartRateZone {
+                HeartRateZoneBadge(zone: liveHeartRateZone, isCompact: true)
+            }
+        }
+        if canPresentWatchGuide, let onTapHeartRateGuide, liveHeartRateZone == nil {
+            Button(action: onTapHeartRateGuide) {
+                content
+                    .padding(.vertical, 6)
+                    .padding(.horizontal, 4)
+                    .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel(String(localized: "心率", comment: "Heart rate a11y label"))
+            .accessibilityValue(heartRateText)
+            .accessibilityHint(
+                String(
+                    localized: "watch_guide.a11y.open_hint",
+                    defaultValue: "Double-tap to view Apple Watch connection and install guide",
+                    comment: "VoiceOver hint on disconnected/awaiting heart rate capsule"
+                )
+            )
+        } else {
+            content
         }
     }
 
@@ -321,6 +393,7 @@ private struct FocusHeroCard: View {
     let layoutVariant: FocusStageLayoutVariant
     let weightUnit: WeightUnit
     let heartRateText: String
+    let liveHeartRateZone: WorkoutHeartRateZone?
     @Binding var simulatedBPM: Int
     @Bindable var restTimer: RestTimerController
     let onFocus: (PersistentIdentifier?) -> Void
@@ -342,6 +415,7 @@ private struct FocusHeroCard: View {
             HeartRateCadenceSelector(
                 simulatedBPM: $simulatedBPM,
                 liveBPM: liveBPM,
+                liveZone: liveHeartRateZone,
                 effectiveBPM: effectiveBPM,
                 palette: palette
             )
@@ -576,6 +650,7 @@ private struct FocusCompletedCard: View {
     let layoutVariant: FocusStageLayoutVariant
     let palette: FocusAtmosphereTheme
     let heartRateText: String
+    let liveHeartRateZone: WorkoutHeartRateZone?
     @Binding var simulatedBPM: Int
     let onFinish: () -> Void
 
@@ -590,6 +665,7 @@ private struct FocusCompletedCard: View {
             HeartRateCadenceSelector(
                 simulatedBPM: $simulatedBPM,
                 liveBPM: liveBPM,
+                liveZone: liveHeartRateZone,
                 effectiveBPM: effectiveBPM,
                 palette: palette
             )
@@ -612,41 +688,54 @@ private struct FocusCompletedCard: View {
 }
 
 private struct HeartRateCadenceSelector: View {
+    @Environment(\.theme) private var theme
     @Binding var simulatedBPM: Int
     let liveBPM: Int?
+    let liveZone: WorkoutHeartRateZone?
     let effectiveBPM: Int
     let palette: FocusAtmosphereTheme
 
     var body: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
-            HStack(spacing: 5) {
-                ForEach([92, 136, 172], id: \.self) { bpm in
-                    Button {
-                        simulatedBPM = bpm
-                    } label: {
-                        Text("♥ \(bpm) \(bpm == 92 ? "舒缓" : bpm == 136 ? "燃脂" : "冲刺")")
-                            .font(.caption2.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(effectiveBPM == bpm ? palette.primaryTint : .secondary)
-                            .padding(.horizontal, 7)
-                            .frame(minHeight: 32)
-                            .background(
-                                effectiveBPM == bpm ? palette.primaryTint.opacity(0.16) : Color.primary.opacity(0.06),
-                                in: Capsule()
-                            )
+        HStack(alignment: .center, spacing: 8) {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 5) {
+                    ForEach([92, 136, 172], id: \.self) { bpm in
+                        Button {
+                            simulatedBPM = bpm
+                        } label: {
+                            Text("♥ \(bpm) \(bpm == 92 ? "舒缓" : bpm == 136 ? "燃脂" : "冲刺")")
+                                .font(.caption2.monospacedDigit().weight(.semibold))
+                                .foregroundStyle(effectiveBPM == bpm ? palette.primaryTint : .secondary)
+                                .padding(.horizontal, 7)
+                                .frame(minHeight: 32)
+                                .background(
+                                    effectiveBPM == bpm ? palette.primaryTint.opacity(0.16) : Color.primary.opacity(0.06),
+                                    in: Capsule()
+                                )
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(liveBPM != nil)
                     }
-                    .buttonStyle(.plain)
-                    .disabled(liveBPM != nil)
                 }
             }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(alignment: .trailing) {
+            .frame(maxWidth: .infinity, alignment: .leading)
+
             if let liveBPM {
-                Text("实测 \(liveBPM)")
-                    .font(.caption2.monospacedDigit().weight(.bold))
-                    .foregroundStyle(palette.primaryTint)
-                    .padding(.leading, 5)
-                    .background(Color(uiColor: .secondarySystemGroupedBackground))
+                HStack(alignment: .center, spacing: 5) {
+                    Image(systemName: "heart.fill")
+                        .font(.caption2)
+                        .foregroundStyle(theme.heartAlert)
+                        .accessibilityHidden(true)
+                    Text("\(liveBPM)")
+                        .font(.caption.monospacedDigit().weight(.bold))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .fixedSize(horizontal: true, vertical: false)
+                    if let liveZone {
+                        HeartRateZoneBadge(zone: liveZone, isCompact: false)
+                    }
+                }
+                .fixedSize(horizontal: true, vertical: false)
             }
         }
         .accessibilityElement(children: .contain)

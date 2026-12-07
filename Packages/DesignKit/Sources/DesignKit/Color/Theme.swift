@@ -28,8 +28,40 @@ public struct Theme: Sendable {
     public var onAccent: Color { primary.onPrimary }
     public var interactiveAccent: Color { primary.interactiveFill }
     public var onInteractiveAccent: Color { primary.onInteractiveFill }
+    public var interactiveFill: Color { primary.interactiveFill }
+    public var onInteractiveFill: Color { primary.onInteractiveFill }
     public var accentSubtle: Color { primary.primarySubtle }
     public var critical: Color { danger }
+
+    // Solid caution / secondary pause interactive tokens.
+    public var cautionInteractiveFill: Color { Semantic.cautionInteractiveFill }
+    public var onCautionInteractiveFill: Color { Semantic.onCautionInteractiveFill }
+    public var secondaryActionFill: Color { Semantic.secondaryActionFill }
+
+    // Cross-platform Watch OLED dual-layer basalt surfaces, inks, and accent.
+    public var watchCanvas: Color { Neutral.watchOLED.bg }
+    public var watchCard: Color { Neutral.watchOLED.card }
+    public var watchSlot: Color { Neutral.watchOLED.inner }
+    public var watchInner: Color { Neutral.watchOLED.inner }
+    public var watchTrack: Color { Neutral.watchOLED.border }
+    public var watchText1: Color { Neutral.watchOLED.text1 }
+    public var watchText2: Color { Neutral.watchOLED.text2 }
+    public var watchText3: Color { Neutral.watchOLED.text3 }
+    public var watchAccent: Color { Color(hex: "#87CED2") }
+
+    // Heart icon & critical alert tokens.
+    public var heartAccent: Color { Semantic.heartAccent }
+    public var heartAlert: Color { Semantic.heartAlert }
+    public var heartIcon: Color { Semantic.heartIcon }
+    public var heartAlertText: Color {
+        isDynamic
+            ? makeDynamicColor(
+                light: Semantic.heartAlertText(isDark: false),
+                dark: Semantic.heartAlertText(isDark: true)
+            )
+            : Semantic.heartAlertText(isDark: isDark)
+    }
+
     public var success: Color {
         isDynamic
             ? makeDynamicColor(light: Semantic.success(isDark: false), dark: Semantic.success(isDark: true))
@@ -78,6 +110,44 @@ public struct Theme: Sendable {
 
     /// Chart color by index, wrapping the 8-stop palette.
     public func chart(_ i: Int) -> Color { charts[i % charts.count] }
+
+    /// Adaptive heart rate zone color for zones 1...5 (defaults to current theme's `isDark`).
+    public func heartRateZoneColor(_ zone: Int, isDark overrideIsDark: Bool? = nil) -> Color {
+        if let overrideIsDark {
+            return Semantic.heartRateZoneColor(zone, isDark: overrideIsDark)
+        }
+        if isDynamic {
+            return makeDynamicColor(
+                light: Semantic.heartRateZoneColor(zone, isDark: false),
+                dark: Semantic.heartRateZoneColor(zone, isDark: true)
+            )
+        }
+        return Semantic.heartRateZoneColor(zone, isDark: isDark)
+    }
+
+    /// Readable foreground color for a heart rate zone pill/badge in the current color scheme.
+    public func heartRateZoneForeground(_ zone: Int) -> Color {
+        heartRateZoneColor(zone)
+    }
+
+    /// Subtle translucent pill fill for a heart rate zone (0.18 for Z1-Z4, 0.20 for Z5).
+    public func heartRateZoneBackground(_ zone: Int) -> Color {
+        let clamped = Semantic.clampedHeartRateZone(zone)
+        let opacity: Double = clamped == 5 ? 0.20 : 0.18
+        return Semantic.heartRateZoneCoreColor(clamped).opacity(opacity)
+    }
+
+    /// Pill border color for a heart rate zone (0.40 for Z1-Z2, 0.42 for Z3-Z4, 0.45 for Z5).
+    public func heartRateZoneBorder(_ zone: Int) -> Color {
+        let clamped = Semantic.clampedHeartRateZone(zone)
+        let opacity: Double
+        switch clamped {
+        case 1, 2: opacity = 0.40
+        case 3, 4: opacity = 0.42
+        default: opacity = 0.45
+        }
+        return Semantic.heartRateZoneCoreColor(clamped).opacity(opacity)
+    }
 }
 
 // MARK: - Design tokens (shape, spacing, type) — one language, all platforms
@@ -155,7 +225,12 @@ private struct ThemeResolver: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        let theme = Theme(seed: seed, neutral: neutral, isDark: scheme == .dark)
+        #if os(watchOS)
+        let resolvedDark = true
+        #else
+        let resolvedDark = scheme == .dark
+        #endif
+        let theme = Theme(seed: seed, neutral: neutral, isDark: resolvedDark)
         content
             .environment(\.theme, theme)
             .background(theme.neutrals.bg)

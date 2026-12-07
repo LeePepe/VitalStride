@@ -65,6 +65,13 @@ public protocol HealthStoreProviding: Sendable {
     /// Best-effort request to launch/wake the paired Apple Watch workout app
     /// with a strength-training configuration.
     func startWatchApp(with workoutConfiguration: HKWorkoutConfiguration) async throws
+
+    /// Read the user's birth year from HealthKit characteristics if available
+    /// and authorized. Returns `nil` silently when unavailable or unauthorized.
+    ///
+    /// Privacy (Constitution §I): Callers MUST NOT log, cache, or transmit the
+    /// returned birth year or any age/maxHeartRate derived from it.
+    func fetchBirthYear() -> Int?
 }
 
 public struct AnchoredQueryResult: Sendable {
@@ -102,6 +109,8 @@ extension HealthStoreProviding {
     }
 
     public func startWatchApp(with workoutConfiguration: HKWorkoutConfiguration) async throws {}
+
+    public func fetchBirthYear() -> Int? { nil }
 }
 
 // MARK: - HKHealthStore Conformance
@@ -256,6 +265,11 @@ extension HKHealthStore: HealthStoreProviding {
         let workout = try await builder.finishWorkout()
         return workout?.uuid.uuidString
     }
+
+    public func fetchBirthYear() -> Int? {
+        guard Self.isHealthDataAvailable() else { return nil }
+        return (try? dateOfBirthComponents())?.year
+    }
 }
 
 // MARK: - HealthKitService
@@ -271,32 +285,38 @@ public final class HealthKitService: Sendable {
         HKWorkoutType.workoutType(),
     ]
 
-    public static let readTypes: Set<HKObjectType> = [
-        HKQuantityType(.heartRate),
-        HKQuantityType(.stepCount),
-        HKQuantityType(.bodyMass),
-        HKQuantityType(.activeEnergyBurned),
-        HKCategoryType(.sleepAnalysis),
-        HKQuantityType(.basalEnergyBurned),
-        HKQuantityType(.distanceWalkingRunning),
-        HKQuantityType(.distanceCycling),
-        HKQuantityType(.appleExerciseTime),
-        HKQuantityType(.appleStandTime),
-        HKQuantityType(.flightsClimbed),
-        HKQuantityType(.bodyFatPercentage),
-        HKQuantityType(.leanBodyMass),
-        HKQuantityType(.height),
-        HKQuantityType(.bodyMassIndex),
-        HKQuantityType(.restingHeartRate),
-        HKQuantityType(.heartRateVariabilitySDNN),
-        HKQuantityType(.vo2Max),
-        HKQuantityType(.dietaryEnergyConsumed),
-        HKQuantityType(.dietaryProtein),
-        HKQuantityType(.dietaryCarbohydrates),
-        HKQuantityType(.dietaryFatTotal),
-        HKQuantityType(.dietaryWater),
-        HKWorkoutType.workoutType(),
-    ]
+    public static let readTypes: Set<HKObjectType> = {
+        var types: Set<HKObjectType> = [
+            HKQuantityType(.heartRate),
+            HKQuantityType(.stepCount),
+            HKQuantityType(.bodyMass),
+            HKQuantityType(.activeEnergyBurned),
+            HKCategoryType(.sleepAnalysis),
+            HKQuantityType(.basalEnergyBurned),
+            HKQuantityType(.distanceWalkingRunning),
+            HKQuantityType(.distanceCycling),
+            HKQuantityType(.appleExerciseTime),
+            HKQuantityType(.appleStandTime),
+            HKQuantityType(.flightsClimbed),
+            HKQuantityType(.bodyFatPercentage),
+            HKQuantityType(.leanBodyMass),
+            HKQuantityType(.height),
+            HKQuantityType(.bodyMassIndex),
+            HKQuantityType(.restingHeartRate),
+            HKQuantityType(.heartRateVariabilitySDNN),
+            HKQuantityType(.vo2Max),
+            HKQuantityType(.dietaryEnergyConsumed),
+            HKQuantityType(.dietaryProtein),
+            HKQuantityType(.dietaryCarbohydrates),
+            HKQuantityType(.dietaryFatTotal),
+            HKQuantityType(.dietaryWater),
+            HKWorkoutType.workoutType(),
+        ]
+        if let dobType = HKObjectType.characteristicType(forIdentifier: .dateOfBirth) {
+            types.insert(dobType)
+        }
+        return types
+    }()
 
     public init(
         healthStore: any HealthStoreProviding = HKHealthStore(),
@@ -994,6 +1014,38 @@ public final class HealthKitService: Sendable {
             logger.info("hk_start_watch_app status=failed")
             return false
         }
+    }
+
+    // MARK: - Heart Rate Zone Calibration
+
+    /// Resolve the user's estimated maximum heart rate (`220 - age` clamped to
+    /// `110...210`) from HealthKit date-of-birth when available and authorized,
+    /// silently falling back to `HeartRateZoneCalculator.defaultFallbackMaxHR`
+    /// (`190` BPM) otherwise.
+    ///
+    /// Privacy (Constitution §I): NEVER logs, caches, or persists birth year,
+    /// age, or the derived maximum heart rate value.
+    public func resolveUserMaxHeartRate(
+        referenceDate: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Int {
+        guard type(of: healthStore).isHealthDataAvailable else {
+            return HeartRateZoneCalculator.defaultFallbackMaxHR
+        }
+        let birthYear = healthStore.fetchBirthYear()
+        let currentYear = calendar.component(.year, from: referenceDate)
+        return HeartRateZoneCalculator.maxHeartRate(
+            birthYear: birthYear,
+            currentYear: currentYear
+        )
+    }
+
+    /// Convenience overload matching `now:` parameter naming.
+    public func resolveUserMaxHeartRate(
+        now: Date,
+        calendar: Calendar = .current
+    ) -> Int {
+        resolveUserMaxHeartRate(referenceDate: now, calendar: calendar)
     }
 
     // MARK: - Workout Session

@@ -55,7 +55,7 @@ public struct WatchProgressDisplay: Sendable, Equatable {
 }
 
 /// Next-set descriptor consumed by the next-set modules (fullInfo /
-/// nextFocus / list). Nil ⇒ "自由训练 / no plan"; the module layer
+/// nextFocus / list). Nil ⇒ freeform / no plan; the module layer
 /// switches presentation accordingly.
 public struct WatchNextSetDisplay: Sendable, Equatable, Identifiable {
     /// Corresponds to `WorkoutStateSnapshot.PlannedSet.id`.
@@ -72,7 +72,7 @@ public struct WatchNextSetDisplay: Sendable, Equatable, Identifiable {
     /// value here for the module layer to format is acceptable.
     public let targetWeightKg: Double?
     /// True when this is the final set of the final exercise — CTA
-    /// flips to "完成训练" (module layer decides that copy).
+    /// flips to finish-workout copy (module layer decides that copy).
     public let isLastSetOfWorkout: Bool
 
     public init(

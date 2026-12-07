@@ -348,6 +348,7 @@ final class FakeWCSession: WatchConnectivitySessionProviding, @unchecked Sendabl
     private var _isPaired = true
     private var _isWatchAppInstalled = true
     private var _isReachable = false
+    private var _autoActivateOnActivateCall = true
     private weak var handler: (any WatchConnectivitySessionDelegateHandling)?
     private(set) var sentApplicationContexts: [[String: Any]] = []
     private(set) var sentMessages: [[String: Any]] = []
@@ -375,8 +376,16 @@ final class FakeWCSession: WatchConnectivitySessionProviding, @unchecked Sendabl
         }
     }
 
+    func setAutoActivate(_ value: Bool) {
+        lock.withLock { _autoActivateOnActivateCall = value }
+    }
+
     func activate() {
-        lock.withLock { activateCallCount += 1 }
+        let shouldFireActivation = lock.withLock { () -> Bool in
+            activateCallCount += 1
+            return _autoActivateOnActivateCall
+        }
+        guard shouldFireActivation else { return }
         let handler = lock.withLock { self.handler }
         handler?.sessionDidActivate(
             isSupported: isSupported,
@@ -424,6 +433,16 @@ final class FakeWCSession: WatchConnectivitySessionProviding, @unchecked Sendabl
         set(isReachable: reachable)
         let handler = lock.withLock { self.handler }
         handler?.sessionDidChangeReachability(isReachable: reachable)
+    }
+
+    func simulateWatchStateChange(
+        isPaired: Bool? = nil,
+        isWatchAppInstalled: Bool? = nil,
+        isReachable: Bool? = nil
+    ) {
+        set(isPaired: isPaired, isWatchAppInstalled: isWatchAppInstalled, isReachable: isReachable)
+        let handler = lock.withLock { self.handler }
+        handler?.sessionDidChangeWatchState()
     }
 }
 
@@ -550,7 +569,73 @@ struct PhoneConnectionStateTests {
         #expect(summary == "supported_1_paired_1_installed_0_reachable_0")
         let protocolSummary = await (manager as any WorkoutSessionManaging).watchConnectivityDiagnosticsSummary()
         #expect(protocolSummary == "supported_1_paired_1_installed_0_reachable_0")
-        #expect( await NoopWorkoutSessionManager().watchConnectivityDiagnosticsSummary() == nil)
+        let protocolDiagnostics = await (manager as any WorkoutSessionManaging).watchConnectivityDiagnostics()
+        #expect(protocolDiagnostics == snapshot)
+        #expect(await NoopWorkoutSessionManager().watchConnectivityDiagnosticsSummary() == nil)
+        #expect(await NoopWorkoutSessionManager().watchConnectivityDiagnostics() == nil)
+    }
+
+    @Test("sessionDidChangeWatchState recomputes and streams transitions (.notInstalled -> .unreachable -> .reachable)")
+    func watchStateChangeStreamsTransitions() async {
+        let fake = FakeWCSession()
+        fake.set(isSupported: true, isPaired: true, isWatchAppInstalled: false, isReachable: false)
+        let manager = PhoneWorkoutSessionManager(session: fake)
+
+        let stream = await manager.observeConnectionState()
+        var iterator = stream.makeAsyncIterator()
+        #expect(await iterator.next() == .notInstalled)
+
+        // User installs Watch App on paired Apple Watch (still asleep/unreachable)
+        fake.simulateWatchStateChange(isWatchAppInstalled: true, isReachable: false)
+        #expect(await iterator.next() == .unreachable)
+
+        // Watch wakes / becomes reachable
+        fake.simulateWatchStateChange(isWatchAppInstalled: true, isReachable: true)
+        #expect(await iterator.next() == .reachable)
+    }
+
+    @Test("observeConnectionState late subscriber receives freshly computed state and activates when not yet activated")
+    func lateSubscriberReceivesFreshLiveStateAndActivates() async {
+        let fake = FakeWCSession()
+        fake.setAutoActivate(false)
+        fake.set(isSupported: true, isPaired: true, isWatchAppInstalled: false, isReachable: false)
+        let manager = PhoneWorkoutSessionManager(session: fake)
+        let initialActivateCount = fake.activateCallCount
+        #expect(initialActivateCount == 1)
+
+        // Underlying session state changes without a delegate callback arriving yet.
+        fake.set(isWatchAppInstalled: true, isReachable: true)
+
+        let stream = await manager.observeConnectionState()
+        var iterator = stream.makeAsyncIterator()
+        let first = await iterator.next()
+        #expect(first == .reachable)
+        #expect(fake.activateCallCount == 2)
+    }
+
+    @Test("refreshConnectionState and refreshWatchConnectionState activate, recompute, and broadcast changes")
+    func refreshConnectionStateActivatesAndBroadcasts() async {
+        let fake = FakeWCSession()
+        fake.set(isSupported: true, isPaired: true, isWatchAppInstalled: false, isReachable: false)
+        let manager = PhoneWorkoutSessionManager(session: fake)
+
+        let stream = await manager.observeConnectionState()
+        var iterator = stream.makeAsyncIterator()
+        #expect(await iterator.next() == .notInstalled)
+
+        let activatesBefore = fake.activateCallCount
+        fake.set(isWatchAppInstalled: true, isReachable: false)
+        let refreshedDirect = await manager.refreshConnectionState()
+        #expect(refreshedDirect == .unreachable)
+        #expect(fake.activateCallCount == activatesBefore + 1)
+        #expect(await iterator.next() == .unreachable)
+
+        fake.set(isWatchAppInstalled: true, isReachable: true)
+        let refreshedViaProtocol = await (manager as any WorkoutSessionManaging).refreshWatchConnectionState()
+        #expect(refreshedViaProtocol == .reachable)
+        #expect(await iterator.next() == .reachable)
+
+        #expect(await NoopWorkoutSessionManager().refreshWatchConnectionState() == .unsupported)
     }
 }
 
@@ -624,6 +709,26 @@ struct PhoneHRForwardingTests {
         fake.simulateIncomingMessage(["envelope": Data("nonsense".utf8)])
         // Reaching this line without a crash is the assertion.
         #expect(Bool(true))
+    }
+
+    @Test("Mirrored workout session Data forwards live HR and drops malformed bytes")
+    func mirroredWorkoutDataForwardsLiveHR() async throws {
+        let fake = FakeWCSession()
+        fake.set(isReachable: false)
+        let manager = PhoneWorkoutSessionManager(session: fake)
+        try await manager.startSession()
+
+        let stream = await manager.observeLiveWorkoutHeartRate()
+        manager.handleMirroredWorkoutData(Data("invalid".utf8))
+
+        let ts = Date(timeIntervalSince1970: 1_700_005_500)
+        let payload = LiveHeartRatePayload(bpm: 148, timestamp: ts, sourceName: "Apple Watch")
+        let encoded = try WatchConnectivityCodec.encode(.liveHeartRate(payload))
+        manager.handleMirroredWorkoutData(encoded)
+
+        var iterator = stream.makeAsyncIterator()
+        let received = await iterator.next()
+        #expect(received == payload)
     }
 }
 

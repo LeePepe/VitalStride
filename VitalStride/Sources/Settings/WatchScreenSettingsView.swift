@@ -167,36 +167,184 @@ final class WatchScreenSettingsModel: ObservableObject {
 
 struct WatchScreenSettingsView: View {
     @Environment(\.theme) private var theme
+    @Environment(\.healthKitService) private var healthKitService
     @StateObject private var model: WatchScreenSettingsModel
+    @State private var connectionState: WatchConnectionState
+    @State private var connectionDiagnostics: WatchConnectivityDiagnostics?
+    @State private var isCheckingConnection = false
+    @State private var showingConnectionGuide = false
+
+    private let injectedActions: WatchConnectionActions?
 
     /// Production initializer. Callers inject the push seam so the
     /// screen doesn't take a hard dependency on `HealthKitService` and
     /// tests can substitute a recorder.
-    init(pusher: @escaping WatchScreenConfigPusher) {
+    init(
+        pusher: @escaping WatchScreenConfigPusher,
+        initialConnectionState: WatchConnectionState = .notPaired,
+        connectionActions: WatchConnectionActions? = nil
+    ) {
         _model = StateObject(
             wrappedValue: WatchScreenSettingsModel(pusher: pusher)
         )
+        _connectionState = State(initialValue: initialConnectionState)
+        self.injectedActions = connectionActions
     }
 
     /// Preview / test initializer with a fully-constructed model.
-    init(model: WatchScreenSettingsModel) {
+    init(
+        model: WatchScreenSettingsModel,
+        initialConnectionState: WatchConnectionState = .notPaired,
+        connectionActions: WatchConnectionActions? = nil
+    ) {
         _model = StateObject(wrappedValue: model)
+        _connectionState = State(initialValue: initialConnectionState)
+        self.injectedActions = connectionActions
+    }
+
+    private var effectiveConnectionActions: WatchConnectionActions {
+        injectedActions ?? WatchConnectionActions.live(healthKitService: healthKitService)
     }
 
     var body: some View {
         Form {
+            connectionSection
             presetSection
             modulesSection
         }
         .navigationTitle(
             String(
                 localized: "settings.watchScreen.title",
+                defaultValue: "Watch Workout Screen",
                 comment: "iOS Settings → Training → Watch in-workout screen nav title"
             )
         )
-        #if !os(macOS)
+        #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .sheet(isPresented: $showingConnectionGuide) {
+            WatchConnectionGuideSheet(
+                initialState: connectionState,
+                initialDiagnostics: connectionDiagnostics,
+                actions: effectiveConnectionActions,
+                onStateUpdated: { updated in
+                    connectionState = updated
+                }
+            )
+            .presentationDetents([.medium, .large])
+        }
+        .task {
+            await refreshConnectionSnapshot()
+        }
+    }
+
+    private var connectionSection: some View {
+        let guide = WatchConnectionGuideModel(
+            connectionState: connectionState,
+            diagnostics: connectionDiagnostics
+        )
+        let badgeColor = statusColor(for: guide.statusBadgeStatus)
+        return Section(
+            header: Text(
+                String(
+                    localized: "settings.watchScreen.connection.header",
+                    defaultValue: "Apple Watch Connection",
+                    comment: "Section header for Apple Watch connection status in WatchScreenSettingsView"
+                )
+            )
+        ) {
+            HStack(spacing: 8) {
+                Label(
+                    String(
+                        localized: "settings.watchScreen.connection.status",
+                        defaultValue: "Status",
+                        comment: "Label for current Apple Watch connection status row"
+                    ),
+                    systemImage: "applewatch.radiowaves.left.and.right"
+                )
+                .tint(theme.primary.primary)
+
+                Spacer()
+
+                Text(guide.statusBadgeTitle)
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(badgeColor)
+                    .lineLimit(1)
+                    .padding(.horizontal, 8)
+                    .padding(.vertical, 4)
+                    .background(badgeColor.opacity(0.14), in: Capsule())
+                    .overlay {
+                        Capsule()
+                            .strokeBorder(badgeColor.opacity(0.32), lineWidth: 1)
+                    }
+            }
+            .accessibilityElement(children: .combine)
+            .accessibilityIdentifier("settings_watch_connection_status_row")
+
+            Button {
+                Task { await retryConnectionCheck() }
+            } label: {
+                HStack(spacing: 8) {
+                    Label(
+                        String(
+                            localized: "settings.watchScreen.connection.recheck",
+                            defaultValue: "Re-check Connection",
+                            comment: "Button to re-check Apple Watch connection state"
+                        ),
+                        systemImage: "arrow.clockwise"
+                    )
+                    .tint(theme.primary.primary)
+                    Spacer()
+                    if isCheckingConnection {
+                        ProgressView()
+                    }
+                }
+            }
+            .disabled(isCheckingConnection)
+            .accessibilityIdentifier("settings_watch_connection_recheck_button")
+
+            Button {
+                showingConnectionGuide = true
+            } label: {
+                HStack(spacing: 8) {
+                    Label(
+                        String(
+                            localized: "settings.watchScreen.connection.guide",
+                            defaultValue: "Troubleshooting & Install Guide",
+                            comment: "Button to open WatchConnectionGuideSheet from WatchScreenSettingsView"
+                        ),
+                        systemImage: "questionmark.circle"
+                    )
+                    .tint(theme.primary.primary)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(theme.tertiaryForeground)
+                        .accessibilityHidden(true)
+                }
+            }
+            .accessibilityIdentifier("settings_watch_connection_guide_button")
+        }
+    }
+
+    private func retryConnectionCheck() async {
+        await refreshConnectionSnapshot()
+    }
+
+    private func refreshConnectionSnapshot() async {
+        isCheckingConnection = true
+        let snapshot = await effectiveConnectionActions.loadSnapshot()
+        connectionState = snapshot.state
+        connectionDiagnostics = snapshot.diagnostics
+        isCheckingConnection = false
+    }
+
+    private func statusColor(for status: WatchConnectionGuideModel.CheckStatus) -> Color {
+        switch status {
+        case .ok: return theme.success
+        case .warning: return theme.warning
+        default: return theme.heartAlertText
+        }
     }
 
     private var presetSection: some View {
@@ -380,9 +528,24 @@ extension WatchScreenConfig.Module {
 
 #Preview("Default") {
     NavigationStack {
-        WatchScreenSettingsView(pusher: { _ in })
+        WatchScreenSettingsView(
+            pusher: { _ in },
+            initialConnectionState: .notInstalled,
+            connectionActions: WatchConnectionActions(
+                loadSnapshot: {
+                    WatchConnectionCheckSnapshot(state: .notInstalled, diagnostics: nil)
+                },
+                recheckAndWake: {
+                    WatchConnectionRefreshOutcome(
+                        state: .notInstalled,
+                        diagnostics: nil,
+                        didWakeWatchApp: false
+                    )
+                }
+            )
+        )
     }
-    .designThemePreview()
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
 }
 
 #Preview("HR Focus") {
@@ -400,8 +563,21 @@ extension WatchScreenConfig.Module {
                     return defaults
                 }(),
                 pusher: { _ in }
+            ),
+            initialConnectionState: .reachable,
+            connectionActions: WatchConnectionActions(
+                loadSnapshot: {
+                    WatchConnectionCheckSnapshot(state: .reachable, diagnostics: nil)
+                },
+                recheckAndWake: {
+                    WatchConnectionRefreshOutcome(
+                        state: .reachable,
+                        diagnostics: nil,
+                        didWakeWatchApp: true
+                    )
+                }
             )
         )
     }
-    .designThemePreview()
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
 }
