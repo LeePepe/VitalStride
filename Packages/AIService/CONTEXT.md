@@ -16,9 +16,9 @@ red_lines:
 roles:
   Types:   [Models, AIProvider, AIAnalysisResponse, DataAnalysis, TrainingRecommendation, OverviewInsight, AIServiceError, AITaskKind, RoutingSignal, ShadowSignal, FourLayerModels]
   Repo:    [KeychainHelper]
-  Service: [AIProviderChain, ZhipuProvider, AppleIntelligenceProvider, AIRouter, AIRoutingBandit, RatioShadowSampler, OpenAICompatibleProvider, JevGatewayProvider, DeterministicFourLayerEngine, FourLayerAdviceEngine, UserAIModelConfiguration]
+  Service: [AIProviderChain, ZhipuProvider, AppleIntelligenceProvider, AIRouter, AIRoutingBandit, RatioShadowSampler, OpenAICompatibleProvider, JevGatewayProvider, DeterministicFourLayerEngine, FourLayerAdviceEngine, UserAIModelConfiguration, JevArenaCoordinator]
 test: swift test --package-path Packages/AIService
-owns: [AIProvider, AIProviderChain, ZhipuProvider, AppleIntelligenceProvider, OpenAICompatibleProvider, JevGatewayProvider, DeterministicFourLayerEngine, FourLayerAdviceEngine, AIRouter, AIRoutingBandit, RatioShadowSampler]
+owns: [AIProvider, AIProviderChain, ZhipuProvider, AppleIntelligenceProvider, OpenAICompatibleProvider, JevGatewayProvider, DeterministicFourLayerEngine, FourLayerAdviceEngine, AIRouter, AIRoutingBandit, RatioShadowSampler, JevArenaCoordinator]
 ---
 
 # AIService Context

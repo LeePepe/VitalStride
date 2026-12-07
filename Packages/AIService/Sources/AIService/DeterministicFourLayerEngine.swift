@@ -1,9 +1,143 @@
 import Foundation
+import MicroRSIKit
+
+public struct AttributedFourLayerReport: Sendable, Equatable {
+    public let report: HolisticFourLayerReport
+    public let formattedInstincts: String
+    public let attributionPills: [AttributionPill]
+
+    public init(
+        report: HolisticFourLayerReport,
+        formattedInstincts: String,
+        attributionPills: [AttributionPill]
+    ) {
+        self.report = report
+        self.formattedInstincts = formattedInstincts
+        self.attributionPills = attributionPills
+    }
+}
 
 /// Coaching heuristics, not medical assessment. Missing observations contribute
 /// a cautious 40 rather than a fictitious perfect recovery score.
 public struct DeterministicFourLayerEngine: AIProvider, Sendable {
     public init() {}
+
+    public func makeReport(
+        from snapshot: PhysiologicalSnapshot,
+        generatedAt: Date? = nil,
+        instinctSnapshot: InstinctSnapshot,
+        sessionID: String? = nil
+    ) -> HolisticFourLayerReport {
+        makeAttributedReport(
+            from: snapshot,
+            generatedAt: generatedAt,
+            instinctSnapshot: instinctSnapshot,
+            sessionID: sessionID
+        ).report
+    }
+
+    public func makeAttributedReport(
+        from snapshot: PhysiologicalSnapshot,
+        generatedAt: Date? = nil,
+        instinctSnapshot: InstinctSnapshot,
+        sessionID: String? = nil
+    ) -> AttributedFourLayerReport {
+        let reportDate = generatedAt ?? snapshot.generatedAt
+        let base = makeReport(from: snapshot, generatedAt: reportDate)
+        let formatted = PromptInstinctFormatter.formatTopActive(
+            instinctSnapshot,
+            now: reportDate,
+            sessionID: sessionID,
+            limit: 3,
+            maxCharacters: 240
+        )
+        guard !formatted.isEmpty else {
+            return AttributedFourLayerReport(
+                report: base,
+                formattedInstincts: "",
+                attributionPills: []
+            )
+        }
+
+        let topActive = Self.rankedTopActiveInstincts(
+            in: instinctSnapshot,
+            now: reportDate,
+            sessionID: sessionID,
+            limit: 3
+        )
+        let pills = AppliedRuleSanitizer.sanitize(
+            llmRuleIDs: topActive.map(\.id),
+            candidateRules: topActive
+        )
+        let lines = formatted
+            .split(separator: "\n")
+            .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .filter { !$0.isEmpty }
+
+        let l3 = L3ReadinessAndCycleInsight(
+            readinessScore: base.l3.readinessScore,
+            autonomicScore: base.l3.autonomicScore,
+            sleepRestorationScore: base.l3.sleepRestorationScore,
+            fatigueBalanceScore: base.l3.fatigueBalanceScore,
+            mesocyclePhase: base.l3.mesocyclePhase,
+            recommendedIntensityCap: base.l3.recommendedIntensityCap,
+            contributingInsights: base.l3.contributingInsights + lines
+        )
+
+        var mergedActions = base.l4.prioritizedActions
+        if let firstLine = lines.first {
+            let preferenceAction = "Honor preference: \(firstLine.replacingOccurrences(of: "• ", with: ""))"
+            if mergedActions.count >= 3 {
+                mergedActions[2] = preferenceAction
+            } else {
+                mergedActions.append(preferenceAction)
+            }
+        }
+        let l4 = L4HolisticNorthStarInsight(
+            northStarScore: base.l4.northStarScore,
+            directive: "\(base.l4.directive) Active preferences applied (\(pills.count)).",
+            prioritizedActions: Array(mergedActions.prefix(3))
+        )
+
+        let report = HolisticFourLayerReport(
+            l1: base.l1,
+            l2: base.l2,
+            l3: l3,
+            l4: l4,
+            generatedAt: base.generatedAt
+        )
+        return AttributedFourLayerReport(
+            report: report,
+            formattedInstincts: formatted,
+            attributionPills: pills
+        )
+    }
+
+    private static func rankedTopActiveInstincts(
+        in snapshot: InstinctSnapshot,
+        now: Date,
+        sessionID: String?,
+        limit: Int
+    ) -> [InstinctRecord] {
+        Array(
+            InstinctReducer.activeInstincts(in: snapshot, now: now, sessionID: sessionID)
+                .sorted { lhs, rhs in
+                    if lhs.source != rhs.source {
+                        return lhs.source == .userExplicit
+                    }
+                    let lhsConfidence = InstinctReducer.decayedConfidence(for: lhs, now: now)
+                    let rhsConfidence = InstinctReducer.decayedConfidence(for: rhs, now: now)
+                    if lhsConfidence != rhsConfidence {
+                        return lhsConfidence > rhsConfidence
+                    }
+                    if lhs.updatedAt != rhs.updatedAt {
+                        return lhs.updatedAt > rhs.updatedAt
+                    }
+                    return lhs.id < rhs.id
+                }
+                .prefix(limit)
+        )
+    }
 
     public func makeReport(from snapshot: PhysiologicalSnapshot, generatedAt: Date? = nil) -> HolisticFourLayerReport {
         let rules = FourLayerRules(snapshot: snapshot)
