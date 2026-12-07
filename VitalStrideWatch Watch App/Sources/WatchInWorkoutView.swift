@@ -29,12 +29,86 @@ import SwiftUI
 
 struct WatchInWorkoutView: View {
     @ObservedObject var viewModel: WatchWorkoutViewModel
+    var onSessionEnded: @MainActor () -> Void = {}
+
+    @State private var horizontalTab: WatchHorizontalTab = .workout
+    @State private var verticalPage: WatchVerticalPage = .currentSet
 
     var body: some View {
-        WatchInWorkoutCore(
+        WatchDualAxisWorkoutView(
             display: viewModel.display,
-            onCompleteSet: { viewModel.sendCompleteSet() }
+            horizontalTab: $horizontalTab,
+            verticalPage: $verticalPage,
+            onCompleteSet: { viewModel.sendCompleteSet() },
+            onTogglePauseResume: { viewModel.togglePauseResume() },
+            onConfirmEndAndSave: {
+                let notifyEnded = onSessionEnded
+                viewModel.endAndSaveWorkout(onEnded: notifyEnded)
+            }
         )
+    }
+}
+
+/// Dual-axis watchOS workout container:
+/// - Outer horizontal `TabView`: leading anti-mis-touch Controls page
+///   (`.controls = 0`) + main workout column (`.workout = 1`, default).
+/// - Inner vertical `TabView` (`.tabViewStyle(.verticalPage)`):
+///   Page 1 Current Set & Rest Countdown, Page 2 Z1–Z5 Spectrum & Active kcal,
+///   Page 3 Total Progress Ring & Up Next.
+struct WatchDualAxisWorkoutView: View {
+    @Environment(\.theme) private var theme
+    let display: WatchWorkoutDisplayState
+    @Binding var horizontalTab: WatchHorizontalTab
+    @Binding var verticalPage: WatchVerticalPage
+    var onCompleteSet: () -> Void = {}
+    var onTogglePauseResume: () -> Void = {}
+    var onConfirmEndAndSave: () -> Void = {}
+
+    var body: some View {
+        if display.saving == .saving {
+            WatchSavingOverlayModule()
+        } else {
+            TabView(selection: $horizontalTab) {
+                WatchControlsPageModule(
+                    isPaused: display.isPaused,
+                    isSaving: display.saving == .saving,
+                    onTogglePauseResume: onTogglePauseResume,
+                    onConfirmEndAndSave: onConfirmEndAndSave
+                )
+                .tag(WatchHorizontalTab.controls)
+
+                verticalWorkoutPages
+                    .tag(WatchHorizontalTab.workout)
+            }
+            .tabViewStyle(.page(indexDisplayMode: .never))
+            .background(theme.watchCanvas)
+        }
+    }
+
+    private var verticalWorkoutPages: some View {
+        TabView(selection: $verticalPage) {
+            WatchInWorkoutCore(
+                display: display,
+                onCompleteSet: onCompleteSet
+            )
+            .tag(WatchVerticalPage.currentSet)
+
+            WatchHRMetabolicPageModule(
+                hr: display.hr,
+                averageBPM: display.averageBPM,
+                peakBPM: display.peakBPM,
+                activeEnergyKcal: display.activeEnergyKcal
+            )
+            .tag(WatchVerticalPage.hrMetabolic)
+
+            WatchProgressUpNextPageModule(
+                progress: display.progress,
+                nextExerciseName: display.nextExerciseName,
+                nextExerciseSummary: display.nextExerciseSummary
+            )
+            .tag(WatchVerticalPage.progressUpNext)
+        }
+        .tabViewStyle(.verticalPage)
     }
 }
 
@@ -106,7 +180,8 @@ struct WatchInWorkoutCore: View {
                 exerciseName: display.currentExerciseName,
                 nextSet: display.nextSet,
                 progress: display.progress,
-                showDots: false
+                showDots: false,
+                restEndsAt: display.restEndsAt
             )
             Spacer(minLength: 4)
         }
@@ -192,9 +267,14 @@ struct WatchInWorkoutCore: View {
 
     @ViewBuilder
     private var topSafeTimerBand: some View {
-        if display.config.enabledModules.contains(.elapsed) {
-            HStack(spacing: 0) {
-                WatchTopTimerPillModule(elapsedSeconds: display.elapsedSeconds)
+        if display.config.enabledModules.contains(.elapsed) || display.isPaused {
+            HStack(spacing: 4) {
+                if display.config.enabledModules.contains(.elapsed) {
+                    WatchTopTimerPillModule(elapsedSeconds: display.elapsedSeconds)
+                }
+                if display.isPaused {
+                    WatchPausedStatusPillModule()
+                }
                 Spacer(minLength: 0)
             }
             .padding(.leading, 2)
@@ -232,6 +312,11 @@ enum WatchInWorkoutViewPreview {
         setsTotal: Int = 4,
         avg: Int? = 122,
         peak: Int? = 141,
+        activeEnergyKcal: Int? = 246,
+        isPaused: Bool = false,
+        restEndsAt: Date? = nil,
+        nextExerciseName: String? = "Incline Dumbbell Press",
+        nextExerciseSummary: String? = "4 sets · 24 kg × 10",
         saving: WorkoutSavingState = .idle,
         connection: WatchConnectionState = .reachable
     ) -> WatchWorkoutDisplayState {
@@ -253,6 +338,11 @@ enum WatchInWorkoutViewPreview {
             nextSet: nextSet,
             averageBPM: avg,
             peakBPM: peak,
+            activeEnergyKcal: activeEnergyKcal,
+            isPaused: isPaused,
+            restEndsAt: restEndsAt,
+            nextExerciseName: nextExerciseName,
+            nextExerciseSummary: nextExerciseSummary,
             connection: connection,
             saving: saving
         )

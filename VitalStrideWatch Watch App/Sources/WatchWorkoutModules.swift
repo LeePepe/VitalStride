@@ -493,6 +493,7 @@ public struct WatchTopTimerPillModule: View {
 ///   `.minimumScaleFactor(0.82)` + `.fixedSize(horizontal: false, vertical: true)`)
 /// - Row 2: Tabular Aqua Splash sets & load line (`11.5pt` bold `.monospacedDigit()`),
 ///   gracefully falling back when in freeform / all sets completed.
+/// - Optional Row 3: Live Aqua Splash rest countdown badge when `restEndsAt > now`.
 public struct WatchExerciseBentoCardModule: View {
     @Environment(\.theme) private var theme
     @Environment(\.isLuminanceReduced) private var dimmed
@@ -500,17 +501,20 @@ public struct WatchExerciseBentoCardModule: View {
     let nextSet: WatchNextSetDisplay?
     let progress: WatchProgressDisplay?
     let showDots: Bool
+    let restEndsAt: Date?
 
     public init(
         exerciseName: String?,
         nextSet: WatchNextSetDisplay?,
         progress: WatchProgressDisplay? = nil,
-        showDots: Bool = false
+        showDots: Bool = false,
+        restEndsAt: Date? = nil
     ) {
         self.exerciseName = exerciseName
         self.nextSet = nextSet
         self.progress = progress
         self.showDots = showDots
+        self.restEndsAt = restEndsAt
     }
 
     public var body: some View {
@@ -527,6 +531,10 @@ public struct WatchExerciseBentoCardModule: View {
                 .foregroundStyle(dimmed ? theme.watchText3 : metaColor)
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
+
+            if restEndsAt != nil {
+                WatchRestCountdownBadgeModule(restEndsAt: restEndsAt)
+            }
 
             if showDots, let nextSet, nextSet.total > 0 {
                 WatchSetDotsModule(currentIndex: nextSet.index, total: nextSet.total)

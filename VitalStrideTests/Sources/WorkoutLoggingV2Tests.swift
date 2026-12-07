@@ -422,6 +422,64 @@ struct WorkoutLoggingV2Tests {
         #expect(duplicate == nil)
     }
 
+    @Test("ActiveWorkoutWatchBridgeState populates nextExercise and restEndsAt in WorkoutStateSnapshot")
+    @MainActor
+    func watchBridgeSnapshotPopulatesNextExerciseAndRestEndsAt() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let bench = Exercise(nameEn: "Bench Press", nameZh: "杠铃卧推", muscleGroup: .chest, equipment: .barbell)
+        let row = Exercise(nameEn: "Barbell Row", nameZh: "杠铃划船", muscleGroup: .back, equipment: .barbell)
+        let s1 = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working, isCompleted: false)
+        let r1 = ExerciseSet(order: 0, weight: 60, reps: 10, setType: .working, isCompleted: false)
+        let r2 = ExerciseSet(order: 1, weight: 60, reps: 10, setType: .working, isCompleted: false)
+        let ex1 = WorkoutExercise(order: 0, exercise: bench, sets: [s1])
+        let ex2 = WorkoutExercise(order: 1, exercise: row, sets: [r1, r2])
+        let start = Date(timeIntervalSince1970: 1_700_000_000)
+        let workout = Workout(type: .strength, startDate: start, exercises: [ex1, ex2])
+        ex1.workout = workout
+        ex2.workout = workout
+        s1.workoutExercise = ex1
+        r1.workoutExercise = ex2
+        r2.workoutExercise = ex2
+        context.insert(bench)
+        context.insert(row)
+        context.insert(workout)
+        context.insert(ex1)
+        context.insert(ex2)
+        context.insert(s1)
+        context.insert(r1)
+        context.insert(r2)
+
+        let bridge = ActiveWorkoutWatchBridgeState()
+        let now = start.addingTimeInterval(120)
+        let restEnd = now.addingTimeInterval(75)
+
+        let firstSnapshot = bridge.makeSnapshot(
+            for: workout,
+            selectedExerciseID: ex1.persistentModelID,
+            startTime: start,
+            now: now,
+            restEndsAt: restEnd
+        )
+        #expect(firstSnapshot.nextExerciseName == row.localizedName)
+        #expect(firstSnapshot.nextExerciseSummary?.contains("2") == true)
+        #expect(firstSnapshot.nextExerciseSummary?.contains("60") == true)
+        #expect(firstSnapshot.nextExerciseSummary?.contains("10") == true)
+        #expect(firstSnapshot.restEndsAt == restEnd)
+
+        // When on the final exercise with no active rest timer, both fields are nil.
+        let finalSnapshot = bridge.makeSnapshot(
+            for: workout,
+            selectedExerciseID: ex2.persistentModelID,
+            startTime: start,
+            now: now,
+            restEndsAt: nil
+        )
+        #expect(finalSnapshot.nextExerciseName == nil)
+        #expect(finalSnapshot.nextExerciseSummary == nil)
+        #expect(finalSnapshot.restEndsAt == nil)
+    }
+
     @Test("TelemetryHelpers maps WatchConnectionState to canonical ASCII identifiers")
     func watchConnectionStateTelemetryIdentifiers() {
         #expect(TelemetryHelpers.watchConnectionStateIdentifier(.reachable).rawValue == "reachable")

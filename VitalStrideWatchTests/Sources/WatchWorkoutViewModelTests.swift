@@ -566,6 +566,8 @@ final class WatchWorkoutViewModelTests: XCTestCase {
             _ = await m.observeInboundWatchScreenConfig()
             _ = await m.observeLocalHeartRate()
             _ = await m.observeConnectionState()
+            _ = await m.observeLocalActiveEnergyKcal()
+            _ = await m.observeSessionPaused()
 
             let task = Task { try await m.awaitAllSubscribersReady() }
             task.cancel()
@@ -575,6 +577,122 @@ final class WatchWorkoutViewModelTests: XCTestCase {
                 // acceptable — cancel may have beaten the fast-path
             }
         }
+    }
+
+    // MARK: Vertical paging — active kcal, pause/resume, end & save, rest & up-next
+
+    func test_activeEnergyStream_updatesDisplayAndRejectsNegative() async throws {
+        await manager.yieldActiveEnergyKcal(-12)
+        await manager.yieldActiveEnergyKcal(245.6)
+        try await waitForDisplay { $0.activeEnergyKcal == 246 }
+        XCTAssertEqual(vm.display.activeEnergyKcal, 246)
+    }
+
+    func test_togglePauseResume_invokesManagerAndTracksPausedState() async throws {
+        XCTAssertFalse(vm.display.isPaused)
+
+        vm.togglePauseResume()
+        XCTAssertTrue(vm.display.isPaused)
+        let pauseDeadline = Date().addingTimeInterval(1.5)
+        while await manager.pauseCallCount < 1 && Date() < pauseDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let pauses = await manager.pauseCallCount
+        XCTAssertEqual(pauses, 1)
+
+        vm.togglePauseResume()
+        XCTAssertFalse(vm.display.isPaused)
+        let resumeDeadline = Date().addingTimeInterval(1.5)
+        while await manager.resumeCallCount < 1 && Date() < resumeDeadline {
+            try await Task.sleep(nanoseconds: 10_000_000)
+        }
+        let resumes = await manager.resumeCallCount
+        XCTAssertEqual(resumes, 1)
+
+        // Stream-driven external pause (e.g. hardware buttons) also updates display
+        await manager.yieldSessionPaused(true)
+        try await waitForDisplay { $0.isPaused == true }
+        XCTAssertTrue(vm.display.isPaused)
+    }
+
+    func test_endAndSaveWorkout_transitionsSavingToFinishedAndCallsManager() async throws {
+        var didInvokeCallback = false
+        vm.endAndSaveWorkout {
+            didInvokeCallback = true
+        }
+        XCTAssertEqual(vm.display.saving, .saving)
+        try await waitForDisplay { $0.saving == .finished }
+        let savedCalls = await manager.endSaveCalls
+        XCTAssertEqual(savedCalls, [true])
+        XCTAssertTrue(didInvokeCallback)
+    }
+
+    func test_snapshotReducer_mapsRestEndsAtAndUpNextFields() async throws {
+        let restEnd = fixedClock.addingTimeInterval(72)
+        let extended = WorkoutStateSnapshot(
+            workoutID: UUID(),
+            currentExerciseID: UUID(),
+            currentExerciseName: "Back Squat",
+            sets: [
+                .init(id: UUID(), index: 0, targetReps: 8, targetWeightKg: 80, isCompleted: false),
+            ],
+            elapsedSeconds: 900,
+            progress: .init(completedSetCount: 9, totalSetCount: 16),
+            updatedAt: fixedClock,
+            nextExerciseName: "Incline Dumbbell Press",
+            nextExerciseSummary: "4 sets · 24 kg × 10",
+            restEndsAt: restEnd
+        )
+        await manager.yieldState(extended)
+        try await waitForDisplay { $0.restEndsAt == restEnd }
+        XCTAssertEqual(vm.display.nextExerciseName, "Incline Dumbbell Press")
+        XCTAssertEqual(vm.display.nextExerciseSummary, "4 sets · 24 kg × 10")
+        XCTAssertEqual(vm.display.restEndsAt, restEnd)
+    }
+
+    func test_pagingFormatters_arm64_32_safe_andHandlesRestProgressAvgPeakKcal() {
+        let corruptedSentinel = "4294967297"
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+
+        // Rest countdown
+        XCTAssertNil(WatchPagingFormatters.formatRestRemaining(until: nil, now: now))
+        XCTAssertNil(WatchPagingFormatters.formatRestRemaining(until: now.addingTimeInterval(-1), now: now))
+        XCTAssertEqual(
+            WatchPagingFormatters.formatRestRemaining(until: now.addingTimeInterval(72), now: now),
+            "01:12"
+        )
+
+        // Avg/Peak & Active kcal
+        XCTAssertEqual(
+            WatchPagingFormatters.formatAvgPeakCompact(averageBPM: nil, peakBPM: nil),
+            "-- / --"
+        )
+        let avgPeak = WatchPagingFormatters.formatAvgPeakCompact(averageBPM: 132, peakBPM: 158)
+        XCTAssertEqual(avgPeak, "132 / 158")
+        XCTAssertFalse(avgPeak.contains(corruptedSentinel))
+
+        XCTAssertEqual(WatchPagingFormatters.formatActiveEnergyValue(nil), "--")
+        let kcal = WatchPagingFormatters.formatActiveEnergyValue(246)
+        XCTAssertEqual(kcal, "246")
+        XCTAssertFalse(kcal.contains(corruptedSentinel))
+
+        // Progress ring & percentage
+        let planned = WatchProgressDisplay(completedSetCount: 9, totalSetCount: 16)
+        XCTAssertEqual(WatchPagingFormatters.progressFraction(planned), 9.0 / 16.0, accuracy: 0.0001)
+        let doneLabel = WatchPagingFormatters.formatProgressCompleted(planned)
+        XCTAssertTrue(doneLabel.contains("9"))
+        XCTAssertTrue(doneLabel.contains("16"))
+        XCTAssertFalse(doneLabel.contains(corruptedSentinel))
+
+        let pctLabel = WatchPagingFormatters.formatProgressPercent(planned)
+        XCTAssertTrue(pctLabel.contains("56"))
+        XCTAssertFalse(pctLabel.contains(corruptedSentinel))
+
+        let freeform = WatchProgressDisplay(completedSetCount: 5, totalSetCount: 0)
+        XCTAssertEqual(WatchPagingFormatters.progressFraction(freeform), 0)
+        let freeformLabel = WatchPagingFormatters.formatProgressCompleted(freeform)
+        XCTAssertTrue(freeformLabel.contains("5"))
+        XCTAssertFalse(freeformLabel.contains(corruptedSentinel))
     }
 
     // MARK: - Helpers
@@ -734,8 +852,14 @@ final actor FakeWorkoutSessionManager: WorkoutSessionManaging {
     private var configCont: AsyncStream<WatchScreenConfig>.Continuation?
     private var localHRCont: AsyncStream<LiveHeartRatePayload>.Continuation?
     private var connectionCont: AsyncStream<WatchConnectionState>.Continuation?
+    private var activeEnergyCont: AsyncStream<Double>.Continuation?
+    private var pausedCont: AsyncStream<Bool>.Continuation?
 
-    private static let expectedSubscribers = 4
+    private(set) var pauseCallCount = 0
+    private(set) var resumeCallCount = 0
+    private(set) var endSaveCalls: [Bool] = []
+
+    private static let expectedSubscribers = 6
     private var attachedCount = 0
     /// Holds the throwing continuation for exactly one waiter. Setting
     /// this back to `nil` is the single-shot guard: both the ready
@@ -818,11 +942,27 @@ final actor FakeWorkoutSessionManager: WorkoutSessionManaging {
         connectionCont.yield(state)
     }
 
+    func yieldActiveEnergyKcal(_ kcal: Double) {
+        guard let activeEnergyCont else {
+            preconditionFailure("yieldActiveEnergyKcal called before activeEnergy subscriber attached")
+        }
+        activeEnergyCont.yield(kcal)
+    }
+
+    func yieldSessionPaused(_ paused: Bool) {
+        guard let pausedCont else {
+            preconditionFailure("yieldSessionPaused called before paused subscriber attached")
+        }
+        pausedCont.yield(paused)
+    }
+
     func finishAll() {
         stateCont?.finish()
         configCont?.finish()
         localHRCont?.finish()
         connectionCont?.finish()
+        activeEnergyCont?.finish()
+        pausedCont?.finish()
     }
 
     // MARK: WorkoutSessionManaging
@@ -830,7 +970,20 @@ final actor FakeWorkoutSessionManager: WorkoutSessionManaging {
     func startSession() async throws {}
 
     @discardableResult
-    func endSession(save _: Bool) async -> String? { nil }
+    func endSession(save: Bool) async -> String? {
+        endSaveCalls.append(save)
+        return save ? "FAKE-SAVED-UUID" : nil
+    }
+
+    func pauseSession() async {
+        pauseCallCount += 1
+        pausedCont?.yield(true)
+    }
+
+    func resumeSession() async {
+        resumeCallCount += 1
+        pausedCont?.yield(false)
+    }
 
     func observeInboundWorkoutState() async -> AsyncStream<WorkoutStateSnapshot> {
         let (stream, continuation) = AsyncStream<WorkoutStateSnapshot>.makeStream()
@@ -856,6 +1009,20 @@ final actor FakeWorkoutSessionManager: WorkoutSessionManaging {
     func observeConnectionState() async -> AsyncStream<WatchConnectionState> {
         let (stream, continuation) = AsyncStream<WatchConnectionState>.makeStream()
         connectionCont = continuation
+        markSubscriberAttached()
+        return stream
+    }
+
+    func observeLocalActiveEnergyKcal() async -> AsyncStream<Double> {
+        let (stream, continuation) = AsyncStream<Double>.makeStream()
+        activeEnergyCont = continuation
+        markSubscriberAttached()
+        return stream
+    }
+
+    func observeSessionPaused() async -> AsyncStream<Bool> {
+        let (stream, continuation) = AsyncStream<Bool>.makeStream()
+        pausedCont = continuation
         markSubscriberAttached()
         return stream
     }

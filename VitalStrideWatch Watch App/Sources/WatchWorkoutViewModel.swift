@@ -154,6 +154,18 @@ public final class WatchWorkoutViewModel: ObservableObject {
                         await self?.applyConnectionState(state)
                     }
                 }
+                group.addTask { [weak self] in
+                    let stream = await manager.observeLocalActiveEnergyKcal()
+                    for await kcal in stream {
+                        await self?.applyLocalActiveEnergyKcal(kcal)
+                    }
+                }
+                group.addTask { [weak self] in
+                    let stream = await manager.observeSessionPaused()
+                    for await paused in stream {
+                        await self?.applySessionPaused(paused)
+                    }
+                }
             }
         }
 
@@ -223,6 +235,41 @@ public final class WatchWorkoutViewModel: ObservableObject {
         }
     }
 
+    /// Toggle pause/resume on the underlying watchOS `HKWorkoutSession`.
+    /// Updates `display.isPaused` optimistically so the Controls page and
+    /// Page 1 paused pill react immediately while waiting for the session
+    /// delegate stream confirmation.
+    public func togglePauseResume() {
+        let shouldPause = !display.isPaused
+        display = display.with(isPaused: shouldPause)
+        let manager = self.manager
+        Task {
+            if shouldPause {
+                await manager.pauseSession()
+            } else {
+                await manager.resumeSession()
+            }
+        }
+        logger.info("watch_vm_toggle_pause requestedPaused=\(shouldPause, privacy: .public)")
+    }
+
+    /// End and save the current watchOS workout session from the anti-mis-touch
+    /// Controls page. Surfaces `.saving` immediately and transitions to `.finished`
+    /// after `manager.endSession(save: true)` completes, notifying the optional
+    /// lifecycle callback so `StrengthWorkoutView` can exit `.active`.
+    public func endAndSaveWorkout(onEnded: (@MainActor () -> Void)? = nil) {
+        guard display.saving != .saving else { return }
+        display = display.with(saving: .saving)
+        let manager = self.manager
+        Task { [weak self] in
+            _ = await manager.endSession(save: true)
+            guard let self else { return }
+            self.display = self.display.with(saving: .finished)
+            self.logger.info("watch_vm_end_and_save_completed")
+            onEnded?()
+        }
+    }
+
     // MARK: Stream reducers (MainActor)
 
     private func applyInboundWorkoutState(_ snapshot: WorkoutStateSnapshot) {
@@ -260,6 +307,21 @@ public final class WatchWorkoutViewModel: ObservableObject {
         let nextHR: HRDisplayState = .connected(bpm: bpmInt, zone: zone)
         display = display.with(hr: nextHR).withAvgPeak(bpm: bpmInt, runningMean: mean, peak: peak)
         logger.info("watch_vm_hr_sample count=\(self.hrSampleCount, privacy: .public) zone=\(zone, privacy: .public)")
+    }
+
+    private func applyLocalActiveEnergyKcal(_ kcal: Double) {
+        // Privacy §I: NEVER log the numeric kcal value.
+        guard kcal.isFinite, kcal >= 0 else {
+            logger.info("watch_vm_energy_rejected reason=implausible")
+            return
+        }
+        display = display.with(activeEnergyKcal: Int(kcal.rounded()))
+        logger.info("watch_vm_energy_sample sampleType=activeEnergyBurned count=1")
+    }
+
+    private func applySessionPaused(_ isPaused: Bool) {
+        display = display.with(isPaused: isPaused)
+        logger.info("watch_vm_paused_state paused=\(isPaused, privacy: .public)")
     }
 
     private func applyConnectionState(_ state: WatchConnectionState) {

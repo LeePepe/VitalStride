@@ -118,6 +118,18 @@ public struct WatchWorkoutDisplayState: Sendable, Equatable {
     public let averageBPM: Int?
     /// Session-wide peak HR (nil until 1st sample).
     public let peakBPM: Int?
+    /// Cumulative active energy burned in kilocalories (nil until 1st sample).
+    /// Strictly display-only; never logged (§I).
+    public let activeEnergyKcal: Int?
+    /// Whether the watchOS workout session is currently paused.
+    public let isPaused: Bool
+    /// End timestamp of an active iPhone rest timer (`restEndsAt > now`
+    /// surfaces a live rest countdown pill on Page 1). Nil when idle.
+    public let restEndsAt: Date?
+    /// Next planned exercise name after the current exercise (Page 3 Up Next).
+    public let nextExerciseName: String?
+    /// Compact summary for the next planned exercise (Page 3 Up Next).
+    public let nextExerciseSummary: String?
     /// WC connection to the paired iPhone. Drives the fallback UX
     /// when the state stream is silent.
     public let connection: WatchConnectionState
@@ -133,6 +145,11 @@ public struct WatchWorkoutDisplayState: Sendable, Equatable {
         nextSet: WatchNextSetDisplay?,
         averageBPM: Int?,
         peakBPM: Int?,
+        activeEnergyKcal: Int? = nil,
+        isPaused: Bool = false,
+        restEndsAt: Date? = nil,
+        nextExerciseName: String? = nil,
+        nextExerciseSummary: String? = nil,
         connection: WatchConnectionState,
         saving: WorkoutSavingState
     ) {
@@ -144,6 +161,11 @@ public struct WatchWorkoutDisplayState: Sendable, Equatable {
         self.nextSet = nextSet
         self.averageBPM = averageBPM
         self.peakBPM = peakBPM
+        self.activeEnergyKcal = activeEnergyKcal
+        self.isPaused = isPaused
+        self.restEndsAt = restEndsAt
+        self.nextExerciseName = nextExerciseName
+        self.nextExerciseSummary = nextExerciseSummary
         self.connection = connection
         self.saving = saving
     }
@@ -160,6 +182,11 @@ public struct WatchWorkoutDisplayState: Sendable, Equatable {
         nextSet: nil,
         averageBPM: nil,
         peakBPM: nil,
+        activeEnergyKcal: nil,
+        isPaused: false,
+        restEndsAt: nil,
+        nextExerciseName: nil,
+        nextExerciseSummary: nil,
         connection: .unsupported,
         saving: .idle
     )
@@ -183,6 +210,11 @@ extension WatchWorkoutDisplayState {
             nextSet: nextSet,
             averageBPM: averageBPM,
             peakBPM: peakBPM,
+            activeEnergyKcal: activeEnergyKcal,
+            isPaused: isPaused,
+            restEndsAt: restEndsAt,
+            nextExerciseName: nextExerciseName,
+            nextExerciseSummary: nextExerciseSummary,
             connection: connection,
             saving: saving
         )
@@ -199,6 +231,53 @@ extension WatchWorkoutDisplayState {
             nextSet: nextSet,
             averageBPM: averageBPM,
             peakBPM: peakBPM,
+            activeEnergyKcal: activeEnergyKcal,
+            isPaused: isPaused,
+            restEndsAt: restEndsAt,
+            nextExerciseName: nextExerciseName,
+            nextExerciseSummary: nextExerciseSummary,
+            connection: connection,
+            saving: saving
+        )
+    }
+
+    /// Return a new state with `activeEnergyKcal` replaced.
+    public func with(activeEnergyKcal: Int?) -> WatchWorkoutDisplayState {
+        WatchWorkoutDisplayState(
+            config: config,
+            hr: hr,
+            elapsedSeconds: elapsedSeconds,
+            progress: progress,
+            currentExerciseName: currentExerciseName,
+            nextSet: nextSet,
+            averageBPM: averageBPM,
+            peakBPM: peakBPM,
+            activeEnergyKcal: activeEnergyKcal,
+            isPaused: isPaused,
+            restEndsAt: restEndsAt,
+            nextExerciseName: nextExerciseName,
+            nextExerciseSummary: nextExerciseSummary,
+            connection: connection,
+            saving: saving
+        )
+    }
+
+    /// Return a new state with `isPaused` replaced.
+    public func with(isPaused: Bool) -> WatchWorkoutDisplayState {
+        WatchWorkoutDisplayState(
+            config: config,
+            hr: hr,
+            elapsedSeconds: elapsedSeconds,
+            progress: progress,
+            currentExerciseName: currentExerciseName,
+            nextSet: nextSet,
+            averageBPM: averageBPM,
+            peakBPM: peakBPM,
+            activeEnergyKcal: activeEnergyKcal,
+            isPaused: isPaused,
+            restEndsAt: restEndsAt,
+            nextExerciseName: nextExerciseName,
+            nextExerciseSummary: nextExerciseSummary,
             connection: connection,
             saving: saving
         )
@@ -215,6 +294,11 @@ extension WatchWorkoutDisplayState {
             nextSet: nextSet,
             averageBPM: averageBPM,
             peakBPM: peakBPM,
+            activeEnergyKcal: activeEnergyKcal,
+            isPaused: isPaused,
+            restEndsAt: restEndsAt,
+            nextExerciseName: nextExerciseName,
+            nextExerciseSummary: nextExerciseSummary,
             connection: connection,
             saving: saving
         )
@@ -231,6 +315,11 @@ extension WatchWorkoutDisplayState {
             nextSet: nextSet,
             averageBPM: averageBPM,
             peakBPM: peakBPM,
+            activeEnergyKcal: activeEnergyKcal,
+            isPaused: isPaused,
+            restEndsAt: restEndsAt,
+            nextExerciseName: nextExerciseName,
+            nextExerciseSummary: nextExerciseSummary,
             connection: connection,
             saving: saving
         )
@@ -249,13 +338,19 @@ extension WatchWorkoutDisplayState {
             nextSet: nextSet,
             averageBPM: runningMean ?? averageBPM,
             peakBPM: peak ?? peakBPM,
+            activeEnergyKcal: activeEnergyKcal,
+            isPaused: isPaused,
+            restEndsAt: restEndsAt,
+            nextExerciseName: nextExerciseName,
+            nextExerciseSummary: nextExerciseSummary,
             connection: connection,
             saving: saving
         )
     }
 
     /// Project a `WorkoutStateSnapshot` into the display slice, keeping
-    /// unrelated fields (hr / avg / saving) from the previous state.
+    /// unrelated fields (hr / avg / activeEnergyKcal / isPaused / saving)
+    /// from the previous state.
     public func with(snapshot: WorkoutStateSnapshot) -> WatchWorkoutDisplayState {
         WatchWorkoutDisplayState(
             config: config,
@@ -269,6 +364,11 @@ extension WatchWorkoutDisplayState {
             nextSet: WatchWorkoutDisplayState.pickNextSet(from: snapshot),
             averageBPM: averageBPM,
             peakBPM: peakBPM,
+            activeEnergyKcal: activeEnergyKcal,
+            isPaused: isPaused,
+            restEndsAt: snapshot.restEndsAt,
+            nextExerciseName: snapshot.nextExerciseName,
+            nextExerciseSummary: snapshot.nextExerciseSummary,
             connection: connection,
             saving: saving
         )

@@ -220,6 +220,28 @@ public struct WorkoutStateSnapshot: Sendable, Codable, Equatable {
     /// be `>= 0` and `completed <= total`.
     public let progress: Progress
     public let updatedAt: Date
+    /// Optional name of the next planned exercise after the current one
+    /// (for Watch Page 3 "Up Next" preview). Nil when on the final exercise
+    /// or in freeform mode.
+    public let nextExerciseName: String?
+    /// Optional compact summary of the next planned exercise (e.g. "4 sets · 60 kg × 10").
+    public let nextExerciseSummary: String?
+    /// Optional end timestamp of an active iPhone rest timer (`restEndsAt > now`
+    /// surfaces a live rest countdown pill on Watch Page 1). Nil when idle/skipped.
+    public let restEndsAt: Date?
+
+    private enum CodingKeys: String, CodingKey {
+        case workoutID
+        case currentExerciseID
+        case currentExerciseName
+        case sets
+        case elapsedSeconds
+        case progress
+        case updatedAt
+        case nextExerciseName
+        case nextExerciseSummary
+        case restEndsAt
+    }
 
     public init(
         workoutID: UUID,
@@ -228,7 +250,10 @@ public struct WorkoutStateSnapshot: Sendable, Codable, Equatable {
         sets: [PlannedSet],
         elapsedSeconds: TimeInterval,
         progress: Progress,
-        updatedAt: Date
+        updatedAt: Date,
+        nextExerciseName: String? = nil,
+        nextExerciseSummary: String? = nil,
+        restEndsAt: Date? = nil
     ) {
         self.workoutID = workoutID
         self.currentExerciseID = currentExerciseID
@@ -237,6 +262,23 @@ public struct WorkoutStateSnapshot: Sendable, Codable, Equatable {
         self.elapsedSeconds = elapsedSeconds
         self.progress = progress
         self.updatedAt = updatedAt
+        self.nextExerciseName = nextExerciseName
+        self.nextExerciseSummary = nextExerciseSummary
+        self.restEndsAt = restEndsAt
+    }
+
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        self.workoutID = try container.decode(UUID.self, forKey: .workoutID)
+        self.currentExerciseID = try container.decodeIfPresent(UUID.self, forKey: .currentExerciseID)
+        self.currentExerciseName = try container.decodeIfPresent(String.self, forKey: .currentExerciseName)
+        self.sets = try container.decode([PlannedSet].self, forKey: .sets)
+        self.elapsedSeconds = try container.decode(TimeInterval.self, forKey: .elapsedSeconds)
+        self.progress = try container.decode(Progress.self, forKey: .progress)
+        self.updatedAt = try container.decode(Date.self, forKey: .updatedAt)
+        self.nextExerciseName = try container.decodeIfPresent(String.self, forKey: .nextExerciseName)
+        self.nextExerciseSummary = try container.decodeIfPresent(String.self, forKey: .nextExerciseSummary)
+        self.restEndsAt = try container.decodeIfPresent(Date.self, forKey: .restEndsAt)
     }
 
     public struct PlannedSet: Sendable, Codable, Equatable, Identifiable {
@@ -302,6 +344,11 @@ public struct WorkoutStateSnapshot: Sendable, Codable, Equatable {
         if !updatedAt.timeIntervalSince1970.isFinite {
             throw WatchConnectivityCodecError.invalidField(
                 kind: expectedKind, field: "updatedAt", reason: "non-finite"
+            )
+        }
+        if let restEndsAt, !restEndsAt.timeIntervalSince1970.isFinite {
+            throw WatchConnectivityCodecError.invalidField(
+                kind: expectedKind, field: "restEndsAt", reason: "non-finite"
             )
         }
         for set in sets {

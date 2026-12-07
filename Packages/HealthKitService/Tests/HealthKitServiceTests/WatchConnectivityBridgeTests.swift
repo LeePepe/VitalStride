@@ -310,6 +310,67 @@ struct WatchConnectivityCodecSemanticValidationTests {
             Issue.record("wrong error type: \(error)")
         }
     }
+
+    @Test("WorkoutStateSnapshot round-trips nextExercise and restEndsAt fields")
+    func snapshotExtendedFieldsRoundTrip() throws {
+        let restEnd = Date(timeIntervalSince1970: 1_700_000_090)
+        let snapshot = WorkoutStateSnapshot(
+            workoutID: UUID(),
+            currentExerciseID: UUID(),
+            currentExerciseName: "Bench Press",
+            sets: [
+                .init(id: UUID(), index: 0, targetReps: 8, targetWeightKg: 80, isCompleted: false),
+            ],
+            elapsedSeconds: 420,
+            progress: .init(completedSetCount: 2, totalSetCount: 8),
+            updatedAt: Date(timeIntervalSince1970: 1_700_000_000),
+            nextExerciseName: "Incline Dumbbell Press",
+            nextExerciseSummary: "4 sets · 24 kg × 10",
+            restEndsAt: restEnd
+        )
+        let data = try WatchConnectivityCodec.encode(.workoutState(snapshot))
+        let decoded = try WatchConnectivityCodec.decode(data)
+        guard case .workoutState(let decodedSnapshot) = decoded else {
+            Issue.record("expected workoutState")
+            return
+        }
+        #expect(decodedSnapshot == snapshot)
+        #expect(decodedSnapshot.nextExerciseName == "Incline Dumbbell Press")
+        #expect(decodedSnapshot.nextExerciseSummary == "4 sets · 24 kg × 10")
+        #expect(decodedSnapshot.restEndsAt == restEnd)
+    }
+
+    @Test("Legacy WorkoutStateSnapshot JSON without new optional fields decodes with nil defaults")
+    func legacySnapshotWithoutExtendedFieldsDecodesCleanly() throws {
+        let workoutID = UUID()
+        let legacyPayloadJSON = """
+        {
+          "workoutID": "\(workoutID.uuidString)",
+          "currentExerciseName": "Back Squat",
+          "sets": [],
+          "elapsedSeconds": 180,
+          "progress": { "completedSetCount": 1, "totalSetCount": 4 },
+          "updatedAt": 1700000000
+        }
+        """
+        let payloadData = Data(legacyPayloadJSON.utf8)
+        let envelopeJSON = """
+        {
+          "kind": "workoutState",
+          "payload": "\(payloadData.base64EncodedString())"
+        }
+        """
+        let decoded = try WatchConnectivityCodec.decode(Data(envelopeJSON.utf8))
+        guard case .workoutState(let snapshot) = decoded else {
+            Issue.record("expected workoutState")
+            return
+        }
+        #expect(snapshot.workoutID == workoutID)
+        #expect(snapshot.currentExerciseName == "Back Squat")
+        #expect(snapshot.nextExerciseName == nil)
+        #expect(snapshot.nextExerciseSummary == nil)
+        #expect(snapshot.restEndsAt == nil)
+    }
 }
 
 @Suite("LiveHeartRatePayload physiological gate")

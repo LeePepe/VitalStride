@@ -361,6 +361,10 @@ struct ActiveWorkoutView: View {
                 } else if phase == .resting, restCompletedPresenter.isBuffered {
                     restCompletedPresenter.dismiss()
                 }
+                pushWatchWorkoutStateIfNeeded()
+            }
+            .onChange(of: restTimer.restEndDate) { _, _ in
+                pushWatchWorkoutStateIfNeeded()
             }
             .onChange(of: bottomSnackbarSlot) { _, newSlot in
                 if newSlot == .rest {
@@ -2093,11 +2097,13 @@ struct ActiveWorkoutView: View {
     private func pushWatchWorkoutStateIfNeeded() {
         #if !os(macOS)
         guard let workout, let manager = sessionManager else { return }
+        let activeRestEndDate: Date? = restTimer.phase == .resting ? restTimer.restEndDate : nil
         let snapshot = watchBridgeState.makeSnapshot(
             for: workout,
             selectedExerciseID: selectedExerciseID,
             startTime: startTime,
-            now: Date()
+            now: Date(),
+            restEndsAt: activeRestEndDate
         )
         Task {
             await manager.updateWorkoutState(snapshot)
@@ -2575,7 +2581,8 @@ final class ActiveWorkoutWatchBridgeState {
         for workout: Workout,
         selectedExerciseID: PersistentIdentifier?,
         startTime: Date,
-        now: Date = Date()
+        now: Date = Date(),
+        restEndsAt: Date? = nil
     ) -> WorkoutStateSnapshot {
         let orderedExercises = (workout.exercises ?? []).sorted { $0.order < $1.order }
         let currentExercise: WorkoutExercise? =
@@ -2594,6 +2601,22 @@ final class ActiveWorkoutWatchBridgeState {
             )
         }
 
+        let nextExercise: WorkoutExercise? = {
+            guard let currentExercise,
+                  let currentIndex = orderedExercises.firstIndex(where: {
+                      $0.persistentModelID == currentExercise.persistentModelID
+                  })
+            else {
+                return nil
+            }
+            let trailing = orderedExercises.dropFirst(currentIndex + 1)
+            return trailing.first(where: { ($0.sets ?? []).contains(where: { !$0.isCompleted }) })
+                ?? trailing.first
+        }()
+
+        let nextExerciseName = nextExercise?.exercise?.localizedName
+        let nextExerciseSummary = nextExercise.flatMap(Self.formatNextExerciseSummary)
+
         let allSets = orderedExercises.flatMap { $0.sets ?? [] }
         let totalCount = allSets.count
         let completedCount = min(totalCount, allSets.filter(\.isCompleted).count)
@@ -2609,7 +2632,51 @@ final class ActiveWorkoutWatchBridgeState {
                 completedSetCount: completedCount,
                 totalSetCount: totalCount
             ),
-            updatedAt: now
+            updatedAt: now,
+            nextExerciseName: nextExerciseName,
+            nextExerciseSummary: nextExerciseSummary,
+            restEndsAt: restEndsAt
+        )
+    }
+
+    private static func formatNextExerciseSummary(_ workoutExercise: WorkoutExercise) -> String? {
+        let orderedSets = (workoutExercise.sets ?? []).sorted { $0.order < $1.order }
+        guard !orderedSets.isEmpty else { return nil }
+        let setCount = Int64(orderedSets.count)
+        let firstSet = orderedSets[0]
+        if firstSet.weight > 0, firstSet.reps > 0 {
+            let weightString: String = firstSet.weight == firstSet.weight.rounded()
+                ? "\(Int64(firstSet.weight.rounded())) kg"
+                : String(format: "%.1f kg", firstSet.weight)
+            return String(
+                format: String(
+                    localized: "watch.upNext.summaryFull",
+                    defaultValue: "%lld sets · %@ × %lld",
+                    comment: "Compact Up Next exercise summary with sets, weight, and reps"
+                ),
+                setCount,
+                weightString,
+                Int64(firstSet.reps)
+            )
+        }
+        if firstSet.reps > 0 {
+            return String(
+                format: String(
+                    localized: "watch.upNext.summaryReps",
+                    defaultValue: "%lld sets · %lld reps",
+                    comment: "Compact Up Next exercise summary with sets and reps"
+                ),
+                setCount,
+                Int64(firstSet.reps)
+            )
+        }
+        return String(
+            format: String(
+                localized: "watch.upNext.summarySetsOnly",
+                defaultValue: "%lld sets",
+                comment: "Compact Up Next exercise summary with set count only"
+            ),
+            setCount
         )
     }
 
