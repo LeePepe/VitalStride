@@ -375,6 +375,7 @@ private struct MicroRSIScreenshotHarnessModifier: ViewModifier {
     @State private var isPresented = false
 
     func body(content: Content) -> some View {
+        #if os(iOS)
         content
             .onAppear {
                 guard scene != nil else { return }
@@ -387,6 +388,9 @@ private struct MicroRSIScreenshotHarnessModifier: ViewModifier {
                     }
                 }
             }
+        #else
+        content
+        #endif
     }
 
     @ViewBuilder
