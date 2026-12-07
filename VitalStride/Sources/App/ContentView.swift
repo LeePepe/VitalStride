@@ -4,6 +4,8 @@
 // intended flow, not a hardcoded literal. Rule stays silenced at file scope
 // until we migrate to ASCII key IDs (tracked in the follow-up i18n sub-issue).
 import DesignKit
+import HealthKitService
+import SwiftData
 import SwiftUI
 import TelemetryKit
 import VitalModels
@@ -17,8 +19,8 @@ enum AppTab: Hashable {
 final class AppNavigation {
     var selectedTab = AppTab.overview
     /// Set by `CrashRecoveryModifier` when the user chooses "恢复训练".
-    /// `WorkoutListView` observes this, opens `ActiveWorkoutView` in resume
-    /// mode, and clears it back to `nil`.
+    /// `WorkoutListView` / `ContentView` observes this, opens `ActiveWorkoutView`
+    /// in resume mode, and clears it back to `nil`.
     var crashRecoveryResume: Workout?
     var showWorkoutLoadProgression = false
     var showStepsBodySettings = false
@@ -31,13 +33,23 @@ final class AppNavigation {
 struct ContentView: View {
     static let visibleTabs: [AppTab] = [.overview, .workout, .settings]
 
+    @Environment(\.modelContext) private var modelContext
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #if !os(macOS)
+    @Environment(\.healthKitService) private var healthKitService
+    #endif
     @State private var navigation: AppNavigation
-    @State private var showingStartOptions = false
-    @State private var showingActiveWorkout = false
-    @State private var pendingSource: WorkoutStartSource?
+    @State private var workoutCoordinator: ActiveWorkoutCoordinator
+    @State private var pendingStartSheetSource: WorkoutStartSource?
 
-    init(initialTab: AppTab = .overview) {
+    init(
+        initialTab: AppTab = .overview,
+        workoutCoordinator: ActiveWorkoutCoordinator? = nil
+    ) {
         self._navigation = State(initialValue: AppNavigation(selectedTab: initialTab))
+        let resolvedCoordinator = workoutCoordinator ?? ActiveWorkoutCoordinator()
+        resolvedCoordinator.isRootManaged = true
+        self._workoutCoordinator = State(initialValue: resolvedCoordinator)
     }
 
     private func bottomNavigationBar(selectedTab: Binding<AppTab>) -> some View {
@@ -71,7 +83,7 @@ struct ContentView: View {
 
             if selectedTab.wrappedValue == .overview || selectedTab.wrappedValue == .workout {
                 Button {
-                    showingStartOptions = true
+                    workoutCoordinator.requestStartWorkoutTrigger()
                 } label: {
                     Image(systemName: "plus")
                         .font(.title3.weight(.bold))
@@ -123,6 +135,7 @@ struct ContentView: View {
 
     var body: some View {
         @Bindable var nav = navigation
+        @Bindable var coordinator = workoutCoordinator
         Group {
             switch nav.selectedTab {
             case .overview:
@@ -135,34 +148,114 @@ struct ContentView: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .safeAreaInset(edge: .bottom, spacing: 0) {
-            bottomNavigationBar(selectedTab: $nav.selectedTab)
+            VStack(spacing: 8) {
+                if coordinator.hasMinimizedWorkout {
+                    MiniWorkoutBar(coordinator: coordinator) {
+                        coordinator.expand()
+                    }
+                    .padding(.horizontal, 16)
+                    .transition(
+                        reduceMotion
+                            ? .opacity
+                            : .move(edge: .bottom).combined(with: .opacity)
+                    )
+                }
+                bottomNavigationBar(selectedTab: $nav.selectedTab)
+            }
+            .animation(
+                reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84),
+                value: coordinator.hasMinimizedWorkout
+            )
         }
         .environment(navigation)
-        .detectsCrashRecovery(navigation: navigation)
+        .environment(workoutCoordinator)
+        .detectsCrashRecovery(navigation: navigation, workoutCoordinator: workoutCoordinator)
+        .task(id: workoutCoordinator.restTimer.restEndDate) {
+            await workoutCoordinator.restTimer.handleTimerTask()
+        }
+        .onChange(of: workoutCoordinator.restTimer.phase) { _, phase in
+            let storedMode = UserDefaults.standard.string(forKey: "activeWorkoutDisplayMode")
+            let isFocus = storedMode == WorkoutDisplayMode.focus.rawValue
+            workoutCoordinator.handleRestPhaseChange(phase, isFocusMode: isFocus)
+            #if !os(macOS)
+            workoutCoordinator.pushWatchWorkoutStateIfNeeded()
+            #endif
+        }
+        #if !os(macOS)
+        .onChange(of: workoutCoordinator.restTimer.restEndDate) { _, _ in
+            workoutCoordinator.pushWatchWorkoutStateIfNeeded()
+        }
+        #endif
+        #if !os(macOS)
+        .task(id: workoutCoordinator.workout?.persistentModelID) {
+            await workoutCoordinator.runWatchWorkoutObservers(healthKitService: healthKitService)
+        }
+        #endif
         .onChange(of: nav.selectedTab) { _, newTab in
             TelemetryService.shared.trackNonisolated(
                 .tabSwitched(tab: TelemetryHelpers.tabIdentifier(newTab))
             )
         }
-        .sheet(isPresented: $showingStartOptions, onDismiss: {
-            if pendingSource != nil { showingActiveWorkout = true }
+        .sheet(isPresented: $coordinator.showingStartOptions, onDismiss: {
+            guard let source = pendingStartSheetSource else { return }
+            pendingStartSheetSource = nil
+            workoutCoordinator.start(source: source, using: modelContext)
         }) {
             StartWorkoutView { source in
-                pendingSource = source
-                showingStartOptions = false
+                pendingStartSheetSource = source
+                workoutCoordinator.showingStartOptions = false
             }
         }
+        .alert(
+            String(
+                localized: "duplicate_workout_guard.title",
+                defaultValue: "Workout in Progress",
+                comment: "Alert title when starting a workout while another is active"
+            ),
+            isPresented: $coordinator.showingDuplicateSessionAlert
+        ) {
+            Button(
+                String(
+                    localized: "duplicate_workout_guard.resume_current",
+                    defaultValue: "Resume Current Workout",
+                    comment: "Resume the currently active workout"
+                )
+            ) {
+                workoutCoordinator.confirmResumeExistingWorkout()
+            }
+            Button(
+                String(
+                    localized: "duplicate_workout_guard.discard_and_start_new",
+                    defaultValue: "Discard & Start New",
+                    comment: "Discard the currently active workout and start a new one"
+                ),
+                role: .destructive
+            ) {
+                workoutCoordinator.discardCurrentAndStartNew(using: modelContext)
+            }
+            Button(String(localized: "取消", comment: "Cancel"), role: .cancel) {
+                workoutCoordinator.cancelDuplicateStartConfirmation()
+            }
+        } message: {
+            Text(
+                String(
+                    localized: "duplicate_workout_guard.message",
+                    defaultValue: "You already have an active workout. Resume it or discard it to start a new session?",
+                    comment: "Alert body when starting a workout while another is active"
+                )
+            )
+        }
         #if canImport(UIKit) && !os(macOS)
-        .fullScreenCover(isPresented: $showingActiveWorkout, onDismiss: {
-            pendingSource = nil
-        }) {
-            ActiveWorkoutView(source: pendingSource ?? .blank)
+        .fullScreenCover(isPresented: $coordinator.isPresentedFullScreen) {
+            ActiveWorkoutView(coordinator: workoutCoordinator)
+                .environment(navigation)
+                .environment(workoutCoordinator)
         }
         #else
-        .sheet(isPresented: $showingActiveWorkout, onDismiss: {
-            pendingSource = nil
-        }) {
-            ActiveWorkoutView(source: pendingSource ?? .blank)
+        .sheet(isPresented: $coordinator.isPresentedFullScreen) {
+            ActiveWorkoutView(coordinator: workoutCoordinator)
+                .environment(navigation)
+                .environment(workoutCoordinator)
         }
         #endif
     }

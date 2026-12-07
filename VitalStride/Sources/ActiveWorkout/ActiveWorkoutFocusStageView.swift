@@ -105,6 +105,7 @@ struct ActiveWorkoutFocusStageView: View {
     var maxHeartRate: Int = HeartRateZoneCalculator.defaultFallbackMaxHR
     var canPresentWatchGuide: Bool = false
     var onTapHeartRateGuide: (() -> Void)?
+    var onMinimize: (() -> Void)?
     let layoutVariant: FocusStageLayoutVariant
     let onAddExercise: () -> Void
     let onAddSet: () -> Void
@@ -151,6 +152,7 @@ struct ActiveWorkoutFocusStageView: View {
                             liveHeartRateZone: resolvedLiveZone,
                             canPresentWatchGuide: canPresentWatchGuide,
                             onTapHeartRateGuide: onTapHeartRateGuide,
+                            onMinimize: onMinimize,
                             onOutline: onOutline
                         )
                         FocusHeroCard(
@@ -173,6 +175,43 @@ struct ActiveWorkoutFocusStageView: View {
                             onAddSet: onAddSet
                         )
                     } else {
+                        if let onMinimize {
+                            HStack {
+                                Button(action: onMinimize) {
+                                    HStack(spacing: 4) {
+                                        Image(systemName: "chevron.down")
+                                            .font(.caption.weight(.bold))
+                                        Text(
+                                            String(
+                                                localized: "active_workout.minimize",
+                                                defaultValue: "Minimize",
+                                                comment: "Minimize active workout into floating mini bar"
+                                            )
+                                        )
+                                        .font(.caption.weight(.semibold))
+                                        .lineLimit(1)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                    }
+                                    .foregroundStyle(.primary)
+                                    .padding(.horizontal, 10)
+                                    .padding(.vertical, 6)
+                                    .background(workoutSecondaryGroupedBackground.opacity(0.85), in: Capsule())
+                                    .padding(.vertical, 6)
+                                    .frame(minWidth: 44, minHeight: 44)
+                                    .contentShape(Rectangle())
+                                }
+                                .buttonStyle(.plain)
+                                .accessibilityLabel(
+                                    String(
+                                        localized: "active_workout.minimize.a11y",
+                                        defaultValue: "Minimize workout",
+                                        comment: "VoiceOver label for top-left minimize workout button"
+                                    )
+                                )
+                                .accessibilityIdentifier("activeWorkout.minimizeButton")
+                                Spacer(minLength: 0)
+                            }
+                        }
                         FocusCompletedCard(
                             layoutVariant: layoutVariant,
                             palette: palette,
@@ -236,11 +275,33 @@ private struct FocusStageHeader: View {
     let liveHeartRateZone: WorkoutHeartRateZone?
     let canPresentWatchGuide: Bool
     let onTapHeartRateGuide: (() -> Void)?
+    let onMinimize: (() -> Void)?
     let onOutline: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .center) {
+            HStack(alignment: .center, spacing: 6) {
+                if let onMinimize {
+                    Button(action: onMinimize) {
+                        Image(systemName: "chevron.down")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(theme.foreground)
+                            .frame(width: 34, height: 34)
+                            .background(workoutSecondaryGroupedBackground.opacity(0.85), in: Circle())
+                            .padding(5)
+                            .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(
+                        String(
+                            localized: "active_workout.minimize.a11y",
+                            defaultValue: "Minimize workout",
+                            comment: "VoiceOver label for top-left minimize workout button"
+                        )
+                    )
+                    .accessibilityIdentifier("activeWorkout.minimizeButton")
+                }
+
                 Button(action: onOutline) {
                     HStack(spacing: 4) {
                         Text(String(localized: "动作 \(step.exerciseIndex + 1) / \(workout.exercises?.count ?? 0) ▾", comment: "Exercise position and outline trigger"))

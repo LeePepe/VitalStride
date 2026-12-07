@@ -84,9 +84,7 @@ struct WorkoutListView: View {
     @Environment(\.healthKitService) private var healthKitService
     @Environment(\.healthDataCache) private var healthDataCache
     @Environment(AppNavigation.self) private var navigation
-    @State private var showingStartOptions = false
-    @State private var showingActiveWorkout = false
-    @State private var pendingSource: WorkoutStartSource?
+    @Environment(ActiveWorkoutCoordinator.self) private var workoutCoordinator: ActiveWorkoutCoordinator?
     @State private var workoutToDelete: Workout?
     @State private var showingDeleteError = false
     @State private var deletionController = WorkoutDeletionController()
@@ -266,7 +264,7 @@ struct WorkoutListView: View {
                         title: String(localized: "workout_list.preview.empty_title", comment: "No workouts empty state title"),
                         message: String(localized: "workout_list.preview.empty_subtitle", comment: "No workouts empty state description"),
                         actionTitle: String(localized: "action_go", comment: "Open the start workout options"),
-                        action: { showingStartOptions = true }
+                        action: { workoutCoordinator?.requestStartWorkoutTrigger() }
                     )
                     .padding(Space.md)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -333,29 +331,6 @@ struct WorkoutListView: View {
             } message: {
                 Text(String(localized: "无法删除训练记录，请稍后重试。", comment: "Delete failure message"))
             }
-            .sheet(isPresented: $showingStartOptions, onDismiss: {
-                if pendingSource != nil {
-                    showingActiveWorkout = true
-                }
-            }) {
-                StartWorkoutView { source in
-                    pendingSource = source
-                    showingStartOptions = false
-                }
-            }
-            #if canImport(UIKit) && !os(macOS)
-            .fullScreenCover(isPresented: $showingActiveWorkout, onDismiss: {
-                pendingSource = nil
-            }) {
-                ActiveWorkoutView(source: pendingSource ?? .blank)
-            }
-            #else
-            .sheet(isPresented: $showingActiveWorkout, onDismiss: {
-                pendingSource = nil
-            }) {
-                ActiveWorkoutView(source: pendingSource ?? .blank)
-            }
-            #endif
             .onAppear {
                 if snapshotMode != .live, let snapshotSelectedDay {
                     selectedHistoryDay = snapshotSelectedDay
@@ -370,9 +345,8 @@ struct WorkoutListView: View {
 
     private func triggerResumeIfNeeded() {
         guard let workout = navigation.crashRecoveryResume else { return }
-        guard !showingActiveWorkout else { return }
-        pendingSource = .resume(workout)
-        showingActiveWorkout = true
+        guard let workoutCoordinator else { return }
+        workoutCoordinator.resume(workout, using: modelContext)
         navigation.crashRecoveryResume = nil
     }
 
