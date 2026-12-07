@@ -1,13 +1,19 @@
 import SwiftUI
 
-public struct FlightDebugView: View {
+public struct FlightDebugView<AccessoryContent: View>: View {
     private let store: FlightStore
     private let descriptors: [FlightDescriptor]
+    private let accessoryContent: AccessoryContent
     @State private var searchText = ""
 
-    public init(store: FlightStore, descriptors: [FlightDescriptor]) {
+    public init(
+        store: FlightStore,
+        descriptors: [FlightDescriptor],
+        @ViewBuilder accessoryContent: () -> AccessoryContent
+    ) {
         self.store = store
         self.descriptors = descriptors
+        self.accessoryContent = accessoryContent()
     }
 
     private var filteredDescriptors: [FlightDescriptor] {
@@ -21,6 +27,8 @@ public struct FlightDebugView: View {
 
     public var body: some View {
         List {
+            accessoryContent
+
             if groupedDescriptors.isEmpty {
                 ContentUnavailableView(
                     String(localized: "No flight flags", comment: "Empty FlightKit debug state title"),
@@ -45,6 +53,14 @@ public struct FlightDebugView: View {
                     store.resetAll()
                 }
             }
+        }
+    }
+}
+
+public extension FlightDebugView where AccessoryContent == EmptyView {
+    init(store: FlightStore, descriptors: [FlightDescriptor]) {
+        self.init(store: store, descriptors: descriptors) {
+            EmptyView()
         }
     }
 }

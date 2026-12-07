@@ -113,6 +113,7 @@ struct ActiveWorkoutView: View {
     // `RoutingSignal`, and the retro-write target for `accepted` after the
     // user applies or cancels a suggestion.
     @Environment(\.routingSignalStore) private var signalStore
+    @Environment(\.instinctLedgerStore) private var instinctLedgerStore
     @Environment(\.flightStore) private var flightStore
     @Environment(ActiveWorkoutCoordinator.self) private var environmentCoordinator: ActiveWorkoutCoordinator?
     @State private var fallbackCoordinator = ActiveWorkoutCoordinator()
@@ -317,13 +318,17 @@ struct ActiveWorkoutView: View {
             .sheet(isPresented: $isSidebarReordering) { outlineSheet }
             .sheet(item: $exerciseToReplace) { target in
                 ExercisePickerView { replacement in
+                    let previous = target.exercise
                     target.exercise = replacement
+                    recordManualExerciseSwap(from: previous, to: replacement)
                     pushWatchWorkoutStateIfNeeded()
                 }
             }
             .sheet(item: $substituteManualFallback) { target in
                 ExercisePickerView(initialMuscleGroup: target.exercise?.muscleGroup) { replacement in
+                    let previous = target.exercise
                     target.exercise = replacement
+                    recordManualExerciseSwap(from: previous, to: replacement)
                     pushWatchWorkoutStateIfNeeded()
                 }
             }
@@ -2095,6 +2100,26 @@ struct ActiveWorkoutView: View {
             )
             guard !Task.isCancelled else { return }
             substituteSheetState = outcome
+        }
+    }
+
+    private func recordManualExerciseSwap(from previous: Exercise?, to replacement: Exercise) {
+        guard let previous else { return }
+        let fromKey = previous.presetId ?? previous.nameEn
+        let toKey = replacement.presetId ?? replacement.nameEn
+        let statement = String(
+            localized: "instinct.swap.statement",
+            defaultValue: "Prefer \(replacement.localizedName) over \(previous.localizedName)",
+            comment: "Implicit observation statement when user repeatedly swaps an exercise"
+        )
+        let store = instinctLedgerStore ?? InstinctLedgerStore(modelContainer: modelContext.container)
+        Task {
+            _ = await RPEVolumeAdapter.recordExerciseSwap(
+                store: store,
+                fromExerciseKey: fromKey,
+                toExerciseKey: toKey,
+                statement: statement
+            )
         }
     }
 

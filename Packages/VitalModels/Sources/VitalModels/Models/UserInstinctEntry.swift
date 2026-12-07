@@ -40,12 +40,17 @@ public final class UserInstinctEntry {
         self.statement = String(statement.prefix(50))
         self.sourceRaw = sourceRaw
         self.statusRaw = statusRaw
-        self.confidence = confidence.isFinite ? min(max(confidence, 0), 1) : 0
+        self.confidence = Self.sanitizedConfidence(confidence)
         self.createdAt = createdAt
         self.updatedAt = updatedAt
         self.expiresAt = expiresAt
         self.suppressedSessionIDsJSON = suppressedSessionIDsJSON
         self.resetAnchorDate = resetAnchorDate
         self.observationsJSON = observationsJSON
+    }
+
+    private static func sanitizedConfidence(_ raw: Double) -> Double {
+        guard raw.isFinite else { return .zero }
+        return min(max(raw, .zero), 1)
     }
 }

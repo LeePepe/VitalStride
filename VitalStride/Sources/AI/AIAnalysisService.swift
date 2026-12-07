@@ -36,7 +36,9 @@ public final class AICacheRevocationHandler: AuthorizationRevocationHandling, Se
     public func purgeOnAuthorizationRevoked() async throws {
         let service = AIAnalysisService(modelContainer: container, provider: NoOpAIProvider())
         await service.clearAllCaches()
-        Self.logger.info("ai_cache_entries_purged")
+        let instinctStore = InstinctLedgerStore(modelContainer: container)
+        _ = await instinctStore.revokeAll()
+        Self.logger.info("ai_cache_and_instinct_entries_purged")
     }
 }
 

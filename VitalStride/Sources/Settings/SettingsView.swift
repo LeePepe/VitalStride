@@ -10,6 +10,7 @@ struct SettingsView: View {
     @Environment(\.theme) private var theme
     @Environment(\.healthKitService) private var healthKitService
     @Environment(\.flightStore) private var flightStore
+    @Environment(\.jevArenaCoordinator) private var jevArenaCoordinator
 
     var body: some View {
         NavigationStack {
@@ -40,6 +41,21 @@ struct SettingsView: View {
                 )
                 .tint(theme.primary.primary)
             }
+
+            NavigationLink {
+                InstinctPreferencesDrawerView()
+            } label: {
+                Label(
+                    String(
+                        localized: "settings.instinct_preferences.title",
+                        defaultValue: "AI Remembered Preferences",
+                        comment: "Settings entry: iOS Settings → Training → AI Remembered Preferences"
+                    ),
+                    systemImage: "sparkles"
+                )
+                .tint(theme.primary.primary)
+            }
+            .accessibilityIdentifier("settings_instinct_preferences_link")
         }
     }
 
@@ -80,7 +96,12 @@ struct SettingsView: View {
     private var flightSection: some View {
         Section {
             NavigationLink {
-                FlightDebugView(store: flightStore ?? FlightStore(), descriptors: WorkoutFlight.all)
+                FlightDebugView(
+                    store: flightStore ?? FlightStore(),
+                    descriptors: WorkoutFlight.all + JevArenaFlight.all
+                ) {
+                    JevArenaDebugSectionView(coordinator: jevArenaCoordinator)
+                }
             } label: {
                 Label(
                     String(localized: "settings.flightDebug.title", comment: "Settings entry for FlightKit debug flags"),

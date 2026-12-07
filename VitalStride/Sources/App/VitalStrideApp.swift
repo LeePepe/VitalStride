@@ -1,6 +1,8 @@
+import AIService
 import DesignKit
 import FlightKit
 import HealthKitService
+import MicroRSIKit
 import SwiftData
 import SwiftUI
 import AptabaseAdapter
@@ -24,6 +26,8 @@ struct VitalStrideApp: App {
     // to build — the environment key resolves to `nil` and every AI call
     // site falls back to the router's `NoOpRoutingSignalSink`.
     private let routingSignalStore: RoutingSignalStore?
+    private let instinctLedgerStore: InstinctLedgerStore?
+    private let jevArenaCoordinator: JevArenaCoordinator
     #if canImport(MetricKit) && !os(watchOS)
     // Retained for the app's lifetime so it keeps receiving MetricKit
     // diagnostic payloads (crash + hang) delivered on subsequent launches.
@@ -38,7 +42,21 @@ struct VitalStrideApp: App {
 
         let service = HealthKitService(deviceIdentifier: "ios-display")
         healthKitService = service
-        flightStore = FlightStore()
+        let resolvedFlightStore = FlightStore()
+        flightStore = resolvedFlightStore
+        jevArenaCoordinator = JevArenaCoordinator(
+            mlxTinyBackend: MLXTinyJevBackend(
+                isFlightEnabled: {
+                    let defaults = UserDefaults(suiteName: FlightStore.defaultSuiteName) ?? .standard
+                    let overrides = defaults.dictionary(forKey: "flightkit.overrides") as? [String: String]
+                    if let raw = overrides?[JevArenaFlight.mlxTinyContender.key] {
+                        return raw == FlightOverrideState.forceOn.rawValue
+                    }
+                    return JevArenaFlight.mlxTinyContender.defaultValue
+                }
+            ),
+            shadowSampler: AlwaysShadowSampler()
+        )
 
         let blobProvider = AppTelemetryBootstrap.makeProvider(
             infoDictionary: Bundle.main.infoDictionary ?? [:],
@@ -100,8 +118,10 @@ struct VitalStrideApp: App {
 
             let persistence = SwiftDataCachePersistence(modelContainer: modelContainer)
             let store = RoutingSignalStore(container: modelContainer)
+            let instinctStore = InstinctLedgerStore(modelContainer: modelContainer)
             let aiCacheRevocation = AICacheRevocationHandler(container: modelContainer)
             routingSignalStore = store
+            instinctLedgerStore = instinctStore
             healthDataCache = HealthDataCache(
                 dataProvider: service,
                 workoutProvider: service,
@@ -129,6 +149,7 @@ struct VitalStrideApp: App {
             container = nil
             containerError = error.localizedDescription
             routingSignalStore = nil
+            instinctLedgerStore = nil
             healthDataCache = HealthDataCache(dataProvider: service, workoutProvider: service, typesProber: service)
         }
     }
@@ -143,6 +164,8 @@ struct VitalStrideApp: App {
                             .environment(\.healthDataCache, healthDataCache)
                             .environment(\.healthKitService, healthKitService)
                             .environment(\.routingSignalStore, routingSignalStore)
+                            .environment(\.instinctLedgerStore, instinctLedgerStore)
+                            .environment(\.jevArenaCoordinator, jevArenaCoordinator)
                     } else {
                         OnboardingView(hasCompletedOnboarding: $hasCompletedOnboarding)
                     }
@@ -167,6 +190,7 @@ struct VitalStrideApp: App {
             // button that inserts a deterministic Exercise into SwiftData
             // to drive the @Query refresh test (T4).
             .modifier(ExercisePickerTestHarnessModifier(container: container))
+            .modifier(MicroRSIScreenshotHarnessModifier(flightStore: flightStore))
             #endif
         }
 
@@ -328,6 +352,193 @@ private struct ExercisePickerTestHost: View {
             // appearing in the grid, so a save failure will fail the test
             // loudly regardless.
             print("[ExercisePickerTestHarness] seed save failed: \(error)")
+        }
+    }
+}
+
+private enum MicroRSIScreenshotScene: String {
+    case instinctDrawer = "instinct-drawer"
+    case attributionCard = "attribution-card"
+    case flightArena = "flight-arena"
+
+    static func fromLaunchArguments() -> MicroRSIScreenshotScene? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let idx = args.firstIndex(of: "-MicroRSIScreenshotScene"),
+              idx + 1 < args.count else { return nil }
+        return MicroRSIScreenshotScene(rawValue: args[idx + 1])
+    }
+}
+
+private struct MicroRSIScreenshotHarnessModifier: ViewModifier {
+    let flightStore: FlightStore
+    @State private var scene: MicroRSIScreenshotScene? = MicroRSIScreenshotScene.fromLaunchArguments()
+    @State private var isPresented = false
+
+    func body(content: Content) -> some View {
+        content
+            .onAppear {
+                guard scene != nil else { return }
+                isPresented = true
+            }
+            .fullScreenCover(isPresented: $isPresented) {
+                if let scene {
+                    NavigationStack {
+                        screenshotView(for: scene)
+                    }
+                }
+            }
+    }
+
+    @ViewBuilder
+    private func screenshotView(for scene: MicroRSIScreenshotScene) -> some View {
+        let now = Date()
+        switch scene {
+        case .instinctDrawer:
+            InstinctPreferencesDrawerView(
+                previewRecords: [
+                    InstinctRecord(
+                        id: "explicit.shoulder-guard",
+                        conflictKey: "injury.shoulder",
+                        statement: "Avoid heavy overhead press during recovery",
+                        source: .userExplicit,
+                        status: .active,
+                        confidence: 1.0,
+                        createdAt: now.addingTimeInterval(-86_400 * 3),
+                        updatedAt: now.addingTimeInterval(-3_600),
+                        expiresAt: now.addingTimeInterval(86_400 * 14)
+                    ),
+                    InstinctRecord(
+                        id: "swap.barbell-bench.to.dumbbell-bench",
+                        conflictKey: "swap.barbell-bench",
+                        statement: "Prefer dumbbell bench over barbell bench",
+                        source: .implicitObserved,
+                        status: .active,
+                        confidence: 0.75,
+                        createdAt: now.addingTimeInterval(-86_400 * 9),
+                        updatedAt: now.addingTimeInterval(-7_200)
+                    ),
+                    InstinctRecord(
+                        id: "swap.barbell-squat.to.leg-press",
+                        conflictKey: "swap.barbell-squat",
+                        statement: "Prefer leg press on high-fatigue leg days",
+                        source: .implicitObserved,
+                        status: .active,
+                        confidence: 0.80,
+                        createdAt: now.addingTimeInterval(-86_400 * 12),
+                        updatedAt: now.addingTimeInterval(-14_400)
+                    ),
+                ]
+            )
+
+        case .attributionCard:
+            ScrollView {
+                AITrainingAdviceCard(
+                    state: .loaded(
+                        TrainingRecommendation(
+                            title: "Upper Body Push — Shoulder Friendly",
+                            muscleGroups: ["chest", "arms"],
+                            exercises: ["Incline Dumbbell Press", "Cable Fly", "Triceps Pushdown"],
+                            reasoning: "Prioritizes joint-friendly pressing angles while preserving target chest volume.",
+                            appliedRuleIDs: ["explicit.shoulder-guard", "swap.barbell-bench.to.dumbbell-bench"]
+                        ),
+                        source: .fresh
+                    ),
+                    isExpanded: true,
+                    onToggleExpand: {},
+                    onRefresh: {},
+                    attributionPills: [
+                        AttributionPill(
+                            id: "explicit.shoulder-guard",
+                            label: "Avoid heavy overhead press during recovery",
+                            source: .userExplicit
+                        ),
+                        AttributionPill(
+                            id: "swap.barbell-bench.to.dumbbell-bench",
+                            label: "Prefer dumbbell bench over barbell bench",
+                            source: .implicitObserved
+                        ),
+                    ]
+                )
+                .padding()
+            }
+            .navigationTitle(
+                String(
+                    localized: "instinct.attribution.section_title",
+                    defaultValue: "Applied Preferences",
+                    comment: "Header above AttributionPill chips in AITrainingAdviceCard"
+                )
+            )
+
+        case .flightArena:
+            FlightDebugView(
+                store: flightStore,
+                descriptors: WorkoutFlight.all + JevArenaFlight.all
+            ) {
+                JevArenaDebugSectionView(
+                    previewSnapshot: JevArenaDashboardSnapshot(
+                        primaryBackendID: "rule",
+                        referenceBackendID: "falcon_jev",
+                        totalEvaluations: 12,
+                        contenders: [
+                            JevArenaContenderSummary(
+                                backendID: "rule",
+                                totalRuns: 12,
+                                successCount: 12,
+                                errorCount: 0,
+                                agreementCount: 11,
+                                agreementRate: 11.0 / 12.0,
+                                averageLatencyMs: 0.2,
+                                referenceBackendID: "falcon_jev",
+                                isPrimary: true
+                            ),
+                            JevArenaContenderSummary(
+                                backendID: "coreml",
+                                totalRuns: 12,
+                                successCount: 12,
+                                errorCount: 0,
+                                agreementCount: 11,
+                                agreementRate: 11.0 / 12.0,
+                                averageLatencyMs: 3.8,
+                                referenceBackendID: "falcon_jev",
+                                isPrimary: false
+                            ),
+                            JevArenaContenderSummary(
+                                backendID: "apple_fm",
+                                totalRuns: 12,
+                                successCount: 12,
+                                errorCount: 0,
+                                agreementCount: 12,
+                                agreementRate: 1.0,
+                                averageLatencyMs: 142.5,
+                                referenceBackendID: "falcon_jev",
+                                isPrimary: false
+                            ),
+                            JevArenaContenderSummary(
+                                backendID: "falcon_jev",
+                                totalRuns: 12,
+                                successCount: 12,
+                                errorCount: 0,
+                                agreementCount: 12,
+                                agreementRate: 1.0,
+                                averageLatencyMs: 286.0,
+                                referenceBackendID: "falcon_jev",
+                                isPrimary: false
+                            ),
+                            JevArenaContenderSummary(
+                                backendID: "mlx_tiny",
+                                totalRuns: 12,
+                                successCount: 0,
+                                errorCount: 12,
+                                agreementCount: 0,
+                                agreementRate: nil,
+                                averageLatencyMs: 0.1,
+                                referenceBackendID: "falcon_jev",
+                                isPrimary: false
+                            ),
+                        ]
+                    )
+                )
+            }
         }
     }
 }

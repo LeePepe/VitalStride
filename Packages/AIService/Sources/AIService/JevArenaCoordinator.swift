@@ -363,6 +363,7 @@ public actor JevArenaCoordinator {
     private let deviceTierProvider: @Sendable () -> DeviceTier
     private let arena: JevArena
     private let primaryBackendID: String
+    private var pendingBanditTasks: [UUID: Task<Void, Never>] = [:]
 
     public static func defaultBandit(
         explorationEpsilon: Double = 0.0,
@@ -472,10 +473,21 @@ public actor JevArenaCoordinator {
 
     public func awaitPendingShadows() async {
         await arena.awaitPendingShadows()
+        let tasks = Array(pendingBanditTasks.values)
+        for task in tasks {
+            await task.value
+        }
     }
 
     public func cancelPendingShadows() async {
         await arena.cancelPendingShadows()
+        let tasks = Array(pendingBanditTasks.values)
+        for task in tasks {
+            task.cancel()
+        }
+        for task in tasks {
+            await task.value
+        }
     }
 
     public func agreementSummaries() async -> [JevBackendAgreementSummary] {
@@ -557,7 +569,8 @@ public actor JevArenaCoordinator {
         let tier = deviceTierProvider()
         let repo = banditRepo
         let reward = bandit.computeReward(schemaValid: succeeded, accepted: nil, offlineScore: nil)
-        Task.detached(priority: .background) {
+        let taskID = UUID()
+        let task = Task(priority: .background) { [weak self] in
             try? await repo.upsert(
                 kind: .chat,
                 deviceTier: tier,
@@ -565,6 +578,12 @@ public actor JevArenaCoordinator {
                 deltaCount: 1,
                 deltaReward: reward
             )
+            await self?.finishBanditTask(taskID)
         }
+        pendingBanditTasks[taskID] = task
+    }
+
+    private func finishBanditTask(_ id: UUID) {
+        pendingBanditTasks[id] = nil
     }
 }

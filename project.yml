@@ -37,6 +37,9 @@ packages:
     path: Packages/DesignKit
   FlightKit:
     path: Packages/FlightKit
+  SharedSwiftKits:
+    url: https://github.com/LeePepe/shared-swift-kits.git
+    revision: f8cc358a3e594369e3a66833673a99414d3f05df
   # spec 015-glitchtip-crash-reporting (MY-1311/T002). Remote SPM dependency,
   # attached ONLY to the iOS `VitalStride` target — Mac / Watch / Widgets do
   # not link Sentry (Constitution §VII, ADR-0013). The DSN itself is injected
@@ -105,6 +108,8 @@ targets:
         product: AptabaseAdapter
       - package: DesignKit
       - package: FlightKit
+      - package: SharedSwiftKits
+        product: MicroRSIKit
       - package: Sentry
       - sdk: HealthKit.framework
       - target: VitalStrideWidgets
@@ -188,6 +193,7 @@ targets:
       - path: VitalStride/Sources/AI/AIRouterFactory.swift
       - path: VitalStride/Sources/AI/RoutingSignalStore.swift
       - path: VitalStride/Sources/AI/RoutingSignalStoreEnvironment.swift
+      - path: VitalStride/Sources/AI/InstinctLedgerStore.swift
       - path: VitalStride/Sources/Overview/HealthDataCacheEnvironment.swift
       - path: VitalStride/Sources/Overview/FourLayerSummaryComponents.swift
       - path: VitalStride/Sources/Overview/HolisticDashboardSection.swift
@@ -202,6 +208,8 @@ targets:
       - package: TelemetryKit
         product: AptabaseAdapter
       - package: DesignKit
+      - package: SharedSwiftKits
+        product: MicroRSIKit
       - sdk: HealthKit.framework
     entitlements:
       path: VitalStrideMac/VitalStrideMac.entitlements
@@ -245,6 +253,8 @@ targets:
       - package: TelemetryKit
       - package: DesignKit
       - package: FlightKit
+      - package: SharedSwiftKits
+        product: MicroRSIKit
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.leepepe.vitalstride.tests
