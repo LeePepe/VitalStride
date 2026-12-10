@@ -4,6 +4,7 @@
 import AIService
 import Foundation
 import HealthKitService
+import MicroRSIKit
 import OSLog
 import SwiftData
 import TelemetryKit
@@ -36,7 +37,9 @@ public final class AICacheRevocationHandler: AuthorizationRevocationHandling, Se
     public func purgeOnAuthorizationRevoked() async throws {
         let service = AIAnalysisService(modelContainer: container, provider: NoOpAIProvider())
         await service.clearAllCaches()
-        Self.logger.info("ai_cache_entries_purged")
+        let instinctStore = InstinctLedgerStore(modelContainer: container)
+        _ = await instinctStore.revokeAll()
+        Self.logger.info("ai_cache_and_instinct_entries_purged")
     }
 }
 
@@ -241,9 +244,44 @@ actor AIAnalysisService: ModelActor {
     }
 
     private func fetchTrainingAdvice(context: TrainingContext) async throws -> TrainingRecommendation {
+        let instinctStore = InstinctLedgerStore(modelContainer: modelContainer)
+        let instinctSnapshot = await instinctStore.loadSnapshot()
+        let now = Date()
+        let activeInstincts = InstinctReducer.activeInstincts(in: instinctSnapshot, now: now)
+        let formattedInstincts = context.activeInstinctsSummary.isEmpty
+            ? PromptInstinctFormatter.formatTopActive(instinctSnapshot, now: now, limit: 3, maxCharacters: 240)
+            : context.activeInstinctsSummary
+        let enrichedContext = TrainingContext(
+            recentWorkouts: context.recentWorkouts,
+            muscleGroupFrequency: context.muscleGroupFrequency,
+            daysSinceLastWorkout: context.daysSinceLastWorkout,
+            activeInstinctsSummary: formattedInstincts,
+            activeInstinctIDs: context.activeInstinctIDs.isEmpty ? activeInstincts.prefix(3).map(\.id) : context.activeInstinctIDs,
+            rpeAdaptedSetRecommendation: context.rpeAdaptedSetRecommendation
+        )
+
         let messages = buildPromptWithSignpost("generateTrainingAdvice") {
-            AIAnalysisPrompts.buildTrainingAdviceMessages(context: context)
+            AIAnalysisPrompts.buildTrainingAdviceMessages(context: enrichedContext)
         }
+
+        #if canImport(FoundationModels)
+        if let appleProvider = provider as? AppleIntelligenceProvider, AppleIntelligenceProvider.isAvailable {
+            let systemText = messages.filter { $0.role == "system" }.map(\.content).joined(separator: "\n")
+            let userText = messages.filter { $0.role != "system" }.map(\.content).joined(separator: "\n")
+            if let structured = try? await appleProvider.generateStructuredTrainingAdvice(
+                prompt: userText,
+                instructions: systemText,
+                instinctSnapshot: instinctSnapshot,
+                now: now
+            ) {
+                if let encoded = try? JSONEncoder().encode(structured.recommendation),
+                   let jsonString = String(data: encoded, encoding: .utf8) {
+                    saveTrainingCache(json: jsonString)
+                }
+                return structured.recommendation
+            }
+        }
+        #endif
 
         let response: ChatResponse
         do {
@@ -259,8 +297,13 @@ actor AIAnalysisService: ModelActor {
         let json = AIAnalysisPrompts.extractJSON(from: response.content)
 
         if let advice = parseWithSignpost("generateTrainingAdvice", { decodeTrainingAdvice(json) }) {
+            let sanitized = AppleIntelligenceProvider.makeAttributedAdvice(
+                recommendation: advice,
+                snapshot: instinctSnapshot,
+                now: now
+            ).recommendation
             saveTrainingCache(json: json)
-            return advice
+            return sanitized
         }
 
         logger.log("JSON parse failed: method=generateTrainingAdvice retry=1")
@@ -268,9 +311,14 @@ actor AIAnalysisService: ModelActor {
         let retryJSON = AIAnalysisPrompts.extractJSON(from: retryResponse.content)
 
         if let advice = parseWithSignpost("generateTrainingAdvice", { decodeTrainingAdvice(retryJSON) }) {
+            let sanitized = AppleIntelligenceProvider.makeAttributedAdvice(
+                recommendation: advice,
+                snapshot: instinctSnapshot,
+                now: now
+            ).recommendation
             logger.log("JSON parse: method=generateTrainingAdvice result=retrySuccess")
             saveTrainingCache(json: retryJSON)
-            return advice
+            return sanitized
         }
 
         logger.log("JSON parse: method=generateTrainingAdvice retry=2 result=fallback")

@@ -7,11 +7,22 @@ let package = Package(
     products: [
         .library(name: "AIService", targets: ["AIService"]),
     ],
+    dependencies: [
+        .package(path: "../MicroRSIKit"),
+    ],
     targets: [
-        .target(name: "AIService"),
+        .target(
+            name: "AIService",
+            dependencies: [
+                .product(name: "MicroRSIKit", package: "MicroRSIKit"),
+            ]
+        ),
         .testTarget(
             name: "AIServiceTests",
-            dependencies: ["AIService"],
+            dependencies: [
+                "AIService",
+                .product(name: "MicroRSIKit", package: "MicroRSIKit"),
+            ],
             exclude: ["Fixtures"]
         ),
     ]

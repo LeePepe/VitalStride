@@ -10,6 +10,7 @@ depended_by: [HealthKitService, VitalUI, AppUI]
 red_lines:
   - HealthKit L2 缓存模型（HealthCacheEntry / AvailableTypesEntry）必须 cloudKitDatabase:.none，禁止 CloudKit 同步（宪法 I）
   - AI 缓存模型（OverviewInsightCache / TrainingAdviceCache / DataAnalysisCache）必须 cloudKitDatabase:.none（宪法 I）
+  - Instinct 偏好账本模型（UserInstinctEntry）必须位于独立本地 "Instinct" 分区且 cloudKitDatabase:.none，零改动 Training CloudKit schema（AT-004 / 宪法 I）
   - 仅训练数据（Workout/WorkoutExercise/ExerciseSet/Exercise/WorkoutTemplate/TemplateExercise/UserInterest）允许 CloudKit-synced
   - Swift 6 strict concurrency，禁止 @unchecked Sendable / nonisolated(unsafe) 绕过（宪法 II）
   - RoutingSignalEntry 永久字段清单 = {kind, provider, deviceTier, latencyMs, schemaValid, accepted, timestamp}；raw 调试字段已由 FR-017 / Stage 6e 永久移除，不得重新引入（宪法 I 永久态）
@@ -37,6 +38,7 @@ owns: [Workout, Exercise, ExerciseSet, WorkoutTemplate, HealthCacheEntry, ModelC
 | Training | ✅ 三端同步 | Workout, WorkoutExercise, ExerciseSet, Exercise, WorkoutTemplate, TemplateExercise, UserInterest |
 | HealthCache | ❌ `cloudKitDatabase: .none` | HealthCacheEntry, AvailableTypesEntry |
 | AICache | ❌ `cloudKitDatabase: .none` | OverviewInsightCache, TrainingAdviceCache, DataAnalysisCache |
+| Instinct | ❌ `cloudKitDatabase: .none` | UserInstinctEntry |
 
 CloudKit 容器：`iCloud.com.leepepe.VitalStride`
 

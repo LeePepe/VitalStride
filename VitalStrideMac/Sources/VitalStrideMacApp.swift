@@ -15,6 +15,7 @@ struct VitalStrideMacApp: App {
     @State private var containerError: String?
     @State private var healthDataCache: HealthDataCache
     @State private var routingSignalStore: RoutingSignalStore?
+    @State private var instinctLedgerStore: InstinctLedgerStore?
     private let healthKitService: HealthKitService
 
     init() {
@@ -39,6 +40,7 @@ struct VitalStrideMacApp: App {
         _container = State(initialValue: loaded.container)
         _containerError = State(initialValue: loaded.errorMessage)
         _routingSignalStore = State(initialValue: loaded.routingSignalStore)
+        _instinctLedgerStore = State(initialValue: loaded.instinctLedgerStore)
         _healthDataCache = State(initialValue: loaded.healthDataCache)
     }
 
@@ -46,12 +48,14 @@ struct VitalStrideMacApp: App {
         container: ModelContainer?,
         errorMessage: String?,
         routingSignalStore: RoutingSignalStore?,
+        instinctLedgerStore: InstinctLedgerStore?,
         healthDataCache: HealthDataCache
     ) {
         do {
             let modelContainer = try ModelContainerConfiguration.makeContainer()
             let persistence = SwiftDataCachePersistence(modelContainer: modelContainer)
             let store = RoutingSignalStore(container: modelContainer)
+            let instinctStore = InstinctLedgerStore(modelContainer: modelContainer)
             let aiCacheRevocation = AICacheRevocationHandler(container: modelContainer)
             let cache = HealthDataCache(
                 dataProvider: service,
@@ -69,10 +73,10 @@ struct VitalStrideMacApp: App {
                     service.clearAllAnchors()
                 }
             }
-            return (modelContainer, nil, store, cache)
+            return (modelContainer, nil, store, instinctStore, cache)
         } catch {
             let fallbackCache = HealthDataCache(dataProvider: service, typesProber: service)
-            return (nil, error.localizedDescription, nil, fallbackCache)
+            return (nil, error.localizedDescription, nil, nil, fallbackCache)
         }
     }
 
@@ -81,6 +85,7 @@ struct VitalStrideMacApp: App {
         container = loaded.container
         containerError = loaded.errorMessage
         routingSignalStore = loaded.routingSignalStore
+        instinctLedgerStore = loaded.instinctLedgerStore
         healthDataCache = loaded.healthDataCache
     }
 
@@ -94,6 +99,7 @@ struct VitalStrideMacApp: App {
                             .environment(\.healthDataCache, healthDataCache)
                             .environment(\.healthKitService, healthKitService)
                             .environment(\.routingSignalStore, routingSignalStore)
+                            .environment(\.instinctLedgerStore, instinctLedgerStore)
                     } else {
                         OnboardingView(hasCompletedOnboarding: $hasCompletedOnboarding)
                     }

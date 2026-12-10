@@ -13,6 +13,9 @@ routes:
   - paths: [Packages/HealthKitService]
     context: Packages/HealthKitService/CONTEXT.md
     kind: layer
+  - paths: [Packages/MicroRSIKit]
+    context: Packages/MicroRSIKit/CONTEXT.md
+    kind: layer
   - paths: [Packages/TelemetryKit]
     context: Packages/TelemetryKit/CONTEXT.md
     kind: layer
@@ -35,6 +38,7 @@ routes:
 | DesignKit | `Packages/DesignKit/CONTEXT.md` |
 | FlightKit | `Packages/FlightKit/CONTEXT.md` |
 | HealthKitService | `Packages/HealthKitService/CONTEXT.md` |
+| MicroRSIKit | `Packages/MicroRSIKit/CONTEXT.md` |
 | TelemetryKit | `Packages/TelemetryKit/CONTEXT.md` |
 | VitalModels | `Packages/VitalModels/CONTEXT.md` |
 | VitalUI | `Packages/VitalUI/CONTEXT.md` |

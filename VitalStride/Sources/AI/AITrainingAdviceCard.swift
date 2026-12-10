@@ -3,6 +3,7 @@
 // swiftlint:disable no_hardcoded_chinese
 import AIService
 import DesignKit
+import MicroRSIKit
 import SwiftData
 import SwiftUI
 import VitalModels
@@ -33,6 +34,27 @@ struct AITrainingAdviceCard: View {
     let isExpanded: Bool
     let onToggleExpand: () -> Void
     let onRefresh: () -> Void
+    let attributionPills: [AttributionPill]
+    let onSkipOnce: ((AttributionPill) -> Void)?
+    let onForgetHabit: ((AttributionPill) -> Void)?
+
+    init(
+        state: TrainingAdviceState,
+        isExpanded: Bool,
+        onToggleExpand: @escaping () -> Void,
+        onRefresh: @escaping () -> Void,
+        attributionPills: [AttributionPill] = [],
+        onSkipOnce: ((AttributionPill) -> Void)? = nil,
+        onForgetHabit: ((AttributionPill) -> Void)? = nil
+    ) {
+        self.state = state
+        self.isExpanded = isExpanded
+        self.onToggleExpand = onToggleExpand
+        self.onRefresh = onRefresh
+        self.attributionPills = attributionPills
+        self.onSkipOnce = onSkipOnce
+        self.onForgetHabit = onForgetHabit
+    }
 
     var body: some View {
         Card {
@@ -198,6 +220,10 @@ struct AITrainingAdviceCard: View {
                 }
             }
 
+            if !attributionPills.isEmpty {
+                attributionPillsSection
+            }
+
             HStack {
                 if case let .cache(generatedAt) = source {
                     Text(
@@ -225,6 +251,116 @@ struct AITrainingAdviceCard: View {
                 .accessibilityLabel(
                     String(localized: "刷新训练建议", comment: "Refresh advice a11y label")
                 )
+            }
+        }
+    }
+
+    // MARK: - Attribution Pills & 2-Tier Undo
+
+    private var attributionPillsSection: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(
+                String(
+                    localized: "instinct.attribution.section_title",
+                    defaultValue: "Applied Preferences",
+                    comment: "Header above AttributionPill chips in AITrainingAdviceCard"
+                )
+            )
+            .font(.caption.weight(.medium))
+            .foregroundStyle(theme.secondaryForeground)
+
+            VStack(alignment: .leading, spacing: 8) {
+                ForEach(attributionPills, id: \.id) { pill in
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack(alignment: .firstTextBaseline, spacing: 8) {
+                            Image(systemName: pill.source == .userExplicit ? "pin.fill" : "sparkles")
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(theme.primary.primary)
+                                .accessibilityHidden(true)
+
+                            Text(pill.label)
+                                .font(.caption.weight(.medium))
+                                .foregroundStyle(theme.foreground)
+                                .fixedSize(horizontal: false, vertical: true)
+
+                            Spacer(minLength: 4)
+
+                            Text(
+                                pill.source == .userExplicit
+                                    ? String(
+                                        localized: "instinct.source.explicit",
+                                        defaultValue: "Explicit",
+                                        comment: "Badge for user-explicit AI preference"
+                                    )
+                                    : String(
+                                        localized: "instinct.source.observed",
+                                        defaultValue: "Observed",
+                                        comment: "Badge for implicitly observed AI preference"
+                                    )
+                            )
+                            .font(.caption2.weight(.semibold))
+                            .lineLimit(1)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .foregroundStyle(theme.secondaryForeground)
+                            .background(theme.secondaryForeground.opacity(0.12), in: Capsule())
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
+                        }
+
+                        HStack(spacing: 8) {
+                            Button {
+                                onSkipOnce?(pill)
+                            } label: {
+                                Label(
+                                    String(
+                                        localized: "instinct.undo.skip_once",
+                                        defaultValue: "Skip Today Only",
+                                        comment: "Tier-1 undo button to skip an applied instinct for the current session only"
+                                    ),
+                                    systemImage: "arrow.uturn.backward"
+                                )
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                                .foregroundStyle(theme.primary.primary)
+                                .background(theme.primary.primary.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("attribution_pill_skip_once_\(pill.id)")
+
+                            Button(role: .destructive) {
+                                onForgetHabit?(pill)
+                            } label: {
+                                Label(
+                                    String(
+                                        localized: "instinct.undo.forget_habit",
+                                        defaultValue: "Forget Habit",
+                                        comment: "Tier-2 undo button to permanently forget an AI instinct"
+                                    ),
+                                    systemImage: "trash"
+                                )
+                                .font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 10)
+                                .frame(minHeight: 32)
+                                .foregroundStyle(theme.critical)
+                                .background(theme.critical.opacity(0.12), in: Capsule())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityIdentifier("attribution_pill_forget_\(pill.id)")
+
+                            Spacer(minLength: 0)
+                        }
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(theme.primary.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(theme.primary.primary.opacity(0.16), lineWidth: 1)
+                    }
+                    .accessibilityIdentifier("attribution_pill_\(pill.id)")
+                }
             }
         }
     }
@@ -275,8 +411,11 @@ struct AITrainingAdviceCard: View {
 final class TrainingAdviceViewModel {
     var state: TrainingAdviceState = .idle
     var isExpanded = false
+    var attributionPills: [AttributionPill] = []
+    var sessionID: String = UUID().uuidString
     // Spec 019 Stage 3c (T017): sink for trainingAdvice signal.
     var signalStore: RoutingSignalStore?
+    var instinctLedgerStore: InstinctLedgerStore?
 
     private var loadTask: Task<Void, Never>?
     private let keychainHelper = KeychainHelper()
@@ -291,6 +430,25 @@ final class TrainingAdviceViewModel {
         signposter.emitEvent("ai_training_advice_refresh")
         logger.info("event=ai_training_advice_refresh")
         loadAdvice(modelContext: modelContext, forceRefresh: true)
+    }
+
+    /// Tier-1 Undo (`.skipOnce`): suppress rule for current session only.
+    func skipOnce(pill: AttributionPill, modelContext: ModelContext) {
+        let store = instinctLedgerStore ?? InstinctLedgerStore(modelContainer: modelContext.container)
+        let currentSession = sessionID
+        attributionPills.removeAll { $0.id == pill.id }
+        Task {
+            _ = await store.suppressOnce(id: pill.id, sessionID: currentSession)
+        }
+    }
+
+    /// Tier-2 Undo (`resetAnchorDate`): permanently forget rule with tombstone watermark.
+    func forgetHabit(pill: AttributionPill, modelContext: ModelContext) {
+        let store = instinctLedgerStore ?? InstinctLedgerStore(modelContainer: modelContext.container)
+        attributionPills.removeAll { $0.id == pill.id }
+        Task {
+            _ = await store.forget(id: pill.id, now: Date())
+        }
     }
 
     func toggleExpand() {
@@ -343,6 +501,16 @@ final class TrainingAdviceViewModel {
                 return
             }
 
+            let resolvedInstinctStore = instinctLedgerStore ?? InstinctLedgerStore(modelContainer: container)
+            let instinctSnapshot = await resolvedInstinctStore.loadSnapshot()
+            let sanitized = AppleIntelligenceProvider.makeAttributedAdvice(
+                recommendation: recommendation,
+                snapshot: instinctSnapshot,
+                now: Date(),
+                sessionID: sessionID
+            )
+            attributionPills = sanitized.attributionPills
+
             let elapsed = ContinuousClock.now - start
             let ms = elapsed.components.seconds * 1000
                 + elapsed.components.attoseconds / 1_000_000_000_000_000
@@ -351,7 +519,7 @@ final class TrainingAdviceViewModel {
             )
 
             let source = detectSource(modelContext: modelContext)
-            state = .loaded(recommendation, source: source)
+            state = .loaded(sanitized.recommendation, source: source)
 
             let sourceLabel = switch source {
             case .fresh: "fresh"
@@ -425,6 +593,7 @@ func buildTrainingContext(modelContext: ModelContext) -> TrainingContext {
 
     var muscleGroupFrequency: [String: Int] = [:]
     var recentWorkoutSummaries: [TrainingContext.WorkoutSummary] = []
+    var recentWorkingSets: [ExerciseSet] = []
 
     for workout in workouts {
         let exercises = (workout.exercises ?? []).sorted { $0.order < $1.order }
@@ -442,6 +611,7 @@ func buildTrainingContext(modelContext: ModelContext) -> TrainingContext {
             }
 
             let sets = (exercise.sets ?? []).filter { $0.setType == .working }
+            recentWorkingSets.append(contentsOf: sets)
             for set in sets {
                 totalVolume += set.weight * Double(set.reps)
             }
@@ -478,10 +648,13 @@ func buildTrainingContext(modelContext: ModelContext) -> TrainingContext {
         daysSinceLastWorkout = nil
     }
 
+    let rpeAdaptation = RPEVolumeAdapter.adapt(baselineSets: 4, recentSets: recentWorkingSets)
+
     return TrainingContext(
         recentWorkouts: recentWorkoutSummaries,
         muscleGroupFrequency: muscleGroupFrequency,
-        daysSinceLastWorkout: daysSinceLastWorkout
+        daysSinceLastWorkout: daysSinceLastWorkout,
+        rpeAdaptedSetRecommendation: rpeAdaptation.adjustmentApplied ? rpeAdaptation.recommendedSets.value : nil
     )
 }
 

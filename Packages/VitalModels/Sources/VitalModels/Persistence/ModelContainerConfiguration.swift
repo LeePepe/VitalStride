@@ -30,8 +30,12 @@ public enum ModelContainerConfiguration {
         BanditArmStateEntry.self,
     ]
 
+    public static let instinctModelTypes: [any PersistentModel.Type] = [
+        UserInstinctEntry.self,
+    ]
+
     public static let allModelTypes: [any PersistentModel.Type] =
-        trainingModelTypes + healthCacheModelTypes + aiCacheModelTypes + telemetryModelTypes + banditModelTypes
+        trainingModelTypes + healthCacheModelTypes + aiCacheModelTypes + telemetryModelTypes + banditModelTypes + instinctModelTypes
 
     public static let cloudKitContainerIdentifier = "iCloud.com.leepepe.VitalStride"
 
@@ -78,10 +82,17 @@ public enum ModelContainerConfiguration {
             cloudKitDatabase: .none
         )
 
+        let instinctSchema = Schema(instinctModelTypes)
+        let instinctConfig = ModelConfiguration(
+            "Instinct",
+            schema: instinctSchema,
+            cloudKitDatabase: .none
+        )
+
         let fullSchema = Schema(allModelTypes)
         return try ModelContainer(
             for: fullSchema,
-            configurations: [trainingConfig, healthCacheConfig, aiCacheConfig, telemetryConfig, banditConfig]
+            configurations: [trainingConfig, healthCacheConfig, aiCacheConfig, telemetryConfig, banditConfig, instinctConfig]
         )
     }
 
@@ -126,10 +137,18 @@ public enum ModelContainerConfiguration {
             cloudKitDatabase: .none
         )
 
+        let instinctSchema = Schema(instinctModelTypes)
+        let instinctConfig = ModelConfiguration(
+            "Instinct",
+            schema: instinctSchema,
+            isStoredInMemoryOnly: true,
+            cloudKitDatabase: .none
+        )
+
         let fullSchema = Schema(allModelTypes)
         return try ModelContainer(
             for: fullSchema,
-            configurations: [trainingConfig, healthCacheConfig, aiCacheConfig, telemetryConfig, banditConfig]
+            configurations: [trainingConfig, healthCacheConfig, aiCacheConfig, telemetryConfig, banditConfig, instinctConfig]
         )
     }
 }
