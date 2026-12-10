@@ -5,7 +5,7 @@ paths: [Packages/AIService]
 test_paths: [Packages/AIService/Tests]
 gate_tier: local-fast
 build: swift build --package-path Packages/AIService
-depends_on: []
+depends_on: [MicroRSIKit]
 depended_by: [AppUI]
 red_lines:
   - 禁止引入 OpenAI/Anthropic/Google 等第三方 AI SDK；provider 走 OpenAI-compatible REST via URLSession（宪法 V）
@@ -200,5 +200,5 @@ FR-017 的上架红线直接冲突。本节是这批破坏性变更的常驻迁�
 
 ## 依赖
 
-- 外部纯值依赖：`LeePepe/shared-swift-kits` (`MicroRSIKit` @ `f8cc358a3e594369e3a66833673a99414d3f05df`) — 提供 `InstinctReducer`、`PromptInstinctFormatter`、`AppliedRuleSanitizer`、`SafetyClamp`、`FetchUserInstinctsTool`、`IntentTruthTable` 与 `JevArena`。
-- 本地包依赖：`depends_on: []`（不依赖其他本地 `Packages/*`）。
+- 本地纯值依赖：`MicroRSIKit`（`Packages/MicroRSIKit`，镜像自 `LeePepe/shared-swift-kits` @ `f8cc358a3e594369e3a66833673a99414d3f05df`） — 提供 `InstinctReducer`、`PromptInstinctFormatter`、`AppliedRuleSanitizer`、`SafetyClamp`、`FetchUserInstinctsTool`、`IntentTruthTable` 与 `JevArena`。
+- `depends_on: [MicroRSIKit]`。

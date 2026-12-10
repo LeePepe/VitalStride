@@ -8,23 +8,20 @@ let package = Package(
         .library(name: "AIService", targets: ["AIService"]),
     ],
     dependencies: [
-        .package(
-            url: "https://github.com/LeePepe/shared-swift-kits.git",
-            revision: "f8cc358a3e594369e3a66833673a99414d3f05df"
-        ),
+        .package(path: "../MicroRSIKit"),
     ],
     targets: [
         .target(
             name: "AIService",
             dependencies: [
-                .product(name: "MicroRSIKit", package: "shared-swift-kits"),
+                .product(name: "MicroRSIKit", package: "MicroRSIKit"),
             ]
         ),
         .testTarget(
             name: "AIServiceTests",
             dependencies: [
                 "AIService",
-                .product(name: "MicroRSIKit", package: "shared-swift-kits"),
+                .product(name: "MicroRSIKit", package: "MicroRSIKit"),
             ],
             exclude: ["Fixtures"]
         ),

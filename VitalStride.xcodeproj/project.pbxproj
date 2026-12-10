@@ -606,6 +606,7 @@
 		B7C7B18234F429629A2F3AAE /* RestLiveActivityManager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestLiveActivityManager.swift; sourceTree = "<group>"; };
 		B7F15228FCB11EBE5B3577EC /* ActiveWorkoutSnackbarLayout.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ActiveWorkoutSnackbarLayout.swift; sourceTree = "<group>"; };
 		BBCA9E75DF0B8906EB2943E1 /* ViewCacheIntegrationTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ViewCacheIntegrationTests.swift; sourceTree = "<group>"; };
+		BBF4E3479161A1223C6041AA /* MicroRSIKit */ = {isa = PBXFileReference; lastKnownFileType = folder; name = MicroRSIKit; path = Packages/MicroRSIKit; sourceTree = SOURCE_ROOT; };
 		BC3ED7BC6FDB7F72C47083B4 /* ExercisePickerSearchFocusUITests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExercisePickerSearchFocusUITests.swift; sourceTree = "<group>"; };
 		BCDA307CA9D61759C0A1A4E6 /* WatchContentView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WatchContentView.swift; sourceTree = "<group>"; };
 		C05545716C5A41DD637F36BC /* AIPromptBuilder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AIPromptBuilder.swift; sourceTree = "<group>"; };
@@ -917,6 +918,7 @@
 				A34BDCB4AA6B85F99F274579 /* DesignKit */,
 				83547C2ABD5EEA76CEC4A5B4 /* FlightKit */,
 				96A87540682A2A03C936E592 /* HealthKitService */,
+				BBF4E3479161A1223C6041AA /* MicroRSIKit */,
 				74545E444A4D8FE24EB20080 /* TelemetryKit */,
 				9B96A64C4A8D7C20014602DF /* VitalModels */,
 				E86F8670937F600897C6BDBC /* VitalUI */,
@@ -1515,11 +1517,11 @@
 			minimizedProjectReferenceProxies = 1;
 			packageReferences = (
 				92AC3D6FFA2E40E352D2BB13 /* XCRemoteSwiftPackageReference "sentry-cocoa" */,
-				E7AE1642D9A4821993D5B3EF /* XCRemoteSwiftPackageReference "shared-swift-kits" */,
 				7592CF6FAFA494CDFC151097 /* XCLocalSwiftPackageReference "Packages/AIService" */,
 				2972DA7A54C474330721E6CE /* XCLocalSwiftPackageReference "Packages/DesignKit" */,
 				35F03CD73B3A149A5EC9AD42 /* XCLocalSwiftPackageReference "Packages/FlightKit" */,
 				B0A5FEAA6E86103280C3437A /* XCLocalSwiftPackageReference "Packages/HealthKitService" */,
+				3F3ED6F53A9907EE4A650173 /* XCLocalSwiftPackageReference "Packages/MicroRSIKit" */,
 				74A05B9934489AF53F595EF9 /* XCLocalSwiftPackageReference "Packages/TelemetryKit" */,
 				02083876BFD25C47D793DE16 /* XCLocalSwiftPackageReference "Packages/VitalModels" */,
 				362B1DEE5BF0E3E3506C6134 /* XCLocalSwiftPackageReference "Packages/VitalUI" */,
@@ -2529,6 +2531,10 @@
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/VitalUI;
 		};
+		3F3ED6F53A9907EE4A650173 /* XCLocalSwiftPackageReference "Packages/MicroRSIKit" */ = {
+			isa = XCLocalSwiftPackageReference;
+			relativePath = Packages/MicroRSIKit;
+		};
 		74A05B9934489AF53F595EF9 /* XCLocalSwiftPackageReference "Packages/TelemetryKit" */ = {
 			isa = XCLocalSwiftPackageReference;
 			relativePath = Packages/TelemetryKit;
@@ -2550,14 +2556,6 @@
 			requirement = {
 				kind = upToNextMajorVersion;
 				minimumVersion = 8.0.0;
-			};
-		};
-		E7AE1642D9A4821993D5B3EF /* XCRemoteSwiftPackageReference "shared-swift-kits" */ = {
-			isa = XCRemoteSwiftPackageReference;
-			repositoryURL = "https://github.com/LeePepe/shared-swift-kits.git";
-			requirement = {
-				kind = revision;
-				revision = f8cc358a3e594369e3a66833673a99414d3f05df;
 			};
 		};
 /* End XCRemoteSwiftPackageReference section */
@@ -2613,7 +2611,6 @@
 		};
 		6E971F217363AFF31AAEAF74 /* MicroRSIKit */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = E7AE1642D9A4821993D5B3EF /* XCRemoteSwiftPackageReference "shared-swift-kits" */;
 			productName = MicroRSIKit;
 		};
 		6F987A4D67E18D6C3093080D /* VitalUI */ = {
@@ -2622,7 +2619,6 @@
 		};
 		780DFF84F832ECD097656BD7 /* MicroRSIKit */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = E7AE1642D9A4821993D5B3EF /* XCRemoteSwiftPackageReference "shared-swift-kits" */;
 			productName = MicroRSIKit;
 		};
 		80383D401B57CC5FAB7B5D47 /* AptabaseAdapter */ = {
@@ -2643,7 +2639,6 @@
 		};
 		9AA9F4EE85BE3C1818249BB2 /* MicroRSIKit */ = {
 			isa = XCSwiftPackageProductDependency;
-			package = E7AE1642D9A4821993D5B3EF /* XCRemoteSwiftPackageReference "shared-swift-kits" */;
 			productName = MicroRSIKit;
 		};
 		A079FDBBA0603524F6C3C892 /* HealthKitService */ = {

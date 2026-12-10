@@ -111,6 +111,7 @@ enum AIAnalysisPrompts {
 
     // MARK: - Training Advice
 
+    // swiftlint:disable no_hardcoded_chinese
     static func buildTrainingAdviceMessages(context: TrainingContext) -> [ChatMessage] {
         let system = ChatMessage(
             role: "system",
@@ -177,6 +178,7 @@ enum AIAnalysisPrompts {
 
         return [system, user]
     }
+    // swiftlint:enable no_hardcoded_chinese
 
     // MARK: - Category-Specific Data Trend Analysis
 

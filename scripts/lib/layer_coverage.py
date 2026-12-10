@@ -29,6 +29,8 @@ TRUSTED_SWIFT_COMMANDS = {
     ("swift", "test", "--package-path", "Packages/FlightKit"),
     ("swift", "build", "--package-path", "Packages/HealthKitService"),
     ("swift", "test", "--package-path", "Packages/HealthKitService"),
+    ("swift", "build", "--package-path", "Packages/MicroRSIKit"),
+    ("swift", "test", "--package-path", "Packages/MicroRSIKit"),
     ("swift", "build", "--package-path", "Packages/TelemetryKit"),
     ("swift", "test", "--package-path", "Packages/TelemetryKit"),
     ("swift", "build", "--package-path", "Packages/VitalModels"),

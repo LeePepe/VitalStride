@@ -147,11 +147,12 @@ private struct InstinctPreferenceRow: View {
                     .font(TypeScale.body.weight(.semibold))
                     .foregroundStyle(theme.foreground)
                     .fixedSize(horizontal: false, vertical: true)
-                    .layoutPriority(1)
 
                 Spacer(minLength: 4)
 
                 sourceBadge
+                    .fixedSize(horizontal: true, vertical: false)
+                    .layoutPriority(1)
             }
 
             HStack(spacing: 12) {

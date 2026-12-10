@@ -282,7 +282,6 @@ struct AITrainingAdviceCard: View {
                                 .font(.caption.weight(.medium))
                                 .foregroundStyle(theme.foreground)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .layoutPriority(1)
 
                             Spacer(minLength: 4)
 
@@ -305,6 +304,8 @@ struct AITrainingAdviceCard: View {
                             .padding(.vertical, 2)
                             .foregroundStyle(theme.secondaryForeground)
                             .background(theme.secondaryForeground.opacity(0.12), in: Capsule())
+                            .fixedSize(horizontal: true, vertical: false)
+                            .layoutPriority(1)
                         }
 
                         HStack(spacing: 8) {
