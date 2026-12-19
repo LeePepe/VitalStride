@@ -29,4 +29,41 @@ struct ExerciseThumbnailLoaderTests {
         #expect(await loader.image(for: "   ", bundle: .main) == nil)
         #expect(await loader.image(for: "nonexistent-media-key", bundle: .main) == nil)
     }
+
+    @Test("ExerciseThumbnailView hides stale image on A-to-B key switch and rejects cancelled/mismatched completions")
+    func thumbnailViewRejectsStaleKeyAndCancelledCompletion() async throws {
+        let loader = ExerciseThumbnailLoader(maxCachedEntries: 8)
+        let keyA = "0025-EIeI8Vf"
+        let keyB = "0043-qXTaZnJ"
+        let imageA = try #require(await loader.image(for: keyA, bundle: .main))
+
+        let loadedA = ExerciseThumbnailView.LoadedThumbnail(key: keyA, image: imageA)
+        #expect(ExerciseThumbnailView.displayedImage(for: keyA, loadedThumbnail: loadedA) != nil)
+        #expect(ExerciseThumbnailView.displayedImage(for: keyB, loadedThumbnail: loadedA) == nil)
+        #expect(ExerciseThumbnailView.displayedImage(for: nil, loadedThumbnail: loadedA) == nil)
+
+        #expect(
+            ExerciseThumbnailView.resolvedThumbnail(
+                requestedKey: keyA,
+                currentMediaKey: keyB,
+                isCancelled: false,
+                image: imageA
+            ) == nil
+        )
+        #expect(
+            ExerciseThumbnailView.resolvedThumbnail(
+                requestedKey: keyA,
+                currentMediaKey: keyA,
+                isCancelled: true,
+                image: imageA
+            ) == nil
+        )
+        let valid = ExerciseThumbnailView.resolvedThumbnail(
+            requestedKey: keyA,
+            currentMediaKey: keyA,
+            isCancelled: false,
+            image: imageA
+        )
+        #expect(valid?.key == keyA)
+    }
 }

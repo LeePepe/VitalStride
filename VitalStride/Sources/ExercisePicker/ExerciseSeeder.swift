@@ -31,6 +31,9 @@ enum ExerciseSeeder {
 
     static let seedVersionKey = "com.vitalstride.exerciseSeedVersion"
     static let seedPresetCountKey = "com.vitalstride.exerciseSeedPresetCount"
+    static let seedStoreIdentifierKey = "com.vitalstride.exerciseSeedStoreIdentifier"
+    static let seedPresetIDsKey = "com.vitalstride.exerciseSeedPresetIDs"
+    static let seedMediaPresetIDsKey = "com.vitalstride.exerciseSeedMediaPresetIDs"
 
     enum SeedError: Error, Equatable {
         case duplicateExerciseID(String)
@@ -135,13 +138,80 @@ enum ExerciseSeeder {
         guard userDefaults.string(forKey: seedVersionKey) == currentCatalogVersion else {
             return false
         }
+        let currentStoreID = storeIdentifier(for: context)
+        guard userDefaults.string(forKey: seedStoreIdentifierKey) == currentStoreID else {
+            return false
+        }
+        guard let expectedIDsArray = userDefaults.stringArray(forKey: seedPresetIDsKey),
+              !expectedIDsArray.isEmpty else {
+            return false
+        }
+        let expectedIDs = Set(expectedIDsArray)
         let recordedCount = userDefaults.integer(forKey: seedPresetCountKey)
         let minimumExpected = recordedCount > 0 ? recordedCount : expectedPresetCount
+        guard expectedIDs.count >= minimumExpected else {
+            return false
+        }
+        let expectedMediaIDs = Set(userDefaults.stringArray(forKey: seedMediaPresetIDsKey) ?? [])
+
         let descriptor = FetchDescriptor<Exercise>(
-            predicate: #Predicate { $0.presetId != nil }
+            predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
         )
-        let existingCount = (try? context.fetchCount(descriptor)) ?? 0
-        return existingCount >= minimumExpected
+        guard let existingPresets = try? context.fetch(descriptor) else {
+            return false
+        }
+
+        var seenActiveIDs = Set<String>()
+        for exercise in existingPresets {
+            guard let presetID = exercise.presetId else { continue }
+            if expectedIDs.contains(presetID) {
+                // Duplicate active preset row (e.g. CloudKit merge) requires full seed/repair path.
+                if !seenActiveIDs.insert(presetID).inserted {
+                    return false
+                }
+                // Restored v7 / late CloudKit row missing mediaKey requires backfill.
+                if expectedMediaIDs.contains(presetID) && exercise.mediaKey == nil {
+                    return false
+                }
+            } else if pruningCatalogVersions.contains(currentCatalogVersion) {
+                // Unpruned retired preset without references requires pruning pass.
+                if (exercise.workoutExercises ?? []).isEmpty
+                    && (exercise.templateExercises ?? []).isEmpty {
+                    return false
+                }
+            }
+        }
+
+        return seenActiveIDs == expectedIDs
+    }
+
+    static func storeIdentifier(for context: ModelContext) -> String {
+        let configs = context.container.configurations
+        let persistentURLs = configs
+            .filter { !$0.isStoredInMemoryOnly }
+            .map { $0.url.standardizedFileURL.path }
+            .sorted()
+        if !persistentURLs.isEmpty {
+            return "file:" + persistentURLs.joined(separator: "|")
+        }
+        return "memory:\(ObjectIdentifier(context.container).hashValue)"
+    }
+
+    private static func persistSeedStamp(
+        catalog: ExerciseCatalog,
+        context: ModelContext,
+        userDefaults: UserDefaults
+    ) {
+        let catalogIDs = catalog.exercises.map(\.id)
+        let mediaIDs = catalog.exercises.compactMap { dto -> String? in
+            guard let mediaKey = dto.mediaKey, !mediaKey.isEmpty else { return nil }
+            return dto.id
+        }
+        userDefaults.set(catalog.version, forKey: seedVersionKey)
+        userDefaults.set(Set(catalogIDs).count, forKey: seedPresetCountKey)
+        userDefaults.set(storeIdentifier(for: context), forKey: seedStoreIdentifierKey)
+        userDefaults.set(catalogIDs, forKey: seedPresetIDsKey)
+        userDefaults.set(mediaIDs, forKey: seedMediaPresetIDsKey)
     }
 
     static func seed(
@@ -213,7 +283,7 @@ enum ExerciseSeeder {
                     if repairedCalfMuscles || repairedChineseNames || repairedVitalStrideEquipment || repairedMediaKeys {
                         try save(context)
                     }
-                    userDefaults.set(catalogIDs.count, forKey: seedPresetCountKey)
+                    persistSeedStamp(catalog: catalog, context: context, userDefaults: userDefaults)
                     logger.debug("Seed skipped: version \(catalog.version) unchanged")
                     return
                 }
@@ -240,8 +310,7 @@ enum ExerciseSeeder {
             }
 
             try save(context)
-            userDefaults.set(catalog.version, forKey: seedVersionKey)
-            userDefaults.set(catalogIDs.count, forKey: seedPresetCountKey)
+            persistSeedStamp(catalog: catalog, context: context, userDefaults: userDefaults)
 
             logger.info("Seed completed: version \(catalog.version), inserted \(insertedCount) exercises")
         } catch {

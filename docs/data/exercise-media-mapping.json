@@ -4,13 +4,13 @@
   "upstreamSha256": "656634224b8977b99a6d765470ee123260d4979715eaa4e7c0b7c8bb0d79f93d",
   "summary": {
     "totalExercises": 340,
-    "coveredExercises": 309,
-    "coverageRate": 0.9088,
+    "coveredExercises": 296,
+    "coverageRate": 0.8706,
     "upstream82Count": 82,
-    "classACount": 165,
-    "classBCount": 62,
-    "classCCount": 31,
-    "uniqueMediaKeys": 241
+    "classACount": 166,
+    "classBCount": 48,
+    "classCCount": 44,
+    "uniqueMediaKeys": 234
   },
   "vitalstrideMappings": [
     {
@@ -903,14 +903,10 @@
       "nameZh": "帕洛夫推",
       "muscleGroup": "core",
       "equipment": "cable",
-      "matchClass": "B",
-      "upstreamId": "0979",
-      "upstreamName": "band horizontal pallof press",
-      "upstreamEquipment": "band",
-      "upstreamBodyPart": "waist",
-      "upstreamTarget": "abs",
-      "mediaKey": "0979-9pa4H5m",
-      "rationale": "Close variant: band horizontal pallof press"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440088",
@@ -918,14 +914,14 @@
       "nameZh": "自行车卷腹",
       "muscleGroup": "core",
       "equipment": "bodyweight",
-      "matchClass": "B",
-      "upstreamId": "0972",
-      "upstreamName": "band bicycle crunch",
-      "upstreamEquipment": "band",
+      "matchClass": "A",
+      "upstreamId": "0003",
+      "upstreamName": "air bike",
+      "upstreamEquipment": "body weight",
       "upstreamBodyPart": "waist",
       "upstreamTarget": "abs",
-      "mediaKey": "0972-tZkGYZ9",
-      "rationale": "Close variant: band bicycle crunch"
+      "mediaKey": "0003-1ZFqTDN",
+      "rationale": "Exact match: air bike (bodyweight bicycle crunch)"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440090",
@@ -963,14 +959,10 @@
       "nameZh": "借力推举",
       "muscleGroup": "fullBody",
       "equipment": "barbell",
-      "matchClass": "B",
-      "upstreamId": "1700",
-      "upstreamName": "dumbbell push press",
-      "upstreamEquipment": "dumbbell",
-      "upstreamBodyPart": "shoulders",
-      "upstreamTarget": "delts",
-      "mediaKey": "1700-FS63wTN",
-      "rationale": "Close variant: dumbbell push press"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440095",
@@ -1068,14 +1060,10 @@
       "nameZh": "屈体俯卧撑",
       "muscleGroup": "chest",
       "equipment": "bodyweight",
-      "matchClass": "B",
-      "upstreamId": "0662",
-      "upstreamName": "push-up",
-      "upstreamEquipment": "body weight",
-      "upstreamBodyPart": "chest",
-      "upstreamTarget": "pectorals",
-      "mediaKey": "0662-I4hDWkc",
-      "rationale": "Bodyweight push-up family visual fallback"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440107",
@@ -1970,14 +1958,10 @@
       "nameZh": "绳索Y举",
       "muscleGroup": "shoulders",
       "equipment": "cable",
-      "matchClass": "B",
-      "upstreamId": "0162",
-      "upstreamName": "cable front raise",
-      "upstreamEquipment": "cable",
-      "upstreamBodyPart": "shoulders",
-      "upstreamTarget": "delts",
-      "mediaKey": "0162-u2X71Np",
-      "rationale": "Close variant: cable front raise"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440175",
@@ -2146,14 +2130,10 @@
       "nameZh": "自重深蹲",
       "muscleGroup": "legs",
       "equipment": "bodyweight",
-      "matchClass": "B",
-      "upstreamId": "3543",
-      "upstreamName": "bodyweight drop jump squat",
-      "upstreamEquipment": "body weight",
-      "upstreamBodyPart": "upper legs",
-      "upstreamTarget": "glutes",
-      "mediaKey": "3543-wfotm7S",
-      "rationale": "Close variant: bodyweight drop jump squat"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440190",
@@ -2191,14 +2171,10 @@
       "nameZh": "侧弓步",
       "muscleGroup": "legs",
       "equipment": "dumbbell",
-      "matchClass": "B",
-      "upstreamId": "1410",
-      "upstreamName": "barbell lateral lunge",
-      "upstreamEquipment": "barbell",
-      "upstreamBodyPart": "upper legs",
-      "upstreamTarget": "glutes",
-      "mediaKey": "1410-py1HSzx",
-      "rationale": "Close variant: barbell lateral lunge"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440193",
@@ -2206,14 +2182,10 @@
       "nameZh": "绳索髋外展",
       "muscleGroup": "legs",
       "equipment": "cable",
-      "matchClass": "B",
-      "upstreamId": "0710",
-      "upstreamName": "side hip abduction",
-      "upstreamEquipment": "body weight",
-      "upstreamBodyPart": "upper legs",
-      "upstreamTarget": "abductors",
-      "mediaKey": "0710-7WaDzyL",
-      "rationale": "Close variant: side hip abduction"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440196",
@@ -2756,14 +2728,10 @@
       "nameZh": "龙旗",
       "muscleGroup": "core",
       "equipment": "bodyweight",
-      "matchClass": "B",
-      "upstreamId": "3303",
-      "upstreamName": "flag",
-      "upstreamEquipment": "body weight",
-      "upstreamBodyPart": "waist",
-      "upstreamTarget": "abs",
-      "mediaKey": "3303-pQ0Mx1Z",
-      "rationale": "Close variant: flag"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440245",
@@ -2786,14 +2754,10 @@
       "nameZh": "V字仰卧起坐",
       "muscleGroup": "core",
       "equipment": "bodyweight",
-      "matchClass": "B",
-      "upstreamId": "1014",
-      "upstreamName": "band v-up",
-      "upstreamEquipment": "band",
-      "upstreamBodyPart": "waist",
-      "upstreamTarget": "abs",
-      "mediaKey": "1014-H6ETwO9",
-      "rationale": "Close variant: band v-up"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440247",
@@ -2842,14 +2806,10 @@
       "nameZh": "绳索帕洛夫推（抗旋转）",
       "muscleGroup": "core",
       "equipment": "cable",
-      "matchClass": "B",
-      "upstreamId": "0979",
-      "upstreamName": "band horizontal pallof press",
-      "upstreamEquipment": "band",
-      "upstreamBodyPart": "waist",
-      "upstreamTarget": "abs",
-      "mediaKey": "0979-9pa4H5m",
-      "rationale": "Close variant: band horizontal pallof press"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440253",
@@ -3226,14 +3186,10 @@
       "nameZh": "跳箱",
       "muscleGroup": "fullBody",
       "equipment": "bodyweight",
-      "matchClass": "B",
-      "upstreamId": "1374",
-      "upstreamName": "box jump down with one leg stabilization",
-      "upstreamEquipment": "body weight",
-      "upstreamBodyPart": "lower legs",
-      "upstreamTarget": "calves",
-      "mediaKey": "1374-iPm26QU",
-      "rationale": "Close variant: box jump down with one leg stabilization"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440288",
@@ -3282,14 +3238,10 @@
       "nameZh": "哑铃交替划船",
       "muscleGroup": "fullBody",
       "equipment": "dumbbell",
-      "matchClass": "B",
-      "upstreamId": "0521",
-      "upstreamName": "kettlebell alternating renegade row",
-      "upstreamEquipment": "kettlebell",
-      "upstreamBodyPart": "back",
-      "upstreamTarget": "upper back",
-      "mediaKey": "0521-b9kqlBy",
-      "rationale": "Close variant: kettlebell alternating renegade row"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440292",
@@ -3750,14 +3702,10 @@
       "nameZh": "龙门架脚踝扣髋外展",
       "muscleGroup": "legs",
       "equipment": "cable",
-      "matchClass": "B",
-      "upstreamId": "0710",
-      "upstreamName": "side hip abduction",
-      "upstreamEquipment": "body weight",
-      "upstreamBodyPart": "upper legs",
-      "upstreamTarget": "abductors",
-      "mediaKey": "0710-7WaDzyL",
-      "rationale": "Close variant: side hip abduction"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     }
   ]
 }

@@ -2349,6 +2349,76 @@ struct ExerciseSeederTests {
         let recoveredCount = try context.fetchCount(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil }))
         #expect(recoveredCount == ExerciseSeeder.expectedPresetCount)
     }
+
+    @Test("Cold-start short-circuit refuses 339 active + 1 retired row with matching v8 stamp and restores missing preset")
+    func coldStartShortCircuitRefusesSameCountMissingPresetWithRetiredRow() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        let removedID = "550e8400-e29b-41d4-a716-446655440001"
+        let removed = try #require(try fetchExercise(presetId: removedID, context: context))
+        context.delete(removed)
+
+        let retired = Exercise(
+            nameEn: "Retired Legacy Preset",
+            nameZh: "已退役旧动作",
+            muscleGroup: .chest,
+            equipment: .barbell,
+            isCustom: false,
+            presetId: "00000000-0000-0000-0000-000000000999"
+        )
+        context.insert(retired)
+        try context.save()
+
+        // Total presetId != nil count is still 340, yet one v8 preset is missing.
+        let totalCount = try context.fetchCount(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil }))
+        #expect(totalCount == ExerciseSeeder.expectedPresetCount)
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let restored = try fetchExercise(presetId: removedID, context: context)
+        #expect(restored != nil)
+        #expect(try fetchExercise(presetId: "00000000-0000-0000-0000-000000000999", context: context) == nil)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+    }
+
+    @Test("Cold-start short-circuit refuses restored v7 store inheriting v8 stamp and backfills nil mediaKey")
+    func coldStartShortCircuitRefusesRestoredV7StoreInheritingV8Stamp() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        // Simulate a restored v7 store in the same store location where mediaKeys are still nil.
+        let presets = try context.fetch(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }))
+        let mediaPresetBefore = try #require(presets.first { $0.mediaKey != nil })
+        let targetPresetID = try #require(mediaPresetBefore.presetId)
+        let expectedMediaKey = try #require(mediaPresetBefore.mediaKey)
+        for exercise in presets {
+            exercise.mediaKey = nil
+        }
+        try context.save()
+
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let repaired = try #require(try fetchExercise(presetId: targetPresetID, context: context))
+        #expect(repaired.mediaKey == expectedMediaKey)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        // A separate container/store inheriting the same UserDefaults stamp must also not short-circuit.
+        let otherContainer = try ModelContainerConfiguration.makeTestContainer()
+        let otherContext = ModelContext(otherContainer)
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: otherContext, userDefaults: defaults))
+    }
 }
 
 private final class BundleMarker {}

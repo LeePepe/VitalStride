@@ -6,6 +6,11 @@ import SwiftUI
 /// unavailable. Uses a soft light-surface rounded container in dark mode so
 /// white-background illustrations remain legible without inverting colors.
 struct ExerciseThumbnailView: View {
+    struct LoadedThumbnail: Sendable {
+        let key: String
+        let image: CGImage
+    }
+
     let mediaKey: String?
     let size: CGFloat
     let cornerRadius: CGFloat
@@ -13,7 +18,7 @@ struct ExerciseThumbnailView: View {
     let fallbackTint: Color
 
     @Environment(\.colorScheme) private var colorScheme
-    @State private var loadedImage: CGImage?
+    @State private var loadedThumbnail: LoadedThumbnail?
 
     init(
         mediaKey: String?,
@@ -31,8 +36,11 @@ struct ExerciseThumbnailView: View {
 
     var body: some View {
         ZStack {
-            if let loadedImage {
-                Image(decorative: loadedImage, scale: 1.0, orientation: .up)
+            if let displayedImage = Self.displayedImage(
+                for: mediaKey,
+                loadedThumbnail: loadedThumbnail
+            ) {
+                Image(decorative: displayedImage, scale: 1.0, orientation: .up)
                     .resizable()
                     .interpolation(.high)
                     .scaledToFit()
@@ -58,16 +66,56 @@ struct ExerciseThumbnailView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .accessibilityHidden(true)
         .task(id: mediaKey) {
-            guard let mediaKey, !mediaKey.isEmpty else {
-                loadedImage = nil
+            guard let requestedKey = mediaKey, !requestedKey.isEmpty else {
+                loadedThumbnail = nil
                 return
             }
-            if let cached = await ExerciseThumbnailLoader.shared.cachedImage(for: mediaKey) {
-                loadedImage = cached
+            if loadedThumbnail?.key != requestedKey {
+                loadedThumbnail = nil
+            }
+            if let cached = await ExerciseThumbnailLoader.shared.cachedImage(for: requestedKey) {
+                guard let resolved = Self.resolvedThumbnail(
+                    requestedKey: requestedKey,
+                    currentMediaKey: mediaKey,
+                    isCancelled: Task.isCancelled,
+                    image: cached
+                ) else { return }
+                loadedThumbnail = resolved
                 return
             }
-            loadedImage = await ExerciseThumbnailLoader.shared.image(for: mediaKey)
+            let decoded = await ExerciseThumbnailLoader.shared.image(for: requestedKey)
+            guard !Task.isCancelled, requestedKey == mediaKey else { return }
+            loadedThumbnail = Self.resolvedThumbnail(
+                requestedKey: requestedKey,
+                currentMediaKey: mediaKey,
+                isCancelled: Task.isCancelled,
+                image: decoded
+            )
         }
+    }
+
+    nonisolated static func displayedImage(
+        for mediaKey: String?,
+        loadedThumbnail: LoadedThumbnail?
+    ) -> CGImage? {
+        guard let mediaKey, !mediaKey.isEmpty,
+              let loadedThumbnail,
+              loadedThumbnail.key == mediaKey else {
+            return nil
+        }
+        return loadedThumbnail.image
+    }
+
+    nonisolated static func resolvedThumbnail(
+        requestedKey: String,
+        currentMediaKey: String?,
+        isCancelled: Bool,
+        image: CGImage?
+    ) -> LoadedThumbnail? {
+        guard !isCancelled, requestedKey == currentMediaKey, let image else {
+            return nil
+        }
+        return LoadedThumbnail(key: requestedKey, image: image)
     }
 
     private var imagePlateColor: Color {

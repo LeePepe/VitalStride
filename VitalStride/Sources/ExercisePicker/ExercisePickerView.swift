@@ -2376,13 +2376,12 @@ private struct ExerciseCard: View, Equatable {
 
     @ViewBuilder
     private var mediaPreview: some View {
-        if let mediaKey = snapshot.mediaKey, !mediaKey.isEmpty {
-            ExerciseThumbnailView(
-                mediaKey: mediaKey,
-                size: 44,
-                cornerRadius: 10
-            )
-        }
+        ExerciseThumbnailView(
+            mediaKey: snapshot.mediaKey,
+            size: 44,
+            cornerRadius: 10,
+            fallbackSystemImage: snapshot.muscleGroup.sfSymbol
+        )
     }
 
     static nonisolated func trainingHistoryBadgeText(
@@ -2886,19 +2885,18 @@ struct PickerExerciseEditor: View {
     var body: some View {
         NavigationStack {
             Form {
-                if let mediaKey = exercise?.mediaKey, !mediaKey.isEmpty {
-                    Section {
-                        HStack {
-                            Spacer()
-                            ExerciseThumbnailView(
-                                mediaKey: mediaKey,
-                                size: 120,
-                                cornerRadius: 18
-                            )
-                            Spacer()
-                        }
-                        .listRowBackground(Color.clear)
+                Section {
+                    HStack {
+                        Spacer()
+                        ExerciseThumbnailView(
+                            mediaKey: exercise?.mediaKey,
+                            size: 120,
+                            cornerRadius: 18,
+                            fallbackSystemImage: muscleGroup.sfSymbol
+                        )
+                        Spacer()
                     }
+                    .listRowBackground(Color.clear)
                 }
                 TextField(String(localized: "picker.name.en", comment: "English exercise name"), text: $nameEn)
                 TextField(String(localized: "picker.name.zh", comment: "Chinese exercise name"), text: $nameZh)
