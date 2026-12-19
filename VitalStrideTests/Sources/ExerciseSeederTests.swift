@@ -2559,6 +2559,17 @@ struct ExerciseSeederTests {
         // Simulate an earlier v8 candidate (commit 653fa89) that wrote only the 5 legacy keys
         // (seedVersionKey, seedPresetCountKey, seedStoreIdentifierKey, seedPresetIDsKey, seedMediaPresetIDsKey)
         // and had neither seedMediaKeysByPresetIDKey nor seedAppliedMediaKeysByStoreKey.
+        let demotedFrom653fa89 = [
+            "550e8400-e29b-41d4-a716-446655440274", // Hang Snatch
+            "550e8400-e29b-41d4-a716-446655440278", // Dumbbell Clean and Press
+            "550e8400-e29b-41d4-a716-446655440293"  // Dumbbell Step-Up to Press
+        ]
+        let currentMediaPresetIDs = try #require(
+            defaults.stringArray(forKey: ExerciseSeeder.seedMediaPresetIDsKey)
+        )
+        let legacy653fa89MediaPresetIDs = Array(Set(currentMediaPresetIDs).union(demotedFrom653fa89)).sorted()
+        #expect(legacy653fa89MediaPresetIDs.count == 296)
+        defaults.set(legacy653fa89MediaPresetIDs, forKey: ExerciseSeeder.seedMediaPresetIDsKey)
         defaults.removeObject(forKey: ExerciseSeeder.seedMediaKeysByPresetIDKey)
         defaults.removeObject(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey)
 
@@ -2582,6 +2593,7 @@ struct ExerciseSeederTests {
         let preservedCustom = try #require(try fetchExercise(presetId: customTargetID, context: context))
         #expect(repairedHangSnatch.mediaKey == nil)
         #expect(preservedCustom.mediaKey == "8888-UserImg")
+        #expect(defaults.stringArray(forKey: ExerciseSeeder.seedMediaPresetIDsKey)?.count == 293)
         #expect(defaults.dictionary(forKey: ExerciseSeeder.seedMediaKeysByPresetIDKey) != nil)
         #expect(defaults.dictionary(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey) != nil)
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
