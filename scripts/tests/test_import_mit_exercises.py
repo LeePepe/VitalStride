@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -546,8 +547,10 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
         self.assertEqual(len(upstream_with_sd), 82)
 
         # Guard: legacy v5 full-dataset importer must refuse to overwrite curated v9 catalog by default.
-        with self.assertRaisesRegex(ValueError, "Refusing to overwrite curated catalog v9"):
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v9"):
             module.ensure_writable_target_version(hydrated)
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v9"):
+            module.ensure_writable_target_version(hydrated, allow_overwrite=True)
 
         # Reconcile + split preserves searchKeywords on upstream rows and keeps version accurate ("5").
         sample_upstream = upstream_with_sd[0]
@@ -580,6 +583,86 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
         self.assertEqual(set(source_data.keys()), {sample_upstream["id"]})
         self.assertIn("equipmentKeywords", lightweight)
         self.assertIn("searchSynonymGroups", lightweight)
+
+    def test_importer_cli_blocks_allow_uncurated_overwrite_on_v9(self) -> None:
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            catalog_copy = tmp_path / "exercises-catalog.json"
+            aliases_copy = tmp_path / "exercises-search-aliases.json"
+            xcstrings_copy = tmp_path / "Exercises.xcstrings"
+            source_data_copy = tmp_path / "exercises-source-data.json"
+            report_copy = tmp_path / "mit-reconciliation-report.json"
+            source_fixture = tmp_path / "source.json"
+
+            catalog_bytes = CATALOG_PATH.read_bytes()
+            aliases_bytes = ALIASES_PATH.read_bytes()
+            xcstrings_bytes = (REPO_ROOT / "VitalStride" / "Resources" / "Exercises.xcstrings").read_bytes()
+            source_data_bytes = SOURCE_DATA_PATH.read_bytes()
+            report_bytes = b'{"sentinel": true}\n'
+
+            catalog_copy.write_bytes(catalog_bytes)
+            aliases_copy.write_bytes(aliases_bytes)
+            xcstrings_copy.write_bytes(xcstrings_bytes)
+            source_data_copy.write_bytes(source_data_bytes)
+            report_copy.write_bytes(report_bytes)
+
+            sample_source = next(iter(json.loads(source_data_bytes.decode("utf-8")).values()))
+            source_bytes = json.dumps([sample_source], ensure_ascii=False).encode("utf-8")
+            source_fixture.write_bytes(source_bytes)
+            provenance_copy = tmp_path / "provenance.json"
+            provenance_copy.write_text(
+                json.dumps(
+                    {
+                        "url": "https://example.invalid/source.json",
+                        "sha256": hashlib.sha256(source_bytes).hexdigest(),
+                        "legacyImportedSourceIds": [sample_source["id"]],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            original_paths = (
+                module.JSON_PATH,
+                module.SOURCE_DATA_PATH,
+                module.REPORT_PATH,
+                module.PROVENANCE_PATH,
+                module.XCSTRINGS_PATH,
+            )
+            try:
+                module.JSON_PATH = catalog_copy
+                module.SOURCE_DATA_PATH = source_data_copy
+                module.REPORT_PATH = report_copy
+                module.PROVENANCE_PATH = provenance_copy
+                module.XCSTRINGS_PATH = xcstrings_copy
+
+                for cli_args in (
+                    ["--source", str(source_fixture), "--allow-uncurated-overwrite"],
+                    ["--source", str(source_fixture), "--dry-run", "--allow-uncurated-overwrite"],
+                ):
+                    exit_code = module.main(cli_args)
+                    self.assertEqual(exit_code, 1, f"Expected exit 1 for {cli_args}")
+                    self.assertEqual(catalog_copy.read_bytes(), catalog_bytes)
+                    self.assertEqual(aliases_copy.read_bytes(), aliases_bytes)
+                    self.assertEqual(xcstrings_copy.read_bytes(), xcstrings_bytes)
+                    self.assertEqual(source_data_copy.read_bytes(), source_data_bytes)
+                    self.assertEqual(report_copy.read_bytes(), report_bytes)
+
+                # Pure --dry-run remains strictly read-only and exits 0 without touching any file.
+                self.assertEqual(module.main(["--source", str(source_fixture), "--dry-run"]), 0)
+                self.assertEqual(catalog_copy.read_bytes(), catalog_bytes)
+                self.assertEqual(aliases_copy.read_bytes(), aliases_bytes)
+                self.assertEqual(xcstrings_copy.read_bytes(), xcstrings_bytes)
+                self.assertEqual(source_data_copy.read_bytes(), source_data_bytes)
+                self.assertEqual(report_copy.read_bytes(), report_bytes)
+            finally:
+                (
+                    module.JSON_PATH,
+                    module.SOURCE_DATA_PATH,
+                    module.REPORT_PATH,
+                    module.PROVENANCE_PATH,
+                    module.XCSTRINGS_PATH,
+                ) = original_paths
 
 
 if __name__ == "__main__":

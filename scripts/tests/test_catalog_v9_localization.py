@@ -130,8 +130,10 @@ class CatalogV9LocalizationTests(unittest.TestCase):
         self.assertEqual(self.backfill.main(), 1)
 
         # import_mit_exercises.py must refuse to overwrite v9.
-        with self.assertRaisesRegex(ValueError, "Refusing to overwrite curated catalog v9"):
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v9"):
             self.importer.ensure_writable_target_version(v9_catalog)
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v9"):
+            self.importer.ensure_writable_target_version(v9_catalog, allow_overwrite=True)
 
 
 if __name__ == "__main__":

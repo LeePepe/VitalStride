@@ -9,11 +9,18 @@ import VitalModels
 struct ExerciseSearchAliasIndex: Sendable {
     private static let logger = Logger(subsystem: "com.vitalstride", category: "ExerciseSearchAliasIndex")
 
+    enum LoadError: Error, Equatable, Sendable {
+        case invalidVersion(String)
+        case missingRequiredField(String)
+    }
+
+    static let supportedSidecarVersions: Set<String> = ["8", "9"]
+
     private struct SearchAliasesDTO: Decodable {
-        let version: String?
-        let equipmentKeywords: [String: [String]]?
-        let searchSynonymGroups: [[String]]?
-        let keywordsByPresetID: [String: [String]]?
+        let version: String
+        let equipmentKeywords: [String: [String]]
+        let searchSynonymGroups: [[String]]
+        let keywordsByPresetID: [String: [String]]
     }
 
     private let keywordsByPresetID: [String: [String]]
@@ -82,28 +89,37 @@ struct ExerciseSearchAliasIndex: Sendable {
 
     init(aliasesData: Data) throws {
         let dto = try JSONDecoder().decode(SearchAliasesDTO.self, from: aliasesData)
+        let normalizedVersion = dto.version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.supportedSidecarVersions.contains(normalizedVersion) else {
+            throw LoadError.invalidVersion(dto.version)
+        }
+        guard !dto.equipmentKeywords.isEmpty else {
+            throw LoadError.missingRequiredField("equipmentKeywords")
+        }
+        guard !dto.searchSynonymGroups.isEmpty else {
+            throw LoadError.missingRequiredField("searchSynonymGroups")
+        }
+        guard !dto.keywordsByPresetID.isEmpty else {
+            throw LoadError.missingRequiredField("keywordsByPresetID")
+        }
 
         var byID: [String: [String]] = [:]
-        if let rawKeywords = dto.keywordsByPresetID {
-            byID.reserveCapacity(rawKeywords.count)
-            for (presetID, keywords) in rawKeywords where !keywords.isEmpty {
-                byID[presetID] = keywords
-            }
+        byID.reserveCapacity(dto.keywordsByPresetID.count)
+        for (presetID, keywords) in dto.keywordsByPresetID where !keywords.isEmpty {
+            byID[presetID] = keywords
         }
 
         var byEquipment: [Equipment: [String]] = [:]
-        if let rawEquipmentKeywords = dto.equipmentKeywords {
-            for (rawKey, keywords) in rawEquipmentKeywords where !keywords.isEmpty {
-                if let equipment = Equipment(rawValue: rawKey) {
-                    byEquipment[equipment] = keywords
-                }
+        for (rawKey, keywords) in dto.equipmentKeywords where !keywords.isEmpty {
+            if let equipment = Equipment(rawValue: rawKey) {
+                byEquipment[equipment] = keywords
             }
         }
 
         self.init(
             keywordsByPresetID: byID,
             equipmentKeywords: byEquipment,
-            synonymGroups: dto.searchSynonymGroups ?? []
+            synonymGroups: dto.searchSynonymGroups
         )
     }
 

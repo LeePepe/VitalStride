@@ -264,6 +264,12 @@ def split_catalog_for_storage(
 
 def ensure_writable_target_version(existing_catalog: dict[str, Any], *, allow_overwrite: bool = False) -> None:
     existing_ver = str(existing_catalog.get("version", "")).strip()
+    if existing_ver.isdigit() and int(existing_ver) >= 9:
+        raise ValueError(
+            f"Refusing to overwrite localized catalog v{existing_ver} with legacy v{TARGET_VERSION} "
+            "full-upstream importer; v9+ uses Exercises.xcstrings and nameKey and cannot be "
+            "overwritten even with --allow-uncurated-overwrite."
+        )
     if (
         not allow_overwrite
         and existing_ver.isdigit()
@@ -598,7 +604,7 @@ def reconcile_catalog(
     return catalog, report
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--dry-run", action="store_true", help="verify and reconcile without writing files")
     parser.add_argument("--source", help="path to a pinned exercises.json snapshot")
@@ -607,7 +613,7 @@ def main() -> int:
         action="store_true",
         help="allow overwriting a curated catalog newer than v5",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     provenance = load_provenance()
     raw_bytes = load_source_bytes(args.source, provenance)
@@ -629,6 +635,15 @@ def main() -> int:
     )
 
     if args.dry_run:
+        if args.allow_uncurated_overwrite:
+            try:
+                ensure_writable_target_version(
+                    existing_catalog,
+                    allow_overwrite=args.allow_uncurated_overwrite,
+                )
+            except ValueError as exc:
+                print(f"error: {exc}", file=sys.stderr)
+                return 1
         print("info: --dry-run; not writing catalog or reconciliation report", file=sys.stderr)
         return 0
 

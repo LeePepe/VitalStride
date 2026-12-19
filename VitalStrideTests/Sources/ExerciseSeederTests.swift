@@ -2690,9 +2690,39 @@ struct ExerciseSeederTests {
         let defaults = makeUserDefaults()
         defer { cleanUp(defaults) }
 
-        // Start from a healthy v9 store, then downgrade the stored stamp to v8 to simulate
-        // an already-healthy v8 installation upgrading to v9.
-        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        // Build a genuine standalone v8 catalog fixture (inline nameEn/nameZh + mediaKey, no nameKey)
+        // from the bundled v9 catalog + compiled Exercises.strings, then seed with v8 first.
+        let catalogURL = try #require(
+            Bundle.main.url(forResource: ExerciseSeeder.catalogResourceName, withExtension: "json")
+        )
+        let v9Data = try Data(contentsOf: catalogURL)
+        let v9JSON = try #require(JSONSerialization.jsonObject(with: v9Data) as? [String: Any])
+        let v9Rows = try #require(v9JSON["exercises"] as? [[String: Any]])
+        let tables = ExerciseLocalization.loadBilingualTables(bundle: .main)
+
+        let v8Rows: [[String: Any]] = try v9Rows.map { row in
+            var v8Row = row
+            let nameKey = try #require(v8Row.removeValue(forKey: "nameKey") as? String)
+            v8Row["nameEn"] = try #require(tables.en[nameKey])
+            v8Row["nameZh"] = try #require(tables.zhHans[nameKey])
+            return v8Row
+        }
+        let v8Data = try JSONSerialization.data(
+            withJSONObject: [
+                "version": "8",
+                "exercises": v8Rows,
+            ],
+            options: [.sortedKeys]
+        )
+
+        try ExerciseSeeder.seed(
+            context: context,
+            userDefaults: defaults,
+            catalogData: v8Data,
+            bundle: .main
+        )
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "8")
+
         let preset = try #require(
             ExerciseSeeder.findByPresetId("1901b9f9-844f-5302-8917-1bcac6e531f2", context: context)
         )
@@ -2701,6 +2731,8 @@ struct ExerciseSeederTests {
 
         let workoutExercise = WorkoutExercise(order: 0, exercise: preset)
         let workout = Workout(type: .strength, startDate: .now, exercises: [workoutExercise])
+        let templateExercise = TemplateExercise(exercise: preset, targetSets: 4, order: 0)
+        let template = WorkoutTemplate(name: "Leg Day", exercises: [templateExercise])
         let customExercise = Exercise(
             nameEn: "My Custom Press",
             nameZh: "我的自定义推举",
@@ -2709,16 +2741,11 @@ struct ExerciseSeederTests {
             isCustom: true
         )
         context.insert(workout)
+        context.insert(template)
         context.insert(customExercise)
         try context.save()
 
-        defaults.set("8", forKey: ExerciseSeeder.seedVersionKey)
         #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
-
-        let catalogURL = try #require(
-            Bundle.main.url(forResource: ExerciseSeeder.catalogResourceName, withExtension: "json")
-        )
-        let v9Data = try Data(contentsOf: catalogURL)
 
         var saveCallCount = 0
         try ExerciseSeeder.seed(
@@ -2742,6 +2769,9 @@ struct ExerciseSeederTests {
         #expect(upgradedPreset.persistentModelID == originalModelID)
         #expect(upgradedPreset.mediaKey == "user-custom-photo-key")
         #expect((upgradedPreset.workoutExercises ?? []).count == 1)
+        #expect((upgradedPreset.templateExercises ?? []).count == 1)
+        #expect(workoutExercise.exercise?.persistentModelID == originalModelID)
+        #expect(templateExercise.exercise?.persistentModelID == originalModelID)
 
         let allExercises = try context.fetch(FetchDescriptor<Exercise>())
         #expect(allExercises.count == ExerciseSeeder.expectedPresetCount + 1)

@@ -24,13 +24,19 @@ struct ExercisePickerCardSnapshot: Identifiable, Equatable, Sendable {
 
     init(
         exercise: Exercise,
-        trainingStats: ExerciseTrainingHistoryStats? = nil
+        trainingStats: ExerciseTrainingHistoryStats? = nil,
+        nameKeyByPresetID: [String: String]? = nil,
+        bundle: Bundle = .main
     ) {
         self.id = exercise.persistentModelID
         self.presetId = exercise.presetId
         self.nameEn = exercise.nameEn
         self.nameZh = exercise.nameZh
-        self.localizedName = exercise.localizedName
+        self.localizedName = ExerciseLocalization.displayName(
+            for: exercise,
+            nameKeyByPresetID: nameKeyByPresetID,
+            bundle: bundle
+        )
         self.muscleGroup = exercise.muscleGroup
         self.muscleLocalizedName = exercise.muscleGroup.localizedName
         self.equipment = exercise.equipment
@@ -86,12 +92,16 @@ enum ExercisePickerSectionGrouping {
 
     static func makeSnapshots(
         from exercises: [Exercise],
-        trainingStatsByExerciseID: [PersistentIdentifier: ExerciseTrainingHistoryStats] = [:]
+        trainingStatsByExerciseID: [PersistentIdentifier: ExerciseTrainingHistoryStats] = [:],
+        bundle: Bundle = .main
     ) -> [ExercisePickerCardSnapshot] {
-        exercises.map { exercise in
+        let nameKeyByPresetID = ExerciseLocalization.presetNameKeyMap(bundle: bundle)
+        return exercises.map { exercise in
             ExercisePickerCardSnapshot(
                 exercise: exercise,
-                trainingStats: trainingStatsByExerciseID[exercise.persistentModelID]
+                trainingStats: trainingStatsByExerciseID[exercise.persistentModelID],
+                nameKeyByPresetID: nameKeyByPresetID,
+                bundle: bundle
             )
         }
     }
