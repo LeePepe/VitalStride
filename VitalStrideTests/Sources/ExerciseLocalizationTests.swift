@@ -113,6 +113,48 @@ struct ExerciseLocalizationTests {
             _ = try ExerciseSearchAliasIndex(aliasesData: emptyRequiredField)
         }
 
+        let whitespaceOnlyEquipment = Data(
+            """
+            {
+              "version": "9",
+              "equipmentKeywords": { "barbell": ["  ", "\\t"] },
+              "searchSynonymGroups": [["bench", "卧推"]],
+              "keywordsByPresetID": { "id-1": ["press"] }
+            }
+            """.utf8
+        )
+        #expect(throws: ExerciseSearchAliasIndex.LoadError.missingRequiredField("equipmentKeywords")) {
+            _ = try ExerciseSearchAliasIndex(aliasesData: whitespaceOnlyEquipment)
+        }
+
+        let emptyInnerSynonymGroups = Data(
+            """
+            {
+              "version": "9",
+              "equipmentKeywords": { "barbell": ["bb"] },
+              "searchSynonymGroups": [[], ["   "], ["solo"]],
+              "keywordsByPresetID": { "id-1": ["press"] }
+            }
+            """.utf8
+        )
+        #expect(throws: ExerciseSearchAliasIndex.LoadError.missingRequiredField("searchSynonymGroups")) {
+            _ = try ExerciseSearchAliasIndex(aliasesData: emptyInnerSynonymGroups)
+        }
+
+        let emptyInnerPresetKeywords = Data(
+            """
+            {
+              "version": "9",
+              "equipmentKeywords": { "barbell": ["bb"] },
+              "searchSynonymGroups": [["bench", "卧推"]],
+              "keywordsByPresetID": { "id-1": [], "id-2": ["  "] }
+            }
+            """.utf8
+        )
+        #expect(throws: ExerciseSearchAliasIndex.LoadError.missingRequiredField("keywordsByPresetID")) {
+            _ = try ExerciseSearchAliasIndex(aliasesData: emptyInnerPresetKeywords)
+        }
+
         let wrongVersion = Data(
             """
             {

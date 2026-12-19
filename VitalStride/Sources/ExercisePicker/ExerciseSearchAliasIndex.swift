@@ -93,33 +93,52 @@ struct ExerciseSearchAliasIndex: Sendable {
         guard Self.supportedSidecarVersions.contains(normalizedVersion) else {
             throw LoadError.invalidVersion(dto.version)
         }
-        guard !dto.equipmentKeywords.isEmpty else {
-            throw LoadError.missingRequiredField("equipmentKeywords")
-        }
-        guard !dto.searchSynonymGroups.isEmpty else {
-            throw LoadError.missingRequiredField("searchSynonymGroups")
-        }
-        guard !dto.keywordsByPresetID.isEmpty else {
-            throw LoadError.missingRequiredField("keywordsByPresetID")
-        }
 
         var byID: [String: [String]] = [:]
         byID.reserveCapacity(dto.keywordsByPresetID.count)
-        for (presetID, keywords) in dto.keywordsByPresetID where !keywords.isEmpty {
-            byID[presetID] = keywords
+        for (rawPresetID, keywords) in dto.keywordsByPresetID {
+            let presetID = rawPresetID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !presetID.isEmpty else { continue }
+            let cleanedKeywords = keywords
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !cleanedKeywords.isEmpty {
+                byID[presetID] = cleanedKeywords
+            }
         }
 
         var byEquipment: [Equipment: [String]] = [:]
-        for (rawKey, keywords) in dto.equipmentKeywords where !keywords.isEmpty {
-            if let equipment = Equipment(rawValue: rawKey) {
-                byEquipment[equipment] = keywords
+        for (rawKey, keywords) in dto.equipmentKeywords {
+            guard let equipment = Equipment(rawValue: rawKey) else { continue }
+            let cleanedKeywords = keywords
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !cleanedKeywords.isEmpty {
+                byEquipment[equipment] = cleanedKeywords
             }
+        }
+
+        let cleanedSynonymGroups: [[String]] = dto.searchSynonymGroups.compactMap { group in
+            let normalized = group
+                .map { Self.normalize($0) }
+                .filter { !$0.isEmpty }
+            return normalized.count > 1 ? normalized : nil
+        }
+
+        guard !byEquipment.isEmpty else {
+            throw LoadError.missingRequiredField("equipmentKeywords")
+        }
+        guard !cleanedSynonymGroups.isEmpty else {
+            throw LoadError.missingRequiredField("searchSynonymGroups")
+        }
+        guard !byID.isEmpty else {
+            throw LoadError.missingRequiredField("keywordsByPresetID")
         }
 
         self.init(
             keywordsByPresetID: byID,
             equipmentKeywords: byEquipment,
-            synonymGroups: dto.searchSynonymGroups
+            synonymGroups: cleanedSynonymGroups
         )
     }
 

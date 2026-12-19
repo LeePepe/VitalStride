@@ -2690,30 +2690,20 @@ struct ExerciseSeederTests {
         let defaults = makeUserDefaults()
         defer { cleanUp(defaults) }
 
-        // Build a genuine standalone v8 catalog fixture (inline nameEn/nameZh + mediaKey, no nameKey)
-        // from the bundled v9 catalog + compiled Exercises.strings, then seed with v8 first.
+        // Load the frozen standalone v8 catalog snapshot (checked in from 04d564c with inline
+        // nameEn/nameZh + mediaKey and no nameKey) rather than deriving v8 from v9 at runtime.
+        let testBundle = Bundle(for: BundleMarker.self)
+        let v8FixtureURL = try #require(
+            testBundle.url(forResource: "exercises-catalog-v8", withExtension: "json")
+        )
+        let v8Data = try Data(contentsOf: v8FixtureURL)
+        let v8JSON = try #require(JSONSerialization.jsonObject(with: v8Data) as? [String: Any])
+        #expect(v8JSON["version"] as? String == "8")
+
         let catalogURL = try #require(
             Bundle.main.url(forResource: ExerciseSeeder.catalogResourceName, withExtension: "json")
         )
         let v9Data = try Data(contentsOf: catalogURL)
-        let v9JSON = try #require(JSONSerialization.jsonObject(with: v9Data) as? [String: Any])
-        let v9Rows = try #require(v9JSON["exercises"] as? [[String: Any]])
-        let tables = ExerciseLocalization.loadBilingualTables(bundle: .main)
-
-        let v8Rows: [[String: Any]] = try v9Rows.map { row in
-            var v8Row = row
-            let nameKey = try #require(v8Row.removeValue(forKey: "nameKey") as? String)
-            v8Row["nameEn"] = try #require(tables.en[nameKey])
-            v8Row["nameZh"] = try #require(tables.zhHans[nameKey])
-            return v8Row
-        }
-        let v8Data = try JSONSerialization.data(
-            withJSONObject: [
-                "version": "8",
-                "exercises": v8Rows,
-            ],
-            options: [.sortedKeys]
-        )
 
         try ExerciseSeeder.seed(
             context: context,

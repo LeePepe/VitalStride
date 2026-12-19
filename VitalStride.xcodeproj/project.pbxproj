@@ -123,6 +123,7 @@
 		4BCFCE2AD428C82DCA99C6E4 /* WorkoutTemplateBuilder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 02A22D9217B8C6AA69612A04 /* WorkoutTemplateBuilder.swift */; };
 		4BEBD43415E98F9DDBADF952 /* RestTimerAttributes.swift in Sources */ = {isa = PBXBuildFile; fileRef = 87B88F33ADC0003A4F85F520 /* RestTimerAttributes.swift */; };
 		4C250335AC36B1BF43E9468F /* WorkoutLoadProgressionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF9090402E35D61920B21BF7 /* WorkoutLoadProgressionTests.swift */; };
+		4C63F1D2239C0DC81DBF7C25 /* exercises-catalog-v8.json in Resources */ = {isa = PBXBuildFile; fileRef = 9E79C4EDAEFE148014D31DEB /* exercises-catalog-v8.json */; };
 		4DB9D7A57ECD542BCDB830F0 /* DesignKit in Frameworks */ = {isa = PBXBuildFile; productRef = CE27A93297D1F20EEE6B7557 /* DesignKit */; };
 		4E894B0F249EF8EBA16B3AF5 /* MuscleGroupFrequencyCard.swift in Sources */ = {isa = PBXBuildFile; fileRef = D5F9807A864A73FB553CC29C /* MuscleGroupFrequencyCard.swift */; };
 		4EC5DC12E2E639E66CB22CD8 /* VitalUI in Frameworks */ = {isa = PBXBuildFile; productRef = 025591A7DBDF37484A293198 /* VitalUI */; };
@@ -596,6 +597,7 @@
 		9D2F46A6B7B993E95FDAA5C5 /* VitalStride.app */ = {isa = PBXFileReference; includeInIndex = 0; lastKnownFileType = wrapper.application; path = VitalStride.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		9D433934EDCED39DA4E97B1A /* ExerciseSubstituteParseTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ExerciseSubstituteParseTests.swift; sourceTree = "<group>"; };
 		9E7334501B884B82D43A4ADF /* UserInterestTracker.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = UserInterestTracker.swift; sourceTree = "<group>"; };
+		9E79C4EDAEFE148014D31DEB /* exercises-catalog-v8.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = "exercises-catalog-v8.json"; sourceTree = "<group>"; };
 		9F62ACF20BEED2B4F4AE3DD9 /* WorkoutResumeTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = WorkoutResumeTests.swift; sourceTree = "<group>"; };
 		9F7232012CDFCBAD11665CE0 /* RestTimerLiveActivityTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RestTimerLiveActivityTests.swift; sourceTree = "<group>"; };
 		9FD4C9CAAF6318BB65F5451F /* RouterBackedProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RouterBackedProvider.swift; sourceTree = "<group>"; };
@@ -948,6 +950,7 @@
 			isa = PBXGroup;
 			children = (
 				AB9593210AFCFC97B9A638E2 /* ExercisePickerTests.swift */,
+				A29A6BE25F20364FAAC09C7E /* Fixtures */,
 				032E119FA003BB7D8D465B9E /* Sources */,
 			);
 			path = VitalStrideTests;
@@ -1103,6 +1106,14 @@
 				6DEB4D6CFD4DC629A439EB28 /* Sources */,
 			);
 			path = VitalStrideUITests;
+			sourceTree = "<group>";
+		};
+		A29A6BE25F20364FAAC09C7E /* Fixtures */ = {
+			isa = PBXGroup;
+			children = (
+				9E79C4EDAEFE148014D31DEB /* exercises-catalog-v8.json */,
+			);
+			path = Fixtures;
 			sourceTree = "<group>";
 		};
 		A3BDC8BFE0D399242420CDCC /* ExercisePicker */ = {
@@ -1443,6 +1454,7 @@
 			buildConfigurationList = 798C86DC0902C08E381398E0 /* Build configuration list for PBXNativeTarget "VitalStrideTests" */;
 			buildPhases = (
 				D01BB8AF6B4DAF060314D766 /* Sources */,
+				4784DD7D03656FAA6CB65DA4 /* Resources */,
 				986A99F7A1CF8DCC9DEE2473 /* Frameworks */,
 			);
 			buildRules = (
@@ -1566,6 +1578,14 @@
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		4784DD7D03656FAA6CB65DA4 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				4C63F1D2239C0DC81DBF7C25 /* exercises-catalog-v8.json in Resources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		6FEDD5D158689FB030481B32 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
