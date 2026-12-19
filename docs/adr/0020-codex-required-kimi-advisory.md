@@ -1,6 +1,6 @@
 # ADR-0020: Codex required，Kimi advisory，暂停 Claude review
 
-**Status**: Accepted
+**Status**: Accepted (Amended 2026-12-19)
 **Date**: 2026-08-26
 **Supersedes**: ADR-0009 中关于 Claude + Codex 双 required review 的门禁组合
 
@@ -38,3 +38,14 @@ owner 决定暂停当前 Claude review，保留一个强制 AI review，并增�
 - Stage A 期间旧 Codex 控制面仍存在已知风险，时间只覆盖 target workflow 的 bootstrap；
   Stage B 是本 ADR 的必做收尾，不是可选 follow-up。
 
+## Amendment (2026-12-19)
+
+GitHub 默认限制公开仓库的 `pull_request_target` 事件，导致 `codex-review-target.yml` 与
+`kimi-review.yml` 在任务启动前即 `startup_failure`。Owner 决定**不放宽公开仓的
+`pull_request_target` Actions policy**，修订本 ADR 第 4 条控制面触发方式：
+
+- `codex-review-target.yml` 与 `kimi-review.yml` 的触发事件由 `pull_request_target` 切换为
+  `pull_request`（仍保持 `codex-review-target` 作为唯一 required AI review，`kimi-review` 为
+  advisory-only）。
+- 保留三项既有安全约束不变：同仓 fork guard（`github.event.pull_request.head.repo.full_name == github.repository`，fork PR 仅在 `ubuntu-latest` 跳过本机执行）、checkout `github.event.pull_request.base.sha`（不检出 PR head 代码）、以及外协 PR 人工审批策略。
+- 接受的权衡：同仓写权限分支改动 `.github/workflows/**` 时将按 PR 分支 YAML 执行，由本仓库仅限 Owner 与受控 agent 具备同仓写权限以及 `.github/workflows/**` 变更审查共同兜底。

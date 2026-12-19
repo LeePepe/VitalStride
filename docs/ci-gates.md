@@ -129,9 +129,9 @@ cd $HOME/actions-runner-vitalstride-mac && ./svc.sh install && ./svc.sh start
 
 ### 安全(public repo + self-hosted 的高危组合)
 self-hosted runner + `pull_request` + checkout PR head = 公认高危:step 执行的是 PR 版本的代码。
-Kimi 与 Codex required gate 都使用 `pull_request_target`,由 base 分支评估 workflow
-YAML。旧 Codex `pull_request` workflow 已停用，线上 ruleset 已切到
-`codex-review-target`（ADR-0020）:
+因 GitHub 默认限制公开仓 `pull_request_target` 且本仓库不放宽该 Actions policy，
+Kimi 与 Codex required gate 按 ADR-0020（2026-12-19 修订）使用 `pull_request` 触发器，
+线上 ruleset 继续要求 `codex-review-target`:
 - Codex/Kimi jobs 都只接收同仓库 PR;fork job 在 GitHub 托管 runner 上跳过本机执行。
 - 两者 checkout trusted base。Kimi 的显式 agent声明 `tools: []`、`subagents: []`,
   PR diff 只能作为围栏内数据进入模型。

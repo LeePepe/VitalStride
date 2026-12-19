@@ -154,8 +154,8 @@ RepoInfra (独立：CI/workflow/hooks/tooling/release/repo policy；无 product 
 所有代码只能经 PR 进 `main`。当前 Dev Team contract（[ADR-0021](../../docs/adr/0021-current-dev-team-delivery-contract.md)）要求：Team Lead 只管理 readiness / 资源 / 恢复，不在正常 shipping 流程中代替 PR Manager merge；Fullstack 只在 exact review 前发布候选 PR，真正的 shipping 由 PR Manager 承担。`main` 受 **ruleset**（`main protection`，active）保护：**required status
 checks** = `Lint & policy` + 6× `SPM …` + `App target` + **一个 Codex required AI
 review**。Claude review 暂停；Kimi review 是 advisory-only，findings 或不可用均不满足也不阻塞
-required gate。Codex 控制面须按 [ADR-0020](../../docs/adr/0020-codex-required-kimi-advisory.md)
-迁移到由默认分支评估的 `pull_request_target` workflow。`scripts/hooks/pre-commit` 禁止直接 commit 到
+required gate。Codex 与 Kimi 控制面按 [ADR-0020](../../docs/adr/0020-codex-required-kimi-advisory.md)（2026-12-19 修订）
+使用 `pull_request` 触发器，保留同仓 fork guard（`head.repo.full_name == github.repository`）与 `base.sha` checkout（不放宽公开仓默认限制 `pull_request_target` 的 GitHub Actions policy）。`scripts/hooks/pre-commit` 禁止直接 commit 到
 main；`pre-push` 只跑 agent-run-safe 的轻量门禁，分钟级 AppUI `xcodebuild` 由 required CI
 不可绕过地执行（本地完整验证由 FS 按风险决定）。详见 [ADR-0009](../../docs/adr/0009-pr-required-workflow.md)、[ADR-0018](../../docs/adr/0018-formal-appui-change-owner-layer.md)、[ADR-0021](../../docs/adr/0021-current-dev-team-delivery-contract.md)、AGENTS.md §Git Workflow。
 
@@ -304,7 +304,9 @@ TL 每次 pipeline 起手前必须检查：
   - MAJOR — 删除/反转原则；MINOR — 新增原则/新 Quality Bar；PATCH — 文字澄清不改语义
 - 与本宪法相关：AGENTS.md（agent 操作手册）、CONTEXT.md（数据架构细节）、`docs/adr/`（决策档案）、`scripts/hooks/`（强制规则机器实现）。
 
-**Version**: 3.1.0 | **Ratified**: 2026-06-25 | **Last Amended**: 2026-09-05
+**Version**: 3.2.0 | **Ratified**: 2026-06-25 | **Last Amended**: 2026-12-19
+
+> 3.2.0（MINOR，public-repo AI review trigger policy）：因 GitHub 默认限制公开仓 `pull_request_target` 且 Owner 决定不放宽公开仓 Actions policy，修订 [ADR-0020](../../docs/adr/0020-codex-required-kimi-advisory.md)，将 `codex-review-target.yml` 与 `kimi-review.yml` 切换为 `pull_request` 触发器，同时保留同仓 fork guard（`head.repo.full_name == github.repository`）、`base.sha` checkout 及 `.github/workflows/**` 审查约束。
 
 > 2.7.2（PATCH，补齐 schedulable ownership）：新增独立 `RepoInfra` change-owner layer，覆盖
 > repository automation/config，并以 machine-readable support/generated exclusions 划清非 schedulable
