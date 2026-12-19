@@ -22,7 +22,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
-SOURCE_DATA_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-source-data.json"
+SOURCE_DATA_PATH = REPO_ROOT / "docs" / "data" / "exercises-source-data.json"
 PROVENANCE_PATH = REPO_ROOT / "scripts" / "exercises_dataset_provenance.json"
 REPORT_PATH = REPO_ROOT / "docs" / "data" / "exercise-catalog-reconciliation.json"
 
