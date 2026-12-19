@@ -65,5 +65,36 @@ struct ExerciseThumbnailLoaderTests {
             image: imageA
         )
         #expect(valid?.key == keyA)
+
+        // Task-entry clears must also respect cancellation and current key match.
+        #expect(!ExerciseThumbnailView.shouldClearThumbnail(for: nil, isCancelled: true))
+        #expect(!ExerciseThumbnailView.shouldClearThumbnail(for: keyB, isCancelled: false))
+        #expect(ExerciseThumbnailView.shouldClearThumbnail(for: nil, isCancelled: false))
+        #expect(ExerciseThumbnailView.shouldClearThumbnail(for: "", isCancelled: false))
+
+        #expect(
+            !ExerciseThumbnailView.shouldClearMismatchedThumbnail(
+                requestedKey: keyA,
+                currentMediaKey: keyB,
+                isCancelled: false,
+                loadedThumbnail: loadedA
+            )
+        )
+        #expect(
+            !ExerciseThumbnailView.shouldClearMismatchedThumbnail(
+                requestedKey: keyB,
+                currentMediaKey: keyB,
+                isCancelled: true,
+                loadedThumbnail: loadedA
+            )
+        )
+        #expect(
+            ExerciseThumbnailView.shouldClearMismatchedThumbnail(
+                requestedKey: keyB,
+                currentMediaKey: keyB,
+                isCancelled: false,
+                loadedThumbnail: loadedA
+            )
+        )
     }
 }

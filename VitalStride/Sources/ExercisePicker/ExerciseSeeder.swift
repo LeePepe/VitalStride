@@ -34,6 +34,7 @@ enum ExerciseSeeder {
     static let seedStoreIdentifierKey = "com.vitalstride.exerciseSeedStoreIdentifier"
     static let seedPresetIDsKey = "com.vitalstride.exerciseSeedPresetIDs"
     static let seedMediaPresetIDsKey = "com.vitalstride.exerciseSeedMediaPresetIDs"
+    static let seedMediaKeysByPresetIDKey = "com.vitalstride.exerciseSeedMediaKeysByPresetID"
 
     enum SeedError: Error, Equatable {
         case duplicateExerciseID(String)
@@ -152,7 +153,9 @@ enum ExerciseSeeder {
         guard expectedIDs.count >= minimumExpected else {
             return false
         }
-        let expectedMediaIDs = Set(userDefaults.stringArray(forKey: seedMediaPresetIDsKey) ?? [])
+        guard let expectedMediaKeysByID = userDefaults.dictionary(forKey: seedMediaKeysByPresetIDKey) as? [String: String] else {
+            return false
+        }
 
         let descriptor = FetchDescriptor<Exercise>(
             predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
@@ -169,8 +172,8 @@ enum ExerciseSeeder {
                 if !seenActiveIDs.insert(presetID).inserted {
                     return false
                 }
-                // Restored v7 / late CloudKit row missing mediaKey requires backfill.
-                if expectedMediaIDs.contains(presetID) && exercise.mediaKey == nil {
+                let canonicalMediaKey = expectedMediaKeysByID[presetID]
+                if needsCatalogMediaKeySync(existing: exercise.mediaKey, canonical: canonicalMediaKey) {
                     return false
                 }
             } else if pruningCatalogVersions.contains(currentCatalogVersion) {
@@ -183,6 +186,31 @@ enum ExerciseSeeder {
         }
 
         return seenActiveIDs == expectedIDs
+    }
+
+    static func isCatalogManagedMediaKey(_ mediaKey: String) -> Bool {
+        let parts = mediaKey.split(separator: "-", omittingEmptySubsequences: false)
+        guard parts.count == 2,
+              parts[0].count == 4,
+              parts[0].allSatisfy({ $0.isASCII && $0.isNumber }),
+              !parts[1].isEmpty,
+              parts[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
+            return false
+        }
+        return true
+    }
+
+    private static func needsCatalogMediaKeySync(
+        existing: String?,
+        canonical: String?
+    ) -> Bool {
+        guard let existing, !existing.isEmpty else {
+            return canonical != nil
+        }
+        guard isCatalogManagedMediaKey(existing) else {
+            return false
+        }
+        return existing != canonical
     }
 
     static func storeIdentifier(for context: ModelContext) -> String {
@@ -207,11 +235,19 @@ enum ExerciseSeeder {
             guard let mediaKey = dto.mediaKey, !mediaKey.isEmpty else { return nil }
             return dto.id
         }
+        let mediaKeysByID = Dictionary(
+            catalog.exercises.compactMap { dto -> (String, String)? in
+                guard let mediaKey = dto.mediaKey, !mediaKey.isEmpty else { return nil }
+                return (dto.id, mediaKey)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
         userDefaults.set(catalog.version, forKey: seedVersionKey)
         userDefaults.set(Set(catalogIDs).count, forKey: seedPresetCountKey)
         userDefaults.set(storeIdentifier(for: context), forKey: seedStoreIdentifierKey)
         userDefaults.set(catalogIDs, forKey: seedPresetIDsKey)
         userDefaults.set(mediaIDs, forKey: seedMediaPresetIDsKey)
+        userDefaults.set(mediaKeysByID, forKey: seedMediaKeysByPresetIDKey)
     }
 
     static func seed(
@@ -251,6 +287,10 @@ enum ExerciseSeeder {
 
             // Run before the same-version fast path so existing installations
             // and later CloudKit arrivals receive narrowly scoped corrections.
+            let deduplicatedActivePresets = try deduplicateActivePresets(
+                context: context,
+                catalogIDs: catalogIDs
+            )
             let repairedCalfMuscles = try repairCalfRaiseMuscles(context: context, catalog: catalog)
             let repairedChineseNames = try repairBoundedV5ChineseNames(context: context, catalog: catalog)
             let repairedVitalStrideEquipment = try syncVitalStrideEquipment(context: context, catalog: catalog)
@@ -280,7 +320,11 @@ enum ExerciseSeeder {
                         && existingIDs == catalogIDs
                 }
                 if isSameVersionReady {
-                    if repairedCalfMuscles || repairedChineseNames || repairedVitalStrideEquipment || repairedMediaKeys {
+                    if deduplicatedActivePresets
+                        || repairedCalfMuscles
+                        || repairedChineseNames
+                        || repairedVitalStrideEquipment
+                        || repairedMediaKeys {
                         try save(context)
                     }
                     persistSeedStamp(catalog: catalog, context: context, userDefaults: userDefaults)
@@ -570,29 +614,78 @@ enum ExerciseSeeder {
         return changed
     }
 
+    private static func deduplicateActivePresets(
+        context: ModelContext,
+        catalogIDs: Set<String>
+    ) throws -> Bool {
+        let descriptor = FetchDescriptor<Exercise>(
+            predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
+        )
+        let existingPresets = try context.fetch(descriptor)
+        var groupedByPresetID: [String: [Exercise]] = [:]
+        for exercise in existingPresets {
+            guard let presetID = exercise.presetId, catalogIDs.contains(presetID) else {
+                continue
+            }
+            groupedByPresetID[presetID, default: []].append(exercise)
+        }
+
+        var changed = false
+        for (_, group) in groupedByPresetID where group.count > 1 {
+            let sorted = group.sorted { lhs, rhs in
+                let lhsRefs = (lhs.workoutExercises ?? []).count + (lhs.templateExercises ?? []).count
+                let rhsRefs = (rhs.workoutExercises ?? []).count + (rhs.templateExercises ?? []).count
+                if lhsRefs != rhsRefs {
+                    return lhsRefs > rhsRefs
+                }
+                let lhsHasMedia = lhs.mediaKey != nil
+                let rhsHasMedia = rhs.mediaKey != nil
+                if lhsHasMedia != rhsHasMedia {
+                    return lhsHasMedia
+                }
+                return String(describing: lhs.persistentModelID) < String(describing: rhs.persistentModelID)
+            }
+            guard let primary = sorted.first else { continue }
+            for duplicate in sorted.dropFirst() {
+                if primary.mediaKey == nil, let duplicateMediaKey = duplicate.mediaKey {
+                    primary.mediaKey = duplicateMediaKey
+                }
+                for workoutExercise in duplicate.workoutExercises ?? [] {
+                    workoutExercise.exercise = primary
+                }
+                for templateExercise in duplicate.templateExercises ?? [] {
+                    templateExercise.exercise = primary
+                }
+                context.delete(duplicate)
+                changed = true
+            }
+        }
+        return changed
+    }
+
     private static func syncCatalogMediaKeys(
         context: ModelContext,
         catalog: ExerciseCatalog
     ) throws -> Bool {
         guard mediaKeySyncVersions.contains(catalog.version) else { return false }
 
-        let mediaKeyByID = Dictionary(
-            catalog.exercises.compactMap { dto -> (String, String)? in
-                guard let mediaKey = dto.mediaKey, !mediaKey.isEmpty else { return nil }
-                return (dto.id, mediaKey)
+        let catalogMediaKeyByID = Dictionary(
+            catalog.exercises.map { dto -> (String, String?) in
+                let normalized = dto.mediaKey.flatMap { $0.isEmpty ? nil : $0 }
+                return (dto.id, normalized)
             },
             uniquingKeysWith: { first, _ in first }
         )
-        guard !mediaKeyByID.isEmpty else { return false }
+        guard !catalogMediaKeyByID.isEmpty else { return false }
 
         let descriptor = FetchDescriptor<Exercise>(
             predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
         )
         var changed = false
         for exercise in try context.fetch(descriptor) {
-            guard exercise.mediaKey == nil,
-                  let presetID = exercise.presetId,
-                  let canonicalMediaKey = mediaKeyByID[presetID] else {
+            guard let presetID = exercise.presetId,
+                  let canonicalMediaKey = catalogMediaKeyByID[presetID],
+                  needsCatalogMediaKeySync(existing: exercise.mediaKey, canonical: canonicalMediaKey) else {
                 continue
             }
             exercise.mediaKey = canonicalMediaKey

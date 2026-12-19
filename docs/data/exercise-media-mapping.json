@@ -4,13 +4,13 @@
   "upstreamSha256": "656634224b8977b99a6d765470ee123260d4979715eaa4e7c0b7c8bb0d79f93d",
   "summary": {
     "totalExercises": 340,
-    "coveredExercises": 296,
-    "coverageRate": 0.8706,
+    "coveredExercises": 293,
+    "coverageRate": 0.8618,
     "upstream82Count": 82,
     "classACount": 166,
-    "classBCount": 48,
-    "classCCount": 44,
-    "uniqueMediaKeys": 234
+    "classBCount": 45,
+    "classCCount": 47,
+    "uniqueMediaKeys": 231
   },
   "vitalstrideMappings": [
     {
@@ -3056,14 +3056,10 @@
       "nameZh": "悬垂抓举",
       "muscleGroup": "fullBody",
       "equipment": "barbell",
-      "matchClass": "B",
-      "upstreamId": "0776",
-      "upstreamName": "snatch pull",
-      "upstreamEquipment": "barbell",
-      "upstreamBodyPart": "upper legs",
-      "upstreamTarget": "quads",
-      "mediaKey": "0776-dG5Smob",
-      "rationale": "Close variant: snatch pull"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440276",
@@ -3093,14 +3089,10 @@
       "nameZh": "哑铃翻站推举",
       "muscleGroup": "fullBody",
       "equipment": "dumbbell",
-      "matchClass": "B",
-      "upstreamId": "0295",
-      "upstreamName": "dumbbell clean",
-      "upstreamEquipment": "dumbbell",
-      "upstreamBodyPart": "upper legs",
-      "upstreamTarget": "glutes",
-      "mediaKey": "0295-7Hg55JG",
-      "rationale": "Close variant: dumbbell clean"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440279",
@@ -3264,14 +3256,10 @@
       "nameZh": "哑铃登台阶推举",
       "muscleGroup": "fullBody",
       "equipment": "dumbbell",
-      "matchClass": "B",
-      "upstreamId": "0431",
-      "upstreamName": "dumbbell step-up",
-      "upstreamEquipment": "dumbbell",
-      "upstreamBodyPart": "upper legs",
-      "upstreamTarget": "glutes",
-      "mediaKey": "0431-aXtJhlg",
-      "rationale": "Close variant: dumbbell step-up"
+      "matchClass": "C",
+      "upstreamId": null,
+      "mediaKey": null,
+      "rationale": "No reliable upstream equivalent"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440294",

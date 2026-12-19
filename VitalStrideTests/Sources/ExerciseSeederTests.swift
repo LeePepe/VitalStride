@@ -2419,6 +2419,156 @@ struct ExerciseSeederTests {
         let otherContext = ModelContext(otherContainer)
         #expect(!ExerciseSeeder.canShortCircuitColdStart(context: otherContext, userDefaults: defaults))
     }
+
+    @Test("Duplicate active preset rows are deduplicated with workout relationships preserved and cold-start short-circuit recovers")
+    func deduplicatesActivePresetRowsPreservingRelationshipsAndRestoresShortCircuit() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        let targetID = "550e8400-e29b-41d4-a716-446655440001"
+        let original = try #require(try fetchExercise(presetId: targetID, context: context))
+
+        let duplicate = Exercise(
+            nameEn: original.nameEn,
+            nameZh: original.nameZh,
+            muscleGroup: original.muscleGroup,
+            equipment: original.equipment,
+            isCustom: false,
+            presetId: targetID
+        )
+        context.insert(duplicate)
+
+        let originalLink = WorkoutExercise(order: 0, exercise: original)
+        let duplicateLink = WorkoutExercise(order: 1, exercise: duplicate)
+        let workout = Workout(
+            type: .strength,
+            startDate: .now,
+            exercises: [originalLink, duplicateLink]
+        )
+        context.insert(workout)
+        try context.save()
+
+        // Duplicate active row must block short-circuit.
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        // Full seed must deduplicate, re-attach duplicateLink, and restore short-circuit readiness.
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+
+        let matching = try context.fetch(
+            FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId == targetID && $0.isCustom == false })
+        )
+        #expect(matching.count == 1)
+        let survivor = try #require(matching.first)
+        #expect(originalLink.exercise?.persistentModelID == survivor.persistentModelID)
+        #expect(duplicateLink.exercise?.persistentModelID == survivor.persistentModelID)
+        #expect((survivor.workoutExercises ?? []).count == 2)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+    }
+
+    @Test("Stale catalog-managed mediaKeys are updated or cleared to nil while custom mediaKeys are preserved")
+    func syncsStaleCatalogManagedMediaKeysAndPreservesCustomMediaKey() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        let presets = try context.fetch(
+            FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil && $0.isCustom == false })
+        )
+        let mediaPresets = presets.filter { $0.mediaKey != nil }
+        #expect(mediaPresets.count >= 2)
+        let swappedPreset = mediaPresets[0]
+        let swappedPresetID = try #require(swappedPreset.presetId)
+        let expectedSwappedKey = try #require(swappedPreset.mediaKey)
+        let customMediaPreset = mediaPresets[1]
+        let customMediaPresetID = try #require(customMediaPreset.presetId)
+        let classCPreset = try #require(presets.first { $0.mediaKey == nil })
+        let classCPresetID = try #require(classCPreset.presetId)
+
+        // Simulate an earlier v8 candidate: one swapped catalog key, one demoted Class C preset
+        // still holding an old catalog-managed key, and one user-customized mediaKey.
+        swappedPreset.mediaKey = "9999-OldKey1"
+        classCPreset.mediaKey = "0776-dG5Smob"
+        customMediaPreset.mediaKey = "user-media"
+        try context.save()
+
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+
+        let repairedSwapped = try #require(try fetchExercise(presetId: swappedPresetID, context: context))
+        let repairedClassC = try #require(try fetchExercise(presetId: classCPresetID, context: context))
+        let preservedCustom = try #require(try fetchExercise(presetId: customMediaPresetID, context: context))
+        #expect(repairedSwapped.mediaKey == expectedSwappedKey)
+        #expect(repairedClassC.mediaKey == nil)
+        #expect(preservedCustom.mediaKey == "user-media")
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+    }
+
+    @Test("Two non-empty disk stores sharing UserDefaults isolate cold-start stamps by store URL")
+    func nonEmptyDiskStoresSharingUserDefaultsIsolateShortCircuitStamp() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ExerciseSeederStoreIsolation-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeURLA = tempDir.appendingPathComponent("storeA.sqlite")
+        let storeURLB = tempDir.appendingPathComponent("storeB.sqlite")
+        let schema = Schema([
+            Exercise.self,
+            Workout.self,
+            WorkoutExercise.self,
+            ExerciseSet.self,
+            WorkoutTemplate.self,
+            TemplateExercise.self,
+        ])
+        let containerA = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(url: storeURLA, cloudKitDatabase: .none)]
+        )
+        let containerB = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(url: storeURLB, cloudKitDatabase: .none)]
+        )
+        let contextA = ModelContext(containerA)
+        let contextB = ModelContext(containerB)
+        let sharedDefaults = makeUserDefaults()
+        defer { cleanUp(sharedDefaults) }
+
+        // Seed Store B first with its own temporary defaults, then downgrade it to v7 (340 rows, nil mediaKey).
+        let tempDefaultsB = makeUserDefaults()
+        defer { cleanUp(tempDefaultsB) }
+        ExerciseSeeder.seedIfNeeded(context: contextB, userDefaults: tempDefaultsB)
+        let storeBPresets = try contextB.fetch(
+            FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil && $0.isCustom == false })
+        )
+        #expect(storeBPresets.count == ExerciseSeeder.expectedPresetCount)
+        let probeID = try #require(storeBPresets.first { $0.mediaKey != nil }?.presetId)
+        let expectedMediaKey = try #require(storeBPresets.first { $0.presetId == probeID }?.mediaKey)
+        for exercise in storeBPresets {
+            exercise.mediaKey = nil
+        }
+        try contextB.save()
+
+        // Seed Store A using sharedDefaults so sharedDefaults now holds v8 stamp bound to storeURLA.
+        ExerciseSeeder.seedIfNeeded(context: contextA, userDefaults: sharedDefaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: contextA, userDefaults: sharedDefaults))
+
+        // Non-empty Store B (340 v7 rows) sharing sharedDefaults must NOT short-circuit and must migrate.
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: contextB, userDefaults: sharedDefaults))
+        ExerciseSeeder.seedIfNeeded(context: contextB, userDefaults: sharedDefaults)
+        let migratedProbe = try #require(try fetchExercise(presetId: probeID, context: contextB))
+        #expect(migratedProbe.mediaKey == expectedMediaKey)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: contextB, userDefaults: sharedDefaults))
+    }
 }
 
 private final class BundleMarker {}

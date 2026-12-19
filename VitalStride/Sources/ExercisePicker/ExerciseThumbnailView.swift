@@ -67,11 +67,20 @@ struct ExerciseThumbnailView: View {
         .accessibilityHidden(true)
         .task(id: mediaKey) {
             guard let requestedKey = mediaKey, !requestedKey.isEmpty else {
-                loadedThumbnail = nil
+                if Self.shouldClearThumbnail(for: mediaKey, isCancelled: Task.isCancelled) {
+                    loadedThumbnail = nil
+                }
                 return
             }
             if loadedThumbnail?.key != requestedKey {
-                loadedThumbnail = nil
+                if Self.shouldClearMismatchedThumbnail(
+                    requestedKey: requestedKey,
+                    currentMediaKey: mediaKey,
+                    isCancelled: Task.isCancelled,
+                    loadedThumbnail: loadedThumbnail
+                ) {
+                    loadedThumbnail = nil
+                }
             }
             if let cached = await ExerciseThumbnailLoader.shared.cachedImage(for: requestedKey) {
                 guard let resolved = Self.resolvedThumbnail(
@@ -116,6 +125,26 @@ struct ExerciseThumbnailView: View {
             return nil
         }
         return LoadedThumbnail(key: requestedKey, image: image)
+    }
+
+    nonisolated static func shouldClearThumbnail(
+        for currentMediaKey: String?,
+        isCancelled: Bool
+    ) -> Bool {
+        guard !isCancelled else { return false }
+        return currentMediaKey?.isEmpty ?? true
+    }
+
+    nonisolated static func shouldClearMismatchedThumbnail(
+        requestedKey: String,
+        currentMediaKey: String?,
+        isCancelled: Bool,
+        loadedThumbnail: LoadedThumbnail?
+    ) -> Bool {
+        guard !isCancelled, requestedKey == currentMediaKey, let loadedThumbnail else {
+            return false
+        }
+        return loadedThumbnail.key != requestedKey
     }
 
     private var imagePlateColor: Color {
