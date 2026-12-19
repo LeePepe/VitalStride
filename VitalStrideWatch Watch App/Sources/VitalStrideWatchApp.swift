@@ -49,9 +49,6 @@ struct VitalStrideWatchApp: App {
     private static func loadContainer() -> (container: ModelContainer?, errorMessage: String?) {
         do {
             let modelContainer = try ModelContainerConfiguration.makeContainer()
-            Task {
-                ExerciseSeeder.seedIfNeeded(context: modelContainer.mainContext)
-            }
             return (modelContainer, nil)
         } catch {
             return (nil, error.localizedDescription)

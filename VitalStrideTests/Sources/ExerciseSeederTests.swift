@@ -694,9 +694,14 @@ struct ExerciseSeederTests {
         let v7Rows = try #require(v7Object["exercises"] as? [[String: Any]])
         #expect(v7Rows.count == 340)
 
-        let sourceDataURL = try #require(
-            Bundle.main.url(forResource: ExerciseSeeder.sourceDataResourceName, withExtension: "json")
-        )
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let sourceDataURL = repoRoot
+            .appendingPathComponent("docs")
+            .appendingPathComponent("data")
+            .appendingPathComponent("exercises-source-data.json")
         let sourceDataBytes = try Data(contentsOf: sourceDataURL)
         let sourceDataMap = try #require(JSONSerialization.jsonObject(with: sourceDataBytes) as? [String: Any])
 
@@ -757,7 +762,7 @@ struct ExerciseSeederTests {
             sourceData: sourceDataBytes
         )
 
-        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "7")
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == ExerciseSeeder.currentCatalogVersion)
         let presets = try context.fetch(FetchDescriptor<Exercise>(predicate: #Predicate { $0.isCustom == false }))
         #expect(presets.count == 340)
 
@@ -2197,4 +2202,452 @@ struct ExerciseSeederTests {
         #expect(ExerciseSnapshot(unrelatedAfter) == pendingSnapshot)
         #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == nil)
     }
+
+    @Test("Upgrading v7 to v8 backfills nil mediaKey on upstream and vitalstride presets while preserving existing user mediaKey and relationships")
+    func upgradingV7ToV8BackfillsNilMediaKeysAndPreservesExisting() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        let catalogV7 = makeCatalogData(version: "7", exercises: [
+            makeExerciseJSON(
+                id: "upstream-media-1",
+                nameEn: "Assisted Pull-Up",
+                nameZh: "辅助引体向上",
+                muscleGroup: "back",
+                equipment: "leverage_machine",
+                primaryMuscles: ["lats"],
+                secondaryMuscles: ["biceps"],
+                source: "hasaneyldrm/exercises-dataset"
+            ),
+            makeExerciseJSON(
+                id: "vital-media-1",
+                nameEn: "Barbell Back Squat",
+                nameZh: "杠铃深蹲",
+                muscleGroup: "legs",
+                equipment: "barbell",
+                primaryMuscles: ["quads"],
+                secondaryMuscles: ["glutes"],
+                source: "vitalstride"
+            ),
+            makeExerciseJSON(
+                id: "vital-user-media-1",
+                nameEn: "Bench Press Custom Media",
+                nameZh: "自定义图片卧推",
+                muscleGroup: "chest",
+                equipment: "barbell",
+                primaryMuscles: ["pectorals"],
+                secondaryMuscles: ["triceps"],
+                mediaKey: "user-media",
+                source: "vitalstride"
+            ),
+        ])
+        try ExerciseSeeder.seed(context: context, userDefaults: defaults, catalogData: catalogV7)
+
+        let upstreamBefore = try #require(try fetchExercise(presetId: "upstream-media-1", context: context))
+        let vitalBefore = try #require(try fetchExercise(presetId: "vital-media-1", context: context))
+        _ = try #require(try fetchExercise(presetId: "vital-user-media-1", context: context))
+        let upstreamModelID = upstreamBefore.persistentModelID
+        let vitalModelID = vitalBefore.persistentModelID
+
+        let workout = Workout(
+            type: .strength,
+            startDate: .now,
+            exercises: [WorkoutExercise(order: 0, exercise: vitalBefore)]
+        )
+        context.insert(workout)
+
+        let template = WorkoutTemplate(
+            name: "Pull Template",
+            exercises: [TemplateExercise(exercise: upstreamBefore, targetSets: 4, order: 0)]
+        )
+        context.insert(template)
+        try context.save()
+
+        let catalogV8 = makeCatalogData(version: "8", exercises: [
+            makeExerciseJSON(
+                id: "upstream-media-1",
+                nameEn: "Assisted Pull-Up",
+                nameZh: "辅助引体向上",
+                muscleGroup: "back",
+                equipment: "leverage_machine",
+                primaryMuscles: ["lats"],
+                secondaryMuscles: ["biceps"],
+                mediaKey: "0017-kiJ4Z2K",
+                source: "hasaneyldrm/exercises-dataset"
+            ),
+            makeExerciseJSON(
+                id: "vital-media-1",
+                nameEn: "Barbell Back Squat",
+                nameZh: "杠铃深蹲",
+                muscleGroup: "legs",
+                equipment: "barbell",
+                primaryMuscles: ["quads"],
+                secondaryMuscles: ["glutes"],
+                mediaKey: "0043-qXTaZnJ",
+                source: "vitalstride"
+            ),
+            makeExerciseJSON(
+                id: "vital-user-media-1",
+                nameEn: "Bench Press Custom Media",
+                nameZh: "自定义图片卧推",
+                muscleGroup: "chest",
+                equipment: "barbell",
+                primaryMuscles: ["pectorals"],
+                secondaryMuscles: ["triceps"],
+                mediaKey: "0025-EIeI8Vf",
+                source: "vitalstride"
+            ),
+        ])
+        try ExerciseSeeder.seed(context: context, userDefaults: defaults, catalogData: catalogV8)
+
+        let upstreamAfter = try #require(try fetchExercise(presetId: "upstream-media-1", context: context))
+        let vitalAfter = try #require(try fetchExercise(presetId: "vital-media-1", context: context))
+        let userMediaAfter = try #require(try fetchExercise(presetId: "vital-user-media-1", context: context))
+
+        #expect(upstreamAfter.persistentModelID == upstreamModelID)
+        #expect(vitalAfter.persistentModelID == vitalModelID)
+        #expect(upstreamAfter.mediaKey == "0017-kiJ4Z2K")
+        #expect(vitalAfter.mediaKey == "0043-qXTaZnJ")
+        #expect(userMediaAfter.mediaKey == "user-media")
+        #expect((vitalAfter.workoutExercises ?? []).count == 1)
+        #expect((upstreamAfter.templateExercises ?? []).count == 1)
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "8")
+    }
+
+    @Test("Steady-state cold start short-circuits after v8 seed and recovers when store is wiped")
+    func steadyStateColdStartShortCircuitAndEmptyStoreRecovery() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let initialCount = try context.fetchCount(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil }))
+        #expect(initialCount == ExerciseSeeder.expectedPresetCount)
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == ExerciseSeeder.currentCatalogVersion)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        // Calling seedIfNeeded again with a bundle that lacks exercises-catalog.json must
+        // succeed silently via the cold-start short-circuit without attempting JSON decode.
+        let emptyBundle = Bundle(for: BundleMarker.self)
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults, bundle: emptyBundle)
+        let postShortCircuitCount = try context.fetchCount(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil }))
+        #expect(postShortCircuitCount == ExerciseSeeder.expectedPresetCount)
+
+        // Wipe all seeded presets; short-circuit must return false and seedIfNeeded must restore all 340 presets.
+        for exercise in try context.fetch(FetchDescriptor<Exercise>()) {
+            context.delete(exercise)
+        }
+        try context.save()
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let recoveredCount = try context.fetchCount(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil }))
+        #expect(recoveredCount == ExerciseSeeder.expectedPresetCount)
+    }
+
+    @Test("Cold-start short-circuit refuses 339 active + 1 retired row with matching v8 stamp and restores missing preset")
+    func coldStartShortCircuitRefusesSameCountMissingPresetWithRetiredRow() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        let removedID = "550e8400-e29b-41d4-a716-446655440001"
+        let removed = try #require(try fetchExercise(presetId: removedID, context: context))
+        context.delete(removed)
+
+        let retired = Exercise(
+            nameEn: "Retired Legacy Preset",
+            nameZh: "已退役旧动作",
+            muscleGroup: .chest,
+            equipment: .barbell,
+            isCustom: false,
+            presetId: "00000000-0000-0000-0000-000000000999"
+        )
+        context.insert(retired)
+        try context.save()
+
+        // Total presetId != nil count is still 340, yet one v8 preset is missing.
+        let totalCount = try context.fetchCount(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil }))
+        #expect(totalCount == ExerciseSeeder.expectedPresetCount)
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let restored = try fetchExercise(presetId: removedID, context: context)
+        #expect(restored != nil)
+        #expect(try fetchExercise(presetId: "00000000-0000-0000-0000-000000000999", context: context) == nil)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+    }
+
+    @Test("Cold-start short-circuit refuses restored v7 store inheriting v8 stamp and backfills nil mediaKey")
+    func coldStartShortCircuitRefusesRestoredV7StoreInheritingV8Stamp() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        // Simulate a restored v7 store in the same store location where mediaKeys are still nil.
+        let presets = try context.fetch(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }))
+        let mediaPresetBefore = try #require(presets.first { $0.mediaKey != nil })
+        let targetPresetID = try #require(mediaPresetBefore.presetId)
+        let expectedMediaKey = try #require(mediaPresetBefore.mediaKey)
+        for exercise in presets {
+            exercise.mediaKey = nil
+        }
+        try context.save()
+
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let repaired = try #require(try fetchExercise(presetId: targetPresetID, context: context))
+        #expect(repaired.mediaKey == expectedMediaKey)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        // A separate container/store inheriting the same UserDefaults stamp must also not short-circuit.
+        let otherContainer = try ModelContainerConfiguration.makeTestContainer()
+        let otherContext = ModelContext(otherContainer)
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: otherContext, userDefaults: defaults))
+    }
+
+    @Test("Duplicate active preset rows are deduplicated with workout/template relationships and custom mediaKey preserved")
+    func deduplicatesActivePresetRowsPreservingRelationshipsAndRestoresShortCircuit() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        let targetID = "550e8400-e29b-41d4-a716-446655440001"
+        let original = try #require(try fetchExercise(presetId: targetID, context: context))
+        let originalModelID = original.persistentModelID
+        #expect(original.mediaKey != nil)
+
+        let duplicate = Exercise(
+            nameEn: original.nameEn,
+            nameZh: original.nameZh,
+            muscleGroup: original.muscleGroup,
+            equipment: original.equipment,
+            isCustom: false,
+            presetId: targetID,
+            mediaKey: "9999-CustomK"
+        )
+        context.insert(duplicate)
+
+        // Give the catalog-media row strictly more references so it deterministically wins as survivor,
+        // forcing deduplication to migrate the catalog-shaped custom mediaKey from the deleted duplicate.
+        let originalLink1 = WorkoutExercise(order: 0, exercise: original)
+        let originalLink2 = WorkoutExercise(order: 1, exercise: original)
+        let duplicateLink = WorkoutExercise(order: 2, exercise: duplicate)
+        let workout = Workout(
+            type: .strength,
+            startDate: .now,
+            exercises: [originalLink1, originalLink2, duplicateLink]
+        )
+        context.insert(workout)
+
+        let originalTemplateLink = TemplateExercise(exercise: original, targetSets: 3, order: 0)
+        let duplicateTemplateLink = TemplateExercise(exercise: duplicate, targetSets: 4, order: 1)
+        let template = WorkoutTemplate(
+            name: "Duplicate Template Check",
+            exercises: [originalTemplateLink, duplicateTemplateLink]
+        )
+        context.insert(template)
+        try context.save()
+
+        // Duplicate active row must block short-circuit.
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        // Full seed must deduplicate, migrate custom mediaKey, re-attach workout/template links, and restore short-circuit readiness.
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+
+        let matching = try context.fetch(
+            FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId == targetID && $0.isCustom == false })
+        )
+        #expect(matching.count == 1)
+        let survivor = try #require(matching.first)
+        #expect(survivor.persistentModelID == originalModelID)
+        #expect(survivor.mediaKey == "9999-CustomK")
+        #expect(originalLink1.exercise?.persistentModelID == originalModelID)
+        #expect(originalLink2.exercise?.persistentModelID == originalModelID)
+        #expect(duplicateLink.exercise?.persistentModelID == originalModelID)
+        #expect((survivor.workoutExercises ?? []).count == 3)
+        #expect(originalTemplateLink.exercise?.persistentModelID == originalModelID)
+        #expect(duplicateTemplateLink.exercise?.persistentModelID == originalModelID)
+        #expect((survivor.templateExercises ?? []).count == 2)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+    }
+
+    @Test("Stale catalog-managed mediaKeys are updated or cleared to nil while custom mediaKeys are preserved")
+    func syncsStaleCatalogManagedMediaKeysAndPreservesCustomMediaKey() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        let presets = try context.fetch(
+            FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil && $0.isCustom == false })
+        )
+        let mediaPresets = presets.filter { $0.mediaKey != nil }
+        #expect(mediaPresets.count >= 3)
+        let swappedPreset = mediaPresets[0]
+        let swappedPresetID = try #require(swappedPreset.presetId)
+        let expectedSwappedKey = try #require(swappedPreset.mediaKey)
+        let customMediaPreset = mediaPresets[1]
+        let customMediaPresetID = try #require(customMediaPreset.presetId)
+        let catalogShapedCustomPreset = mediaPresets[2]
+        let catalogShapedCustomPresetID = try #require(catalogShapedCustomPreset.presetId)
+        let classCPreset = try #require(presets.first { $0.mediaKey == nil })
+        let classCPresetID = try #require(classCPreset.presetId)
+
+        // Record prior seeder provenance for this store so stale catalog-applied keys are recognized
+        // by provenance rather than string shape, while an unknown catalog-shaped custom key is preserved.
+        let storeID = ExerciseSeeder.storeIdentifier(for: context)
+        var appliedByStore = (defaults.dictionary(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey) as? [String: [String: String]]) ?? [:]
+        var storeApplied = appliedByStore[storeID] ?? [:]
+        storeApplied[swappedPresetID] = "9999-OldKey1"
+        storeApplied[classCPresetID] = "0776-dG5Smob"
+        appliedByStore[storeID] = storeApplied
+        defaults.set(appliedByStore, forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey)
+
+        swappedPreset.mediaKey = "9999-OldKey1"
+        classCPreset.mediaKey = "0776-dG5Smob"
+        customMediaPreset.mediaKey = "user-media"
+        catalogShapedCustomPreset.mediaKey = "1234-Custom1"
+        try context.save()
+
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+
+        let repairedSwapped = try #require(try fetchExercise(presetId: swappedPresetID, context: context))
+        let repairedClassC = try #require(try fetchExercise(presetId: classCPresetID, context: context))
+        let preservedCustom = try #require(try fetchExercise(presetId: customMediaPresetID, context: context))
+        let preservedShapedCustom = try #require(try fetchExercise(presetId: catalogShapedCustomPresetID, context: context))
+        #expect(repairedSwapped.mediaKey == expectedSwappedKey)
+        #expect(repairedClassC.mediaKey == nil)
+        #expect(preservedCustom.mediaKey == "user-media")
+        #expect(preservedShapedCustom.mediaKey == "1234-Custom1")
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+    }
+
+    @Test("Legacy v8 candidate stamp without provenance clears retired historical mediaKey while preserving unknown catalog-shaped custom key")
+    func legacyV8CandidateWithoutProvenanceClearsRetiredMediaKeyAndPreservesCustomKey() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        // Simulate an earlier v8 candidate (commit 653fa89) that wrote only the 5 legacy keys
+        // (seedVersionKey, seedPresetCountKey, seedStoreIdentifierKey, seedPresetIDsKey, seedMediaPresetIDsKey)
+        // and had neither seedMediaKeysByPresetIDKey nor seedAppliedMediaKeysByStoreKey.
+        let demotedFrom653fa89 = [
+            "550e8400-e29b-41d4-a716-446655440274", // Hang Snatch
+            "550e8400-e29b-41d4-a716-446655440278", // Dumbbell Clean and Press
+            "550e8400-e29b-41d4-a716-446655440293"  // Dumbbell Step-Up to Press
+        ]
+        let currentMediaPresetIDs = try #require(
+            defaults.stringArray(forKey: ExerciseSeeder.seedMediaPresetIDsKey)
+        )
+        let legacy653fa89MediaPresetIDs = Array(Set(currentMediaPresetIDs).union(demotedFrom653fa89)).sorted()
+        #expect(legacy653fa89MediaPresetIDs.count == 296)
+        defaults.set(legacy653fa89MediaPresetIDs, forKey: ExerciseSeeder.seedMediaPresetIDsKey)
+        defaults.removeObject(forKey: ExerciseSeeder.seedMediaKeysByPresetIDKey)
+        defaults.removeObject(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey)
+
+        // Hang Snatch (550e8400-e29b-41d4-a716-446655440274) previously held "0776-dG5Smob" before demotion to Class C.
+        let hangSnatchID = "550e8400-e29b-41d4-a716-446655440274"
+        let hangSnatch = try #require(try fetchExercise(presetId: hangSnatchID, context: context))
+        #expect(hangSnatch.mediaKey == nil)
+        hangSnatch.mediaKey = "0776-dG5Smob"
+
+        // Another preset with a user-defined key of the exact same 4-digit-alnum shape must be preserved.
+        let customTargetID = "550e8400-e29b-41d4-a716-446655440001"
+        let customTarget = try #require(try fetchExercise(presetId: customTargetID, context: context))
+        customTarget.mediaKey = "8888-UserImg"
+        try context.save()
+
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+
+        let repairedHangSnatch = try #require(try fetchExercise(presetId: hangSnatchID, context: context))
+        let preservedCustom = try #require(try fetchExercise(presetId: customTargetID, context: context))
+        #expect(repairedHangSnatch.mediaKey == nil)
+        #expect(preservedCustom.mediaKey == "8888-UserImg")
+        #expect(defaults.stringArray(forKey: ExerciseSeeder.seedMediaPresetIDsKey)?.count == 293)
+        #expect(defaults.dictionary(forKey: ExerciseSeeder.seedMediaKeysByPresetIDKey) != nil)
+        #expect(defaults.dictionary(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey) != nil)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+    }
+
+    @Test("Two fully ready v8 disk stores sharing UserDefaults isolate cold-start stamps strictly by store URL")
+    func nonEmptyDiskStoresSharingUserDefaultsIsolateShortCircuitStamp() throws {
+        let tempDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("ExerciseSeederStoreIsolation-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tempDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tempDir) }
+
+        let storeURLA = tempDir.appendingPathComponent("storeA.sqlite")
+        let storeURLB = tempDir.appendingPathComponent("storeB.sqlite")
+        let schema = Schema([
+            Exercise.self,
+            Workout.self,
+            WorkoutExercise.self,
+            ExerciseSet.self,
+            WorkoutTemplate.self,
+            TemplateExercise.self,
+        ])
+        let containerA = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(url: storeURLA, cloudKitDatabase: .none)]
+        )
+        let containerB = try ModelContainer(
+            for: schema,
+            configurations: [ModelConfiguration(url: storeURLB, cloudKitDatabase: .none)]
+        )
+        let contextA = ModelContext(containerA)
+        let contextB = ModelContext(containerB)
+        let sharedDefaults = makeUserDefaults()
+        defer { cleanUp(sharedDefaults) }
+
+        // Seed Store B completely to v8 (100% media-ready, zero missing rows/keys) using its own temporary defaults.
+        let tempDefaultsB = makeUserDefaults()
+        defer { cleanUp(tempDefaultsB) }
+        ExerciseSeeder.seedIfNeeded(context: contextB, userDefaults: tempDefaultsB)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: contextB, userDefaults: tempDefaultsB))
+
+        // Seed Store A using sharedDefaults so sharedDefaults now holds v8 stamp bound to storeURLA.
+        ExerciseSeeder.seedIfNeeded(context: contextA, userDefaults: sharedDefaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: contextA, userDefaults: sharedDefaults))
+
+        // Even though Store B is 100% v8-ready with all mediaKeys intact, it must reject Store A's stamp
+        // purely because the store URL differs.
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: contextB, userDefaults: sharedDefaults))
+
+        // After seeding Store B against sharedDefaults, the stamp updates to storeURLB and short-circuits for B.
+        ExerciseSeeder.seedIfNeeded(context: contextB, userDefaults: sharedDefaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: contextB, userDefaults: sharedDefaults))
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: contextA, userDefaults: sharedDefaults))
+    }
 }
+
+private final class BundleMarker {}

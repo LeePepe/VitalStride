@@ -97,6 +97,9 @@ targets:
       - path: VitalStride
         excludes:
           - "*.entitlements"
+          - "Resources/ExerciseMedia"
+      - path: VitalStride/Resources/ExerciseMedia
+        type: folder
     dependencies:
       - package: VitalModels
       - package: HealthKitService
@@ -171,7 +174,13 @@ targets:
         excludes:
           - "*.entitlements"
       - path: VitalStride/Resources
+        excludes:
+          - "ExerciseMedia"
+      - path: VitalStride/Resources/ExerciseMedia
+        type: folder
       - path: VitalStride/Sources/ExercisePicker/ExerciseSeeder.swift
+      - path: VitalStride/Sources/ExercisePicker/ExerciseThumbnailLoader.swift
+      - path: VitalStride/Sources/ExercisePicker/ExerciseThumbnailView.swift
       - path: VitalStride/Sources/DataSections/DataView.swift
       - path: VitalStride/Sources/Overview/UserInterestTracker.swift
       - path: VitalStride/Sources/Overview/HealthSummaryCards.swift
@@ -293,7 +302,9 @@ targets:
           # watch 自带 Resources/*.lproj/InfoPlist.strings（内容相同），
           # 避免与共享份 copy 到同一产物路径冲突（Multiple commands produce）
           - "**/InfoPlist.strings"
-      - path: VitalStride/Sources/ExercisePicker/ExerciseSeeder.swift
+          - "exercises-catalog.json"
+          - "exercises-search-aliases.json"
+          - "ExerciseMedia"
     dependencies:
       - package: VitalModels
       - package: HealthKitService

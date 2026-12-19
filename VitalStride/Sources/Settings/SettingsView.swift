@@ -137,6 +137,25 @@ struct AcknowledgementsView: View {
                 acknowledgementRow("Swift Charts", description: String(localized: "数据可视化", comment: ""))
                 acknowledgementRow("CloudKit", description: String(localized: "跨设备同步", comment: ""))
             }
+
+            Section(String(localized: "settings.acknowledgements.media.section", defaultValue: "动作数据与插图", comment: "Acknowledgements section for exercise dataset and illustrations")) {
+                acknowledgementRow(
+                    "hasaneyldrm/exercises-dataset (MIT)",
+                    description: String(
+                        localized: "settings.acknowledgements.dataset.description",
+                        defaultValue: "动作元数据与分类结构（MIT 许可）",
+                        comment: "Description for exercises-dataset metadata attribution"
+                    )
+                )
+                acknowledgementRow(
+                    "© Gym visual — https://gymvisual.com/",
+                    description: String(
+                        localized: "settings.acknowledgements.gymvisual.description",
+                        defaultValue: "动作缩略图插画版权归 Gym visual 所有（当前仅用于内部测试阶段）",
+                        comment: "Description for Gym visual illustration attribution"
+                    )
+                )
+            }
         }
         .navigationTitle(String(localized: "致谢", comment: "Nav title"))
         #if os(iOS)

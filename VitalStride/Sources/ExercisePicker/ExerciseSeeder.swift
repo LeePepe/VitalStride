@@ -7,12 +7,16 @@ enum ExerciseSeeder {
     private static let logger = Logger(subsystem: "com.vitalstride", category: "ExerciseSeeder")
     private static let upstreamSource = "hasaneyldrm/exercises-dataset"
     private static let vitalStrideSource = "vitalstride"
-    private static let validatedCatalogVersions: Set<String> = ["5", "6", "7"]
-    private static let pruningCatalogVersions: Set<String> = ["6", "7"]
-    private static let vitalStrideEquipmentSyncVersions: Set<String> = ["7"]
-    private static let splitSourceDataVersions: Set<String> = ["7"]
+    private static let validatedCatalogVersions: Set<String> = ["5", "6", "7", "8"]
+    private static let pruningCatalogVersions: Set<String> = ["6", "7", "8"]
+    private static let vitalStrideEquipmentSyncVersions: Set<String> = ["7", "8"]
+    private static let mediaKeySyncVersions: Set<String> = ["8"]
+    private static let splitSourceDataVersions: Set<String> = ["7", "8"]
     private static let requiredInstructionLanguages: Set<String> = ["en", "es", "fr", "hi", "it", "ko", "pl", "ru", "tr", "zh"]
+    static let currentCatalogVersion = "8"
+    static let expectedPresetCount = 340
     static let catalogResourceName = "exercises-catalog"
+    static let searchAliasesResourceName = "exercises-search-aliases"
     static let sourceDataResourceName = "exercises-source-data"
     private static let boundedV5ChineseNameIDs: Set<String> = [
         "bb6fc1a3-3e20-557f-99ff-60748b8e9e4e",
@@ -26,6 +30,31 @@ enum ExerciseSeeder {
     ]
 
     static let seedVersionKey = "com.vitalstride.exerciseSeedVersion"
+    static let seedPresetCountKey = "com.vitalstride.exerciseSeedPresetCount"
+    static let seedStoreIdentifierKey = "com.vitalstride.exerciseSeedStoreIdentifier"
+    static let seedPresetIDsKey = "com.vitalstride.exerciseSeedPresetIDs"
+    static let seedMediaPresetIDsKey = "com.vitalstride.exerciseSeedMediaPresetIDs"
+    static let seedMediaKeysByPresetIDKey = "com.vitalstride.exerciseSeedMediaKeysByPresetID"
+    static let seedAppliedMediaKeysByStoreKey = "com.vitalstride.exerciseSeedAppliedMediaKeysByStore"
+    private static let retiredCatalogMediaKeysByPresetID: [String: Set<String>] = [
+        "550e8400-e29b-41d4-a716-446655440087": ["0979-9pa4H5m"],
+        "550e8400-e29b-41d4-a716-446655440088": ["0972-tZkGYZ9"],
+        "550e8400-e29b-41d4-a716-446655440094": ["1700-FS63wTN"],
+        "550e8400-e29b-41d4-a716-446655440106": ["0662-I4hDWkc"],
+        "550e8400-e29b-41d4-a716-446655440174": ["0162-u2X71Np"],
+        "550e8400-e29b-41d4-a716-446655440189": ["3543-wfotm7S"],
+        "550e8400-e29b-41d4-a716-446655440192": ["1410-py1HSzx"],
+        "550e8400-e29b-41d4-a716-446655440193": ["0710-7WaDzyL"],
+        "550e8400-e29b-41d4-a716-446655440244": ["3303-pQ0Mx1Z"],
+        "550e8400-e29b-41d4-a716-446655440246": ["1014-H6ETwO9"],
+        "550e8400-e29b-41d4-a716-446655440251": ["0979-9pa4H5m"],
+        "550e8400-e29b-41d4-a716-446655440274": ["0776-dG5Smob"],
+        "550e8400-e29b-41d4-a716-446655440278": ["0295-7Hg55JG"],
+        "550e8400-e29b-41d4-a716-446655440286": ["1374-iPm26QU"],
+        "550e8400-e29b-41d4-a716-446655440291": ["0521-b9kqlBy"],
+        "550e8400-e29b-41d4-a716-446655440293": ["0431-aXtJhlg"],
+        "550e8400-e29b-41d4-a716-446655440324": ["0710-7WaDzyL"],
+    ]
 
     enum SeedError: Error, Equatable {
         case duplicateExerciseID(String)
@@ -107,6 +136,10 @@ enum ExerciseSeeder {
         userDefaults: UserDefaults = .standard,
         bundle: Bundle = .main
     ) {
+        if canShortCircuitColdStart(context: context, userDefaults: userDefaults) {
+            logger.debug("Seed short-circuited: version \(currentCatalogVersion) already populated")
+            return
+        }
         guard let url = bundle.url(forResource: catalogResourceName, withExtension: "json") else {
             logger.error("exercises-catalog.json not found in bundle")
             return
@@ -116,6 +149,160 @@ enum ExerciseSeeder {
             try seed(context: context, userDefaults: userDefaults, catalogData: data)
         } catch {
             logger.error("Seed failed: \(type(of: error))")
+        }
+    }
+
+    static func canShortCircuitColdStart(
+        context: ModelContext,
+        userDefaults: UserDefaults
+    ) -> Bool {
+        guard userDefaults.string(forKey: seedVersionKey) == currentCatalogVersion else {
+            return false
+        }
+        let currentStoreID = storeIdentifier(for: context)
+        guard userDefaults.string(forKey: seedStoreIdentifierKey) == currentStoreID else {
+            return false
+        }
+        guard let expectedIDsArray = userDefaults.stringArray(forKey: seedPresetIDsKey),
+              !expectedIDsArray.isEmpty else {
+            return false
+        }
+        let expectedIDs = Set(expectedIDsArray)
+        let recordedCount = userDefaults.integer(forKey: seedPresetCountKey)
+        let minimumExpected = recordedCount > 0 ? recordedCount : expectedPresetCount
+        guard expectedIDs.count >= minimumExpected else {
+            return false
+        }
+        guard let expectedMediaKeysByID = userDefaults.dictionary(forKey: seedMediaKeysByPresetIDKey) as? [String: String] else {
+            return false
+        }
+        let appliedMediaKeysByPresetID = appliedCatalogMediaKeys(
+            for: currentStoreID,
+            userDefaults: userDefaults
+        )
+        let knownCatalogMediaKeys = Set(expectedMediaKeysByID.values)
+
+        let descriptor = FetchDescriptor<Exercise>(
+            predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
+        )
+        guard let existingPresets = try? context.fetch(descriptor) else {
+            return false
+        }
+
+        var seenActiveIDs = Set<String>()
+        for exercise in existingPresets {
+            guard let presetID = exercise.presetId else { continue }
+            if expectedIDs.contains(presetID) {
+                // Duplicate active preset row (e.g. CloudKit merge) requires full seed/repair path.
+                if !seenActiveIDs.insert(presetID).inserted {
+                    return false
+                }
+                let canonicalMediaKey = expectedMediaKeysByID[presetID]
+                if needsCatalogMediaKeySync(
+                    existing: exercise.mediaKey,
+                    canonical: canonicalMediaKey,
+                    presetID: presetID,
+                    appliedMediaKeysByPresetID: appliedMediaKeysByPresetID,
+                    knownCatalogMediaKeys: knownCatalogMediaKeys
+                ) {
+                    return false
+                }
+            } else if pruningCatalogVersions.contains(currentCatalogVersion) {
+                // Unpruned retired preset without references requires pruning pass.
+                if (exercise.workoutExercises ?? []).isEmpty
+                    && (exercise.templateExercises ?? []).isEmpty {
+                    return false
+                }
+            }
+        }
+
+        return seenActiveIDs == expectedIDs
+    }
+
+    static func isCatalogManagedMediaKey(
+        _ mediaKey: String,
+        for presetID: String,
+        appliedMediaKeysByPresetID: [String: String],
+        knownCatalogMediaKeys: Set<String>
+    ) -> Bool {
+        if appliedMediaKeysByPresetID[presetID] == mediaKey {
+            return true
+        }
+        if retiredCatalogMediaKeysByPresetID[presetID]?.contains(mediaKey) == true {
+            return true
+        }
+        return knownCatalogMediaKeys.contains(mediaKey)
+    }
+
+    static func appliedCatalogMediaKeys(
+        for storeID: String,
+        userDefaults: UserDefaults
+    ) -> [String: String] {
+        let byStore = userDefaults.dictionary(forKey: seedAppliedMediaKeysByStoreKey) as? [String: [String: String]]
+        return byStore?[storeID] ?? [:]
+    }
+
+    private static func needsCatalogMediaKeySync(
+        existing: String?,
+        canonical: String?,
+        presetID: String,
+        appliedMediaKeysByPresetID: [String: String],
+        knownCatalogMediaKeys: Set<String>
+    ) -> Bool {
+        guard let existing, !existing.isEmpty else {
+            return canonical != nil
+        }
+        guard isCatalogManagedMediaKey(
+            existing,
+            for: presetID,
+            appliedMediaKeysByPresetID: appliedMediaKeysByPresetID,
+            knownCatalogMediaKeys: knownCatalogMediaKeys
+        ) else {
+            return false
+        }
+        return existing != canonical
+    }
+
+    static func storeIdentifier(for context: ModelContext) -> String {
+        let configs = context.container.configurations
+        let persistentURLs = configs
+            .filter { !$0.isStoredInMemoryOnly }
+            .map { $0.url.standardizedFileURL.path }
+            .sorted()
+        if !persistentURLs.isEmpty {
+            return "file:" + persistentURLs.joined(separator: "|")
+        }
+        return "memory:\(ObjectIdentifier(context.container).hashValue)"
+    }
+
+    private static func persistSeedStamp(
+        catalog: ExerciseCatalog,
+        context: ModelContext,
+        userDefaults: UserDefaults
+    ) {
+        let catalogIDs = catalog.exercises.map(\.id)
+        let mediaIDs = catalog.exercises.compactMap { dto -> String? in
+            guard let mediaKey = dto.mediaKey, !mediaKey.isEmpty else { return nil }
+            return dto.id
+        }
+        let mediaKeysByID = Dictionary(
+            catalog.exercises.compactMap { dto -> (String, String)? in
+                guard let mediaKey = dto.mediaKey, !mediaKey.isEmpty else { return nil }
+                return (dto.id, mediaKey)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        let currentStoreID = storeIdentifier(for: context)
+        userDefaults.set(catalog.version, forKey: seedVersionKey)
+        userDefaults.set(Set(catalogIDs).count, forKey: seedPresetCountKey)
+        userDefaults.set(currentStoreID, forKey: seedStoreIdentifierKey)
+        userDefaults.set(catalogIDs, forKey: seedPresetIDsKey)
+        userDefaults.set(mediaIDs, forKey: seedMediaPresetIDsKey)
+        userDefaults.set(mediaKeysByID, forKey: seedMediaKeysByPresetIDKey)
+        if mediaKeySyncVersions.contains(catalog.version) {
+            var appliedByStore = (userDefaults.dictionary(forKey: seedAppliedMediaKeysByStoreKey) as? [String: [String: String]]) ?? [:]
+            appliedByStore[currentStoreID] = mediaKeysByID
+            userDefaults.set(appliedByStore, forKey: seedAppliedMediaKeysByStoreKey)
         }
     }
 
@@ -156,9 +343,19 @@ enum ExerciseSeeder {
 
             // Run before the same-version fast path so existing installations
             // and later CloudKit arrivals receive narrowly scoped corrections.
+            let deduplicatedActivePresets = try deduplicateActivePresets(
+                context: context,
+                catalog: catalog,
+                userDefaults: userDefaults
+            )
             let repairedCalfMuscles = try repairCalfRaiseMuscles(context: context, catalog: catalog)
             let repairedChineseNames = try repairBoundedV5ChineseNames(context: context, catalog: catalog)
             let repairedVitalStrideEquipment = try syncVitalStrideEquipment(context: context, catalog: catalog)
+            let repairedMediaKeys = try syncCatalogMediaKeys(
+                context: context,
+                catalog: catalog,
+                userDefaults: userDefaults
+            )
             if storedVersion == catalog.version {
                 let presetDescriptor = FetchDescriptor<Exercise>(
                     predicate: #Predicate { $0.presetId != nil }
@@ -184,9 +381,14 @@ enum ExerciseSeeder {
                         && existingIDs == catalogIDs
                 }
                 if isSameVersionReady {
-                    if repairedCalfMuscles || repairedChineseNames || repairedVitalStrideEquipment {
+                    if deduplicatedActivePresets
+                        || repairedCalfMuscles
+                        || repairedChineseNames
+                        || repairedVitalStrideEquipment
+                        || repairedMediaKeys {
                         try save(context)
                     }
+                    persistSeedStamp(catalog: catalog, context: context, userDefaults: userDefaults)
                     logger.debug("Seed skipped: version \(catalog.version) unchanged")
                     return
                 }
@@ -213,7 +415,7 @@ enum ExerciseSeeder {
             }
 
             try save(context)
-            userDefaults.set(catalog.version, forKey: seedVersionKey)
+            persistSeedStamp(catalog: catalog, context: context, userDefaults: userDefaults)
 
             logger.info("Seed completed: version \(catalog.version), inserted \(insertedCount) exercises")
         } catch {
@@ -376,7 +578,7 @@ enum ExerciseSeeder {
                     continue
                 }
             }
-            if version == "6" || version == "7", !hasProtectedWorkoutSource,
+            if pruningCatalogVersions.contains(version), !hasProtectedWorkoutSource,
                exercise.nameZh == exercise.nameEn || exercise.nameZh.contains("в°") || exercise.nameEn.contains("в°") {
                 exercise.nameZh = dto.nameZh
             }
@@ -468,6 +670,124 @@ enum ExerciseSeeder {
                 continue
             }
             exercise.equipment = canonicalEquipment
+            changed = true
+        }
+        return changed
+    }
+
+    private static func deduplicateActivePresets(
+        context: ModelContext,
+        catalog: ExerciseCatalog,
+        userDefaults: UserDefaults
+    ) throws -> Bool {
+        let catalogIDs = Set(catalog.exercises.map(\.id))
+        let currentStoreID = storeIdentifier(for: context)
+        let appliedMediaKeysByPresetID = appliedCatalogMediaKeys(
+            for: currentStoreID,
+            userDefaults: userDefaults
+        )
+        let knownCatalogMediaKeys = Set(
+            catalog.exercises.compactMap { dto -> String? in
+                guard let mediaKey = dto.mediaKey, !mediaKey.isEmpty else { return nil }
+                return mediaKey
+            }
+        )
+
+        let descriptor = FetchDescriptor<Exercise>(
+            predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
+        )
+        let existingPresets = try context.fetch(descriptor)
+        var groupedByPresetID: [String: [Exercise]] = [:]
+        for exercise in existingPresets {
+            guard let presetID = exercise.presetId, catalogIDs.contains(presetID) else {
+                continue
+            }
+            groupedByPresetID[presetID, default: []].append(exercise)
+        }
+
+        var changed = false
+        for (presetID, group) in groupedByPresetID where group.count > 1 {
+            let sorted = group.sorted { lhs, rhs in
+                let lhsRefs = (lhs.workoutExercises ?? []).count + (lhs.templateExercises ?? []).count
+                let rhsRefs = (rhs.workoutExercises ?? []).count + (rhs.templateExercises ?? []).count
+                if lhsRefs != rhsRefs {
+                    return lhsRefs > rhsRefs
+                }
+                let lhsHasMedia = lhs.mediaKey != nil
+                let rhsHasMedia = rhs.mediaKey != nil
+                if lhsHasMedia != rhsHasMedia {
+                    return lhsHasMedia
+                }
+                return String(describing: lhs.persistentModelID) < String(describing: rhs.persistentModelID)
+            }
+            guard let primary = sorted.first else { continue }
+            let isCustomKey: (String?) -> Bool = { mediaKey in
+                guard let mediaKey, !mediaKey.isEmpty else { return false }
+                return !isCatalogManagedMediaKey(
+                    mediaKey,
+                    for: presetID,
+                    appliedMediaKeysByPresetID: appliedMediaKeysByPresetID,
+                    knownCatalogMediaKeys: knownCatalogMediaKeys
+                )
+            }
+            for duplicate in sorted.dropFirst() {
+                if isCustomKey(duplicate.mediaKey), !isCustomKey(primary.mediaKey) {
+                    primary.mediaKey = duplicate.mediaKey
+                } else if primary.mediaKey == nil, let duplicateMediaKey = duplicate.mediaKey {
+                    primary.mediaKey = duplicateMediaKey
+                }
+                for workoutExercise in duplicate.workoutExercises ?? [] {
+                    workoutExercise.exercise = primary
+                }
+                for templateExercise in duplicate.templateExercises ?? [] {
+                    templateExercise.exercise = primary
+                }
+                context.delete(duplicate)
+                changed = true
+            }
+        }
+        return changed
+    }
+
+    private static func syncCatalogMediaKeys(
+        context: ModelContext,
+        catalog: ExerciseCatalog,
+        userDefaults: UserDefaults
+    ) throws -> Bool {
+        guard mediaKeySyncVersions.contains(catalog.version) else { return false }
+
+        let catalogMediaKeyByID = Dictionary(
+            catalog.exercises.map { dto -> (String, String?) in
+                let normalized = dto.mediaKey.flatMap { $0.isEmpty ? nil : $0 }
+                return (dto.id, normalized)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard !catalogMediaKeyByID.isEmpty else { return false }
+        let currentStoreID = storeIdentifier(for: context)
+        let appliedMediaKeysByPresetID = appliedCatalogMediaKeys(
+            for: currentStoreID,
+            userDefaults: userDefaults
+        )
+        let knownCatalogMediaKeys = Set(catalogMediaKeyByID.values.compactMap { $0 })
+
+        let descriptor = FetchDescriptor<Exercise>(
+            predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
+        )
+        var changed = false
+        for exercise in try context.fetch(descriptor) {
+            guard let presetID = exercise.presetId,
+                  let canonicalMediaKey = catalogMediaKeyByID[presetID],
+                  needsCatalogMediaKeySync(
+                      existing: exercise.mediaKey,
+                      canonical: canonicalMediaKey,
+                      presetID: presetID,
+                      appliedMediaKeysByPresetID: appliedMediaKeysByPresetID,
+                      knownCatalogMediaKeys: knownCatalogMediaKeys
+                  ) else {
+                continue
+            }
+            exercise.mediaKey = canonicalMediaKey
             changed = true
         }
         return changed

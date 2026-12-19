@@ -9,7 +9,7 @@
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "项目特定豁免:测试 fixture 假密钥与占位符"
 
 # 测试文件里的假密钥(如 "test-api-key-12345")是单元测试 fixture,非真实密钥。
@@ -24,4 +24,16 @@ regexes = [
   '''test-api-key-[0-9]+''',
   '''(?i)(your|example|placeholder|dummy|fake|sample)[_-]?(api[_-]?key|token|secret)''',
   '''xx+''',
+]
+
+[[allowlists]]
+description = "Catalog v8 动作库与媒体映射 JSON 中的 mediaKey 静态缩略图键（非密钥）"
+condition = "AND"
+paths = [
+  '''^VitalStride/Resources/exercises-catalog\.json$''',
+  '''^docs/data/exercise-media-mapping\.json$''',
+]
+regexTarget = "match"
+regexes = [
+  '''mediaKey"\s*:\s*"[0-9]{4}-[A-Za-z0-9]{7}"''',
 ]
