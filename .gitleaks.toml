@@ -9,7 +9,7 @@
 [extend]
 useDefault = true
 
-[allowlist]
+[[allowlists]]
 description = "项目特定豁免:测试 fixture 假密钥与占位符"
 
 # 测试文件里的假密钥(如 "test-api-key-12345")是单元测试 fixture,非真实密钥。
@@ -17,10 +17,6 @@ description = "项目特定豁免:测试 fixture 假密钥与占位符"
 paths = [
   '''.*Tests/.*\.swift$''',
   '''.*Tests\.swift$''',
-  # Catalog v8 动作库与媒体映射审计 JSON 中的 "mediaKey": "<4位数字>-<7位字母数字>" 为本地静态缩略图文件名,
-  # 非 API 密钥;精确限定这两个数据文件,不放宽任何 Swift 源码路径。
-  '''^VitalStride/Resources/exercises-catalog\.json$''',
-  '''^docs/data/exercise-media-mapping\.json$''',
 ]
 
 # 显式豁免明显的占位符/测试模式,即使出现在非测试文件(如 .env.example、文档)。
@@ -28,4 +24,16 @@ regexes = [
   '''test-api-key-[0-9]+''',
   '''(?i)(your|example|placeholder|dummy|fake|sample)[_-]?(api[_-]?key|token|secret)''',
   '''xx+''',
+]
+
+[[allowlists]]
+description = "Catalog v8 动作库与媒体映射 JSON 中的 mediaKey 静态缩略图键（非密钥）"
+condition = "AND"
+paths = [
+  '''^VitalStride/Resources/exercises-catalog\.json$''',
+  '''^docs/data/exercise-media-mapping\.json$''',
+]
+regexTarget = "match"
+regexes = [
+  '''mediaKey"\s*:\s*"[0-9]{4}-[A-Za-z0-9]{7}"''',
 ]

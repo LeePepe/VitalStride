@@ -2556,8 +2556,10 @@ struct ExerciseSeederTests {
         ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
 
-        // Simulate an earlier v8 candidate (e.g. 653fa89) that had seedVersionKey == "8"
-        // but never wrote seedAppliedMediaKeysByStoreKey provenance.
+        // Simulate an earlier v8 candidate (commit 653fa89) that wrote only the 5 legacy keys
+        // (seedVersionKey, seedPresetCountKey, seedStoreIdentifierKey, seedPresetIDsKey, seedMediaPresetIDsKey)
+        // and had neither seedMediaKeysByPresetIDKey nor seedAppliedMediaKeysByStoreKey.
+        defaults.removeObject(forKey: ExerciseSeeder.seedMediaKeysByPresetIDKey)
         defaults.removeObject(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey)
 
         // Hang Snatch (550e8400-e29b-41d4-a716-446655440274) previously held "0776-dG5Smob" before demotion to Class C.
@@ -2580,6 +2582,8 @@ struct ExerciseSeederTests {
         let preservedCustom = try #require(try fetchExercise(presetId: customTargetID, context: context))
         #expect(repairedHangSnatch.mediaKey == nil)
         #expect(preservedCustom.mediaKey == "8888-UserImg")
+        #expect(defaults.dictionary(forKey: ExerciseSeeder.seedMediaKeysByPresetIDKey) != nil)
+        #expect(defaults.dictionary(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey) != nil)
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
     }
 
