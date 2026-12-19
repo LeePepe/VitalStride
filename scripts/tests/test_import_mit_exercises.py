@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import json
 import re
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -10,6 +11,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "import_mit_exercises.py"
 CATALOG_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
 ALIASES_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-search-aliases.json"
+XCSTRINGS_PATH = REPO_ROOT / "VitalStride" / "Resources" / "Exercises.xcstrings"
 MEDIA_DIR = REPO_ROOT / "VitalStride" / "Resources" / "ExerciseMedia"
 SOURCE_DATA_PATH = REPO_ROOT / "docs" / "data" / "exercises-source-data.json"
 LEGACY_BUNDLE_SOURCE_DATA_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-source-data.json"
@@ -407,32 +409,27 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
             },
         )
 
-    def test_checked_in_v8_catalog_and_source_data_are_consistent(self) -> None:
+    def test_checked_in_v9_catalog_and_source_data_are_consistent(self) -> None:
         catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
         aliases = json.loads(ALIASES_PATH.read_text(encoding="utf-8"))
+        xcstrings = json.loads(XCSTRINGS_PATH.read_text(encoding="utf-8"))
         source_data = json.loads(SOURCE_DATA_PATH.read_text(encoding="utf-8"))
         report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
 
-        self.assertEqual(catalog["version"], "8")
-        self.assertEqual(aliases["version"], "8")
+        self.assertEqual(catalog["version"], "9")
+        self.assertEqual(aliases["version"], "9")
         self.assertEqual(len(catalog["exercises"]), 340)
-        self.assertLess(CATALOG_PATH.stat().st_size, 150_000)
+        self.assertLess(CATALOG_PATH.stat().st_size, 120_000)
         self.assertNotIn("equipmentKeywords", catalog)
         self.assertNotIn("searchSynonymGroups", catalog)
         self.assertIn("equipmentKeywords", aliases)
         self.assertIn("searchSynonymGroups", aliases)
         self.assertIn("keywordsByPresetID", aliases)
-        self.assertEqual(
-            aliases["keywordsByPresetID"],
-            {
-                row["id"]: row["searchKeywords"]
-                for row in catalog["exercises"]
-                if row.get("searchKeywords")
-            },
-        )
+        self.assertEqual(len(aliases["keywordsByPresetID"]), 66)
         self.assertFalse((REPO_ROOT / "VitalStride" / "Resources" / "exercises.json").exists())
         self.assertFalse(LEGACY_BUNDLE_SOURCE_DATA_PATH.exists())
         self.assertTrue(SOURCE_DATA_PATH.exists())
+        self.assertTrue(XCSTRINGS_PATH.exists())
 
         upstream_rows = [row for row in catalog["exercises"] if row["source"] == "hasaneyldrm/exercises-dataset"]
         vital_rows = [row for row in catalog["exercises"] if row["source"] == "vitalstride"]
@@ -450,11 +447,19 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
         self.assertEqual(len(source_ids), 82)
         self.assertEqual(len(set(source_ids)), 82)
 
+        xcstrings_strings = xcstrings["strings"]
         for row in catalog["exercises"]:
             self.assertNotIn("sourceData", row)
-            self.assertNotEqual(row["nameZh"], row["nameEn"])
-            self.assertNotIn("в°", row["nameEn"])
-            self.assertNotIn("в°", row["nameZh"])
+            self.assertNotIn("nameEn", row)
+            self.assertNotIn("nameZh", row)
+            self.assertNotIn("searchKeywords", row)
+            name_key = row["nameKey"]
+            entry = xcstrings_strings[name_key]["localizations"]
+            name_en = entry["en"]["stringUnit"]["value"]
+            name_zh = entry["zh-Hans"]["stringUnit"]["value"]
+            self.assertNotEqual(name_zh, name_en)
+            self.assertNotIn("в°", name_en)
+            self.assertNotIn("в°", name_zh)
 
         for row in upstream_rows:
             sd = source_data[row["id"]]
@@ -532,24 +537,27 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
     def test_importer_dual_file_load_reconcile_guard_and_split(self) -> None:
         module = load_module()
         hydrated = module.load_existing_catalog()
-        self.assertEqual(hydrated["version"], "8")
+        self.assertEqual(hydrated["version"], "9")
         self.assertEqual(len(hydrated["exercises"]), 340)
+        self.assertTrue(all(row.get("nameEn") and row.get("nameZh") for row in hydrated["exercises"]))
         upstream_with_sd = [
             row for row in hydrated["exercises"]
             if row.get("source") == "hasaneyldrm/exercises-dataset" and "sourceData" in row
         ]
         self.assertEqual(len(upstream_with_sd), 82)
 
-        # Guard: legacy v5 full-dataset importer must refuse to overwrite curated v8 catalog by default.
-        with self.assertRaisesRegex(ValueError, "Refusing to overwrite curated catalog v8"):
+        # Guard: legacy v5 full-dataset importer must refuse to overwrite curated v9 catalog by default.
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v9"):
             module.ensure_writable_target_version(hydrated)
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v9"):
+            module.ensure_writable_target_version(hydrated, allow_overwrite=True)
 
         # Reconcile + split preserves searchKeywords on upstream rows and keeps version accurate ("5").
         sample_upstream = upstream_with_sd[0]
         source_row = sample_upstream["sourceData"]
         aliases = json.loads(ALIASES_PATH.read_text(encoding="utf-8"))
         existing_subset = {
-            "version": "8",
+            "version": "9",
             "equipmentKeywords": aliases["equipmentKeywords"],
             "searchSynonymGroups": aliases["searchSynonymGroups"],
             "exercises": [
@@ -575,6 +583,86 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
         self.assertEqual(set(source_data.keys()), {sample_upstream["id"]})
         self.assertIn("equipmentKeywords", lightweight)
         self.assertIn("searchSynonymGroups", lightweight)
+
+    def test_importer_cli_blocks_allow_uncurated_overwrite_on_v9(self) -> None:
+        module = load_module()
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            catalog_copy = tmp_path / "exercises-catalog.json"
+            aliases_copy = tmp_path / "exercises-search-aliases.json"
+            xcstrings_copy = tmp_path / "Exercises.xcstrings"
+            source_data_copy = tmp_path / "exercises-source-data.json"
+            report_copy = tmp_path / "mit-reconciliation-report.json"
+            source_fixture = tmp_path / "source.json"
+
+            catalog_bytes = CATALOG_PATH.read_bytes()
+            aliases_bytes = ALIASES_PATH.read_bytes()
+            xcstrings_bytes = (REPO_ROOT / "VitalStride" / "Resources" / "Exercises.xcstrings").read_bytes()
+            source_data_bytes = SOURCE_DATA_PATH.read_bytes()
+            report_bytes = b'{"sentinel": true}\n'
+
+            catalog_copy.write_bytes(catalog_bytes)
+            aliases_copy.write_bytes(aliases_bytes)
+            xcstrings_copy.write_bytes(xcstrings_bytes)
+            source_data_copy.write_bytes(source_data_bytes)
+            report_copy.write_bytes(report_bytes)
+
+            sample_source = next(iter(json.loads(source_data_bytes.decode("utf-8")).values()))
+            source_bytes = json.dumps([sample_source], ensure_ascii=False).encode("utf-8")
+            source_fixture.write_bytes(source_bytes)
+            provenance_copy = tmp_path / "provenance.json"
+            provenance_copy.write_text(
+                json.dumps(
+                    {
+                        "url": "https://example.invalid/source.json",
+                        "sha256": hashlib.sha256(source_bytes).hexdigest(),
+                        "legacyImportedSourceIds": [sample_source["id"]],
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            original_paths = (
+                module.JSON_PATH,
+                module.SOURCE_DATA_PATH,
+                module.REPORT_PATH,
+                module.PROVENANCE_PATH,
+                module.XCSTRINGS_PATH,
+            )
+            try:
+                module.JSON_PATH = catalog_copy
+                module.SOURCE_DATA_PATH = source_data_copy
+                module.REPORT_PATH = report_copy
+                module.PROVENANCE_PATH = provenance_copy
+                module.XCSTRINGS_PATH = xcstrings_copy
+
+                for cli_args in (
+                    ["--source", str(source_fixture), "--allow-uncurated-overwrite"],
+                    ["--source", str(source_fixture), "--dry-run", "--allow-uncurated-overwrite"],
+                ):
+                    exit_code = module.main(cli_args)
+                    self.assertEqual(exit_code, 1, f"Expected exit 1 for {cli_args}")
+                    self.assertEqual(catalog_copy.read_bytes(), catalog_bytes)
+                    self.assertEqual(aliases_copy.read_bytes(), aliases_bytes)
+                    self.assertEqual(xcstrings_copy.read_bytes(), xcstrings_bytes)
+                    self.assertEqual(source_data_copy.read_bytes(), source_data_bytes)
+                    self.assertEqual(report_copy.read_bytes(), report_bytes)
+
+                # Pure --dry-run remains strictly read-only and exits 0 without touching any file.
+                self.assertEqual(module.main(["--source", str(source_fixture), "--dry-run"]), 0)
+                self.assertEqual(catalog_copy.read_bytes(), catalog_bytes)
+                self.assertEqual(aliases_copy.read_bytes(), aliases_bytes)
+                self.assertEqual(xcstrings_copy.read_bytes(), xcstrings_bytes)
+                self.assertEqual(source_data_copy.read_bytes(), source_data_bytes)
+                self.assertEqual(report_copy.read_bytes(), report_bytes)
+            finally:
+                (
+                    module.JSON_PATH,
+                    module.SOURCE_DATA_PATH,
+                    module.REPORT_PATH,
+                    module.PROVENANCE_PATH,
+                    module.XCSTRINGS_PATH,
+                ) = original_paths
 
 
 if __name__ == "__main__":

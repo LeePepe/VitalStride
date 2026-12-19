@@ -34,6 +34,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
+XCSTRINGS_PATH = REPO_ROOT / "VitalStride" / "Resources" / "Exercises.xcstrings"
 
 # Back-muscle tokens accepted as primary for pull-type exercises.
 # Uses substring match so `latissimus dorsi`, `lats`, `upper trapezius`,
@@ -120,9 +121,65 @@ def has_token(muscles: list[str], tokens: tuple[str, ...]) -> bool:
     return False
 
 
-def load_catalog() -> dict[str, Any]:
-    with JSON_PATH.open("r", encoding="utf-8") as f:
-        return json.load(f)
+def load_xcstrings_names(xcstrings_path: Path = XCSTRINGS_PATH) -> dict[str, tuple[str, str]]:
+    if not xcstrings_path.exists():
+        raise ValueError(f"Exercises.xcstrings not found at {xcstrings_path}")
+    raw = json.loads(xcstrings_path.read_text(encoding="utf-8"))
+    strings = raw.get("strings")
+    if not isinstance(strings, dict):
+        raise ValueError(f"Malformed Exercises.xcstrings at {xcstrings_path}: missing 'strings'")
+    resolved: dict[str, tuple[str, str]] = {}
+    for key, entry in strings.items():
+        if not isinstance(entry, dict):
+            continue
+        localizations = entry.get("localizations")
+        if not isinstance(localizations, dict):
+            continue
+        en_val = ((localizations.get("en") or {}).get("stringUnit") or {}).get("value")
+        zh_val = ((localizations.get("zh-Hans") or {}).get("stringUnit") or {}).get("value")
+        if isinstance(en_val, str) and en_val.strip() and isinstance(zh_val, str) and zh_val.strip():
+            resolved[key] = (en_val, zh_val)
+    return resolved
+
+
+def hydrate_localized_names(
+    catalog: dict[str, Any],
+    *,
+    xcstrings_path: Path = XCSTRINGS_PATH,
+) -> dict[str, Any]:
+    version_str = str(catalog.get("version", "")).strip()
+    is_v9_plus = version_str.isdigit() and int(version_str) >= 9
+    exercises = catalog.get("exercises", [])
+    uses_name_key = is_v9_plus or any("nameKey" in row for row in exercises)
+    if not uses_name_key:
+        return catalog
+
+    localized_by_key = load_xcstrings_names(xcstrings_path)
+    hydrated: list[dict[str, Any]] = []
+    for row in exercises:
+        name_key = row.get("nameKey")
+        if not isinstance(name_key, str) or not name_key.strip():
+            raise ValueError(
+                f"Exercise id={row.get('id', '?')} missing required nameKey in v{version_str} catalog"
+            )
+        names = localized_by_key.get(name_key)
+        if names is None:
+            raise ValueError(
+                f"Exercise id={row.get('id', '?')} nameKey={name_key!r} missing en/zh-Hans entry in {xcstrings_path}"
+            )
+        copy = dict(row)
+        copy["nameEn"], copy["nameZh"] = names
+        hydrated.append(copy)
+
+    result = dict(catalog)
+    result["exercises"] = hydrated
+    return result
+
+
+def load_catalog(json_path: Path = JSON_PATH, xcstrings_path: Path = XCSTRINGS_PATH) -> dict[str, Any]:
+    with json_path.open("r", encoding="utf-8") as f:
+        catalog = json.load(f)
+    return hydrate_localized_names(catalog, xcstrings_path=xcstrings_path)
 
 
 def check_no_primary_in_secondary(exercises: list[dict[str, Any]]) -> list[str]:
@@ -196,7 +253,11 @@ def main() -> int:
     if not JSON_PATH.exists():
         print(f"error: {JSON_PATH} not found", file=sys.stderr)
         return 1
-    catalog = load_catalog()
+    try:
+        catalog = load_catalog()
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
     exercises = catalog.get("exercises", [])
     print(
         f"info: loaded catalog version={catalog.get('version')!r} "

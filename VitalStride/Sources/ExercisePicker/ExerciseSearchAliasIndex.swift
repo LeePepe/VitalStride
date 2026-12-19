@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import VitalModels
 
 /// Lightweight in-memory search alias index loaded from `exercises-search-aliases.json`
@@ -6,11 +7,20 @@ import VitalModels
 /// Avoids any SwiftData `Exercise` schema change while letting users search
 /// bilingual gym vocabulary (grips, attachments, equipment synonyms).
 struct ExerciseSearchAliasIndex: Sendable {
+    private static let logger = Logger(subsystem: "com.vitalstride", category: "ExerciseSearchAliasIndex")
+
+    enum LoadError: Error, Equatable, Sendable {
+        case invalidVersion(String)
+        case missingRequiredField(String)
+    }
+
+    static let supportedSidecarVersions: Set<String> = ["8", "9"]
+
     private struct SearchAliasesDTO: Decodable {
-        let version: String?
-        let equipmentKeywords: [String: [String]]?
-        let searchSynonymGroups: [[String]]?
-        let keywordsByPresetID: [String: [String]]?
+        let version: String
+        let equipmentKeywords: [String: [String]]
+        let searchSynonymGroups: [[String]]
+        let keywordsByPresetID: [String: [String]]
     }
 
     private let keywordsByPresetID: [String: [String]]
@@ -79,28 +89,56 @@ struct ExerciseSearchAliasIndex: Sendable {
 
     init(aliasesData: Data) throws {
         let dto = try JSONDecoder().decode(SearchAliasesDTO.self, from: aliasesData)
+        let normalizedVersion = dto.version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.supportedSidecarVersions.contains(normalizedVersion) else {
+            throw LoadError.invalidVersion(dto.version)
+        }
 
         var byID: [String: [String]] = [:]
-        if let rawKeywords = dto.keywordsByPresetID {
-            byID.reserveCapacity(rawKeywords.count)
-            for (presetID, keywords) in rawKeywords where !keywords.isEmpty {
-                byID[presetID] = keywords
+        byID.reserveCapacity(dto.keywordsByPresetID.count)
+        for (rawPresetID, keywords) in dto.keywordsByPresetID {
+            let presetID = rawPresetID.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !presetID.isEmpty else { continue }
+            let cleanedKeywords = keywords
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !cleanedKeywords.isEmpty {
+                byID[presetID] = cleanedKeywords
             }
         }
 
         var byEquipment: [Equipment: [String]] = [:]
-        if let rawEquipmentKeywords = dto.equipmentKeywords {
-            for (rawKey, keywords) in rawEquipmentKeywords where !keywords.isEmpty {
-                if let equipment = Equipment(rawValue: rawKey) {
-                    byEquipment[equipment] = keywords
-                }
+        for (rawKey, keywords) in dto.equipmentKeywords {
+            guard let equipment = Equipment(rawValue: rawKey) else { continue }
+            let cleanedKeywords = keywords
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            if !cleanedKeywords.isEmpty {
+                byEquipment[equipment] = cleanedKeywords
             }
+        }
+
+        let cleanedSynonymGroups: [[String]] = dto.searchSynonymGroups.compactMap { group in
+            let normalized = group
+                .map { Self.normalize($0) }
+                .filter { !$0.isEmpty }
+            return normalized.count > 1 ? normalized : nil
+        }
+
+        guard !byEquipment.isEmpty else {
+            throw LoadError.missingRequiredField("equipmentKeywords")
+        }
+        guard !cleanedSynonymGroups.isEmpty else {
+            throw LoadError.missingRequiredField("searchSynonymGroups")
+        }
+        guard !byID.isEmpty else {
+            throw LoadError.missingRequiredField("keywordsByPresetID")
         }
 
         self.init(
             keywordsByPresetID: byID,
             equipmentKeywords: byEquipment,
-            synonymGroups: dto.searchSynonymGroups ?? []
+            synonymGroups: cleanedSynonymGroups
         )
     }
 
@@ -108,20 +146,38 @@ struct ExerciseSearchAliasIndex: Sendable {
         if let aliasesURL = bundle.url(
             forResource: ExerciseSeeder.searchAliasesResourceName,
             withExtension: "json"
-        ),
-           let aliasesData = try? Data(contentsOf: aliasesURL),
-           let index = try? ExerciseSearchAliasIndex(aliasesData: aliasesData) {
-            return index
+        ) {
+            do {
+                let aliasesData = try Data(contentsOf: aliasesURL)
+                return try ExerciseSearchAliasIndex(aliasesData: aliasesData)
+            } catch {
+                logger.error("Failed to load exercises-search-aliases.json: \(type(of: error))")
+                return loadLegacyMonolithicCatalogIfPresent(bundle: bundle)
+            }
         }
+        return loadLegacyMonolithicCatalogIfPresent(bundle: bundle)
+    }
+
+    private static func loadLegacyMonolithicCatalogIfPresent(bundle: Bundle) -> ExerciseSearchAliasIndex {
         guard let url = bundle.url(
             forResource: ExerciseSeeder.catalogResourceName,
             withExtension: "json"
-        ),
-              let data = try? Data(contentsOf: url),
-              let index = try? ExerciseSearchAliasIndex(catalogData: data) else {
+        ) else {
+            logger.error("exercises-search-aliases.json not found in bundle")
             return .empty
         }
-        return index
+        do {
+            let data = try Data(contentsOf: url)
+            let catalog = try JSONDecoder().decode(ExerciseSeeder.ExerciseCatalog.self, from: data)
+            if ExerciseSeeder.isLocalizedCatalogVersion(catalog.version) {
+                logger.error("exercises-search-aliases.json unavailable for catalog v\(catalog.version); search aliases disabled")
+                return .empty
+            }
+            return try ExerciseSearchAliasIndex(catalogData: data)
+        } catch {
+            logger.error("Failed to load legacy catalog search aliases: \(type(of: error))")
+            return .empty
+        }
     }
 
     func matches(

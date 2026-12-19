@@ -179,6 +179,7 @@ targets:
       - path: VitalStride/Resources/ExerciseMedia
         type: folder
       - path: VitalStride/Sources/ExercisePicker/ExerciseSeeder.swift
+      - path: VitalStride/Sources/ExercisePicker/ExerciseLocalization.swift
       - path: VitalStride/Sources/ExercisePicker/ExerciseThumbnailLoader.swift
       - path: VitalStride/Sources/ExercisePicker/ExerciseThumbnailView.swift
       - path: VitalStride/Sources/DataSections/DataView.swift
@@ -304,6 +305,7 @@ targets:
           - "**/InfoPlist.strings"
           - "exercises-catalog.json"
           - "exercises-search-aliases.json"
+          - "Exercises.xcstrings"
           - "ExerciseMedia"
     dependencies:
       - package: VitalModels

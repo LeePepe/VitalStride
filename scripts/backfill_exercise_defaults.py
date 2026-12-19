@@ -75,6 +75,15 @@ def lookup(mg: str, eq: str) -> tuple[float | None, float | None, float | None, 
     return (None, None, None, True)
 
 
+def ensure_writable_legacy_catalog(catalog: dict) -> None:
+    existing_version = str(catalog.get("version", "")).strip()
+    if existing_version.isdigit() and int(existing_version) >= 9:
+        raise ValueError(
+            f"Refusing to run legacy defaults backfill on catalog v{existing_version}; "
+            "v9+ uses minified JSON + Exercises.xcstrings."
+        )
+
+
 def main() -> int:
     if not JSON_PATH.exists():
         print(f"error: exercises-catalog.json not found at {JSON_PATH}", file=sys.stderr)
@@ -82,6 +91,12 @@ def main() -> int:
 
     with JSON_PATH.open("r", encoding="utf-8") as f:
         catalog = json.load(f)
+
+    try:
+        ensure_writable_legacy_catalog(catalog)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
 
     if "exercises" not in catalog:
         print("error: catalog missing 'exercises' key", file=sys.stderr)

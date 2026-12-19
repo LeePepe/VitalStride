@@ -32,6 +32,7 @@ import concurrent.futures
 import hashlib
 import json
 import subprocess
+import sys
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -313,6 +314,19 @@ def load_json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def ensure_writable_target_version(current_catalog: dict[str, Any]) -> None:
+    existing_ver = str(current_catalog.get("version", "")).strip()
+    if (
+        existing_ver.isdigit()
+        and TARGET_VERSION.isdigit()
+        and int(existing_ver) > int(TARGET_VERSION)
+    ):
+        raise ValueError(
+            f"Refusing to overwrite catalog v{existing_ver} with legacy v{TARGET_VERSION} builder; "
+            "catalog v9+ uses Exercises.xcstrings and nameKey via scripts/build_catalog_v9_localization.py."
+        )
+
+
 def load_verified_upstream(source_override: str | None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     provenance = load_json(PROVENANCE_PATH)
     if source_override:
@@ -360,6 +374,7 @@ def build_v8_catalog(
     upstream_rows: list[dict[str, Any]],
     provenance: dict[str, Any],
 ) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, str]]:
+    ensure_writable_target_version(current_catalog)
     upstream_by_id = {row["id"]: row for row in upstream_rows}
     exercises = current_catalog["exercises"]
     if len(exercises) != 340:
@@ -610,6 +625,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--skip-download", action="store_true", help="Validate existing HEIC files without downloading")
     args = parser.parse_args(argv)
 
+    current_catalog = load_json(CATALOG_PATH)
+    try:
+        ensure_writable_target_version(current_catalog)
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
     if not SOURCE_DATA_PATH.exists():
         if LEGACY_BUNDLE_SOURCE_DATA_PATH.exists():
             SOURCE_DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
@@ -618,7 +640,6 @@ def main(argv: list[str] | None = None) -> int:
             raise FileNotFoundError(f"Missing {SOURCE_DATA_PATH}")
 
     upstream_rows, provenance = load_verified_upstream(args.source)
-    current_catalog = load_json(CATALOG_PATH)
     source_data_by_id = load_json(SOURCE_DATA_PATH)
 
     v8_catalog, v8_aliases, audit_report, media_map = build_v8_catalog(

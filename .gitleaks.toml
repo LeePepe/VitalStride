@@ -32,6 +32,7 @@ condition = "AND"
 paths = [
   '''^VitalStride/Resources/exercises-catalog\.json$''',
   '''^docs/data/exercise-media-mapping\.json$''',
+  '''^VitalStrideTests/Fixtures/exercises-catalog-v8\.json$''',
 ]
 regexTarget = "match"
 regexes = [

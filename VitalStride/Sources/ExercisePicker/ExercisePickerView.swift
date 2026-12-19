@@ -1664,7 +1664,7 @@ struct ExercisePickerView: View {
                 .padding(.vertical, 12)
                 .background(Color(uiColor: .systemGroupedBackground))
             }
-            .navigationTitle(exercise.localizedName)
+            .navigationTitle(ExerciseLocalization.displayName(for: exercise))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

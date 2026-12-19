@@ -2240,7 +2240,7 @@ struct ActiveWorkoutView: View {
                 results.append(
                     ExerciseSubstituteSheet.Recommendation(
                         id: suggestion.exerciseId,
-                        name: exercise.localizedName,
+                        name: ExerciseLocalization.displayName(for: exercise),
                         muscleGroup: muscleGroupDisplay,
                         reason: suggestion.reason,
                         mediaKey: exercise.mediaKey
