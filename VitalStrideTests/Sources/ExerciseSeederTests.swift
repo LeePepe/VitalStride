@@ -712,8 +712,14 @@ struct ExerciseSeederTests {
         ]
         // Construct a realistic v6 store: original 316 presets with the 3 battle ropes still marked `cable`
         // and inline `sourceData` on upstream rows.
+        let localizedTables = ExerciseLocalization.loadBilingualTables(bundle: .main)
         let v6Rows: [[String: Any]] = v7Rows.prefix(316).map { row in
             var copy = row
+            if let nameKey = copy["nameKey"] as? String {
+                copy["nameEn"] = localizedTables.en[nameKey]
+                copy["nameZh"] = localizedTables.zhHans[nameKey]
+                copy.removeValue(forKey: "nameKey")
+            }
             if let id = copy["id"] as? String {
                 if battleRopeIDs.contains(id) {
                     copy["equipment"] = "cable"
@@ -2647,6 +2653,232 @@ struct ExerciseSeederTests {
         ExerciseSeeder.seedIfNeeded(context: contextB, userDefaults: sharedDefaults)
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: contextB, userDefaults: sharedDefaults))
         #expect(!ExerciseSeeder.canShortCircuitColdStart(context: contextA, userDefaults: sharedDefaults))
+    }
+
+    // MARK: - Catalog v9 Apple Localization Migration Tests
+
+    @Test("v9 blank store seed populates 340 bilingual snapshots from Exercises.strings and hits cold-start short-circuit")
+    func v9BlankStoreSeedAndShortCircuit() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+
+        let seeded = try context.fetch(FetchDescriptor<Exercise>())
+        #expect(seeded.count == ExerciseSeeder.expectedPresetCount)
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "9")
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        let sledLegPress = try #require(
+            ExerciseSeeder.findByPresetId("1901b9f9-844f-5302-8917-1bcac6e531f2", context: context)
+        )
+        #expect(sledLegPress.nameEn == "Sled 45° Leg Press")
+        #expect(sledLegPress.nameZh == "45度倒蹬机蹬腿")
+
+        // Short-circuit must skip bundle I/O on subsequent cold start.
+        let emptyBundle = Bundle(for: BundleMarker.self)
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults, bundle: emptyBundle)
+        #expect(try context.fetchCount(FetchDescriptor<Exercise>()) == ExerciseSeeder.expectedPresetCount)
+    }
+
+    @Test("Healthy v8 to v9 upgrade performs zero unnecessary saves while preserving IDs, relationships, custom mediaKey, and custom exercises")
+    func healthyV8ToV9UpgradeIsZeroWrite() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        // Start from a healthy v9 store, then downgrade the stored stamp to v8 to simulate
+        // an already-healthy v8 installation upgrading to v9.
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let preset = try #require(
+            ExerciseSeeder.findByPresetId("1901b9f9-844f-5302-8917-1bcac6e531f2", context: context)
+        )
+        let originalModelID = preset.persistentModelID
+        preset.mediaKey = "user-custom-photo-key"
+
+        let workoutExercise = WorkoutExercise(order: 0, exercise: preset)
+        let workout = Workout(type: .strength, startDate: .now, exercises: [workoutExercise])
+        let customExercise = Exercise(
+            nameEn: "My Custom Press",
+            nameZh: "我的自定义推举",
+            muscleGroup: .chest,
+            equipment: .dumbbell,
+            isCustom: true
+        )
+        context.insert(workout)
+        context.insert(customExercise)
+        try context.save()
+
+        defaults.set("8", forKey: ExerciseSeeder.seedVersionKey)
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        let catalogURL = try #require(
+            Bundle.main.url(forResource: ExerciseSeeder.catalogResourceName, withExtension: "json")
+        )
+        let v9Data = try Data(contentsOf: catalogURL)
+
+        var saveCallCount = 0
+        try ExerciseSeeder.seed(
+            context: context,
+            userDefaults: defaults,
+            catalogData: v9Data,
+            bundle: .main,
+            save: { ctx in
+                saveCallCount += 1
+                try ctx.save()
+            }
+        )
+
+        #expect(saveCallCount == 0, "Healthy v8 -> v9 upgrade should not perform unnecessary SwiftData writes")
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "9")
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        let upgradedPreset = try #require(
+            ExerciseSeeder.findByPresetId("1901b9f9-844f-5302-8917-1bcac6e531f2", context: context)
+        )
+        #expect(upgradedPreset.persistentModelID == originalModelID)
+        #expect(upgradedPreset.mediaKey == "user-custom-photo-key")
+        #expect((upgradedPreset.workoutExercises ?? []).count == 1)
+
+        let allExercises = try context.fetch(FetchDescriptor<Exercise>())
+        #expect(allExercises.count == ExerciseSeeder.expectedPresetCount + 1)
+        #expect(allExercises.contains { $0.isCustom && $0.nameEn == "My Custom Press" })
+    }
+
+    @Test("Corrupted v9 payloads fail fast with SeedError and leave store and version stamp untouched")
+    func corruptedV9PayloadsFailFastAndRollback() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        // 1. Missing nameKey
+        let missingKeyCatalog = makeCatalogData(version: "9", exercises: [
+            [
+                "id": "v9-missing-key",
+                "muscleGroup": "back",
+                "equipment": "cable",
+                "primaryMuscles": ["lats"],
+                "secondaryMuscles": ["biceps"],
+                "source": "vitalstride",
+            ],
+        ])
+        expectSeedError(
+            .missingNameKey("v9-missing-key"),
+            catalogData: missingKeyCatalog,
+            context: context,
+            userDefaults: defaults
+        )
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == nil)
+        #expect(try context.fetchCount(FetchDescriptor<Exercise>()) == 0)
+
+        // 2. Unexpected inline nameEn/nameZh in v9
+        let inlineNamesCatalog = makeCatalogData(version: "9", exercises: [
+            [
+                "id": "v9-inline-names",
+                "nameKey": "exercise.assisted_pull_up",
+                "nameEn": "Assisted Pull-Up",
+                "nameZh": "助力引体向上",
+                "muscleGroup": "back",
+                "equipment": "cable",
+                "primaryMuscles": ["lats"],
+                "secondaryMuscles": ["biceps"],
+                "source": "vitalstride",
+            ],
+        ])
+        expectSeedError(
+            .unexpectedInlineNames("v9-inline-names"),
+            catalogData: inlineNamesCatalog,
+            context: context,
+            userDefaults: defaults
+        )
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == nil)
+
+        // 3. Unknown nameKey missing from compiled Exercises.strings
+        let unknownKeyCatalog = makeCatalogData(version: "9", exercises: [
+            [
+                "id": "v9-unknown-key",
+                "nameKey": "exercise.definitely_missing_key_xyz",
+                "muscleGroup": "back",
+                "equipment": "cable",
+                "primaryMuscles": ["lats"],
+                "secondaryMuscles": ["biceps"],
+                "source": "vitalstride",
+            ],
+        ])
+        expectSeedError(
+            .missingLocalizedName(
+                id: "v9-unknown-key",
+                nameKey: "exercise.definitely_missing_key_xyz",
+                language: "en"
+            ),
+            catalogData: unknownKeyCatalog,
+            context: context,
+            userDefaults: defaults
+        )
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == nil)
+        #expect(try context.fetchCount(FetchDescriptor<Exercise>()) == 0)
+    }
+
+    @Test("v9 search aliases degrade safely when missing and preserve full 66 preset + synonym bilingual parity")
+    func v9SearchAliasesDegradeAndParity() throws {
+        // Missing aliases bundle degrades to empty without crashing.
+        let emptyBundle = Bundle(for: BundleMarker.self)
+        let degraded = ExerciseSearchAliasIndex.loadFromBundle(emptyBundle)
+        #expect(!degraded.matches(query: "龙门架", nameEn: "Cable Crossover", nameZh: "龙门夹胸", equipment: .cable, presetId: nil))
+        #expect(degraded.matches(query: "Crossover", nameEn: "Cable Crossover", nameZh: "龙门夹胸", equipment: .cable, presetId: nil))
+
+        // Full bundled v9 aliases + bilingual parity check.
+        let index = ExerciseSearchAliasIndex.loadFromBundle(.main)
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let allPresets = try context.fetch(FetchDescriptor<Exercise>())
+        #expect(allPresets.count == 340)
+
+        // Verify synonyms and equipment aliases work across seeded v9 exercises.
+        let cableMatches = allPresets.filter {
+            index.matches(query: "龙门架", nameEn: $0.nameEn, nameZh: $0.nameZh, equipment: $0.equipment, presetId: $0.presetId)
+        }
+        #expect(cableMatches.count >= 50)
+
+        let neutralGripMatches = allPresets.filter {
+            index.matches(query: "对握", nameEn: $0.nameEn, nameZh: $0.nameZh, equipment: $0.equipment, presetId: $0.presetId)
+        }
+        #expect(!neutralGripMatches.isEmpty)
+
+        // Verify all 66 preset keywords from exercises-search-aliases.json match their seeded preset.
+        let aliasesURL = try #require(
+            Bundle.main.url(forResource: ExerciseSeeder.searchAliasesResourceName, withExtension: "json")
+        )
+        struct AliasesPayload: Decodable {
+            let keywordsByPresetID: [String: [String]]
+        }
+        let aliasesPayload = try JSONDecoder().decode(AliasesPayload.self, from: Data(contentsOf: aliasesURL))
+        #expect(aliasesPayload.keywordsByPresetID.count == 66)
+        let presetByID: [String: Exercise] = Dictionary(uniqueKeysWithValues: allPresets.compactMap { ex in
+            ex.presetId.map { ($0, ex) }
+        })
+        for (presetID, keywords) in aliasesPayload.keywordsByPresetID {
+            let preset = try #require(presetByID[presetID], "Seeded preset missing for alias ID \(presetID)")
+            for keyword in keywords {
+                #expect(
+                    index.matches(
+                        query: keyword,
+                        nameEn: preset.nameEn,
+                        nameZh: preset.nameZh,
+                        equipment: preset.equipment,
+                        presetId: preset.presetId
+                    ),
+                    "Keyword \(keyword) failed to match preset \(presetID)"
+                )
+            }
+        }
     }
 }
 

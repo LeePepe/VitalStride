@@ -1,4 +1,5 @@
 import Foundation
+import OSLog
 import VitalModels
 
 /// Lightweight in-memory search alias index loaded from `exercises-search-aliases.json`
@@ -6,6 +7,8 @@ import VitalModels
 /// Avoids any SwiftData `Exercise` schema change while letting users search
 /// bilingual gym vocabulary (grips, attachments, equipment synonyms).
 struct ExerciseSearchAliasIndex: Sendable {
+    private static let logger = Logger(subsystem: "com.vitalstride", category: "ExerciseSearchAliasIndex")
+
     private struct SearchAliasesDTO: Decodable {
         let version: String?
         let equipmentKeywords: [String: [String]]?
@@ -108,20 +111,38 @@ struct ExerciseSearchAliasIndex: Sendable {
         if let aliasesURL = bundle.url(
             forResource: ExerciseSeeder.searchAliasesResourceName,
             withExtension: "json"
-        ),
-           let aliasesData = try? Data(contentsOf: aliasesURL),
-           let index = try? ExerciseSearchAliasIndex(aliasesData: aliasesData) {
-            return index
+        ) {
+            do {
+                let aliasesData = try Data(contentsOf: aliasesURL)
+                return try ExerciseSearchAliasIndex(aliasesData: aliasesData)
+            } catch {
+                logger.error("Failed to load exercises-search-aliases.json: \(type(of: error))")
+                return loadLegacyMonolithicCatalogIfPresent(bundle: bundle)
+            }
         }
+        return loadLegacyMonolithicCatalogIfPresent(bundle: bundle)
+    }
+
+    private static func loadLegacyMonolithicCatalogIfPresent(bundle: Bundle) -> ExerciseSearchAliasIndex {
         guard let url = bundle.url(
             forResource: ExerciseSeeder.catalogResourceName,
             withExtension: "json"
-        ),
-              let data = try? Data(contentsOf: url),
-              let index = try? ExerciseSearchAliasIndex(catalogData: data) else {
+        ) else {
+            logger.error("exercises-search-aliases.json not found in bundle")
             return .empty
         }
-        return index
+        do {
+            let data = try Data(contentsOf: url)
+            let catalog = try JSONDecoder().decode(ExerciseSeeder.ExerciseCatalog.self, from: data)
+            if ExerciseSeeder.isLocalizedCatalogVersion(catalog.version) {
+                logger.error("exercises-search-aliases.json unavailable for catalog v\(catalog.version); search aliases disabled")
+                return .empty
+            }
+            return try ExerciseSearchAliasIndex(catalogData: data)
+        } catch {
+            logger.error("Failed to load legacy catalog search aliases: \(type(of: error))")
+            return .empty
+        }
     }
 
     func matches(

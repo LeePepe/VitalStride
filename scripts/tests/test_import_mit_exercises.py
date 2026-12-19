@@ -10,6 +10,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT_PATH = REPO_ROOT / "scripts" / "import_mit_exercises.py"
 CATALOG_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
 ALIASES_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-search-aliases.json"
+XCSTRINGS_PATH = REPO_ROOT / "VitalStride" / "Resources" / "Exercises.xcstrings"
 MEDIA_DIR = REPO_ROOT / "VitalStride" / "Resources" / "ExerciseMedia"
 SOURCE_DATA_PATH = REPO_ROOT / "docs" / "data" / "exercises-source-data.json"
 LEGACY_BUNDLE_SOURCE_DATA_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-source-data.json"
@@ -407,32 +408,27 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
             },
         )
 
-    def test_checked_in_v8_catalog_and_source_data_are_consistent(self) -> None:
+    def test_checked_in_v9_catalog_and_source_data_are_consistent(self) -> None:
         catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
         aliases = json.loads(ALIASES_PATH.read_text(encoding="utf-8"))
+        xcstrings = json.loads(XCSTRINGS_PATH.read_text(encoding="utf-8"))
         source_data = json.loads(SOURCE_DATA_PATH.read_text(encoding="utf-8"))
         report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
 
-        self.assertEqual(catalog["version"], "8")
-        self.assertEqual(aliases["version"], "8")
+        self.assertEqual(catalog["version"], "9")
+        self.assertEqual(aliases["version"], "9")
         self.assertEqual(len(catalog["exercises"]), 340)
-        self.assertLess(CATALOG_PATH.stat().st_size, 150_000)
+        self.assertLess(CATALOG_PATH.stat().st_size, 120_000)
         self.assertNotIn("equipmentKeywords", catalog)
         self.assertNotIn("searchSynonymGroups", catalog)
         self.assertIn("equipmentKeywords", aliases)
         self.assertIn("searchSynonymGroups", aliases)
         self.assertIn("keywordsByPresetID", aliases)
-        self.assertEqual(
-            aliases["keywordsByPresetID"],
-            {
-                row["id"]: row["searchKeywords"]
-                for row in catalog["exercises"]
-                if row.get("searchKeywords")
-            },
-        )
+        self.assertEqual(len(aliases["keywordsByPresetID"]), 66)
         self.assertFalse((REPO_ROOT / "VitalStride" / "Resources" / "exercises.json").exists())
         self.assertFalse(LEGACY_BUNDLE_SOURCE_DATA_PATH.exists())
         self.assertTrue(SOURCE_DATA_PATH.exists())
+        self.assertTrue(XCSTRINGS_PATH.exists())
 
         upstream_rows = [row for row in catalog["exercises"] if row["source"] == "hasaneyldrm/exercises-dataset"]
         vital_rows = [row for row in catalog["exercises"] if row["source"] == "vitalstride"]
@@ -450,11 +446,19 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
         self.assertEqual(len(source_ids), 82)
         self.assertEqual(len(set(source_ids)), 82)
 
+        xcstrings_strings = xcstrings["strings"]
         for row in catalog["exercises"]:
             self.assertNotIn("sourceData", row)
-            self.assertNotEqual(row["nameZh"], row["nameEn"])
-            self.assertNotIn("в°", row["nameEn"])
-            self.assertNotIn("в°", row["nameZh"])
+            self.assertNotIn("nameEn", row)
+            self.assertNotIn("nameZh", row)
+            self.assertNotIn("searchKeywords", row)
+            name_key = row["nameKey"]
+            entry = xcstrings_strings[name_key]["localizations"]
+            name_en = entry["en"]["stringUnit"]["value"]
+            name_zh = entry["zh-Hans"]["stringUnit"]["value"]
+            self.assertNotEqual(name_zh, name_en)
+            self.assertNotIn("в°", name_en)
+            self.assertNotIn("в°", name_zh)
 
         for row in upstream_rows:
             sd = source_data[row["id"]]
@@ -532,16 +536,17 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
     def test_importer_dual_file_load_reconcile_guard_and_split(self) -> None:
         module = load_module()
         hydrated = module.load_existing_catalog()
-        self.assertEqual(hydrated["version"], "8")
+        self.assertEqual(hydrated["version"], "9")
         self.assertEqual(len(hydrated["exercises"]), 340)
+        self.assertTrue(all(row.get("nameEn") and row.get("nameZh") for row in hydrated["exercises"]))
         upstream_with_sd = [
             row for row in hydrated["exercises"]
             if row.get("source") == "hasaneyldrm/exercises-dataset" and "sourceData" in row
         ]
         self.assertEqual(len(upstream_with_sd), 82)
 
-        # Guard: legacy v5 full-dataset importer must refuse to overwrite curated v8 catalog by default.
-        with self.assertRaisesRegex(ValueError, "Refusing to overwrite curated catalog v8"):
+        # Guard: legacy v5 full-dataset importer must refuse to overwrite curated v9 catalog by default.
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite curated catalog v9"):
             module.ensure_writable_target_version(hydrated)
 
         # Reconcile + split preserves searchKeywords on upstream rows and keeps version accurate ("5").
@@ -549,7 +554,7 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
         source_row = sample_upstream["sourceData"]
         aliases = json.loads(ALIASES_PATH.read_text(encoding="utf-8"))
         existing_subset = {
-            "version": "8",
+            "version": "9",
             "equipmentKeywords": aliases["equipmentKeywords"],
             "searchSynonymGroups": aliases["searchSynonymGroups"],
             "exercises": [

@@ -7,17 +7,23 @@ enum ExerciseSeeder {
     private static let logger = Logger(subsystem: "com.vitalstride", category: "ExerciseSeeder")
     private static let upstreamSource = "hasaneyldrm/exercises-dataset"
     private static let vitalStrideSource = "vitalstride"
-    private static let validatedCatalogVersions: Set<String> = ["5", "6", "7", "8"]
-    private static let pruningCatalogVersions: Set<String> = ["6", "7", "8"]
-    private static let vitalStrideEquipmentSyncVersions: Set<String> = ["7", "8"]
-    private static let mediaKeySyncVersions: Set<String> = ["8"]
-    private static let splitSourceDataVersions: Set<String> = ["7", "8"]
+    private static let validatedCatalogVersions: Set<String> = ["5", "6", "7", "8", "9"]
+    private static let pruningCatalogVersions: Set<String> = ["6", "7", "8", "9"]
+    private static let vitalStrideEquipmentSyncVersions: Set<String> = ["7", "8", "9"]
+    private static let mediaKeySyncVersions: Set<String> = ["8", "9"]
+    private static let splitSourceDataVersions: Set<String> = ["7", "8", "9"]
     private static let requiredInstructionLanguages: Set<String> = ["en", "es", "fr", "hi", "it", "ko", "pl", "ru", "tr", "zh"]
-    static let currentCatalogVersion = "8"
+    static let currentCatalogVersion = "9"
     static let expectedPresetCount = 340
     static let catalogResourceName = "exercises-catalog"
     static let searchAliasesResourceName = "exercises-search-aliases"
     static let sourceDataResourceName = "exercises-source-data"
+
+    static func isLocalizedCatalogVersion(_ version: String) -> Bool {
+        let trimmed = version.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard let numeric = Int(trimmed) else { return false }
+        return numeric >= 9
+    }
     private static let boundedV5ChineseNameIDs: Set<String> = [
         "bb6fc1a3-3e20-557f-99ff-60748b8e9e4e",
         "965212cf-b562-5e0b-b3c5-6af8c49b3562",
@@ -68,6 +74,10 @@ enum ExerciseSeeder {
         case emptyInstructionSteps(String)
         case invalidPrimaryMuscles(String)
         case invalidSecondaryMuscles(String)
+        case missingNameKey(String)
+        case unexpectedInlineNames(String)
+        case missingInlineNames(String)
+        case missingLocalizedName(id: String, nameKey: String, language: String)
     }
 
     struct ExerciseCatalog: Decodable {
@@ -79,6 +89,26 @@ enum ExerciseSeeder {
 
     struct ExerciseDTO: Decodable {
         let id: String
+        let nameKey: String?
+        let nameEn: String?
+        let nameZh: String?
+        let muscleGroup: MuscleGroup
+        let equipment: Equipment
+        let primaryMuscles: [String]
+        let secondaryMuscles: [String]
+        let defaultWeightLow: Double?
+        let defaultWeightMid: Double?
+        let defaultWeightHigh: Double?
+        let mediaKey: String?
+        let legacyNames: [String]?
+        let searchKeywords: [String]?
+        let source: String?
+        let sourceData: ExerciseSourceDTO?
+    }
+
+    private struct ResolvedExerciseDTO {
+        let id: String
+        let nameKey: String?
         let nameEn: String
         let nameZh: String
         let muscleGroup: MuscleGroup
@@ -146,7 +176,7 @@ enum ExerciseSeeder {
         }
         do {
             let data = try Data(contentsOf: url)
-            try seed(context: context, userDefaults: userDefaults, catalogData: data)
+            try seed(context: context, userDefaults: userDefaults, catalogData: data, bundle: bundle)
         } catch {
             logger.error("Seed failed: \(type(of: error))")
         }
@@ -310,13 +340,15 @@ enum ExerciseSeeder {
         context: ModelContext,
         userDefaults: UserDefaults,
         catalogData: Data,
-        sourceData: Data? = nil
+        sourceData: Data? = nil,
+        bundle: Bundle = .main
     ) throws {
         try seed(
             context: context,
             userDefaults: userDefaults,
             catalogData: catalogData,
             sourceData: sourceData,
+            bundle: bundle,
             save: { try $0.save() }
         )
     }
@@ -326,6 +358,7 @@ enum ExerciseSeeder {
         userDefaults: UserDefaults,
         catalogData: Data,
         sourceData: Data? = nil,
+        bundle: Bundle = .main,
         save: (ModelContext) throws -> Void
     ) throws {
         let storedVersion = userDefaults.string(forKey: seedVersionKey)
@@ -334,11 +367,13 @@ enum ExerciseSeeder {
             try JSONDecoder().decode([String: ExerciseSourceDTO].self, from: $0)
         }
         try validateCatalogIfNeeded(catalog, externalSourceDataByID: externalSourceDataByID)
-        let catalogIDs = Set(catalog.exercises.map(\.id))
+        let resolvedDTOs = try resolveCatalogDTOs(catalog: catalog, bundle: bundle)
+        let catalogIDs = Set(resolvedDTOs.map(\.id))
 
         do {
+            var migratedExistingPresets = false
             if storedVersion == nil {
-                try migrateExistingPresets(context: context, dtos: catalog.exercises)
+                migratedExistingPresets = try migrateExistingPresets(context: context, dtos: resolvedDTOs)
             }
 
             // Run before the same-version fast path so existing installations
@@ -349,7 +384,11 @@ enum ExerciseSeeder {
                 userDefaults: userDefaults
             )
             let repairedCalfMuscles = try repairCalfRaiseMuscles(context: context, catalog: catalog)
-            let repairedChineseNames = try repairBoundedV5ChineseNames(context: context, catalog: catalog)
+            let repairedChineseNames = try repairBoundedV5ChineseNames(
+                context: context,
+                version: catalog.version,
+                dtos: resolvedDTOs
+            )
             let repairedVitalStrideEquipment = try syncVitalStrideEquipment(context: context, catalog: catalog)
             let repairedMediaKeys = try syncCatalogMediaKeys(
                 context: context,
@@ -394,27 +433,42 @@ enum ExerciseSeeder {
                 }
             }
 
+            var updatedUpstream = false
             if validatedCatalogVersions.contains(catalog.version) {
-                try updateExistingUpstreamExercises(
+                updatedUpstream = try updateExistingUpstreamExercises(
                     context: context,
-                    dtos: catalog.exercises,
+                    dtos: resolvedDTOs,
                     version: catalog.version
                 )
             }
 
-            let insertedCount = try insertNewExercises(context: context, dtos: catalog.exercises)
+            let insertedCount = try insertNewExercises(context: context, dtos: resolvedDTOs)
 
             // Legacy catalogs use nil-only backfill semantics on upgrade. V5+
             // preserves all non-canonical fields exactly and skips this phase.
+            var backfilledDefaults = false
             if storedVersion != catalog.version, !validatedCatalogVersions.contains(catalog.version) {
-                try backfillDefaults(context: context, dtos: catalog.exercises)
+                backfilledDefaults = try backfillDefaults(context: context, dtos: resolvedDTOs)
             }
 
+            var prunedRetiredPresets = false
             if pruningCatalogVersions.contains(catalog.version) {
-                try pruneUnusedRetiredPresets(context: context, catalogIDs: catalogIDs)
+                prunedRetiredPresets = try pruneUnusedRetiredPresets(context: context, catalogIDs: catalogIDs)
             }
 
-            try save(context)
+            let didMutate = migratedExistingPresets
+                || deduplicatedActivePresets
+                || repairedCalfMuscles
+                || repairedChineseNames
+                || repairedVitalStrideEquipment
+                || repairedMediaKeys
+                || updatedUpstream
+                || insertedCount > 0
+                || backfilledDefaults
+                || prunedRetiredPresets
+            if didMutate || context.hasChanges {
+                try save(context)
+            }
             persistSeedStamp(catalog: catalog, context: context, userDefaults: userDefaults)
 
             logger.info("Seed completed: version \(catalog.version), inserted \(insertedCount) exercises")
@@ -422,6 +476,81 @@ enum ExerciseSeeder {
             context.rollback()
             throw error
         }
+    }
+
+    private static func resolveCatalogDTOs(
+        catalog: ExerciseCatalog,
+        bundle: Bundle
+    ) throws -> [ResolvedExerciseDTO] {
+        let usesLocalizedTable = isLocalizedCatalogVersion(catalog.version)
+        let tables = usesLocalizedTable ? ExerciseLocalization.loadBilingualTables(bundle: bundle) : nil
+
+        var resolved: [ResolvedExerciseDTO] = []
+        resolved.reserveCapacity(catalog.exercises.count)
+
+        for dto in catalog.exercises {
+            let nameEn: String
+            let nameZh: String
+            let resolvedKey: String?
+
+            if usesLocalizedTable {
+                if dto.nameEn != nil || dto.nameZh != nil {
+                    throw SeedError.unexpectedInlineNames(dto.id)
+                }
+                guard let rawKey = dto.nameKey?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !rawKey.isEmpty else {
+                    throw SeedError.missingNameKey(dto.id)
+                }
+                guard let rawEn = tables?.en[rawKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !rawEn.isEmpty else {
+                    throw SeedError.missingLocalizedName(
+                        id: dto.id,
+                        nameKey: rawKey,
+                        language: ExerciseLocalization.englishLocalization
+                    )
+                }
+                guard let rawZh = tables?.zhHans[rawKey]?.trimmingCharacters(in: .whitespacesAndNewlines),
+                      !rawZh.isEmpty else {
+                    throw SeedError.missingLocalizedName(
+                        id: dto.id,
+                        nameKey: rawKey,
+                        language: ExerciseLocalization.simplifiedChineseLocalization
+                    )
+                }
+                resolvedKey = rawKey
+                nameEn = rawEn
+                nameZh = rawZh
+            } else {
+                guard let inlineEn = dto.nameEn, let inlineZh = dto.nameZh else {
+                    throw SeedError.missingInlineNames(dto.id)
+                }
+                resolvedKey = dto.nameKey
+                nameEn = inlineEn
+                nameZh = inlineZh
+            }
+
+            resolved.append(
+                ResolvedExerciseDTO(
+                    id: dto.id,
+                    nameKey: resolvedKey,
+                    nameEn: nameEn,
+                    nameZh: nameZh,
+                    muscleGroup: dto.muscleGroup,
+                    equipment: dto.equipment,
+                    primaryMuscles: dto.primaryMuscles,
+                    secondaryMuscles: dto.secondaryMuscles,
+                    defaultWeightLow: dto.defaultWeightLow,
+                    defaultWeightMid: dto.defaultWeightMid,
+                    defaultWeightHigh: dto.defaultWeightHigh,
+                    mediaKey: dto.mediaKey,
+                    legacyNames: dto.legacyNames,
+                    searchKeywords: dto.searchKeywords,
+                    source: dto.source,
+                    sourceData: dto.sourceData
+                )
+            )
+        }
+        return resolved
     }
 
     private static func repairCalfRaiseMuscles(context: ModelContext, catalog: ExerciseCatalog) throws -> Bool {
@@ -453,13 +582,14 @@ enum ExerciseSeeder {
 
     private static func repairBoundedV5ChineseNames(
         context: ModelContext,
-        catalog: ExerciseCatalog
+        version: String,
+        dtos: [ResolvedExerciseDTO]
     ) throws -> Bool {
-        guard validatedCatalogVersions.contains(catalog.version) else { return false }
+        guard validatedCatalogVersions.contains(version) else { return false }
 
         let canonicalDTOs = Dictionary(
-            catalog.exercises.compactMap { dto -> (String, ExerciseDTO)? in
-                if catalog.version == "5" {
+            dtos.compactMap { dto -> (String, ResolvedExerciseDTO)? in
+                if version == "5" {
                     guard boundedV5ChineseNameIDs.contains(dto.id) else { return nil }
                 } else {
                     guard dto.source == upstreamSource else { return nil }
@@ -483,7 +613,7 @@ enum ExerciseSeeder {
                   }) else {
                 continue
             }
-            if catalog.version == "5" {
+            if version == "5" {
                 guard exercise.nameEn == dto.nameEn,
                       exercise.nameZh == exercise.nameEn else { continue }
                 exercise.nameZh = dto.nameZh
@@ -501,15 +631,15 @@ enum ExerciseSeeder {
 
     private static func migrateExistingPresets(
         context: ModelContext,
-        dtos: [ExerciseDTO]
-    ) throws {
+        dtos: [ResolvedExerciseDTO]
+    ) throws -> Bool {
         let descriptor = FetchDescriptor<Exercise>(
             predicate: #Predicate { $0.isCustom == false && $0.presetId == nil }
         )
         let existingPresets = try context.fetch(descriptor)
-        guard !existingPresets.isEmpty else { return }
+        guard !existingPresets.isEmpty else { return false }
 
-        var dtosByKnownName: [String: [ExerciseDTO]] = [:]
+        var dtosByKnownName: [String: [ResolvedExerciseDTO]] = [:]
         for dto in dtos {
             let knownNames = Set([dto.nameEn] + (dto.legacyNames ?? []))
             for name in knownNames {
@@ -520,6 +650,7 @@ enum ExerciseSeeder {
             uniqueKeysWithValues: dtos.map { ($0.id, $0) }
         )
 
+        var changed = false
         for exercise in existingPresets {
             if let dto = uniqueRemainingNameMatch(
                 for: exercise,
@@ -528,16 +659,18 @@ enum ExerciseSeeder {
             ) {
                 exercise.presetId = dto.id
                 remainingDTOsByID.removeValue(forKey: dto.id)
+                changed = true
                 continue
             }
         }
+        return changed
     }
 
     private static func uniqueRemainingNameMatch(
         for exercise: Exercise,
-        dtosByKnownName: [String: [ExerciseDTO]],
-        remainingDTOsByID: [String: ExerciseDTO]
-    ) -> ExerciseDTO? {
+        dtosByKnownName: [String: [ResolvedExerciseDTO]],
+        remainingDTOsByID: [String: ResolvedExerciseDTO]
+    ) -> ResolvedExerciseDTO? {
         onlyElement(
             from: dtosByKnownName[exercise.nameEn]?
                 .filter { remainingDTOsByID[$0.id] != nil }
@@ -551,14 +684,14 @@ enum ExerciseSeeder {
 
     private static func updateExistingUpstreamExercises(
         context: ModelContext,
-        dtos: [ExerciseDTO],
+        dtos: [ResolvedExerciseDTO],
         version: String
-    ) throws {
+    ) throws -> Bool {
         let descriptor = FetchDescriptor<Exercise>(
             predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
         )
         let existing = try context.fetch(descriptor)
-        guard !existing.isEmpty else { return }
+        guard !existing.isEmpty else { return false }
 
         let existingByID = Dictionary(
             existing.compactMap { exercise in
@@ -567,6 +700,7 @@ enum ExerciseSeeder {
             uniquingKeysWith: { first, _ in first }
         )
 
+        var changed = false
         for dto in dtos where dto.source == upstreamSource {
             guard let exercise = existingByID[dto.id] else { continue }
             let hasProtectedWorkoutSource = (exercise.workoutExercises ?? []).contains(where: { workoutExercise in
@@ -579,25 +713,44 @@ enum ExerciseSeeder {
                 }
             }
             if pruningCatalogVersions.contains(version), !hasProtectedWorkoutSource,
-               exercise.nameZh == exercise.nameEn || exercise.nameZh.contains("в°") || exercise.nameEn.contains("в°") {
+               (exercise.nameZh == exercise.nameEn || exercise.nameZh.contains("в°") || exercise.nameEn.contains("в°")),
+               exercise.nameZh != dto.nameZh {
                 exercise.nameZh = dto.nameZh
+                changed = true
             }
-            exercise.nameEn = dto.nameEn
-            exercise.muscleGroup = dto.muscleGroup
-            exercise.equipment = dto.equipment
-            exercise.primaryMuscles = dto.primaryMuscles
-            exercise.secondaryMuscles = dto.secondaryMuscles
+            if exercise.nameEn != dto.nameEn {
+                exercise.nameEn = dto.nameEn
+                changed = true
+            }
+            if exercise.muscleGroup != dto.muscleGroup {
+                exercise.muscleGroup = dto.muscleGroup
+                changed = true
+            }
+            if exercise.equipment != dto.equipment {
+                exercise.equipment = dto.equipment
+                changed = true
+            }
+            if exercise.primaryMuscles != dto.primaryMuscles {
+                exercise.primaryMuscles = dto.primaryMuscles
+                changed = true
+            }
+            if exercise.secondaryMuscles != dto.secondaryMuscles {
+                exercise.secondaryMuscles = dto.secondaryMuscles
+                changed = true
+            }
         }
+        return changed
     }
 
     private static func pruneUnusedRetiredPresets(
         context: ModelContext,
         catalogIDs: Set<String>
-    ) throws {
+    ) throws -> Bool {
         let descriptor = FetchDescriptor<Exercise>(
             predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
         )
         let existingPresets = try context.fetch(descriptor)
+        var changed = false
         for exercise in existingPresets {
             guard let presetID = exercise.presetId, !catalogIDs.contains(presetID) else {
                 continue
@@ -606,13 +759,15 @@ enum ExerciseSeeder {
             let hasTemplates = !(exercise.templateExercises ?? []).isEmpty
             if !hasWorkouts && !hasTemplates {
                 context.delete(exercise)
+                changed = true
             }
         }
+        return changed
     }
 
     private static func insertNewExercises(
         context: ModelContext,
-        dtos: [ExerciseDTO]
+        dtos: [ResolvedExerciseDTO]
     ) throws -> Int {
         let descriptor = FetchDescriptor<Exercise>(
             predicate: #Predicate { $0.presetId != nil }
@@ -882,31 +1037,36 @@ enum ExerciseSeeder {
     /// when the stored value was never translated (still equals `nameEn`) —
     /// catalog v4 added Chinese names for ~1135 previously-English presets.
     /// `isCustom` exercises are excluded via the presetId predicate.
-    static func backfillDefaults(context: ModelContext, dtos: [ExerciseDTO]) throws {
+    private static func backfillDefaults(context: ModelContext, dtos: [ResolvedExerciseDTO]) throws -> Bool {
         let descriptor = FetchDescriptor<Exercise>(
             predicate: #Predicate { $0.presetId != nil }
         )
         let existing = try context.fetch(descriptor)
-        guard !existing.isEmpty else { return }
+        guard !existing.isEmpty else { return false }
 
         let idToDTO = Dictionary(
             dtos.map { ($0.id, $0) },
             uniquingKeysWith: { first, _ in first }
         )
 
+        var changed = false
         for exercise in existing {
             guard let presetId = exercise.presetId, let dto = idToDTO[presetId] else { continue }
-            if exercise.defaultWeightLow == nil {
-                exercise.defaultWeightLow = dto.defaultWeightLow
+            if exercise.defaultWeightLow == nil, let low = dto.defaultWeightLow {
+                exercise.defaultWeightLow = low
+                changed = true
             }
-            if exercise.defaultWeightMid == nil {
-                exercise.defaultWeightMid = dto.defaultWeightMid
+            if exercise.defaultWeightMid == nil, let mid = dto.defaultWeightMid {
+                exercise.defaultWeightMid = mid
+                changed = true
             }
-            if exercise.defaultWeightHigh == nil {
-                exercise.defaultWeightHigh = dto.defaultWeightHigh
+            if exercise.defaultWeightHigh == nil, let high = dto.defaultWeightHigh {
+                exercise.defaultWeightHigh = high
+                changed = true
             }
-            if exercise.mediaKey == nil {
-                exercise.mediaKey = dto.mediaKey
+            if exercise.mediaKey == nil, let mediaKey = dto.mediaKey {
+                exercise.mediaKey = mediaKey
+                changed = true
             }
             // Catalog v4: backfill Chinese names for preset exercises whose
             // stored `nameZh` was never translated (still equal to `nameEn`).
@@ -914,7 +1074,9 @@ enum ExerciseSeeder {
             // customized, nor an already-good translation from a later catalog.
             if exercise.nameZh == exercise.nameEn, dto.nameZh != dto.nameEn {
                 exercise.nameZh = dto.nameZh
+                changed = true
             }
         }
+        return changed
     }
 }

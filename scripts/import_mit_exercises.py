@@ -22,6 +22,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 JSON_PATH = REPO_ROOT / "VitalStride" / "Resources" / "exercises-catalog.json"
+XCSTRINGS_PATH = REPO_ROOT / "VitalStride" / "Resources" / "Exercises.xcstrings"
 SOURCE_DATA_PATH = REPO_ROOT / "docs" / "data" / "exercises-source-data.json"
 PROVENANCE_PATH = REPO_ROOT / "scripts" / "exercises_dataset_provenance.json"
 REPORT_PATH = REPO_ROOT / "docs" / "data" / "exercise-catalog-reconciliation.json"
@@ -185,11 +186,51 @@ def load_provenance() -> dict[str, Any]:
     return load_json(PROVENANCE_PATH)
 
 
-def load_existing_catalog() -> dict[str, Any]:
-    catalog = load_json(JSON_PATH)
+def load_xcstrings_names(xcstrings_path: Path = XCSTRINGS_PATH) -> dict[str, tuple[str, str]]:
+    if not xcstrings_path.exists():
+        raise ValueError(f"Exercises.xcstrings not found at {xcstrings_path}")
+    raw = load_json(xcstrings_path)
+    strings = raw.get("strings")
+    if not isinstance(strings, dict):
+        raise ValueError(f"Malformed Exercises.xcstrings at {xcstrings_path}: missing 'strings'")
+    resolved: dict[str, tuple[str, str]] = {}
+    for key, entry in strings.items():
+        if not isinstance(entry, dict):
+            continue
+        localizations = entry.get("localizations")
+        if not isinstance(localizations, dict):
+            continue
+        en_val = ((localizations.get("en") or {}).get("stringUnit") or {}).get("value")
+        zh_val = ((localizations.get("zh-Hans") or {}).get("stringUnit") or {}).get("value")
+        if isinstance(en_val, str) and en_val.strip() and isinstance(zh_val, str) and zh_val.strip():
+            resolved[key] = (en_val, zh_val)
+    return resolved
+
+
+def load_existing_catalog(
+    *,
+    json_path: Path = JSON_PATH,
+    xcstrings_path: Path = XCSTRINGS_PATH,
+) -> dict[str, Any]:
+    catalog = load_json(json_path)
+    version_str = str(catalog.get("version", "")).strip()
+    exercises = catalog.get("exercises", [])
+    uses_name_key = (version_str.isdigit() and int(version_str) >= 9) or any(
+        "nameKey" in row for row in exercises
+    )
+    if uses_name_key:
+        localized_by_key = load_xcstrings_names(xcstrings_path)
+        for row in exercises:
+            name_key = row.get("nameKey")
+            if not isinstance(name_key, str) or not name_key.strip():
+                raise ValueError(f"Exercise id={row.get('id', '?')} missing required nameKey")
+            names = localized_by_key.get(name_key)
+            if names is None:
+                raise ValueError(f"Exercise id={row.get('id', '?')} nameKey={name_key!r} missing from {xcstrings_path}")
+            row["nameEn"], row["nameZh"] = names
     if SOURCE_DATA_PATH.exists():
         source_data_by_id = load_json(SOURCE_DATA_PATH)
-        for row in catalog.get("exercises", []):
+        for row in exercises:
             row_id = row.get("id")
             if row_id in source_data_by_id and "sourceData" not in row:
                 row["sourceData"] = source_data_by_id[row_id]

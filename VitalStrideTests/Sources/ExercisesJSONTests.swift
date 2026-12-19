@@ -74,8 +74,9 @@ private struct PresetExerciseSourceData: Decodable {
 
 private struct PresetExercise: Decodable {
     let id: String
-    let nameEn: String
-    let nameZh: String
+    let nameKey: String
+    let nameEn: String?
+    let nameZh: String?
     let muscleGroup: String
     let equipment: String
     let primaryMuscles: [String]
@@ -108,6 +109,7 @@ struct ExercisesJSONTests {
     private let catalog: ExerciseCatalogTestEnvelope
     private let aliases: ExerciseSearchAliasesTestEnvelope
     private let sourceDataByID: [String: PresetExerciseSourceData]
+    private let localizedTables: ExerciseLocalization.BilingualTables
 
     init() throws {
         let catalogURL = try #require(
@@ -119,6 +121,7 @@ struct ExercisesJSONTests {
         catalog = decodedCatalog
         version = decodedCatalog.version
         exercises = decodedCatalog.exercises
+        localizedTables = ExerciseLocalization.loadBilingualTables(bundle: .main)
 
         let aliasesURL = try #require(
             Bundle.main.url(forResource: ExerciseSeeder.searchAliasesResourceName, withExtension: "json")
@@ -138,23 +141,27 @@ struct ExercisesJSONTests {
         sourceDataByID = try JSONDecoder().decode([String: PresetExerciseSourceData].self, from: rawSourceData)
     }
 
-    @Test("Catalog version is v8")
+    @Test("Catalog version is v9")
     func catalogVersion() {
-        #expect(version == "8")
-        #expect(aliases.version == "8")
+        #expect(version == "9")
+        #expect(aliases.version == "9")
     }
 
-    @Test("Dual-file catalog stays lightweight with zero inline sourceData and no legacy monolithic bundle file")
+    @Test("Dual-file v9 catalog stays lightweight with zero inline names/searchKeywords/sourceData and compiled Exercises.strings")
     func dualFileSplitIntegrity() {
-        #expect(catalogByteCount < 150_000, "exercises-catalog.json must remain <150 KB, got \(catalogByteCount) bytes")
+        #expect(catalogByteCount < 120_000, "exercises-catalog.json must remain <120 KB, got \(catalogByteCount) bytes")
         #expect(catalog.equipmentKeywords == nil)
         #expect(catalog.searchSynonymGroups == nil)
         #expect(!aliases.equipmentKeywords.isEmpty)
         #expect(!aliases.searchSynonymGroups.isEmpty)
-        #expect(!aliases.keywordsByPresetID.isEmpty)
+        #expect(aliases.keywordsByPresetID.count == 66)
         #expect(Bundle.main.url(forResource: "exercises", withExtension: "json") == nil)
         #expect(Bundle.main.url(forResource: ExerciseSeeder.sourceDataResourceName, withExtension: "json") == nil)
         #expect(exercises.allSatisfy { $0.sourceData == nil }, "Catalog rows must not embed inline sourceData")
+        #expect(exercises.allSatisfy { $0.nameEn == nil && $0.nameZh == nil }, "v9 catalog rows must not embed inline names")
+        #expect(exercises.allSatisfy { $0.searchKeywords == nil }, "v9 catalog rows must not embed inline searchKeywords")
+        #expect(localizedTables.en.count == 340)
+        #expect(localizedTables.zhHans.count == 340)
         #expect(sourceDataByID.count == 82)
     }
 
@@ -200,12 +207,18 @@ struct ExercisesJSONTests {
         }
     }
 
-    @Test("All exercise IDs, English names, and Chinese names are unique")
+    @Test("All exercise IDs, nameKeys, English names, and Chinese names are unique")
     func uniqueIds() {
         let ids = exercises.map(\.id)
-        let namesEn = exercises.map { $0.nameEn.lowercased() }
-        let namesZh = exercises.map(\.nameZh)
+        let nameKeys = exercises.map(\.nameKey)
+        let namesEn = exercises.compactMap { localizedTables.en[$0.nameKey]?.lowercased() }
+        let namesZh = exercises.compactMap { localizedTables.zhHans[$0.nameKey] }
         #expect(ids.count == Set(ids).count, "Duplicate exercise IDs found")
+        #expect(nameKeys.count == Set(nameKeys).count, "Duplicate nameKeys found")
+        #expect(Set(localizedTables.en.keys) == Set(nameKeys), "en.lproj/Exercises.strings keys must match catalog nameKeys")
+        #expect(Set(localizedTables.zhHans.keys) == Set(nameKeys), "zh-Hans.lproj/Exercises.strings keys must match catalog nameKeys")
+        #expect(namesEn.count == exercises.count)
+        #expect(namesZh.count == exercises.count)
         #expect(namesEn.count == Set(namesEn).count, "Duplicate English exercise names found")
         #expect(namesZh.count == Set(namesZh).count, "Duplicate Chinese exercise names found")
     }
@@ -274,36 +287,41 @@ struct ExercisesJSONTests {
         #expect(frontPulldown.secondaryMuscles.contains("biceps"))
     }
 
-    @Test("Names stay populated for every row")
+    @Test("Names stay populated for every row in compiled Exercises.strings")
     func namesNonEmpty() {
         for exercise in exercises {
-            #expect(!exercise.nameEn.isEmpty)
-            #expect(!exercise.nameZh.isEmpty)
+            #expect(!exercise.nameKey.isEmpty)
+            #expect(!(localizedTables.en[exercise.nameKey] ?? "").isEmpty)
+            #expect(!(localizedTables.zhHans[exercise.nameKey] ?? "").isEmpty)
         }
     }
 
-    @Test("Every row in v7 has a translated Chinese name and zero encoding glitches or POV/V2 duplicates")
+    @Test("Every row in v9 has a translated Chinese name and zero encoding glitches or POV/V2 duplicates")
     func boundedBandPresetTranslations() throws {
         for exercise in exercises {
-            #expect(exercise.nameZh != exercise.nameEn, "Untranslated exercise: \(exercise.nameEn)")
-            #expect(!exercise.nameEn.contains("в°"))
-            #expect(!exercise.nameZh.contains("в°"))
-            #expect(!exercise.nameEn.localizedCaseInsensitiveContains("back Pov"))
-            #expect(!exercise.nameEn.localizedCaseInsensitiveContains("side Pov"))
-            #expect(!exercise.nameEn.contains("V. 2"))
-            #expect(!exercise.nameEn.contains("V. 3"))
+            let nameEn = try #require(localizedTables.en[exercise.nameKey])
+            let nameZh = try #require(localizedTables.zhHans[exercise.nameKey])
+            #expect(nameZh != nameEn, "Untranslated exercise: \(nameEn)")
+            #expect(!nameEn.contains("в°"))
+            #expect(!nameZh.contains("в°"))
+            #expect(!nameEn.localizedCaseInsensitiveContains("back Pov"))
+            #expect(!nameEn.localizedCaseInsensitiveContains("side Pov"))
+            #expect(!nameEn.contains("V. 2"))
+            #expect(!nameEn.contains("V. 3"))
         }
         let sledLegPress = try #require(exercises.first { sourceDataByID[$0.id]?.id == "0739" })
-        #expect(sledLegPress.nameEn == "Sled 45° Leg Press")
-        #expect(sledLegPress.nameZh == "45度倒蹬机蹬腿")
+        #expect(localizedTables.en[sledLegPress.nameKey] == "Sled 45° Leg Press")
+        #expect(localizedTables.zhHans[sledLegPress.nameKey] == "45度倒蹬机蹬腿")
     }
 
     @Test("All 4 battle-rope presets use rope equipment and zero battle-rope presets remain in cable")
     func battleRopeEquipmentClassification() {
         let battleRopes = exercises.filter {
-            $0.nameEn.localizedCaseInsensitiveContains("battle rope")
-                || $0.nameEn.localizedCaseInsensitiveContains("battling ropes")
-                || $0.nameZh.contains("战绳")
+            let nameEn = localizedTables.en[$0.nameKey] ?? ""
+            let nameZh = localizedTables.zhHans[$0.nameKey] ?? ""
+            return nameEn.localizedCaseInsensitiveContains("battle rope")
+                || nameEn.localizedCaseInsensitiveContains("battling ropes")
+                || nameZh.contains("战绳")
         }
         #expect(battleRopes.count == 4)
         #expect(battleRopes.allSatisfy { $0.equipment == "rope" })
@@ -314,9 +332,11 @@ struct ExercisesJSONTests {
     func fullCatalogSectionDistribution() {
         let workouts = exercises.map { exercise in
             let rawEquipment = sourceDataByID[exercise.id]?.equipment ?? exercise.equipment
+            let nameEn = localizedTables.en[exercise.nameKey] ?? exercise.nameKey
+            let nameZh = localizedTables.zhHans[exercise.nameKey] ?? exercise.nameKey
             return Exercise(
-                nameEn: exercise.nameEn,
-                nameZh: exercise.nameZh,
+                nameEn: nameEn,
+                nameZh: nameZh,
                 muscleGroup: MuscleGroup(rawValue: exercise.muscleGroup) ?? .fullBody,
                 equipment: equipment(fromSourceValue: rawEquipment),
                 primaryMuscles: exercise.primaryMuscles,
