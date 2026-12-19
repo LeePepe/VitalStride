@@ -2420,7 +2420,7 @@ struct ExerciseSeederTests {
         #expect(!ExerciseSeeder.canShortCircuitColdStart(context: otherContext, userDefaults: defaults))
     }
 
-    @Test("Duplicate active preset rows are deduplicated with workout relationships preserved and cold-start short-circuit recovers")
+    @Test("Duplicate active preset rows are deduplicated with workout/template relationships and custom mediaKey preserved")
     func deduplicatesActivePresetRowsPreservingRelationshipsAndRestoresShortCircuit() throws {
         let container = try ModelContainerConfiguration.makeTestContainer()
         let context = ModelContext(container)
@@ -2432,6 +2432,7 @@ struct ExerciseSeederTests {
 
         let targetID = "550e8400-e29b-41d4-a716-446655440001"
         let original = try #require(try fetchExercise(presetId: targetID, context: context))
+        #expect(original.mediaKey != nil)
 
         let duplicate = Exercise(
             nameEn: original.nameEn,
@@ -2439,7 +2440,8 @@ struct ExerciseSeederTests {
             muscleGroup: original.muscleGroup,
             equipment: original.equipment,
             isCustom: false,
-            presetId: targetID
+            presetId: targetID,
+            mediaKey: "user-media"
         )
         context.insert(duplicate)
 
@@ -2451,12 +2453,20 @@ struct ExerciseSeederTests {
             exercises: [originalLink, duplicateLink]
         )
         context.insert(workout)
+
+        let originalTemplateLink = TemplateExercise(exercise: original, targetSets: 3, order: 0)
+        let duplicateTemplateLink = TemplateExercise(exercise: duplicate, targetSets: 4, order: 1)
+        let template = WorkoutTemplate(
+            name: "Duplicate Template Check",
+            exercises: [originalTemplateLink, duplicateTemplateLink]
+        )
+        context.insert(template)
         try context.save()
 
         // Duplicate active row must block short-circuit.
         #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
 
-        // Full seed must deduplicate, re-attach duplicateLink, and restore short-circuit readiness.
+        // Full seed must deduplicate, migrate custom mediaKey, re-attach workout/template links, and restore short-circuit readiness.
         ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
 
         let matching = try context.fetch(
@@ -2464,9 +2474,13 @@ struct ExerciseSeederTests {
         )
         #expect(matching.count == 1)
         let survivor = try #require(matching.first)
+        #expect(survivor.mediaKey == "user-media")
         #expect(originalLink.exercise?.persistentModelID == survivor.persistentModelID)
         #expect(duplicateLink.exercise?.persistentModelID == survivor.persistentModelID)
         #expect((survivor.workoutExercises ?? []).count == 2)
+        #expect(originalTemplateLink.exercise?.persistentModelID == survivor.persistentModelID)
+        #expect(duplicateTemplateLink.exercise?.persistentModelID == survivor.persistentModelID)
+        #expect((survivor.templateExercises ?? []).count == 2)
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
     }
 
@@ -2484,20 +2498,31 @@ struct ExerciseSeederTests {
             FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil && $0.isCustom == false })
         )
         let mediaPresets = presets.filter { $0.mediaKey != nil }
-        #expect(mediaPresets.count >= 2)
+        #expect(mediaPresets.count >= 3)
         let swappedPreset = mediaPresets[0]
         let swappedPresetID = try #require(swappedPreset.presetId)
         let expectedSwappedKey = try #require(swappedPreset.mediaKey)
         let customMediaPreset = mediaPresets[1]
         let customMediaPresetID = try #require(customMediaPreset.presetId)
+        let catalogShapedCustomPreset = mediaPresets[2]
+        let catalogShapedCustomPresetID = try #require(catalogShapedCustomPreset.presetId)
         let classCPreset = try #require(presets.first { $0.mediaKey == nil })
         let classCPresetID = try #require(classCPreset.presetId)
 
-        // Simulate an earlier v8 candidate: one swapped catalog key, one demoted Class C preset
-        // still holding an old catalog-managed key, and one user-customized mediaKey.
+        // Record prior seeder provenance for this store so stale catalog-applied keys are recognized
+        // by provenance rather than string shape, while an unknown catalog-shaped custom key is preserved.
+        let storeID = ExerciseSeeder.storeIdentifier(for: context)
+        var appliedByStore = (defaults.dictionary(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey) as? [String: [String: String]]) ?? [:]
+        var storeApplied = appliedByStore[storeID] ?? [:]
+        storeApplied[swappedPresetID] = "9999-OldKey1"
+        storeApplied[classCPresetID] = "0776-dG5Smob"
+        appliedByStore[storeID] = storeApplied
+        defaults.set(appliedByStore, forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey)
+
         swappedPreset.mediaKey = "9999-OldKey1"
         classCPreset.mediaKey = "0776-dG5Smob"
         customMediaPreset.mediaKey = "user-media"
+        catalogShapedCustomPreset.mediaKey = "1234-Custom1"
         try context.save()
 
         #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
@@ -2507,13 +2532,15 @@ struct ExerciseSeederTests {
         let repairedSwapped = try #require(try fetchExercise(presetId: swappedPresetID, context: context))
         let repairedClassC = try #require(try fetchExercise(presetId: classCPresetID, context: context))
         let preservedCustom = try #require(try fetchExercise(presetId: customMediaPresetID, context: context))
+        let preservedShapedCustom = try #require(try fetchExercise(presetId: catalogShapedCustomPresetID, context: context))
         #expect(repairedSwapped.mediaKey == expectedSwappedKey)
         #expect(repairedClassC.mediaKey == nil)
         #expect(preservedCustom.mediaKey == "user-media")
+        #expect(preservedShapedCustom.mediaKey == "1234-Custom1")
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
     }
 
-    @Test("Two non-empty disk stores sharing UserDefaults isolate cold-start stamps by store URL")
+    @Test("Two fully ready v8 disk stores sharing UserDefaults isolate cold-start stamps strictly by store URL")
     func nonEmptyDiskStoresSharingUserDefaultsIsolateShortCircuitStamp() throws {
         let tempDir = FileManager.default.temporaryDirectory
             .appendingPathComponent("ExerciseSeederStoreIsolation-\(UUID().uuidString)", isDirectory: true)
@@ -2543,31 +2570,24 @@ struct ExerciseSeederTests {
         let sharedDefaults = makeUserDefaults()
         defer { cleanUp(sharedDefaults) }
 
-        // Seed Store B first with its own temporary defaults, then downgrade it to v7 (340 rows, nil mediaKey).
+        // Seed Store B completely to v8 (100% media-ready, zero missing rows/keys) using its own temporary defaults.
         let tempDefaultsB = makeUserDefaults()
         defer { cleanUp(tempDefaultsB) }
         ExerciseSeeder.seedIfNeeded(context: contextB, userDefaults: tempDefaultsB)
-        let storeBPresets = try contextB.fetch(
-            FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil && $0.isCustom == false })
-        )
-        #expect(storeBPresets.count == ExerciseSeeder.expectedPresetCount)
-        let probeID = try #require(storeBPresets.first { $0.mediaKey != nil }?.presetId)
-        let expectedMediaKey = try #require(storeBPresets.first { $0.presetId == probeID }?.mediaKey)
-        for exercise in storeBPresets {
-            exercise.mediaKey = nil
-        }
-        try contextB.save()
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: contextB, userDefaults: tempDefaultsB))
 
         // Seed Store A using sharedDefaults so sharedDefaults now holds v8 stamp bound to storeURLA.
         ExerciseSeeder.seedIfNeeded(context: contextA, userDefaults: sharedDefaults)
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: contextA, userDefaults: sharedDefaults))
 
-        // Non-empty Store B (340 v7 rows) sharing sharedDefaults must NOT short-circuit and must migrate.
+        // Even though Store B is 100% v8-ready with all mediaKeys intact, it must reject Store A's stamp
+        // purely because the store URL differs.
         #expect(!ExerciseSeeder.canShortCircuitColdStart(context: contextB, userDefaults: sharedDefaults))
+
+        // After seeding Store B against sharedDefaults, the stamp updates to storeURLB and short-circuits for B.
         ExerciseSeeder.seedIfNeeded(context: contextB, userDefaults: sharedDefaults)
-        let migratedProbe = try #require(try fetchExercise(presetId: probeID, context: contextB))
-        #expect(migratedProbe.mediaKey == expectedMediaKey)
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: contextB, userDefaults: sharedDefaults))
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: contextA, userDefaults: sharedDefaults))
     }
 }
 

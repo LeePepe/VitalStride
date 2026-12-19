@@ -11,6 +11,28 @@ struct ExerciseThumbnailView: View {
         let image: CGImage
     }
 
+    @MainActor
+    final class ThumbnailRequestTracker {
+        private(set) var activeKey: String?
+        private(set) var generation: Int = 0
+
+        @discardableResult
+        func beginRequest(for mediaKey: String?) -> (token: Int, normalizedKey: String?) {
+            generation += 1
+            let normalized: String? = if let mediaKey, !mediaKey.isEmpty {
+                mediaKey
+            } else {
+                nil
+            }
+            activeKey = normalized
+            return (generation, normalized)
+        }
+
+        func isCurrent(token: Int, normalizedKey: String?, isCancelled: Bool) -> Bool {
+            !isCancelled && generation == token && activeKey == normalizedKey
+        }
+    }
+
     let mediaKey: String?
     let size: CGFloat
     let cornerRadius: CGFloat
@@ -19,6 +41,7 @@ struct ExerciseThumbnailView: View {
 
     @Environment(\.colorScheme) private var colorScheme
     @State private var loadedThumbnail: LoadedThumbnail?
+    @State private var requestTracker = ThumbnailRequestTracker()
 
     init(
         mediaKey: String?,
@@ -66,26 +89,33 @@ struct ExerciseThumbnailView: View {
         .clipShape(RoundedRectangle(cornerRadius: cornerRadius, style: .continuous))
         .accessibilityHidden(true)
         .task(id: mediaKey) {
-            guard let requestedKey = mediaKey, !requestedKey.isEmpty else {
-                if Self.shouldClearThumbnail(for: mediaKey, isCancelled: Task.isCancelled) {
-                    loadedThumbnail = nil
-                }
+            let request = requestTracker.beginRequest(for: mediaKey)
+            guard let requestedKey = request.normalizedKey else {
+                guard requestTracker.isCurrent(
+                    token: request.token,
+                    normalizedKey: nil,
+                    isCancelled: Task.isCancelled
+                ) else { return }
+                loadedThumbnail = nil
                 return
             }
             if loadedThumbnail?.key != requestedKey {
-                if Self.shouldClearMismatchedThumbnail(
-                    requestedKey: requestedKey,
-                    currentMediaKey: mediaKey,
-                    isCancelled: Task.isCancelled,
-                    loadedThumbnail: loadedThumbnail
-                ) {
-                    loadedThumbnail = nil
-                }
+                guard requestTracker.isCurrent(
+                    token: request.token,
+                    normalizedKey: requestedKey,
+                    isCancelled: Task.isCancelled
+                ) else { return }
+                loadedThumbnail = nil
             }
             if let cached = await ExerciseThumbnailLoader.shared.cachedImage(for: requestedKey) {
+                guard requestTracker.isCurrent(
+                    token: request.token,
+                    normalizedKey: requestedKey,
+                    isCancelled: Task.isCancelled
+                ) else { return }
                 guard let resolved = Self.resolvedThumbnail(
                     requestedKey: requestedKey,
-                    currentMediaKey: mediaKey,
+                    currentMediaKey: requestTracker.activeKey,
                     isCancelled: Task.isCancelled,
                     image: cached
                 ) else { return }
@@ -93,10 +123,14 @@ struct ExerciseThumbnailView: View {
                 return
             }
             let decoded = await ExerciseThumbnailLoader.shared.image(for: requestedKey)
-            guard !Task.isCancelled, requestedKey == mediaKey else { return }
+            guard requestTracker.isCurrent(
+                token: request.token,
+                normalizedKey: requestedKey,
+                isCancelled: Task.isCancelled
+            ) else { return }
             loadedThumbnail = Self.resolvedThumbnail(
                 requestedKey: requestedKey,
-                currentMediaKey: mediaKey,
+                currentMediaKey: requestTracker.activeKey,
                 isCancelled: Task.isCancelled,
                 image: decoded
             )

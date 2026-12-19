@@ -35,6 +35,7 @@ enum ExerciseSeeder {
     static let seedPresetIDsKey = "com.vitalstride.exerciseSeedPresetIDs"
     static let seedMediaPresetIDsKey = "com.vitalstride.exerciseSeedMediaPresetIDs"
     static let seedMediaKeysByPresetIDKey = "com.vitalstride.exerciseSeedMediaKeysByPresetID"
+    static let seedAppliedMediaKeysByStoreKey = "com.vitalstride.exerciseSeedAppliedMediaKeysByStore"
 
     enum SeedError: Error, Equatable {
         case duplicateExerciseID(String)
@@ -156,6 +157,11 @@ enum ExerciseSeeder {
         guard let expectedMediaKeysByID = userDefaults.dictionary(forKey: seedMediaKeysByPresetIDKey) as? [String: String] else {
             return false
         }
+        let appliedMediaKeysByPresetID = appliedCatalogMediaKeys(
+            for: currentStoreID,
+            userDefaults: userDefaults
+        )
+        let knownCatalogMediaKeys = Set(expectedMediaKeysByID.values)
 
         let descriptor = FetchDescriptor<Exercise>(
             predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
@@ -173,7 +179,13 @@ enum ExerciseSeeder {
                     return false
                 }
                 let canonicalMediaKey = expectedMediaKeysByID[presetID]
-                if needsCatalogMediaKeySync(existing: exercise.mediaKey, canonical: canonicalMediaKey) {
+                if needsCatalogMediaKeySync(
+                    existing: exercise.mediaKey,
+                    canonical: canonicalMediaKey,
+                    presetID: presetID,
+                    appliedMediaKeysByPresetID: appliedMediaKeysByPresetID,
+                    knownCatalogMediaKeys: knownCatalogMediaKeys
+                ) {
                     return false
                 }
             } else if pruningCatalogVersions.contains(currentCatalogVersion) {
@@ -188,26 +200,42 @@ enum ExerciseSeeder {
         return seenActiveIDs == expectedIDs
     }
 
-    static func isCatalogManagedMediaKey(_ mediaKey: String) -> Bool {
-        let parts = mediaKey.split(separator: "-", omittingEmptySubsequences: false)
-        guard parts.count == 2,
-              parts[0].count == 4,
-              parts[0].allSatisfy({ $0.isASCII && $0.isNumber }),
-              !parts[1].isEmpty,
-              parts[1].allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber) }) else {
-            return false
+    static func isCatalogManagedMediaKey(
+        _ mediaKey: String,
+        for presetID: String,
+        appliedMediaKeysByPresetID: [String: String],
+        knownCatalogMediaKeys: Set<String>
+    ) -> Bool {
+        if appliedMediaKeysByPresetID[presetID] == mediaKey {
+            return true
         }
-        return true
+        return knownCatalogMediaKeys.contains(mediaKey)
+    }
+
+    static func appliedCatalogMediaKeys(
+        for storeID: String,
+        userDefaults: UserDefaults
+    ) -> [String: String] {
+        let byStore = userDefaults.dictionary(forKey: seedAppliedMediaKeysByStoreKey) as? [String: [String: String]]
+        return byStore?[storeID] ?? [:]
     }
 
     private static func needsCatalogMediaKeySync(
         existing: String?,
-        canonical: String?
+        canonical: String?,
+        presetID: String,
+        appliedMediaKeysByPresetID: [String: String],
+        knownCatalogMediaKeys: Set<String>
     ) -> Bool {
         guard let existing, !existing.isEmpty else {
             return canonical != nil
         }
-        guard isCatalogManagedMediaKey(existing) else {
+        guard isCatalogManagedMediaKey(
+            existing,
+            for: presetID,
+            appliedMediaKeysByPresetID: appliedMediaKeysByPresetID,
+            knownCatalogMediaKeys: knownCatalogMediaKeys
+        ) else {
             return false
         }
         return existing != canonical
@@ -242,12 +270,18 @@ enum ExerciseSeeder {
             },
             uniquingKeysWith: { first, _ in first }
         )
+        let currentStoreID = storeIdentifier(for: context)
         userDefaults.set(catalog.version, forKey: seedVersionKey)
         userDefaults.set(Set(catalogIDs).count, forKey: seedPresetCountKey)
-        userDefaults.set(storeIdentifier(for: context), forKey: seedStoreIdentifierKey)
+        userDefaults.set(currentStoreID, forKey: seedStoreIdentifierKey)
         userDefaults.set(catalogIDs, forKey: seedPresetIDsKey)
         userDefaults.set(mediaIDs, forKey: seedMediaPresetIDsKey)
         userDefaults.set(mediaKeysByID, forKey: seedMediaKeysByPresetIDKey)
+        if mediaKeySyncVersions.contains(catalog.version) {
+            var appliedByStore = (userDefaults.dictionary(forKey: seedAppliedMediaKeysByStoreKey) as? [String: [String: String]]) ?? [:]
+            appliedByStore[currentStoreID] = mediaKeysByID
+            userDefaults.set(appliedByStore, forKey: seedAppliedMediaKeysByStoreKey)
+        }
     }
 
     static func seed(
@@ -289,12 +323,17 @@ enum ExerciseSeeder {
             // and later CloudKit arrivals receive narrowly scoped corrections.
             let deduplicatedActivePresets = try deduplicateActivePresets(
                 context: context,
-                catalogIDs: catalogIDs
+                catalog: catalog,
+                userDefaults: userDefaults
             )
             let repairedCalfMuscles = try repairCalfRaiseMuscles(context: context, catalog: catalog)
             let repairedChineseNames = try repairBoundedV5ChineseNames(context: context, catalog: catalog)
             let repairedVitalStrideEquipment = try syncVitalStrideEquipment(context: context, catalog: catalog)
-            let repairedMediaKeys = try syncCatalogMediaKeys(context: context, catalog: catalog)
+            let repairedMediaKeys = try syncCatalogMediaKeys(
+                context: context,
+                catalog: catalog,
+                userDefaults: userDefaults
+            )
             if storedVersion == catalog.version {
                 let presetDescriptor = FetchDescriptor<Exercise>(
                     predicate: #Predicate { $0.presetId != nil }
@@ -616,8 +655,22 @@ enum ExerciseSeeder {
 
     private static func deduplicateActivePresets(
         context: ModelContext,
-        catalogIDs: Set<String>
+        catalog: ExerciseCatalog,
+        userDefaults: UserDefaults
     ) throws -> Bool {
+        let catalogIDs = Set(catalog.exercises.map(\.id))
+        let currentStoreID = storeIdentifier(for: context)
+        let appliedMediaKeysByPresetID = appliedCatalogMediaKeys(
+            for: currentStoreID,
+            userDefaults: userDefaults
+        )
+        let knownCatalogMediaKeys = Set(
+            catalog.exercises.compactMap { dto -> String? in
+                guard let mediaKey = dto.mediaKey, !mediaKey.isEmpty else { return nil }
+                return mediaKey
+            }
+        )
+
         let descriptor = FetchDescriptor<Exercise>(
             predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
         )
@@ -631,7 +684,7 @@ enum ExerciseSeeder {
         }
 
         var changed = false
-        for (_, group) in groupedByPresetID where group.count > 1 {
+        for (presetID, group) in groupedByPresetID where group.count > 1 {
             let sorted = group.sorted { lhs, rhs in
                 let lhsRefs = (lhs.workoutExercises ?? []).count + (lhs.templateExercises ?? []).count
                 let rhsRefs = (rhs.workoutExercises ?? []).count + (rhs.templateExercises ?? []).count
@@ -646,8 +699,19 @@ enum ExerciseSeeder {
                 return String(describing: lhs.persistentModelID) < String(describing: rhs.persistentModelID)
             }
             guard let primary = sorted.first else { continue }
+            let isCustomKey: (String?) -> Bool = { mediaKey in
+                guard let mediaKey, !mediaKey.isEmpty else { return false }
+                return !isCatalogManagedMediaKey(
+                    mediaKey,
+                    for: presetID,
+                    appliedMediaKeysByPresetID: appliedMediaKeysByPresetID,
+                    knownCatalogMediaKeys: knownCatalogMediaKeys
+                )
+            }
             for duplicate in sorted.dropFirst() {
-                if primary.mediaKey == nil, let duplicateMediaKey = duplicate.mediaKey {
+                if isCustomKey(duplicate.mediaKey), !isCustomKey(primary.mediaKey) {
+                    primary.mediaKey = duplicate.mediaKey
+                } else if primary.mediaKey == nil, let duplicateMediaKey = duplicate.mediaKey {
                     primary.mediaKey = duplicateMediaKey
                 }
                 for workoutExercise in duplicate.workoutExercises ?? [] {
@@ -665,7 +729,8 @@ enum ExerciseSeeder {
 
     private static func syncCatalogMediaKeys(
         context: ModelContext,
-        catalog: ExerciseCatalog
+        catalog: ExerciseCatalog,
+        userDefaults: UserDefaults
     ) throws -> Bool {
         guard mediaKeySyncVersions.contains(catalog.version) else { return false }
 
@@ -677,6 +742,12 @@ enum ExerciseSeeder {
             uniquingKeysWith: { first, _ in first }
         )
         guard !catalogMediaKeyByID.isEmpty else { return false }
+        let currentStoreID = storeIdentifier(for: context)
+        let appliedMediaKeysByPresetID = appliedCatalogMediaKeys(
+            for: currentStoreID,
+            userDefaults: userDefaults
+        )
+        let knownCatalogMediaKeys = Set(catalogMediaKeyByID.values.compactMap { $0 })
 
         let descriptor = FetchDescriptor<Exercise>(
             predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
@@ -685,7 +756,13 @@ enum ExerciseSeeder {
         for exercise in try context.fetch(descriptor) {
             guard let presetID = exercise.presetId,
                   let canonicalMediaKey = catalogMediaKeyByID[presetID],
-                  needsCatalogMediaKeySync(existing: exercise.mediaKey, canonical: canonicalMediaKey) else {
+                  needsCatalogMediaKeySync(
+                      existing: exercise.mediaKey,
+                      canonical: canonicalMediaKey,
+                      presetID: presetID,
+                      appliedMediaKeysByPresetID: appliedMediaKeysByPresetID,
+                      knownCatalogMediaKeys: knownCatalogMediaKeys
+                  ) else {
                 continue
             }
             exercise.mediaKey = canonicalMediaKey

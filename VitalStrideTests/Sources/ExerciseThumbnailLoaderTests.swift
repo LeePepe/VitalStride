@@ -97,4 +97,33 @@ struct ExerciseThumbnailLoaderTests {
             )
         )
     }
+
+    @Test("ThumbnailRequestTracker rejects stale generation tokens when newer requests arrive")
+    @MainActor
+    func thumbnailRequestTrackerRejectsStaleTokens() {
+        let tracker = ExerciseThumbnailView.ThumbnailRequestTracker()
+        let keyA = "0025-EIeI8Vf"
+        let keyB = "0043-qXTaZnJ"
+
+        let req1 = tracker.beginRequest(for: keyA)
+        #expect(tracker.isCurrent(token: req1.token, normalizedKey: req1.normalizedKey, isCancelled: false))
+        #expect(!tracker.isCurrent(token: req1.token, normalizedKey: req1.normalizedKey, isCancelled: true))
+
+        // Newer request for keyB invalidates req1 even if req1 arrives uncancelled.
+        let req2 = tracker.beginRequest(for: keyB)
+        #expect(!tracker.isCurrent(token: req1.token, normalizedKey: req1.normalizedKey, isCancelled: false))
+        #expect(tracker.isCurrent(token: req2.token, normalizedKey: req2.normalizedKey, isCancelled: false))
+
+        // Returning to keyA increments generation so req1 (old token for same keyA) stays rejected.
+        let req3 = tracker.beginRequest(for: keyA)
+        #expect(!tracker.isCurrent(token: req1.token, normalizedKey: req1.normalizedKey, isCancelled: false))
+        #expect(!tracker.isCurrent(token: req2.token, normalizedKey: req2.normalizedKey, isCancelled: false))
+        #expect(tracker.isCurrent(token: req3.token, normalizedKey: req3.normalizedKey, isCancelled: false))
+
+        // Nil/empty request invalidates req3 and only accepts the nil request's own token.
+        let reqNil = tracker.beginRequest(for: "")
+        #expect(reqNil.normalizedKey == nil)
+        #expect(!tracker.isCurrent(token: req3.token, normalizedKey: req3.normalizedKey, isCancelled: false))
+        #expect(tracker.isCurrent(token: reqNil.token, normalizedKey: nil, isCancelled: false))
+    }
 }
