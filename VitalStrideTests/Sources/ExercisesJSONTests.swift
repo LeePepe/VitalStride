@@ -80,6 +80,7 @@ private struct PresetExercise: Decodable {
     let equipment: String
     let primaryMuscles: [String]
     let secondaryMuscles: [String]
+    let mediaKey: String?
     let searchKeywords: [String]?
     let source: String
     let sourceData: PresetExerciseSourceData?
@@ -92,11 +93,20 @@ private struct ExerciseCatalogTestEnvelope: Decodable {
     let searchSynonymGroups: [[String]]?
 }
 
+private struct ExerciseSearchAliasesTestEnvelope: Decodable {
+    let version: String
+    let equipmentKeywords: [String: [String]]
+    let searchSynonymGroups: [[String]]
+    let keywordsByPresetID: [String: [String]]
+}
+
 @Suite("Exercises JSON")
 struct ExercisesJSONTests {
     private let version: String
     private let catalogByteCount: Int
     private let exercises: [PresetExercise]
+    private let catalog: ExerciseCatalogTestEnvelope
+    private let aliases: ExerciseSearchAliasesTestEnvelope
     private let sourceDataByID: [String: PresetExerciseSourceData]
 
     init() throws {
@@ -105,28 +115,69 @@ struct ExercisesJSONTests {
         )
         let catalogData = try Data(contentsOf: catalogURL)
         catalogByteCount = catalogData.count
-        let catalog = try JSONDecoder().decode(ExerciseCatalogTestEnvelope.self, from: catalogData)
-        version = catalog.version
-        exercises = catalog.exercises
+        let decodedCatalog = try JSONDecoder().decode(ExerciseCatalogTestEnvelope.self, from: catalogData)
+        catalog = decodedCatalog
+        version = decodedCatalog.version
+        exercises = decodedCatalog.exercises
 
-        let sourceDataURL = try #require(
-            Bundle.main.url(forResource: ExerciseSeeder.sourceDataResourceName, withExtension: "json")
+        let aliasesURL = try #require(
+            Bundle.main.url(forResource: ExerciseSeeder.searchAliasesResourceName, withExtension: "json")
         )
+        let aliasesData = try Data(contentsOf: aliasesURL)
+        aliases = try JSONDecoder().decode(ExerciseSearchAliasesTestEnvelope.self, from: aliasesData)
+
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let sourceDataURL = repoRoot
+            .appendingPathComponent("docs")
+            .appendingPathComponent("data")
+            .appendingPathComponent("exercises-source-data.json")
         let rawSourceData = try Data(contentsOf: sourceDataURL)
         sourceDataByID = try JSONDecoder().decode([String: PresetExerciseSourceData].self, from: rawSourceData)
     }
 
-    @Test("Catalog version is v7")
+    @Test("Catalog version is v8")
     func catalogVersion() {
-        #expect(version == "7")
+        #expect(version == "8")
+        #expect(aliases.version == "8")
     }
 
     @Test("Dual-file catalog stays lightweight with zero inline sourceData and no legacy monolithic bundle file")
     func dualFileSplitIntegrity() {
-        #expect(catalogByteCount < 300_000, "exercises-catalog.json must remain <300 KB, got \(catalogByteCount) bytes")
+        #expect(catalogByteCount < 150_000, "exercises-catalog.json must remain <150 KB, got \(catalogByteCount) bytes")
+        #expect(catalog.equipmentKeywords == nil)
+        #expect(catalog.searchSynonymGroups == nil)
+        #expect(!aliases.equipmentKeywords.isEmpty)
+        #expect(!aliases.searchSynonymGroups.isEmpty)
+        #expect(!aliases.keywordsByPresetID.isEmpty)
         #expect(Bundle.main.url(forResource: "exercises", withExtension: "json") == nil)
+        #expect(Bundle.main.url(forResource: ExerciseSeeder.sourceDataResourceName, withExtension: "json") == nil)
         #expect(exercises.allSatisfy { $0.sourceData == nil }, "Catalog rows must not embed inline sourceData")
         #expect(sourceDataByID.count == 82)
+    }
+
+    @Test("Every non-nil mediaKey resolves to a decodable 180x180 HEIC asset in Bundle.main ExerciseMedia")
+    func bundledExerciseMediaFilesExistAndDecode() async {
+        let nonNilKeys = Set(exercises.compactMap(\.mediaKey).filter { !$0.isEmpty })
+        #expect(nonNilKeys.count >= 200)
+        let coveredCount = exercises.filter { !($0.mediaKey ?? "").isEmpty }.count
+        #expect(Double(coveredCount) / Double(exercises.count) >= 0.70)
+
+        let loader = ExerciseThumbnailLoader(maxCachedEntries: 16)
+        for mediaKey in nonNilKeys.sorted() {
+            #expect(
+                ExerciseThumbnailLoader.resourceURL(for: mediaKey, bundle: .main) != nil,
+                "Missing ExerciseMedia/\(mediaKey).heic in Bundle.main"
+            )
+        }
+        // Spot-decode sample keys across upstream and vitalstride rows to verify ImageIO decoding.
+        for sampleKey in nonNilKeys.sorted().prefix(10) {
+            let image = await loader.image(for: sampleKey, bundle: .main)
+            #expect(image?.width == 180)
+            #expect(image?.height == 180)
+        }
     }
 
     @Test("Catalog contains the curated golden row count")

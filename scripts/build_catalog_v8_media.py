@@ -474,6 +474,11 @@ def build_v8_catalog(
         "version": TARGET_VERSION,
         "equipmentKeywords": aliases_source["equipmentKeywords"],
         "searchSynonymGroups": aliases_source["searchSynonymGroups"],
+        "keywordsByPresetID": {
+            row["id"]: row["searchKeywords"]
+            for row in new_exercises
+            if row.get("searchKeywords")
+        },
     }
 
     covered = counts["upstream82"] + counts["classA"] + counts["classB"]

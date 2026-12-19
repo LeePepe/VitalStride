@@ -694,9 +694,14 @@ struct ExerciseSeederTests {
         let v7Rows = try #require(v7Object["exercises"] as? [[String: Any]])
         #expect(v7Rows.count == 340)
 
-        let sourceDataURL = try #require(
-            Bundle.main.url(forResource: ExerciseSeeder.sourceDataResourceName, withExtension: "json")
-        )
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let sourceDataURL = repoRoot
+            .appendingPathComponent("docs")
+            .appendingPathComponent("data")
+            .appendingPathComponent("exercises-source-data.json")
         let sourceDataBytes = try Data(contentsOf: sourceDataURL)
         let sourceDataMap = try #require(JSONSerialization.jsonObject(with: sourceDataBytes) as? [String: Any])
 
@@ -757,7 +762,7 @@ struct ExerciseSeederTests {
             sourceData: sourceDataBytes
         )
 
-        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "7")
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == ExerciseSeeder.currentCatalogVersion)
         let presets = try context.fetch(FetchDescriptor<Exercise>(predicate: #Predicate { $0.isCustom == false }))
         #expect(presets.count == 340)
 
@@ -2197,4 +2202,153 @@ struct ExerciseSeederTests {
         #expect(ExerciseSnapshot(unrelatedAfter) == pendingSnapshot)
         #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == nil)
     }
+
+    @Test("Upgrading v7 to v8 backfills nil mediaKey on upstream and vitalstride presets while preserving existing user mediaKey and relationships")
+    func upgradingV7ToV8BackfillsNilMediaKeysAndPreservesExisting() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        let catalogV7 = makeCatalogData(version: "7", exercises: [
+            makeExerciseJSON(
+                id: "upstream-media-1",
+                nameEn: "Assisted Pull-Up",
+                nameZh: "辅助引体向上",
+                muscleGroup: "back",
+                equipment: "leverage_machine",
+                primaryMuscles: ["lats"],
+                secondaryMuscles: ["biceps"],
+                source: "hasaneyldrm/exercises-dataset"
+            ),
+            makeExerciseJSON(
+                id: "vital-media-1",
+                nameEn: "Barbell Back Squat",
+                nameZh: "杠铃深蹲",
+                muscleGroup: "legs",
+                equipment: "barbell",
+                primaryMuscles: ["quads"],
+                secondaryMuscles: ["glutes"],
+                source: "vitalstride"
+            ),
+            makeExerciseJSON(
+                id: "vital-user-media-1",
+                nameEn: "Bench Press Custom Media",
+                nameZh: "自定义图片卧推",
+                muscleGroup: "chest",
+                equipment: "barbell",
+                primaryMuscles: ["pectorals"],
+                secondaryMuscles: ["triceps"],
+                mediaKey: "user-media",
+                source: "vitalstride"
+            ),
+        ])
+        try ExerciseSeeder.seed(context: context, userDefaults: defaults, catalogData: catalogV7)
+
+        let upstreamBefore = try #require(try fetchExercise(presetId: "upstream-media-1", context: context))
+        let vitalBefore = try #require(try fetchExercise(presetId: "vital-media-1", context: context))
+        _ = try #require(try fetchExercise(presetId: "vital-user-media-1", context: context))
+        let upstreamModelID = upstreamBefore.persistentModelID
+        let vitalModelID = vitalBefore.persistentModelID
+
+        let workout = Workout(
+            type: .strength,
+            startDate: .now,
+            exercises: [WorkoutExercise(order: 0, exercise: vitalBefore)]
+        )
+        context.insert(workout)
+
+        let template = WorkoutTemplate(
+            name: "Pull Template",
+            exercises: [TemplateExercise(exercise: upstreamBefore, targetSets: 4, order: 0)]
+        )
+        context.insert(template)
+        try context.save()
+
+        let catalogV8 = makeCatalogData(version: "8", exercises: [
+            makeExerciseJSON(
+                id: "upstream-media-1",
+                nameEn: "Assisted Pull-Up",
+                nameZh: "辅助引体向上",
+                muscleGroup: "back",
+                equipment: "leverage_machine",
+                primaryMuscles: ["lats"],
+                secondaryMuscles: ["biceps"],
+                mediaKey: "0017-kiJ4Z2K",
+                source: "hasaneyldrm/exercises-dataset"
+            ),
+            makeExerciseJSON(
+                id: "vital-media-1",
+                nameEn: "Barbell Back Squat",
+                nameZh: "杠铃深蹲",
+                muscleGroup: "legs",
+                equipment: "barbell",
+                primaryMuscles: ["quads"],
+                secondaryMuscles: ["glutes"],
+                mediaKey: "0043-qXTaZnJ",
+                source: "vitalstride"
+            ),
+            makeExerciseJSON(
+                id: "vital-user-media-1",
+                nameEn: "Bench Press Custom Media",
+                nameZh: "自定义图片卧推",
+                muscleGroup: "chest",
+                equipment: "barbell",
+                primaryMuscles: ["pectorals"],
+                secondaryMuscles: ["triceps"],
+                mediaKey: "0025-EIeI8Vf",
+                source: "vitalstride"
+            ),
+        ])
+        try ExerciseSeeder.seed(context: context, userDefaults: defaults, catalogData: catalogV8)
+
+        let upstreamAfter = try #require(try fetchExercise(presetId: "upstream-media-1", context: context))
+        let vitalAfter = try #require(try fetchExercise(presetId: "vital-media-1", context: context))
+        let userMediaAfter = try #require(try fetchExercise(presetId: "vital-user-media-1", context: context))
+
+        #expect(upstreamAfter.persistentModelID == upstreamModelID)
+        #expect(vitalAfter.persistentModelID == vitalModelID)
+        #expect(upstreamAfter.mediaKey == "0017-kiJ4Z2K")
+        #expect(vitalAfter.mediaKey == "0043-qXTaZnJ")
+        #expect(userMediaAfter.mediaKey == "user-media")
+        #expect((vitalAfter.workoutExercises ?? []).count == 1)
+        #expect((upstreamAfter.templateExercises ?? []).count == 1)
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "8")
+    }
+
+    @Test("Steady-state cold start short-circuits after v8 seed and recovers when store is wiped")
+    func steadyStateColdStartShortCircuitAndEmptyStoreRecovery() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let initialCount = try context.fetchCount(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil }))
+        #expect(initialCount == ExerciseSeeder.expectedPresetCount)
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == ExerciseSeeder.currentCatalogVersion)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        // Calling seedIfNeeded again with a bundle that lacks exercises-catalog.json must
+        // succeed silently via the cold-start short-circuit without attempting JSON decode.
+        let emptyBundle = Bundle(for: BundleMarker.self)
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults, bundle: emptyBundle)
+        let postShortCircuitCount = try context.fetchCount(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil }))
+        #expect(postShortCircuitCount == ExerciseSeeder.expectedPresetCount)
+
+        // Wipe all seeded presets; short-circuit must return false and seedIfNeeded must restore all 340 presets.
+        for exercise in try context.fetch(FetchDescriptor<Exercise>()) {
+            context.delete(exercise)
+        }
+        try context.save()
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        let recoveredCount = try context.fetchCount(FetchDescriptor<Exercise>(predicate: #Predicate { $0.presetId != nil }))
+        #expect(recoveredCount == ExerciseSeeder.expectedPresetCount)
+    }
 }
+
+private final class BundleMarker {}

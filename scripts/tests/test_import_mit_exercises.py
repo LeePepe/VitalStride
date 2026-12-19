@@ -421,6 +421,15 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
         self.assertNotIn("searchSynonymGroups", catalog)
         self.assertIn("equipmentKeywords", aliases)
         self.assertIn("searchSynonymGroups", aliases)
+        self.assertIn("keywordsByPresetID", aliases)
+        self.assertEqual(
+            aliases["keywordsByPresetID"],
+            {
+                row["id"]: row["searchKeywords"]
+                for row in catalog["exercises"]
+                if row.get("searchKeywords")
+            },
+        )
         self.assertFalse((REPO_ROOT / "VitalStride" / "Resources" / "exercises.json").exists())
         self.assertFalse(LEGACY_BUNDLE_SOURCE_DATA_PATH.exists())
         self.assertTrue(SOURCE_DATA_PATH.exists())

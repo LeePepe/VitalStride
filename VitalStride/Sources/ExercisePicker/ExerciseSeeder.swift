@@ -7,12 +7,16 @@ enum ExerciseSeeder {
     private static let logger = Logger(subsystem: "com.vitalstride", category: "ExerciseSeeder")
     private static let upstreamSource = "hasaneyldrm/exercises-dataset"
     private static let vitalStrideSource = "vitalstride"
-    private static let validatedCatalogVersions: Set<String> = ["5", "6", "7"]
-    private static let pruningCatalogVersions: Set<String> = ["6", "7"]
-    private static let vitalStrideEquipmentSyncVersions: Set<String> = ["7"]
-    private static let splitSourceDataVersions: Set<String> = ["7"]
+    private static let validatedCatalogVersions: Set<String> = ["5", "6", "7", "8"]
+    private static let pruningCatalogVersions: Set<String> = ["6", "7", "8"]
+    private static let vitalStrideEquipmentSyncVersions: Set<String> = ["7", "8"]
+    private static let mediaKeySyncVersions: Set<String> = ["8"]
+    private static let splitSourceDataVersions: Set<String> = ["7", "8"]
     private static let requiredInstructionLanguages: Set<String> = ["en", "es", "fr", "hi", "it", "ko", "pl", "ru", "tr", "zh"]
+    static let currentCatalogVersion = "8"
+    static let expectedPresetCount = 340
     static let catalogResourceName = "exercises-catalog"
+    static let searchAliasesResourceName = "exercises-search-aliases"
     static let sourceDataResourceName = "exercises-source-data"
     private static let boundedV5ChineseNameIDs: Set<String> = [
         "bb6fc1a3-3e20-557f-99ff-60748b8e9e4e",
@@ -26,6 +30,7 @@ enum ExerciseSeeder {
     ]
 
     static let seedVersionKey = "com.vitalstride.exerciseSeedVersion"
+    static let seedPresetCountKey = "com.vitalstride.exerciseSeedPresetCount"
 
     enum SeedError: Error, Equatable {
         case duplicateExerciseID(String)
@@ -107,6 +112,10 @@ enum ExerciseSeeder {
         userDefaults: UserDefaults = .standard,
         bundle: Bundle = .main
     ) {
+        if canShortCircuitColdStart(context: context, userDefaults: userDefaults) {
+            logger.debug("Seed short-circuited: version \(currentCatalogVersion) already populated")
+            return
+        }
         guard let url = bundle.url(forResource: catalogResourceName, withExtension: "json") else {
             logger.error("exercises-catalog.json not found in bundle")
             return
@@ -117,6 +126,22 @@ enum ExerciseSeeder {
         } catch {
             logger.error("Seed failed: \(type(of: error))")
         }
+    }
+
+    static func canShortCircuitColdStart(
+        context: ModelContext,
+        userDefaults: UserDefaults
+    ) -> Bool {
+        guard userDefaults.string(forKey: seedVersionKey) == currentCatalogVersion else {
+            return false
+        }
+        let recordedCount = userDefaults.integer(forKey: seedPresetCountKey)
+        let minimumExpected = recordedCount > 0 ? recordedCount : expectedPresetCount
+        let descriptor = FetchDescriptor<Exercise>(
+            predicate: #Predicate { $0.presetId != nil }
+        )
+        let existingCount = (try? context.fetchCount(descriptor)) ?? 0
+        return existingCount >= minimumExpected
     }
 
     static func seed(
@@ -159,6 +184,7 @@ enum ExerciseSeeder {
             let repairedCalfMuscles = try repairCalfRaiseMuscles(context: context, catalog: catalog)
             let repairedChineseNames = try repairBoundedV5ChineseNames(context: context, catalog: catalog)
             let repairedVitalStrideEquipment = try syncVitalStrideEquipment(context: context, catalog: catalog)
+            let repairedMediaKeys = try syncCatalogMediaKeys(context: context, catalog: catalog)
             if storedVersion == catalog.version {
                 let presetDescriptor = FetchDescriptor<Exercise>(
                     predicate: #Predicate { $0.presetId != nil }
@@ -184,9 +210,10 @@ enum ExerciseSeeder {
                         && existingIDs == catalogIDs
                 }
                 if isSameVersionReady {
-                    if repairedCalfMuscles || repairedChineseNames || repairedVitalStrideEquipment {
+                    if repairedCalfMuscles || repairedChineseNames || repairedVitalStrideEquipment || repairedMediaKeys {
                         try save(context)
                     }
+                    userDefaults.set(catalogIDs.count, forKey: seedPresetCountKey)
                     logger.debug("Seed skipped: version \(catalog.version) unchanged")
                     return
                 }
@@ -214,6 +241,7 @@ enum ExerciseSeeder {
 
             try save(context)
             userDefaults.set(catalog.version, forKey: seedVersionKey)
+            userDefaults.set(catalogIDs.count, forKey: seedPresetCountKey)
 
             logger.info("Seed completed: version \(catalog.version), inserted \(insertedCount) exercises")
         } catch {
@@ -376,7 +404,7 @@ enum ExerciseSeeder {
                     continue
                 }
             }
-            if version == "6" || version == "7", !hasProtectedWorkoutSource,
+            if pruningCatalogVersions.contains(version), !hasProtectedWorkoutSource,
                exercise.nameZh == exercise.nameEn || exercise.nameZh.contains("в°") || exercise.nameEn.contains("в°") {
                 exercise.nameZh = dto.nameZh
             }
@@ -468,6 +496,37 @@ enum ExerciseSeeder {
                 continue
             }
             exercise.equipment = canonicalEquipment
+            changed = true
+        }
+        return changed
+    }
+
+    private static func syncCatalogMediaKeys(
+        context: ModelContext,
+        catalog: ExerciseCatalog
+    ) throws -> Bool {
+        guard mediaKeySyncVersions.contains(catalog.version) else { return false }
+
+        let mediaKeyByID = Dictionary(
+            catalog.exercises.compactMap { dto -> (String, String)? in
+                guard let mediaKey = dto.mediaKey, !mediaKey.isEmpty else { return nil }
+                return (dto.id, mediaKey)
+            },
+            uniquingKeysWith: { first, _ in first }
+        )
+        guard !mediaKeyByID.isEmpty else { return false }
+
+        let descriptor = FetchDescriptor<Exercise>(
+            predicate: #Predicate { $0.presetId != nil && $0.isCustom == false }
+        )
+        var changed = false
+        for exercise in try context.fetch(descriptor) {
+            guard exercise.mediaKey == nil,
+                  let presetID = exercise.presetId,
+                  let canonicalMediaKey = mediaKeyByID[presetID] else {
+                continue
+            }
+            exercise.mediaKey = canonicalMediaKey
             changed = true
         }
         return changed

@@ -2374,13 +2374,14 @@ private struct ExerciseCard: View, Equatable {
         .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
     }
 
-    // Media display point reserved for future authorized media assets. When
-    // `mediaKey` is nil (the current default for every seeded exercise), the
-    // ViewBuilder returns nothing — no placeholder frame, no image fetch.
     @ViewBuilder
     private var mediaPreview: some View {
-        if snapshot.mediaKey != nil {
-            EmptyView()
+        if let mediaKey = snapshot.mediaKey, !mediaKey.isEmpty {
+            ExerciseThumbnailView(
+                mediaKey: mediaKey,
+                size: 44,
+                cornerRadius: 10
+            )
         }
     }
 
@@ -2885,6 +2886,20 @@ struct PickerExerciseEditor: View {
     var body: some View {
         NavigationStack {
             Form {
+                if let mediaKey = exercise?.mediaKey, !mediaKey.isEmpty {
+                    Section {
+                        HStack {
+                            Spacer()
+                            ExerciseThumbnailView(
+                                mediaKey: mediaKey,
+                                size: 120,
+                                cornerRadius: 18
+                            )
+                            Spacer()
+                        }
+                        .listRowBackground(Color.clear)
+                    }
+                }
                 TextField(String(localized: "picker.name.en", comment: "English exercise name"), text: $nameEn)
                 TextField(String(localized: "picker.name.zh", comment: "Chinese exercise name"), text: $nameZh)
                 Picker(String(localized: "picker.muscle", comment: "Exercise muscle group"), selection: $muscleGroup) {

@@ -16,6 +16,21 @@ struct ExerciseSubstituteSheet: View {
         let name: String
         let muscleGroup: String
         let reason: String
+        let mediaKey: String?
+
+        init(
+            id: String,
+            name: String,
+            muscleGroup: String,
+            reason: String,
+            mediaKey: String? = nil
+        ) {
+            self.id = id
+            self.name = name
+            self.muscleGroup = muscleGroup
+            self.reason = reason
+            self.mediaKey = mediaKey
+        }
     }
 
     /// Deterministic view states the parent flips between.
@@ -300,15 +315,13 @@ private struct RecommendationCard: View {
     var body: some View {
         Button(action: onTap) {
             HStack(alignment: .center, spacing: 12) {
-                RoundedRectangle(cornerRadius: 10, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.14))
-                    .frame(width: 36, height: 36)
-                    .overlay {
-                        Image(systemName: "sparkles")
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                    }
-                    .accessibilityHidden(true)
+                ExerciseThumbnailView(
+                    mediaKey: recommendation.mediaKey,
+                    size: 40,
+                    cornerRadius: 10,
+                    fallbackSystemImage: "sparkles",
+                    fallbackTint: .accentColor
+                )
 
                 VStack(alignment: .leading, spacing: 6) {
                     HStack(alignment: .firstTextBaseline, spacing: 6) {
@@ -386,7 +399,8 @@ private struct RecommendationCard: View {
                 id: "incline-dumbbell-press",
                 name: String(localized: "上斜哑铃卧推", comment: ""),
                 muscleGroup: String(localized: "胸", comment: ""),
-                reason: String(localized: "同为胸大肌上部主导，无杠铃时可平替。", comment: "")
+                reason: String(localized: "同为胸大肌上部主导，无杠铃时可平替。", comment: ""),
+                mediaKey: "0314-ns0SIbU"
             ),
             ExerciseSubstituteSheet.Recommendation(
                 id: "machine-chest-press",

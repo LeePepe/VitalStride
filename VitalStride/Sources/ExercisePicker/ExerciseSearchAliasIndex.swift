@@ -1,10 +1,18 @@
 import Foundation
 import VitalModels
 
-/// Lightweight in-memory search alias index loaded from `exercises-catalog.json`.
+/// Lightweight in-memory search alias index loaded from `exercises-search-aliases.json`
+/// (with fallback compatibility for monolithic catalog JSON payloads).
 /// Avoids any SwiftData `Exercise` schema change while letting users search
 /// bilingual gym vocabulary (grips, attachments, equipment synonyms).
 struct ExerciseSearchAliasIndex: Sendable {
+    private struct SearchAliasesDTO: Decodable {
+        let version: String?
+        let equipmentKeywords: [String: [String]]?
+        let searchSynonymGroups: [[String]]?
+        let keywordsByPresetID: [String: [String]]?
+    }
+
     private let keywordsByPresetID: [String: [String]]
     private let equipmentKeywords: [Equipment: [String]]
     private let synonymMap: [String: [String]]
@@ -69,7 +77,42 @@ struct ExerciseSearchAliasIndex: Sendable {
         )
     }
 
+    init(aliasesData: Data) throws {
+        let dto = try JSONDecoder().decode(SearchAliasesDTO.self, from: aliasesData)
+
+        var byID: [String: [String]] = [:]
+        if let rawKeywords = dto.keywordsByPresetID {
+            byID.reserveCapacity(rawKeywords.count)
+            for (presetID, keywords) in rawKeywords where !keywords.isEmpty {
+                byID[presetID] = keywords
+            }
+        }
+
+        var byEquipment: [Equipment: [String]] = [:]
+        if let rawEquipmentKeywords = dto.equipmentKeywords {
+            for (rawKey, keywords) in rawEquipmentKeywords where !keywords.isEmpty {
+                if let equipment = Equipment(rawValue: rawKey) {
+                    byEquipment[equipment] = keywords
+                }
+            }
+        }
+
+        self.init(
+            keywordsByPresetID: byID,
+            equipmentKeywords: byEquipment,
+            synonymGroups: dto.searchSynonymGroups ?? []
+        )
+    }
+
     static func loadFromBundle(_ bundle: Bundle = .main) -> ExerciseSearchAliasIndex {
+        if let aliasesURL = bundle.url(
+            forResource: ExerciseSeeder.searchAliasesResourceName,
+            withExtension: "json"
+        ),
+           let aliasesData = try? Data(contentsOf: aliasesURL),
+           let index = try? ExerciseSearchAliasIndex(aliasesData: aliasesData) {
+            return index
+        }
         guard let url = bundle.url(
             forResource: ExerciseSeeder.catalogResourceName,
             withExtension: "json"

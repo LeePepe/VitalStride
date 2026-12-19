@@ -2242,7 +2242,8 @@ struct ActiveWorkoutView: View {
                         id: suggestion.exerciseId,
                         name: exercise.localizedName,
                         muscleGroup: muscleGroupDisplay,
-                        reason: suggestion.reason
+                        reason: suggestion.reason,
+                        mediaKey: exercise.mediaKey
                     )
                 )
             }
