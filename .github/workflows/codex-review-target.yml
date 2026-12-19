@@ -4,7 +4,7 @@ name: codex-review-target
 # the default branch; the job checks out the trusted base and reads the PR diff as data.
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
     branches: [main]
 
