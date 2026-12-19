@@ -36,6 +36,25 @@ enum ExerciseSeeder {
     static let seedMediaPresetIDsKey = "com.vitalstride.exerciseSeedMediaPresetIDs"
     static let seedMediaKeysByPresetIDKey = "com.vitalstride.exerciseSeedMediaKeysByPresetID"
     static let seedAppliedMediaKeysByStoreKey = "com.vitalstride.exerciseSeedAppliedMediaKeysByStore"
+    private static let retiredCatalogMediaKeysByPresetID: [String: Set<String>] = [
+        "550e8400-e29b-41d4-a716-446655440087": ["0979-9pa4H5m"],
+        "550e8400-e29b-41d4-a716-446655440088": ["0972-tZkGYZ9"],
+        "550e8400-e29b-41d4-a716-446655440094": ["1700-FS63wTN"],
+        "550e8400-e29b-41d4-a716-446655440106": ["0662-I4hDWkc"],
+        "550e8400-e29b-41d4-a716-446655440174": ["0162-u2X71Np"],
+        "550e8400-e29b-41d4-a716-446655440189": ["3543-wfotm7S"],
+        "550e8400-e29b-41d4-a716-446655440192": ["1410-py1HSzx"],
+        "550e8400-e29b-41d4-a716-446655440193": ["0710-7WaDzyL"],
+        "550e8400-e29b-41d4-a716-446655440244": ["3303-pQ0Mx1Z"],
+        "550e8400-e29b-41d4-a716-446655440246": ["1014-H6ETwO9"],
+        "550e8400-e29b-41d4-a716-446655440251": ["0979-9pa4H5m"],
+        "550e8400-e29b-41d4-a716-446655440274": ["0776-dG5Smob"],
+        "550e8400-e29b-41d4-a716-446655440278": ["0295-7Hg55JG"],
+        "550e8400-e29b-41d4-a716-446655440286": ["1374-iPm26QU"],
+        "550e8400-e29b-41d4-a716-446655440291": ["0521-b9kqlBy"],
+        "550e8400-e29b-41d4-a716-446655440293": ["0431-aXtJhlg"],
+        "550e8400-e29b-41d4-a716-446655440324": ["0710-7WaDzyL"],
+    ]
 
     enum SeedError: Error, Equatable {
         case duplicateExerciseID(String)
@@ -207,6 +226,9 @@ enum ExerciseSeeder {
         knownCatalogMediaKeys: Set<String>
     ) -> Bool {
         if appliedMediaKeysByPresetID[presetID] == mediaKey {
+            return true
+        }
+        if retiredCatalogMediaKeysByPresetID[presetID]?.contains(mediaKey) == true {
             return true
         }
         return knownCatalogMediaKeys.contains(mediaKey)

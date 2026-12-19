@@ -2432,6 +2432,7 @@ struct ExerciseSeederTests {
 
         let targetID = "550e8400-e29b-41d4-a716-446655440001"
         let original = try #require(try fetchExercise(presetId: targetID, context: context))
+        let originalModelID = original.persistentModelID
         #expect(original.mediaKey != nil)
 
         let duplicate = Exercise(
@@ -2441,16 +2442,19 @@ struct ExerciseSeederTests {
             equipment: original.equipment,
             isCustom: false,
             presetId: targetID,
-            mediaKey: "user-media"
+            mediaKey: "9999-CustomK"
         )
         context.insert(duplicate)
 
-        let originalLink = WorkoutExercise(order: 0, exercise: original)
-        let duplicateLink = WorkoutExercise(order: 1, exercise: duplicate)
+        // Give the catalog-media row strictly more references so it deterministically wins as survivor,
+        // forcing deduplication to migrate the catalog-shaped custom mediaKey from the deleted duplicate.
+        let originalLink1 = WorkoutExercise(order: 0, exercise: original)
+        let originalLink2 = WorkoutExercise(order: 1, exercise: original)
+        let duplicateLink = WorkoutExercise(order: 2, exercise: duplicate)
         let workout = Workout(
             type: .strength,
             startDate: .now,
-            exercises: [originalLink, duplicateLink]
+            exercises: [originalLink1, originalLink2, duplicateLink]
         )
         context.insert(workout)
 
@@ -2474,12 +2478,14 @@ struct ExerciseSeederTests {
         )
         #expect(matching.count == 1)
         let survivor = try #require(matching.first)
-        #expect(survivor.mediaKey == "user-media")
-        #expect(originalLink.exercise?.persistentModelID == survivor.persistentModelID)
-        #expect(duplicateLink.exercise?.persistentModelID == survivor.persistentModelID)
-        #expect((survivor.workoutExercises ?? []).count == 2)
-        #expect(originalTemplateLink.exercise?.persistentModelID == survivor.persistentModelID)
-        #expect(duplicateTemplateLink.exercise?.persistentModelID == survivor.persistentModelID)
+        #expect(survivor.persistentModelID == originalModelID)
+        #expect(survivor.mediaKey == "9999-CustomK")
+        #expect(originalLink1.exercise?.persistentModelID == originalModelID)
+        #expect(originalLink2.exercise?.persistentModelID == originalModelID)
+        #expect(duplicateLink.exercise?.persistentModelID == originalModelID)
+        #expect((survivor.workoutExercises ?? []).count == 3)
+        #expect(originalTemplateLink.exercise?.persistentModelID == originalModelID)
+        #expect(duplicateTemplateLink.exercise?.persistentModelID == originalModelID)
         #expect((survivor.templateExercises ?? []).count == 2)
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
     }
@@ -2537,6 +2543,43 @@ struct ExerciseSeederTests {
         #expect(repairedClassC.mediaKey == nil)
         #expect(preservedCustom.mediaKey == "user-media")
         #expect(preservedShapedCustom.mediaKey == "1234-Custom1")
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+    }
+
+    @Test("Legacy v8 candidate stamp without provenance clears retired historical mediaKey while preserving unknown catalog-shaped custom key")
+    func legacyV8CandidateWithoutProvenanceClearsRetiredMediaKeyAndPreservesCustomKey() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        // Simulate an earlier v8 candidate (e.g. 653fa89) that had seedVersionKey == "8"
+        // but never wrote seedAppliedMediaKeysByStoreKey provenance.
+        defaults.removeObject(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey)
+
+        // Hang Snatch (550e8400-e29b-41d4-a716-446655440274) previously held "0776-dG5Smob" before demotion to Class C.
+        let hangSnatchID = "550e8400-e29b-41d4-a716-446655440274"
+        let hangSnatch = try #require(try fetchExercise(presetId: hangSnatchID, context: context))
+        #expect(hangSnatch.mediaKey == nil)
+        hangSnatch.mediaKey = "0776-dG5Smob"
+
+        // Another preset with a user-defined key of the exact same 4-digit-alnum shape must be preserved.
+        let customTargetID = "550e8400-e29b-41d4-a716-446655440001"
+        let customTarget = try #require(try fetchExercise(presetId: customTargetID, context: context))
+        customTarget.mediaKey = "8888-UserImg"
+        try context.save()
+
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults)
+
+        let repairedHangSnatch = try #require(try fetchExercise(presetId: hangSnatchID, context: context))
+        let preservedCustom = try #require(try fetchExercise(presetId: customTargetID, context: context))
+        #expect(repairedHangSnatch.mediaKey == nil)
+        #expect(preservedCustom.mediaKey == "8888-UserImg")
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
     }
 
