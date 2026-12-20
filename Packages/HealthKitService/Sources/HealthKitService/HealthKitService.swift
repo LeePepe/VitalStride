@@ -485,17 +485,17 @@ public final class HealthKitService: Sendable {
         return !Task.isCancelled
     }
 
-    /// Probes every type in `types` and returns `true` only when all queries succeed without
-    /// error/cancellation AND at least one readable sample is returned from fresh HealthKit.
-    /// Because Apple HealthKit reports silent read revocation as empty success, this prevents
-    /// empty probe results from falsely authorizing exposure of unverified persisted L2 caches.
-    public func probeReadableSamplesExist(for types: Set<HealthSampleType>) async -> Bool {
+    /// Probes every type in `types` and returns `true` only when EVERY requested sample type
+    /// succeeds without error/cancellation AND returns at least one readable sample from fresh
+    /// HealthKit. Because Apple HealthKit reports silent read revocation as empty success,
+    /// requiring per-type readable samples prevents a single unrelated granted type (e.g., steps)
+    /// from authorizing exposure of unverified persisted L2 caches for other types (e.g., HRV/sleep).
+    public func probeAllReadableSamplesExist(for types: Set<HealthSampleType>) async -> Bool {
         guard type(of: healthStore).isHealthDataAvailable, !types.isEmpty else { return false }
         let window = HKQuery.predicateForSamples(
             withStart: Date(timeIntervalSinceNow: -30 * 24 * 3600),
             end: Date()
         )
-        var sawAnySample = false
         for sampleType in types {
             if Task.isCancelled {
                 return false
@@ -507,14 +507,14 @@ public final class HealthKitService: Sendable {
                     anchor: nil,
                     limit: 1
                 )
-                if !result.samples.isEmpty {
-                    sawAnySample = true
+                if result.samples.isEmpty {
+                    return false
                 }
             } catch {
                 return false
             }
         }
-        return !Task.isCancelled && sawAnySample
+        return !Task.isCancelled
     }
 
     public func probeAvailableTypes(from types: Set<HealthSampleType>) async -> Set<HealthSampleType> {

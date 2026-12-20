@@ -89,9 +89,7 @@ struct OverviewView: View {
                     sleepOverviewState.resetForAuthorizationRevoked()
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
-                    if !hasWorkoutData {
-                        return
-                    }
+                    return
                 } else {
                     await sleepOverviewState.load(
                         cache: healthDataCache,
@@ -166,9 +164,7 @@ struct OverviewView: View {
                     sleepOverviewState.resetForAuthorizationRevoked()
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
-                    if !hasWorkoutData {
-                        return
-                    }
+                    return
                 } else if isForegroundRevalidation {
                     await sleepOverviewState.revalidateOnForeground(
                         cache: healthDataCache,

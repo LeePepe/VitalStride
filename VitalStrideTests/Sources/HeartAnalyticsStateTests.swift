@@ -1,7 +1,9 @@
 import Foundation
 import HealthKit
 import HealthKitService
+import SwiftData
 import Testing
+import VitalModels
 @testable import VitalStride
 
 private actor RecordingHeartDataProvider: HealthDataProviding {
@@ -682,9 +684,8 @@ struct HeartAnalyticsStateTests {
         let postMidnightSampleStart = Self.makeDate(year: 2026, month: 7, day: 15, hour: 0, calendar: calendar)
             .addingTimeInterval(30 * 60)
 
-        final class IntervalSleepProbe: SampleExistenceProbing, @unchecked Sendable {
+        struct IntervalSleepProbe: SampleExistenceProbing, Sendable {
             let sampleStart: Date
-            init(sampleStart: Date) { self.sampleStart = sampleStart }
 
             func hasSamples(for sampleType: HealthSampleType, onLocalDay dayStart: Date, calendar: Calendar) async throws -> Bool {
                 let start = calendar.startOfDay(for: dayStart)
@@ -769,5 +770,75 @@ struct HeartAnalyticsStateTests {
         )
         #expect(verified == false)
         #expect(await cache.isHydrationVerified == false)
+    }
+
+    @Test("Persisted L2 inventory read failure fails closed without opening unverified L2")
+    @MainActor
+    func persistedInventoryReadFailureFailsClosed() async {
+        let suiteName = "vitalstride.test.inventory-fail-closed.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        actor FailingInventoryPersistence: HealthCachePersisting {
+            struct InventoryReadError: Error {}
+            func loadAll() async throws -> [PersistedCacheEntry] { throw InventoryReadError() }
+            func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+            func upsert(_ entry: PersistedCacheEntry) async throws {}
+            func deleteAll() async throws {}
+            func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+            func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+            func deleteAvailableTypes() async throws {}
+        }
+
+        let mockStore = MockHealthStore()
+        mockStore.authorizationRequestStatus = .unnecessary
+        let service = HealthKitService(
+            healthStore: mockStore,
+            deviceIdentifier: "test-inventory-fail-closed"
+        )
+        let cache = HealthDataCache(
+            dataProvider: service,
+            persistence: FailingInventoryPersistence(),
+            sampleExistenceProber: service,
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "inventory-fail-closed",
+            requireHydrationVerification: true
+        )
+
+        let coordinator = HealthRevocationCoordinator()
+        let verified = await coordinator.verifyAndHydrateOnLaunch(
+            cache: cache,
+            service: service,
+            hydrateTypes: [.heartRateVariabilitySDNN]
+        )
+        #expect(verified == false)
+        #expect(await cache.isHydrationVerified == false)
+    }
+
+    @Test("Indeterminate access hides in-memory overview insights without deleting persisted disk cache")
+    @MainActor
+    func indeterminateAccessHidesInMemoryInsightsWithoutDeletingDiskCache() async throws {
+        let schema = Schema([OverviewInsightCache.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = ModelContext(container)
+        let cached = OverviewInsightCache(
+            contentJSON: "[]",
+            generatedAt: Date(),
+            expiresAt: Date(timeIntervalSinceNow: 3_600)
+        )
+        context.insert(cached)
+        try context.save()
+
+        let state = OverviewDynamicState()
+        state.resetInMemoryForIndeterminateAccess()
+
+        if case .fallback = state.layoutState {
+            // Expected: unverified health insights hidden in memory.
+        } else {
+            Issue.record("Expected layoutState == .fallback after indeterminate access reset")
+        }
+
+        let remaining = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(remaining.count == 1)
     }
 }

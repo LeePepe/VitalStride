@@ -188,7 +188,9 @@ struct AuthorizationRevocationHandlerTests {
         #expect(await cache.cachedTypes().isEmpty)
 
         // Once verified, hydrate loads L2 into L1
-        await cache.setHydrationVerified(true)
+        let currentEpoch = await cache.currentPurgeEpoch
+        let accepted = await cache.setHydrationVerified(true, expectedPurgeEpoch: currentEpoch)
+        #expect(accepted)
         await cache.hydrate()
         #expect(await cache.cachedTypes().contains(.restingHeartRate))
     }

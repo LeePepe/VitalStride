@@ -235,8 +235,8 @@ public actor HealthDataCache {
     /// intervening revocation could be overwritten by a stale verification result.
     @discardableResult
     public func setHydrationVerified(
-        _ verified: Bool,
-        expectedPurgeEpoch: UInt64? = nil
+        _ verified: Bool = true,
+        expectedPurgeEpoch: UInt64
     ) -> Bool {
         if !verified {
             hydrationVerified = false
@@ -246,25 +246,55 @@ public actor HealthDataCache {
             hydrationVerified = false
             return false
         }
-        if let expectedPurgeEpoch, expectedPurgeEpoch != purgeEpoch {
+        guard expectedPurgeEpoch == purgeEpoch else {
             return false
         }
         hydrationVerified = true
         return true
     }
 
-    /// Returns `true` when L2 persistence currently holds any cached entries.
-    /// Used by cold-start verification to avoid blindly opening L2 when no observed-day
-    /// metadata has been recorded yet (e.g., upgraded installs with pre-existing L2 cache).
-    public func hasPersistedEntries() async -> Bool {
-        guard let persistence else { return false }
-        if let entries = try? await persistence.loadAll(), !entries.isEmpty {
-            return true
+    /// Explicitly clears `hydrationVerified` without requiring an epoch check.
+    public func resetHydrationVerification() {
+        hydrationVerified = false
+    }
+
+    /// Result of inspecting persisted L2 cache inventory on disk.
+    /// Distinguishes an empty store, concrete persisted sample types, and unknown/failed reads
+    /// so cold-start verification can fail closed when disk state is unreadable.
+    public enum PersistedInventoryState: Sendable, Equatable {
+        case empty
+        case populated(Set<HealthSampleType>)
+        case unknown
+    }
+
+    /// Returns the exact set of sample types currently stored in L2 persistence.
+    /// Returns `.unknown` when persistence inspection throws or contains unrecognized sample types
+    /// so callers fail closed instead of opening unverified disk caches.
+    public func persistedInventoryState() async -> PersistedInventoryState {
+        guard let persistence else { return .empty }
+        do {
+            let entries = try await persistence.loadAll()
+            let available = try await persistence.loadAvailableTypes()
+            var sampleTypes: Set<HealthSampleType> = []
+            for entry in entries {
+                guard let parsed = HealthSampleType(rawValue: entry.sampleType) else {
+                    return .unknown
+                }
+                sampleTypes.insert(parsed)
+            }
+            if let available {
+                for rawValue in available.typeRawValues {
+                    guard let parsed = HealthSampleType(rawValue: rawValue) else {
+                        return .unknown
+                    }
+                    sampleTypes.insert(parsed)
+                }
+            }
+            return sampleTypes.isEmpty ? .empty : .populated(sampleTypes)
+        } catch {
+            logger.error("healthkit_cache_inventory_read_failed")
+            return .unknown
         }
-        if let available = try? await persistence.loadAvailableTypes(), !available.typeRawValues.isEmpty {
-            return true
-        }
-        return false
     }
 
     // MARK: - Non-Numeric Comparable Observation Evidence (Cold-Start / Foreground Recovery)

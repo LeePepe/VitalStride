@@ -126,7 +126,7 @@ final class HealthRevocationCoordinator {
         defer { isColdStartVerificationInFlight = false }
 
         isVerificationComplete = false
-        await cache.setHydrationVerified(false)
+        await cache.resetHydrationVerification()
 
         if await cache.isPersistencePurgePending {
             let purged = await triggerRevocation(
@@ -151,7 +151,7 @@ final class HealthRevocationCoordinator {
             calendar: calendar
         )
         guard !Task.isCancelled else {
-            await cache.setHydrationVerified(false)
+            await cache.resetHydrationVerification()
             isVerificationComplete = false
             return false
         }
@@ -162,7 +162,7 @@ final class HealthRevocationCoordinator {
                   !(await cache.isPersistencePurgePending),
                   !Task.isCancelled
             else {
-                await cache.setHydrationVerified(false)
+                await cache.resetHydrationVerification()
                 isVerificationComplete = false
                 return false
             }
@@ -171,13 +171,13 @@ final class HealthRevocationCoordinator {
                 expectedPurgeEpoch: capturedCachePurgeEpoch
             )
             guard accepted, capturedEpoch == revocationEpoch, !Task.isCancelled else {
-                await cache.setHydrationVerified(false)
+                await cache.resetHydrationVerification()
                 isVerificationComplete = false
                 return false
             }
             await cache.hydrate(types: hydrateTypes)
             guard capturedEpoch == revocationEpoch, !Task.isCancelled else {
-                await cache.setHydrationVerified(false)
+                await cache.resetHydrationVerification()
                 isVerificationComplete = false
                 return false
             }
@@ -192,7 +192,7 @@ final class HealthRevocationCoordinator {
             isVerificationComplete = true
             return false
         case .indeterminate:
-            await cache.setHydrationVerified(false)
+            await cache.resetHydrationVerification()
             isVerificationComplete = false
             return false
         }
@@ -230,18 +230,22 @@ final class HealthRevocationCoordinator {
             candidates = Array(observedDays)
         }
         if candidates.isEmpty {
-            // If L2 already holds persisted entries from a prior version without observed-day
-            // metadata, empty HealthKit success cannot prove authorization because silent read
-            // revocation also returns empty arrays with no error. Require at least one readable
-            // sample from fresh HealthKit before permitting L2 hydration.
-            if await cache.hasPersistedEntries() {
-                let probeScope = types ?? fallbackProbeTypes
-                guard !probeScope.isEmpty else { return .indeterminate }
-                let readableSamplesExist = await service.probeReadableSamplesExist(for: probeScope)
+            // Inspect the exact persisted L2 inventory on disk.
+            // - `.unknown`: persistence inspection failed or contained unrecognized types -> fail closed.
+            // - `.populated(persistedTypes)`: require EVERY persisted sample type to return at least
+            //   one readable sample from fresh HealthKit before permitting L2 hydration (so a single
+            //   unrelated granted type such as steps can never unlock unverified HRV/sleep L2).
+            // - `.empty`: no persisted L2 entries exist to expose.
+            switch await cache.persistedInventoryState() {
+            case .empty:
+                return .verified
+            case .unknown:
+                return .indeterminate
+            case .populated(let persistedTypes):
+                let allReadable = await service.probeAllReadableSamplesExist(for: persistedTypes)
                 guard !Task.isCancelled else { return .indeterminate }
-                return readableSamplesExist ? .verified : .indeterminate
+                return allReadable ? .verified : .indeterminate
             }
-            return .verified
         }
 
         for (sampleType, observedDayStart) in candidates {
@@ -280,11 +284,17 @@ final class HealthRevocationCoordinator {
             if sampleType == .sleepAnalysis {
                 // Cover both calendar-day startDate metadata and legacy 18:00 night-anchor
                 // metadata (`nightDate` on day D with post-midnight sleep starting on day D+1
-                // before 18:00) so post-midnight sleep never triggers a false disappearance purge.
+                // before 18:00) using wall-clock calendar arithmetic so 25h fall-back DST days
+                // still end at local 18:00 on day D+1 rather than 17:00.
                 let windowStart = calendar.startOfDay(for: observedDayStart)
                 let nextDayStart = calendar.date(byAdding: .day, value: 1, to: windowStart)
                     ?? windowStart.addingTimeInterval(86_400)
-                let windowEnd = calendar.date(byAdding: .hour, value: 18, to: nextDayStart)
+                let windowEnd = calendar.date(
+                    bySettingHour: 18,
+                    minute: 0,
+                    second: 0,
+                    of: nextDayStart
+                )
                     ?? nextDayStart.addingTimeInterval(18 * 3_600)
                 stillExists = try await cache.hasSamples(
                     for: .sleepAnalysis,
@@ -407,7 +417,7 @@ final class HealthRevocationCoordinator {
             )
             return false
         case .indeterminate:
-            await cache.setHydrationVerified(false)
+            await cache.resetHydrationVerification()
             isVerificationComplete = false
             return false
         case .verified:
@@ -421,14 +431,14 @@ final class HealthRevocationCoordinator {
                   capturedEpoch == revocationEpoch,
                   !(await cache.isPersistencePurgePending)
             else {
-                await cache.setHydrationVerified(false)
+                await cache.resetHydrationVerification()
                 isVerificationComplete = false
                 return false
             }
             if !hasAccess {
                 // Do not purge on probe failure alone because `probeReadAccess` returns `false`
                 // on transient query errors; keep L2 unverified and require re-verification.
-                await cache.setHydrationVerified(false)
+                await cache.resetHydrationVerification()
                 isVerificationComplete = false
                 return false
             }
@@ -437,7 +447,7 @@ final class HealthRevocationCoordinator {
                 expectedPurgeEpoch: capturedCachePurgeEpoch
             )
             guard accepted, capturedEpoch == revocationEpoch, !Task.isCancelled else {
-                await cache.setHydrationVerified(false)
+                await cache.resetHydrationVerification()
                 isVerificationComplete = false
                 return false
             }
