@@ -1009,7 +1009,7 @@ struct HeartAnalyticsStateTests {
         #expect(remaining.isEmpty)
     }
 
-    @Test("Revocation during active overview sub-load blocks holistic/dynamic phase and stays in fallback")
+    @Test("Production overview orchestration blocks holistic/dynamic and enters fallback on mid-flight revocation")
     @MainActor
     func revocationDuringActiveOverviewSubLoadBlocksHolisticAndDynamicAndStaysFallback() async throws {
         let suiteName = "vitalstride.test.overview-subload-revocation.\(UUID().uuidString)"
@@ -1034,7 +1034,9 @@ struct HeartAnalyticsStateTests {
         let snapshotState = HealthSnapshotState()
         snapshotState.isAuthorized = true
 
+        var revocationHandlerCalled = false
         let token = coordinator.registerHandler { _ in
+            revocationHandlerCalled = true
             snapshotState.resetForAuthorizationRevoked()
             dynamicState.resetForAuthorizationRevoked(container: container)
             dynamicState.enterWorkoutOnlyFallback()
@@ -1049,20 +1051,38 @@ struct HeartAnalyticsStateTests {
             stateKeyPrefix: "subload-revocation"
         )
 
-        // Simulate revocation triggered mid-flight during sleepOverviewState / heartOverviewState sub-load.
-        _ = await coordinator.triggerRevocation(
-            cache: cache,
-            service: service,
-            reason: "subload_revocation"
+        var holisticCalled = false
+        var dynamicCalled = false
+        var blockedFallbackCalled = false
+
+        await OverviewView.runPostSnapshotPhases(
+            startEpoch: startEpoch,
+            currentEpoch: { coordinator.revocationEpoch },
+            isAuthorized: { snapshotState.isAuthorized },
+            onBlockedByRevocation: {
+                blockedFallbackCalled = true
+                dynamicState.enterWorkoutOnlyFallback()
+            },
+            runSubLoads: {
+                await Task.yield()
+                _ = await coordinator.triggerRevocation(
+                    cache: cache,
+                    service: service,
+                    reason: "subload_revocation"
+                )
+            },
+            runHolistic: {
+                holisticCalled = true
+            },
+            runDynamic: {
+                dynamicCalled = true
+            }
         )
 
-        let shouldProceed = OverviewView.shouldProceedToHolisticAndDynamic(
-            isCancelled: false,
-            startEpoch: startEpoch,
-            currentEpoch: coordinator.revocationEpoch,
-            snapshotIsAuthorized: snapshotState.isAuthorized
-        )
-        #expect(shouldProceed == false)
+        #expect(revocationHandlerCalled == true)
+        #expect(blockedFallbackCalled == true)
+        #expect(holisticCalled == false)
+        #expect(dynamicCalled == false)
         #expect(coordinator.revocationEpoch > startEpoch)
 
         if case .fallback = dynamicState.layoutState {
@@ -1073,5 +1093,63 @@ struct HeartAnalyticsStateTests {
 
         let remaining = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
         #expect(remaining.isEmpty)
+    }
+
+    @Test("Cancelled overview task exits without mutating shared dynamicState into fallback")
+    @MainActor
+    func cancelledOverviewTaskDoesNotOverwriteSharedStateWithFallback() async {
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let startEpoch = coordinator.revocationEpoch
+        let dynamicState = OverviewDynamicState()
+        let snapshotState = HealthSnapshotState()
+        snapshotState.isAuthorized = true
+
+        var subLoadStarted: CheckedContinuation<Void, Never>?
+        var releaseSubLoad: CheckedContinuation<Void, Never>?
+        var blockedFallbackCalled = false
+        var holisticCalled = false
+        var dynamicCalled = false
+
+        let task = Task { @MainActor in
+            await OverviewView.runPostSnapshotPhases(
+                startEpoch: startEpoch,
+                currentEpoch: { coordinator.revocationEpoch },
+                isAuthorized: { snapshotState.isAuthorized },
+                onBlockedByRevocation: {
+                    blockedFallbackCalled = true
+                    dynamicState.enterWorkoutOnlyFallback()
+                },
+                runSubLoads: {
+                    subLoadStarted?.resume()
+                    subLoadStarted = nil
+                    await withCheckedContinuation { continuation in
+                        releaseSubLoad = continuation
+                    }
+                },
+                runHolistic: {
+                    holisticCalled = true
+                },
+                runDynamic: {
+                    dynamicCalled = true
+                }
+            )
+        }
+
+        await withCheckedContinuation { continuation in
+            subLoadStarted = continuation
+        }
+        task.cancel()
+        releaseSubLoad?.resume()
+        releaseSubLoad = nil
+        await task.value
+
+        #expect(blockedFallbackCalled == false)
+        #expect(holisticCalled == false)
+        #expect(dynamicCalled == false)
+        if case .loading = dynamicState.layoutState {
+            // Expected: cancelled stale task leaves shared dynamicState untouched.
+        } else {
+            Issue.record("Expected cancelled task to leave dynamicState.layoutState untouched (.loading)")
+        }
     }
 }

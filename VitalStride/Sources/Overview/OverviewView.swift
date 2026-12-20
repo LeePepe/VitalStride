@@ -95,66 +95,49 @@ struct OverviewView: View {
                     holisticState.markEmpty()
                     return
                 } else {
-                    await sleepOverviewState.load(
-                        cache: healthDataCache,
-                        service: healthKitService,
-                        coordinator: revocationCoordinator,
-                        window: .sevenDays,
-                        forceRefresh: true
+                    await Self.runPostSnapshotPhases(
+                        startEpoch: startEpoch,
+                        currentEpoch: { revocationCoordinator?.revocationEpoch },
+                        isAuthorized: { snapshotState.isAuthorized },
+                        onBlockedByRevocation: {
+                            if hasWorkoutData {
+                                dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                            }
+                        },
+                        runSubLoads: {
+                            await sleepOverviewState.load(
+                                cache: healthDataCache,
+                                service: healthKitService,
+                                coordinator: revocationCoordinator,
+                                window: .sevenDays,
+                                forceRefresh: true
+                            )
+                            await heartOverviewState.load(
+                                cache: healthDataCache,
+                                service: healthKitService,
+                                coordinator: revocationCoordinator,
+                                window: .sevenDays,
+                                forceRefresh: true
+                            )
+                        },
+                        runHolistic: {
+                            let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
+                            await holisticState.load(
+                                cache: healthDataCache,
+                                workouts: recentWorkouts,
+                                forceRefresh: true,
+                                instinctSnapshot: instinctSnapshot
+                            )
+                        },
+                        runDynamic: {
+                            await dynamicState.refresh(
+                                container: modelContext.container,
+                                snapshot: snapshotState.snapshot,
+                                workouts: recentWorkouts
+                            )
+                        }
                     )
-                    await heartOverviewState.load(
-                        cache: healthDataCache,
-                        service: healthKitService,
-                        coordinator: revocationCoordinator,
-                        window: .sevenDays,
-                        forceRefresh: true
-                    )
                 }
-                guard Self.shouldProceedToHolisticAndDynamic(
-                    isCancelled: Task.isCancelled,
-                    startEpoch: startEpoch,
-                    currentEpoch: revocationCoordinator?.revocationEpoch,
-                    snapshotIsAuthorized: snapshotState.isAuthorized
-                ) else {
-                    if hasWorkoutData {
-                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
-                    }
-                    return
-                }
-                let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
-                guard Self.shouldProceedToHolisticAndDynamic(
-                    isCancelled: Task.isCancelled,
-                    startEpoch: startEpoch,
-                    currentEpoch: revocationCoordinator?.revocationEpoch,
-                    snapshotIsAuthorized: snapshotState.isAuthorized
-                ) else {
-                    if hasWorkoutData {
-                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
-                    }
-                    return
-                }
-                await holisticState.load(
-                    cache: healthDataCache,
-                    workouts: recentWorkouts,
-                    forceRefresh: true,
-                    instinctSnapshot: instinctSnapshot
-                )
-                guard Self.shouldProceedToHolisticAndDynamic(
-                    isCancelled: Task.isCancelled,
-                    startEpoch: startEpoch,
-                    currentEpoch: revocationCoordinator?.revocationEpoch,
-                    snapshotIsAuthorized: snapshotState.isAuthorized
-                ) else {
-                    if hasWorkoutData {
-                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
-                    }
-                    return
-                }
-                await dynamicState.refresh(
-                    container: modelContext.container,
-                    snapshot: snapshotState.snapshot,
-                    workouts: recentWorkouts
-                )
             }
             .task(id: authCheckRevision) {
                 let startEpoch = revocationCoordinator?.revocationEpoch
@@ -214,78 +197,63 @@ struct OverviewView: View {
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                     return
-                } else if isForegroundRevalidation {
-                    await sleepOverviewState.revalidateOnForeground(
-                        cache: healthDataCache,
-                        service: healthKitService,
-                        coordinator: revocationCoordinator,
-                        window: .sevenDays
-                    )
-                    await heartOverviewState.revalidateOnForeground(
-                        cache: healthDataCache,
-                        service: healthKitService,
-                        coordinator: revocationCoordinator,
-                        window: .sevenDays
-                    )
                 } else {
-                    await sleepOverviewState.load(
-                        cache: healthDataCache,
-                        service: healthKitService,
-                        coordinator: revocationCoordinator,
-                        window: .sevenDays
+                    await Self.runPostSnapshotPhases(
+                        startEpoch: startEpoch,
+                        currentEpoch: { revocationCoordinator?.revocationEpoch },
+                        isAuthorized: { snapshotState.isAuthorized },
+                        onBlockedByRevocation: {
+                            if hasWorkoutData {
+                                dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                            }
+                        },
+                        runSubLoads: {
+                            if isForegroundRevalidation {
+                                await sleepOverviewState.revalidateOnForeground(
+                                    cache: healthDataCache,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator,
+                                    window: .sevenDays
+                                )
+                                await heartOverviewState.revalidateOnForeground(
+                                    cache: healthDataCache,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator,
+                                    window: .sevenDays
+                                )
+                            } else {
+                                await sleepOverviewState.load(
+                                    cache: healthDataCache,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator,
+                                    window: .sevenDays
+                                )
+                                await heartOverviewState.load(
+                                    cache: healthDataCache,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator,
+                                    window: .sevenDays
+                                )
+                            }
+                        },
+                        runHolistic: {
+                            let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
+                            await holisticState.load(
+                                cache: healthDataCache,
+                                workouts: recentWorkouts,
+                                forceRefresh: isForegroundRevalidation,
+                                instinctSnapshot: instinctSnapshot
+                            )
+                        },
+                        runDynamic: {
+                            await dynamicState.loadInitial(
+                                container: modelContext.container,
+                                snapshot: snapshotState.snapshot,
+                                workouts: recentWorkouts
+                            )
+                        }
                     )
-                    await heartOverviewState.load(
-                        cache: healthDataCache,
-                        service: healthKitService,
-                        coordinator: revocationCoordinator,
-                        window: .sevenDays
-                    )
                 }
-                guard Self.shouldProceedToHolisticAndDynamic(
-                    isCancelled: Task.isCancelled,
-                    startEpoch: startEpoch,
-                    currentEpoch: revocationCoordinator?.revocationEpoch,
-                    snapshotIsAuthorized: snapshotState.isAuthorized
-                ) else {
-                    if hasWorkoutData {
-                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
-                    }
-                    return
-                }
-                let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
-                guard Self.shouldProceedToHolisticAndDynamic(
-                    isCancelled: Task.isCancelled,
-                    startEpoch: startEpoch,
-                    currentEpoch: revocationCoordinator?.revocationEpoch,
-                    snapshotIsAuthorized: snapshotState.isAuthorized
-                ) else {
-                    if hasWorkoutData {
-                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
-                    }
-                    return
-                }
-                await holisticState.load(
-                    cache: healthDataCache,
-                    workouts: recentWorkouts,
-                    forceRefresh: isForegroundRevalidation,
-                    instinctSnapshot: instinctSnapshot
-                )
-                guard Self.shouldProceedToHolisticAndDynamic(
-                    isCancelled: Task.isCancelled,
-                    startEpoch: startEpoch,
-                    currentEpoch: revocationCoordinator?.revocationEpoch,
-                    snapshotIsAuthorized: snapshotState.isAuthorized
-                ) else {
-                    if hasWorkoutData {
-                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
-                    }
-                    return
-                }
-                await dynamicState.loadInitial(
-                    container: modelContext.container,
-                    snapshot: snapshotState.snapshot,
-                    workouts: recentWorkouts
-                )
             }
             .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
                 authCheckRevision &+= 1
@@ -411,6 +379,44 @@ struct OverviewView: View {
             return false
         }
         return true
+    }
+
+    /// Shared production orchestration for post-snapshot overview phases used by both `.task` and `.refreshable`.
+    /// - Cancellation (`Task.isCancelled`) returns immediately without mutating any shared state.
+    /// - Revocation or loss of authorization invokes `onBlockedByRevocation` and skips `runHolistic` and `runDynamic`.
+    @MainActor
+    static func runPostSnapshotPhases(
+        startEpoch: UInt64?,
+        currentEpoch: () -> UInt64?,
+        isAuthorized: () -> Bool,
+        onBlockedByRevocation: () -> Void,
+        runSubLoads: () async -> Void,
+        runHolistic: () async -> Void,
+        runDynamic: () async -> Void
+    ) async {
+        await runSubLoads()
+        guard !Task.isCancelled else { return }
+        guard shouldProceedToHolisticAndDynamic(
+            isCancelled: false,
+            startEpoch: startEpoch,
+            currentEpoch: currentEpoch(),
+            snapshotIsAuthorized: isAuthorized()
+        ) else {
+            onBlockedByRevocation()
+            return
+        }
+        await runHolistic()
+        guard !Task.isCancelled else { return }
+        guard shouldProceedToHolisticAndDynamic(
+            isCancelled: false,
+            startEpoch: startEpoch,
+            currentEpoch: currentEpoch(),
+            snapshotIsAuthorized: isAuthorized()
+        ) else {
+            onBlockedByRevocation()
+            return
+        }
+        await runDynamic()
     }
 
     @ViewBuilder
