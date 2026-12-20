@@ -51,8 +51,9 @@ final class SleepAnalyticsState {
 
     private let calculator = SleepAnalyticsCalculator()
     private let logger = Logger(subsystem: "com.vitalstride", category: "SleepAnalytics")
-    private var hasUnpurgedSleepData = false
-    private var isForegroundRevalidationPending = false
+    private(set) var hasUnpurgedSleepData = false
+    private(set) var isForegroundRevalidationPending = false
+    private var isRevalidatingInFlight = false
 
     init(selectedWindow: SleepAnalyticsWindow = .sevenDays) {
         self.selectedWindow = selectedWindow
@@ -115,14 +116,17 @@ final class SleepAnalyticsState {
         }
     }
 
-    func resetForAuthorizationRevoked() {
+    func resetForAuthorizationRevoked(persistencePurgeSucceeded: Bool = true) {
         loadGeneration &+= 1
         isRefreshing = false
         loadedWindow = nil
         failedWindow = nil
         selectedNightDate = nil
-        hasUnpurgedSleepData = false
+        if persistencePurgeSucceeded {
+            hasUnpurgedSleepData = false
+        }
         isForegroundRevalidationPending = false
+        isRevalidatingInFlight = false
         loadState = .empty
     }
 
@@ -160,6 +164,11 @@ final class SleepAnalyticsState {
         calendar: Calendar = .current
     ) async {
         let activeWindow = window ?? selectedWindow
+        if !revalidatingAuthorization && isRevalidatingInFlight {
+            // Do not allow a normal load to preempt or cancel an active foreground revalidation.
+            selectedWindow = activeWindow
+            return
+        }
         selectedWindow = activeWindow
         loadGeneration &+= 1
         let generation = loadGeneration
@@ -178,17 +187,23 @@ final class SleepAnalyticsState {
             // while live HealthKit authorization and fresh samples are being verified.
             loadState = .loading
             isRefreshing = false
+            isRevalidatingInFlight = true
         } else if hasPopulatedData {
             isRefreshing = true
         } else {
             loadState = .loading
         }
+        defer {
+            if effectiveRevalidating && generation == loadGeneration {
+                isRevalidatingInFlight = false
+            }
+        }
 
         if let service {
-            let authorized = await Self.verifySleepReadAccess(cache: cache, service: service)
+            let (authorized, purgeSucceeded) = await Self.verifySleepReadAccess(cache: cache, service: service)
             guard !Task.isCancelled, generation == loadGeneration else { return }
             if !authorized {
-                resetForAuthorizationRevoked()
+                resetForAuthorizationRevoked(persistencePurgeSucceeded: purgeSucceeded)
                 await onSilentRevocationPurged?()
                 logger.info("auth_revoked_cleared window_days=\(activeWindow.days)")
                 return
@@ -217,10 +232,10 @@ final class SleepAnalyticsState {
             // with no error. If fresh revalidation returns zero sleep samples after previously
             // displaying cached sleep data, purge L1/L2 caches and anchors immediately.
             if shouldForceRefresh, sleepPoints.isEmpty, hasUnpurgedSleepData {
-                await cache.handleAuthorizationRevoked()
+                let purgeSucceeded = await cache.purgeAllReturningSuccess()
                 service?.clearAllAnchors()
                 guard !Task.isCancelled, generation == loadGeneration else { return }
-                resetForAuthorizationRevoked()
+                resetForAuthorizationRevoked(persistencePurgeSucceeded: purgeSucceeded)
                 await onSilentRevocationPurged?()
                 logger.info("silent_revocation_purged window_days=\(activeWindow.days)")
                 return
@@ -326,21 +341,21 @@ final class SleepAnalyticsState {
     private nonisolated static func verifySleepReadAccess(
         cache: HealthDataCache,
         service: HealthKitService
-    ) async -> Bool {
+    ) async -> (authorized: Bool, purgeSucceeded: Bool) {
         do {
             let status = try await service.authorizationStatus()
             if status == .unnecessary {
                 let hasReadAccess = await service.probeReadAccess(for: [.sleepAnalysis])
                 if hasReadAccess {
-                    return true
+                    return (true, true)
                 }
             }
         } catch {
             // Fall through to revocation cleanup.
         }
-        await cache.handleAuthorizationRevoked()
+        let purgeSucceeded = await cache.purgeAllReturningSuccess()
         service.clearAllAnchors()
-        return false
+        return (false, purgeSucceeded)
     }
 
     private nonisolated static func fetchOptionalPoints(

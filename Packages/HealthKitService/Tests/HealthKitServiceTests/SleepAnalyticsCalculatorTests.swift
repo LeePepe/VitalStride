@@ -499,6 +499,7 @@ struct SleepAnalyticsCalculatorTests {
 
         let sleepPoints = [
             sleepPoint(start: onset, end: wake, stage: .asleepCore),
+            sleepPoint(start: wake, end: napStart, stage: .awake),
             sleepPoint(start: napStart, end: napEnd, stage: .asleepCore)
         ]
         let hrPoints = [

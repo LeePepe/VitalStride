@@ -343,13 +343,21 @@ public actor HealthDataCache {
     // MARK: - Authorization
 
     public func handleAuthorizationRevoked() async {
+        _ = await purgeAllReturningSuccess()
+    }
+
+    /// Clears L1 caches, L2 persistence, and registered revocation handlers, returning `true`
+    /// only when L2 persistence deletion and all revocation handlers succeeded without error.
+    public func purgeAllReturningSuccess() async -> Bool {
         invalidateAll()
+        var allSucceeded = true
         if let persistence {
             do {
                 try await persistence.deleteAll()
                 try await persistence.deleteAvailableTypes()
                 logger.info("authorization revoked — cache and persistence cleared")
             } catch {
+                allSucceeded = false
                 logger.error("authorization revoked — cache cleared but persistence deleteAll failed: \(error)")
             }
         } else {
@@ -364,9 +372,11 @@ public actor HealthDataCache {
             do {
                 try await handler.purgeOnAuthorizationRevoked()
             } catch {
+                allSucceeded = false
                 logger.error("authorization revoked — revocation handler #\(index) purge failed category=\(String(describing: type(of: error)), privacy: .public)")
             }
         }
+        return allSucceeded
     }
 
     public func handleAuthorizationRevoked(

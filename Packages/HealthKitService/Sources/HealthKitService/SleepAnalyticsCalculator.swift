@@ -276,7 +276,8 @@ public struct SleepAnalyticsCalculator: Sendable {
                 nightDate: nightDate,
                 points: nightPoints,
                 heartRatePoints: validHR,
-                hrvPoints: validHRV
+                hrvPoints: validHRV,
+                calendar: calendar
             )
         }
     }
@@ -570,7 +571,8 @@ public struct SleepAnalyticsCalculator: Sendable {
         nightDate: Date,
         points: [HealthDataPoint],
         heartRatePoints: [HealthDataPoint],
-        hrvPoints: [HealthDataPoint]
+        hrvPoints: [HealthDataPoint],
+        calendar: Calendar
     ) -> SleepNightAnalytics? {
         func rawIntervals(matching predicate: (SleepStage?) -> Bool) -> [(start: Date, end: Date)] {
             points.compactMap { point in
@@ -600,7 +602,6 @@ public struct SleepAnalyticsCalculator: Sendable {
         let coreMerged = SleepArchitectureAnalyzer.mergeIntervals(coreOnly + unspecifiedRemaining)
 
         let inBedMerged = SleepArchitectureAnalyzer.mergeIntervals(rawIntervals { $0 == .inBed })
-        let bridgingIntervals = SleepArchitectureAnalyzer.mergeIntervals(inBedMerged + awakeMerged)
 
         let asleepSegments = (deepMerged + remMerged + coreMerged).sorted { lhs, rhs in
             if lhs.start != rhs.start { return lhs.start < rhs.start }
@@ -608,7 +609,9 @@ public struct SleepAnalyticsCalculator: Sendable {
         }
         let episodes = Self.partitionSleepEpisodes(
             from: asleepSegments,
-            bridgingIntervals: bridgingIntervals
+            inBedMerged: inBedMerged,
+            awakeMerged: awakeMerged,
+            calendar: calendar
         )
         guard let principalIndex = Self.selectPrincipalEpisodeIndex(from: episodes) else {
             return nil
@@ -765,12 +768,18 @@ public struct SleepAnalyticsCalculator: Sendable {
     }
 
     /// Groups asleep segments into contiguous episodes. A gap `>= episodeSplitGap` splits into
-    /// a new episode unless the entire gap is continuously bridged by merged `inBed` or explicit
-    /// `awake` intervals (indicating a prolonged mid-night awakening rather than an unrecorded
-    /// out-of-bed daytime period before a later nap).
+    /// a new episode unless:
+    /// 1. The entire gap is continuously bridged by a merged `inBed` interval (prolonged mid-night
+    ///    awakening while staying in bed); OR
+    /// 2. When no `inBed` covers the gap, explicit continuous `awake` samples bridge a gap `< 3h`
+    ///    that resumes into overnight sleep (next segment starts before 09:00 local time, or lasts
+    ///    `>= 2h` outside the afternoon 11:00–18:00 window), distinguishing mid-night awakenings
+    ///    recorded without `inBed` from daytime out-of-bed awake periods before an afternoon nap.
     private static func partitionSleepEpisodes(
         from sortedAsleepSegments: [(start: Date, end: Date)],
-        bridgingIntervals: [(start: Date, end: Date)]
+        inBedMerged: [(start: Date, end: Date)],
+        awakeMerged: [(start: Date, end: Date)],
+        calendar: Calendar
     ) -> [(start: Date, end: Date, asleepDuration: TimeInterval)] {
         guard !sortedAsleepSegments.isEmpty else { return [] }
         let merged = SleepArchitectureAnalyzer.mergeIntervals(sortedAsleepSegments)
@@ -783,10 +792,27 @@ public struct SleepAnalyticsCalculator: Sendable {
 
         for segment in merged.dropFirst() {
             let gap = segment.start.timeIntervalSince(currentEnd)
-            let bridgedByInBedOrAwake = bridgingIntervals.contains { interval in
+            let bridgedByInBed = inBedMerged.contains { interval in
                 interval.start <= currentEnd && interval.end >= segment.start
             }
-            if gap >= episodeSplitGap && !bridgedByInBedOrAwake {
+            let bridgedByOvernightAwake: Bool
+            if !bridgedByInBed && gap < (3 * 3_600) {
+                let coveredByAwake = awakeMerged.contains { interval in
+                    interval.start <= currentEnd && interval.end >= segment.start
+                }
+                if coveredByAwake {
+                    let nextHour = calendar.component(.hour, from: segment.start)
+                    let nextDuration = segment.end.timeIntervalSince(segment.start)
+                    let isEarlyMorningReturn = nextHour < 9
+                    let isSubstantialNonAfternoonSleep = nextDuration >= (2 * 3_600) && !(11..<18).contains(nextHour)
+                    bridgedByOvernightAwake = isEarlyMorningReturn || isSubstantialNonAfternoonSleep
+                } else {
+                    bridgedByOvernightAwake = false
+                }
+            } else {
+                bridgedByOvernightAwake = false
+            }
+            if gap >= episodeSplitGap && !bridgedByInBed && !bridgedByOvernightAwake {
                 episodes.append((start: currentStart, end: currentEnd, asleepDuration: currentDuration))
                 currentStart = segment.start
                 currentEnd = segment.end

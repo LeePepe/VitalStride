@@ -1,7 +1,10 @@
+import AIService
 import Foundation
 import HealthKit
 import HealthKitService
+import SwiftData
 import Testing
+import VitalModels
 @testable import VitalStride
 
 private actor ControlledSleepDataProvider: HealthDataProviding {
@@ -484,6 +487,153 @@ struct SleepAnalyticsStateTests {
         #expect(snapshotState.isAuthorized == false)
         #expect(snapshotState.snapshot.lastNightSleep == nil)
         #expect(snapshotState.hasAnyHealthData == false)
+
+        // Even if a subsequent probe succeeds with empty data (silent read revocation),
+        // HealthSnapshotState must stay unauthorized until real readable data appears.
+        let emptyProvider = ControlledSleepDataProvider { _, _ in [] }
+        let emptyCache = HealthDataCache(dataProvider: emptyProvider)
+        await snapshotState.load(cache: emptyCache, service: service, forceRefresh: true)
+        #expect(snapshotState.isAuthorized == false)
+        #expect(snapshotState.hasAnyHealthData == false)
+    }
+
+    @MainActor
+    @Test("Cancelled normal load does not cancel active foreground revalidation or clear pending flag")
+    func cancelledNormalLoadDoesNotLoseForegroundRevalidation() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            if await revokedFlag.isRevoked {
+                try? await Task.sleep(for: .milliseconds(35))
+                return []
+            }
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        var purgeCount = 0
+        state.onSilentRevocationPurged = { purgeCount += 1 }
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.observedCount == 3)
+
+        await revokedFlag.setRevoked(true)
+        let revalidationTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+        let cancelledNormalLoad = Task {
+            await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        cancelledNormalLoad.cancel()
+        await cancelledNormalLoad.value
+        await revalidationTask.value
+
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(purgeCount == 1)
+    }
+
+    @MainActor
+    @Test("Persistence deletion failure during silent revocation keeps hasUnpurgedSleepData true for retry")
+    func persistenceDeleteFailureRetainsUnpurgedFlagForRetry() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            return await revokedFlag.isRevoked ? [] : points
+        }
+        let persistence = FailingDeletePersistenceActor()
+        let cache = HealthDataCache(dataProvider: provider, persistence: persistence)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.hasUnpurgedSleepData == true)
+
+        await revokedFlag.setRevoked(true)
+        await persistence.setShouldFailDelete(true)
+        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadState == .empty)
+        #expect(state.hasUnpurgedSleepData == true)
+        #expect(await persistence.deleteAttempts == 1)
+
+        // Next foreground revalidation retries the purge and clears the flag once persistence succeeds.
+        await persistence.setShouldFailDelete(false)
+        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadState == .empty)
+        #expect(state.hasUnpurgedSleepData == false)
+        #expect(await persistence.deleteAttempts == 2)
+    }
+
+    @MainActor
+    @Test("HolisticDashboardState generation guard blocks late in-flight load after markEmpty")
+    func holisticDashboardGenerationGuardBlocksLateWriteAfterMarkEmpty() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            if type == .sleepAnalysis {
+                try? await Task.sleep(for: .milliseconds(40))
+                return points
+            }
+            return []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let holisticState = HolisticDashboardState(
+            configuration: UserAIModelConfiguration(provider: .deterministicFallback)
+        )
+
+        let inFlightLoad = Task {
+            await holisticState.load(cache: cache, workouts: [], forceRefresh: true, generatedAt: asOf)
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        holisticState.markEmpty()
+        await inFlightLoad.value
+
+        #expect(holisticState.loadState == .empty)
+        #expect(holisticState.report == nil)
+        #expect(holisticState.snapshot == nil)
+    }
+
+    @MainActor
+    @Test("OverviewDynamicState generation guard blocks stale background result after resetForAuthorizationRevoked")
+    func overviewDynamicStateGenerationGuardBlocksStaleWriteAfterRevocation() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: OverviewInsightCache.self, configurations: config)
+        let dynamicState = OverviewDynamicState()
+        let staleGeneration = dynamicState.loadGeneration
+
+        dynamicState.resetForAuthorizationRevoked()
+
+        let staleResponse = AIAnalysisResponse(
+            headline: "Stale headline",
+            insights: [
+                OverviewInsight(
+                    key: "stale-sleep",
+                    cardType: "metric",
+                    cardSize: "medium",
+                    title: "Stale Sleep",
+                    content: "Old summary"
+                )
+            ]
+        )
+        dynamicState.applyBackgroundRefreshResult(
+            staleResponse,
+            container: container,
+            expectedGeneration: staleGeneration
+        )
+
+        #expect(dynamicState.pendingResponse == nil)
+        if case .loading = dynamicState.layoutState {
+            // Expected: stale background result did not overwrite reset layoutState.
+        } else {
+            Issue.record("Expected layoutState to remain .loading after stale background refresh")
+        }
     }
 
     @MainActor
@@ -530,4 +680,27 @@ private actor RevocationFlagActor {
     func setRevoked(_ newValue: Bool) {
         isRevoked = newValue
     }
+}
+
+private actor FailingDeletePersistenceActor: HealthCachePersisting {
+    private struct DeleteFailure: Error {}
+    private var shouldFailDelete = false
+    private(set) var deleteAttempts = 0
+
+    func setShouldFailDelete(_ fail: Bool) {
+        shouldFailDelete = fail
+    }
+
+    func loadAll() async throws -> [PersistedCacheEntry] { [] }
+    func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+    func upsert(_ entry: PersistedCacheEntry) async throws {}
+    func deleteAll() async throws {
+        deleteAttempts += 1
+        if shouldFailDelete {
+            throw DeleteFailure()
+        }
+    }
+    func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+    func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+    func deleteAvailableTypes() async throws {}
 }

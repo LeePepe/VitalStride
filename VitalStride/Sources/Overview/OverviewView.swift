@@ -402,6 +402,7 @@ final class HealthSnapshotState {
     var isLoading = true
     private(set) var hasCompletedInitialLoad = false
     private(set) var loadGeneration: UInt64 = 0
+    private(set) var awaitingReadableDataAfterRevocation = false
     var isAuthorized = false
     var snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
 
@@ -409,6 +410,7 @@ final class HealthSnapshotState {
 
     func resetForAuthorizationRevoked() {
         loadGeneration &+= 1
+        awaitingReadableDataAfterRevocation = true
         isAuthorized = false
         snapshot = HealthSnapshotData(
             todaySteps: nil,
@@ -461,6 +463,19 @@ final class HealthSnapshotState {
 
         let data = await Self.fetchAllHealthData(cache: cache, forceRefresh: forceRefresh)
         guard !Task.isCancelled, generation == loadGeneration else { return }
+        if awaitingReadableDataAfterRevocation {
+            if data.hasAnyData {
+                awaitingReadableDataAfterRevocation = false
+            } else {
+                // After silent read revocation, Apple HealthKit probes still succeed with empty
+                // results. Keep `isAuthorized = false` until at least one readable sample returns.
+                isAuthorized = false
+                snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
+                isLoading = false
+                hasCompletedInitialLoad = true
+                return
+            }
+        }
         snapshot = data
         isLoading = false
         hasCompletedInitialLoad = true
