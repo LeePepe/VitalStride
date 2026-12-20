@@ -571,6 +571,86 @@ struct SleepAnalyticsStateTests {
     }
 
     @MainActor
+    @Test("External resetForAuthorizationRevoked preserves failed persistence purge retry flag by default")
+    func externalResetPreservesFailedPurgeRetryFlag() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            return await revokedFlag.isRevoked ? [] : points
+        }
+        let persistence = FailingDeletePersistenceActor()
+        let cache = HealthDataCache(dataProvider: provider, persistence: persistence)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await revokedFlag.setRevoked(true)
+        await persistence.setShouldFailDelete(true)
+        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.hasUnpurgedSleepData == true)
+
+        // External memory-only reset must not clear the retry flag.
+        state.resetForAuthorizationRevoked()
+        #expect(state.loadState == .empty)
+        #expect(state.hasUnpurgedSleepData == true)
+    }
+
+    @MainActor
+    @Test("Switching window during foreground revalidation preserves and loads the newly selected window")
+    func windowSwitchDuringForegroundRevalidationLoadsNewWindow() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [10, 15, 18, 19], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            try? await Task.sleep(for: .milliseconds(35))
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        let revalidationTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        await state.load(cache: cache, window: .thirtyDays, asOf: asOf, calendar: calendar)
+        await revalidationTask.value
+
+        #expect(state.selectedWindow == .thirtyDays)
+        #expect(state.loadedWindow == .thirtyDays)
+        #expect(state.windowAnalytics?.windowDays == 30)
+        #expect(state.isForegroundRevalidationPending == false)
+    }
+
+    @MainActor
+    @Test("HealthSnapshotState does not set isAuthorized early if cancelled mid-probe")
+    func healthSnapshotStateDoesNotPrematurelyAuthorizeWhenCancelled() async {
+        let mockStore = MockHealthStore()
+        mockStore.authorizationRequestStatus = .unnecessary
+        let defaults = UserDefaults(suiteName: "SleepAnalyticsCancelProbe_\(UUID().uuidString)") ?? .standard
+        let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
+        let service = HealthKitService(healthStore: mockStore, anchorStore: anchors, deviceIdentifier: "test")
+        let provider = ControlledSleepDataProvider { _, _ in
+            try? await Task.sleep(for: .milliseconds(80))
+            return []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let snapshotState = HealthSnapshotState()
+        snapshotState.resetForAuthorizationRevoked()
+
+        let task = Task {
+            await snapshotState.load(cache: cache, service: service, forceRefresh: true)
+        }
+        try? await Task.sleep(for: .milliseconds(15))
+        task.cancel()
+        await task.value
+
+        #expect(snapshotState.isAuthorized == false)
+    }
+
+    @MainActor
     @Test("HolisticDashboardState generation guard blocks late in-flight load after markEmpty")
     func holisticDashboardGenerationGuardBlocksLateWriteAfterMarkEmpty() async {
         let calendar = makeCalendar()
@@ -609,6 +689,20 @@ struct SleepAnalyticsStateTests {
         let staleGeneration = dynamicState.loadGeneration
 
         dynamicState.resetForAuthorizationRevoked()
+
+        // Seed persisted OverviewInsightCache and verify resetForAuthorizationRevoked deletes it.
+        let context = ModelContext(container)
+        context.insert(
+            OverviewInsightCache(
+                contentJSON: "[]",
+                generatedAt: Date(),
+                expiresAt: Date().addingTimeInterval(3600)
+            )
+        )
+        try context.save()
+        dynamicState.resetForAuthorizationRevoked(container: container)
+        let remaining = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(remaining.isEmpty)
 
         let staleResponse = AIAnalysisResponse(
             headline: "Stale headline",

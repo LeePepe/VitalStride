@@ -49,6 +49,13 @@ struct SleepConsistencyChart: View {
         return lower...upper
     }
 
+    private var xDomain: ClosedRange<Date> {
+        let first = analytics.calendarDays.first?.nightDate ?? analytics.anchorEndNight
+        let last = analytics.calendarDays.last?.nightDate ?? analytics.anchorEndNight
+        let paddedEnd = Calendar.current.date(byAdding: .day, value: 1, to: last) ?? last
+        return first...paddedEnd
+    }
+
     var body: some View {
         Card {
             SectionHeader(
@@ -90,6 +97,7 @@ struct SleepConsistencyChart: View {
                         .cornerRadius(4)
                     }
                 }
+                .chartXScale(domain: xDomain)
                 .chartYScale(domain: yDomain)
                 .chartYAxis {
                     AxisMarks(values: .stride(by: 3)) { value in

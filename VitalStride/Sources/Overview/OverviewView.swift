@@ -72,7 +72,7 @@ struct OverviewView: View {
             .refreshable {
                 await snapshotState.load(cache: healthDataCache, service: healthKitService, forceRefresh: true)
                 guard snapshotState.isAuthorized || hasWorkoutData else {
-                    dynamicState.resetForAuthorizationRevoked()
+                    dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     holisticState.markEmpty()
                     sleepOverviewState.resetForAuthorizationRevoked()
                     return
@@ -104,7 +104,7 @@ struct OverviewView: View {
                 dynamicState.signalStore = signalStore
                 sleepOverviewState.onSilentRevocationPurged = {
                     snapshotState.resetForAuthorizationRevoked()
-                    dynamicState.resetForAuthorizationRevoked()
+                    dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     holisticState.markEmpty()
                 }
                 let isForegroundRevalidation = authCheckRevision > 0
@@ -114,7 +114,7 @@ struct OverviewView: View {
                     forceRefresh: isForegroundRevalidation
                 )
                 if !snapshotState.isAuthorized {
-                    dynamicState.resetForAuthorizationRevoked()
+                    dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     sleepOverviewState.resetForAuthorizationRevoked()
                     if !hasWorkoutData {
                         holisticState.markEmpty()
@@ -427,6 +427,7 @@ final class HealthSnapshotState {
         loadGeneration &+= 1
         let generation = loadGeneration
         isLoading = true
+        var probeAuthorized = false
         do {
             let status = try await service.authorizationStatus()
             guard !Task.isCancelled, generation == loadGeneration else { return }
@@ -434,27 +435,25 @@ final class HealthSnapshotState {
                 let hasReadAccess = await service.probeReadAccess(for: HealthSampleType.overviewTypes)
                 guard !Task.isCancelled, generation == loadGeneration else { return }
                 if hasReadAccess {
-                    isAuthorized = true
+                    probeAuthorized = true
                 } else {
                     await cache.handleAuthorizationRevoked()
                     service.clearAllAnchors()
                     guard !Task.isCancelled, generation == loadGeneration else { return }
-                    isAuthorized = false
                 }
             } else {
                 await cache.handleAuthorizationRevoked()
                 service.clearAllAnchors()
                 guard !Task.isCancelled, generation == loadGeneration else { return }
-                isAuthorized = false
             }
         } catch {
             await cache.handleAuthorizationRevoked()
             service.clearAllAnchors()
             guard !Task.isCancelled, generation == loadGeneration else { return }
-            isAuthorized = false
         }
 
-        guard isAuthorized else {
+        guard probeAuthorized else {
+            isAuthorized = false
             snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
             isLoading = false
             hasCompletedInitialLoad = true
@@ -476,6 +475,7 @@ final class HealthSnapshotState {
                 return
             }
         }
+        isAuthorized = true
         snapshot = data
         isLoading = false
         hasCompletedInitialLoad = true

@@ -493,6 +493,7 @@ struct SleepDetailView: View {
     }
 
     private func stackedTrendCard(analytics: SleepWindowAnalytics) -> some View {
+        let hasObservedNights = analytics.observedCount > 0
         let avgEfficiency = Int((analytics.averageEfficiency * 100).rounded())
         let targetHours = analytics.debt.targetDuration / 3_600.0
         let targetMetCount = analytics.targetMetCount
@@ -505,18 +506,20 @@ struct SleepDetailView: View {
                     icon: "chart.bar.fill"
                 )
                 Spacer(minLength: Space.xs)
-                StatusPill(
-                    String(
-                        localized: "sleep_efficiency_pill",
-                        defaultValue: "\(avgEfficiency)% eff.",
-                        comment: "Average sleep efficiency pill"
-                    ),
-                    tone: avgEfficiency >= 85 ? .success : .primary
-                )
+                if hasObservedNights {
+                    StatusPill(
+                        String(
+                            localized: "sleep_efficiency_pill",
+                            defaultValue: "\(avgEfficiency)% eff.",
+                            comment: "Average sleep efficiency pill"
+                        ),
+                        tone: avgEfficiency >= 85 ? .success : .primary
+                    )
+                }
             }
 
             HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                Text(SleepAnalyticsFormatter.duration(analytics.averageTotalSleep))
+                Text(hasObservedNights ? SleepAnalyticsFormatter.duration(analytics.averageTotalSleep) : "--")
                     .font(TypeScale.display)
                     .foregroundStyle(theme.neutrals.text1)
                 Text(

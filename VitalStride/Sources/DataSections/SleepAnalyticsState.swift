@@ -54,6 +54,7 @@ final class SleepAnalyticsState {
     private(set) var hasUnpurgedSleepData = false
     private(set) var isForegroundRevalidationPending = false
     private var isRevalidatingInFlight = false
+    private var pendingRevalidationWindow: SleepAnalyticsWindow?
 
     init(selectedWindow: SleepAnalyticsWindow = .sevenDays) {
         self.selectedWindow = selectedWindow
@@ -116,7 +117,7 @@ final class SleepAnalyticsState {
         }
     }
 
-    func resetForAuthorizationRevoked(persistencePurgeSucceeded: Bool = true) {
+    func resetForAuthorizationRevoked(persistencePurgeSucceeded: Bool = false) {
         loadGeneration &+= 1
         isRefreshing = false
         loadedWindow = nil
@@ -127,6 +128,7 @@ final class SleepAnalyticsState {
         }
         isForegroundRevalidationPending = false
         isRevalidatingInFlight = false
+        pendingRevalidationWindow = nil
         loadState = .empty
     }
 
@@ -165,8 +167,11 @@ final class SleepAnalyticsState {
     ) async {
         let activeWindow = window ?? selectedWindow
         if !revalidatingAuthorization && isRevalidatingInFlight {
-            // Do not allow a normal load to preempt or cancel an active foreground revalidation.
+            // Preserve the user's newly selected window while letting the active foreground
+            // revalidation complete without preemption; the active revalidation will re-run
+            // for this window once authorization is confirmed.
             selectedWindow = activeWindow
+            pendingRevalidationWindow = activeWindow
             return
         }
         selectedWindow = activeWindow
@@ -196,6 +201,9 @@ final class SleepAnalyticsState {
         defer {
             if effectiveRevalidating && generation == loadGeneration {
                 isRevalidatingInFlight = false
+                if pendingRevalidationWindow == activeWindow {
+                    pendingRevalidationWindow = nil
+                }
             }
         }
 
@@ -287,6 +295,24 @@ final class SleepAnalyticsState {
             }
             failedWindow = nil
             isRefreshing = false
+
+            if effectiveRevalidating,
+               let followUpWindow = pendingRevalidationWindow,
+               followUpWindow != activeWindow {
+                pendingRevalidationWindow = nil
+                isRevalidatingInFlight = false
+                await load(
+                    cache: cache,
+                    service: service,
+                    window: followUpWindow,
+                    targetDuration: targetDuration,
+                    forceRefresh: forceRefresh,
+                    revalidatingAuthorization: false,
+                    asOf: asOf,
+                    calendar: calendar
+                )
+                return
+            }
 
             let elapsed = ContinuousClock.now - startClock
             let ms = elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000

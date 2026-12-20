@@ -27,10 +27,14 @@ final class OverviewDynamicState {
     }
 
     private var isBackgroundRefreshing = false
+    private var activeContainer: ModelContainer?
 
     func loadInitial(container: ModelContainer, snapshot: HealthSnapshotData, workouts: [Workout]) async {
         loadGeneration &+= 1
         let generation = loadGeneration
+        activeContainer = container
+        isRefreshing = false
+        isBackgroundRefreshing = false
         recentMuscleGroupCounts = Self.computeMuscleGroupCounts(from: workouts)
         let cacheResult = readCache(container: container)
 
@@ -67,7 +71,9 @@ final class OverviewDynamicState {
         guard !isRefreshing else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
+        activeContainer = container
         isRefreshing = true
+        isBackgroundRefreshing = false
         defer {
             if generation == loadGeneration {
                 isRefreshing = false
@@ -86,8 +92,12 @@ final class OverviewDynamicState {
             let router = AIRouterFactory.makeDefault(zhipuAPIKey: apiKey, signalSink: signalStore)
             let provider = RouterBackedProvider(router: router, kind: AICallSite.overviewInsights.kind)
             let service = AIAnalysisService(modelContainer: container, provider: provider)
-            let response = try await service.generateInsights(context: context, forceRefresh: true)
-            guard !Task.isCancelled, generation == loadGeneration else { return }
+            let response = try await service.generateInsights(context: context, forceRefresh: true, skipCache: true)
+            guard !Task.isCancelled, generation == loadGeneration else {
+                deleteInsightsCache(container: container)
+                return
+            }
+            writeInsightsCache(response: response, container: container)
 
             let elapsed = ContinuousClock.now - start
             let ms = elapsed.components.seconds * 1000
@@ -128,7 +138,7 @@ final class OverviewDynamicState {
         pendingResponse = nil
     }
 
-    func resetForAuthorizationRevoked() {
+    func resetForAuthorizationRevoked(container: ModelContainer? = nil) {
         loadGeneration &+= 1
         isRefreshing = false
         isBackgroundRefreshing = false
@@ -136,6 +146,9 @@ final class OverviewDynamicState {
         pendingResponse = nil
         refreshErrorType = nil
         showRefreshError = false
+        if let targetContainer = container ?? activeContainer {
+            deleteInsightsCache(container: targetContainer)
+        }
     }
 
     func applyBackgroundRefreshResult(_ response: AIAnalysisResponse, container: ModelContainer) {
@@ -177,8 +190,12 @@ final class OverviewDynamicState {
             let router = AIRouterFactory.makeDefault(zhipuAPIKey: apiKey, signalSink: signalStore)
             let provider = RouterBackedProvider(router: router, kind: AICallSite.overviewInsights.kind)
             let service = AIAnalysisService(modelContainer: container, provider: provider)
-            let response = try await service.generateInsights(context: context)
-            guard !Task.isCancelled, generation == loadGeneration else { return }
+            let response = try await service.generateInsights(context: context, skipCache: true)
+            guard !Task.isCancelled, generation == loadGeneration else {
+                deleteInsightsCache(container: container)
+                return
+            }
+            writeInsightsCache(response: response, container: container)
 
             let elapsed = ContinuousClock.now - start
             let ms = elapsed.components.seconds * 1000
@@ -325,6 +342,21 @@ final class OverviewDynamicState {
             context.insert(entry)
         }
         try? context.save()
+    }
+
+    private func deleteInsightsCache(container: ModelContainer) {
+        let context = ModelContext(container)
+        let descriptor = FetchDescriptor<OverviewInsightCache>()
+        if let entries = try? context.fetch(descriptor), !entries.isEmpty {
+            for entry in entries {
+                context.delete(entry)
+            }
+            do {
+                try context.save()
+            } catch {
+                logger.error("overview_cache_delete_failed")
+            }
+        }
     }
 
     func buildContext(snapshot: HealthSnapshotData, workouts: [Workout]) -> OverviewContext {
