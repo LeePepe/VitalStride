@@ -37,7 +37,7 @@ final class HealthRevocationCoordinator {
 
     private var handlers: [CleanupToken: CleanupHandler] = [:]
     private var activeRevocationTask: Task<Bool, Never>?
-    private var activeColdStartTask: Task<Bool, Never>?
+    private var isColdStartVerificationInFlight = false
     private let logger = Logger(subsystem: "com.vitalstride", category: "HealthRevocation")
 
     init(initiallyVerified: Bool = false) {
@@ -119,59 +119,74 @@ final class HealthRevocationCoordinator {
         hydrateTypes: Set<HealthSampleType> = HealthSampleType.overviewTypes,
         calendar: Calendar = .current
     ) async -> Bool {
-        if let activeColdStartTask {
-            return await activeColdStartTask.value
+        if isColdStartVerificationInFlight {
+            return isVerificationComplete
         }
+        isColdStartVerificationInFlight = true
+        defer { isColdStartVerificationInFlight = false }
 
-        let task = Task<Bool, Never> { @MainActor [weak self] in
-            guard let self else { return false }
-            self.isVerificationComplete = false
-            await cache.setHydrationVerified(false)
+        isVerificationComplete = false
+        await cache.setHydrationVerified(false)
 
-            if await cache.isPersistencePurgePending {
-                let purged = await self.triggerRevocation(
-                    cache: cache,
-                    service: service,
-                    reason: "pending_purge_retry"
-                )
-                if !purged {
-                    return false
-                }
-            }
-
-            let outcome = await self.verifyComparableAccess(
+        if await cache.isPersistencePurgePending {
+            let purged = await triggerRevocation(
                 cache: cache,
                 service: service,
-                types: nil,
-                calendar: calendar
+                reason: "pending_purge_retry"
             )
-            guard !Task.isCancelled else { return false }
-
-            switch outcome {
-            case .verified:
-                await cache.setHydrationVerified(true)
-                await cache.hydrate(types: hydrateTypes)
-                self.isVerificationComplete = true
-                return true
-            case .revoked:
-                _ = await self.triggerRevocation(
-                    cache: cache,
-                    service: service,
-                    reason: "launch_comparable_disappearance"
-                )
-                self.isVerificationComplete = true
-                return false
-            case .indeterminate:
-                await cache.setHydrationVerified(false)
-                self.isVerificationComplete = false
+            if !purged {
                 return false
             }
         }
 
-        activeColdStartTask = task
-        let verified = await task.value
-        activeColdStartTask = nil
-        return verified
+        guard !Task.isCancelled else { return false }
+        let capturedEpoch = revocationEpoch
+
+        let outcome = await verifyComparableAccess(
+            cache: cache,
+            service: service,
+            types: nil,
+            fallbackProbeTypes: hydrateTypes,
+            calendar: calendar
+        )
+        guard !Task.isCancelled else {
+            await cache.setHydrationVerified(false)
+            isVerificationComplete = false
+            return false
+        }
+
+        switch outcome {
+        case .verified:
+            guard capturedEpoch == revocationEpoch,
+                  !(await cache.isPersistencePurgePending),
+                  !Task.isCancelled
+            else {
+                await cache.setHydrationVerified(false)
+                isVerificationComplete = false
+                return false
+            }
+            await cache.setHydrationVerified(true)
+            await cache.hydrate(types: hydrateTypes)
+            guard capturedEpoch == revocationEpoch, !Task.isCancelled else {
+                await cache.setHydrationVerified(false)
+                isVerificationComplete = false
+                return false
+            }
+            isVerificationComplete = true
+            return true
+        case .revoked:
+            _ = await triggerRevocation(
+                cache: cache,
+                service: service,
+                reason: "launch_comparable_disappearance"
+            )
+            isVerificationComplete = true
+            return false
+        case .indeterminate:
+            await cache.setHydrationVerified(false)
+            isVerificationComplete = false
+            return false
+        }
     }
 
     /// Re-verifies authorization and all previously recorded comparable observation days
@@ -182,6 +197,7 @@ final class HealthRevocationCoordinator {
         cache: HealthDataCache,
         service: HealthKitService,
         types: Set<HealthSampleType>? = nil,
+        fallbackProbeTypes: Set<HealthSampleType> = HealthSampleType.overviewTypes,
         calendar: Calendar = .current
     ) async -> VerificationOutcome {
         do {
@@ -204,7 +220,19 @@ final class HealthRevocationCoordinator {
         } else {
             candidates = Array(observedDays)
         }
-        guard !candidates.isEmpty else { return .verified }
+        if candidates.isEmpty {
+            // If L2 already holds persisted entries from a prior version without observed-day
+            // metadata, require a fresh read-access probe across all fallback types before
+            // permitting L2 hydration instead of blindly trusting unverified disk state.
+            if await cache.hasPersistedEntries() {
+                let probeScope = types ?? fallbackProbeTypes
+                guard !probeScope.isEmpty else { return .indeterminate }
+                let allAccessible = await service.probeAllReadAccess(for: probeScope)
+                guard !Task.isCancelled else { return .indeterminate }
+                return allAccessible ? .verified : .indeterminate
+            }
+            return .verified
+        }
 
         for (sampleType, observedDayStart) in candidates {
             let probe = await probeObservedDay(
@@ -276,6 +304,7 @@ final class HealthRevocationCoordinator {
         freshPoints: [HealthDataPoint],
         queriedInterval: DateInterval,
         cache: HealthDataCache,
+        asOf: Date? = nil,
         calendar: Calendar = .current
     ) async -> SampleProbeResult {
         if !freshPoints.isEmpty {
@@ -286,8 +315,9 @@ final class HealthRevocationCoordinator {
         }
         let observedStart = calendar.startOfDay(for: lastObservedDay)
         let observedEnd = calendar.date(byAdding: .day, value: 1, to: observedStart) ?? observedStart
-        let overlaps = observedStart < queriedInterval.end && observedEnd > queriedInterval.start
-        return overlaps ? .comparableEmpty : .incomparableEmpty
+        let requiredEnd = asOf.map { min(observedEnd, $0) } ?? observedEnd
+        let fullyCovers = queriedInterval.start <= observedStart && queriedInterval.end >= requiredEnd
+        return fullyCovers ? .comparableEmpty : .incomparableEmpty
     }
 
     /// Evaluates whether fresh HealthKit results for a given sample type represent a
@@ -297,6 +327,7 @@ final class HealthRevocationCoordinator {
         freshPoints: [HealthDataPoint],
         queriedInterval: DateInterval,
         cache: HealthDataCache,
+        asOf: Date? = nil,
         calendar: Calendar = .current
     ) async -> Bool {
         await classifyFreshFetchResult(
@@ -304,6 +335,7 @@ final class HealthRevocationCoordinator {
             freshPoints: freshPoints,
             queriedInterval: queriedInterval,
             cache: cache,
+            asOf: asOf,
             calendar: calendar
         ) == .comparableEmpty
     }
@@ -329,10 +361,14 @@ final class HealthRevocationCoordinator {
             }
         }
 
+        guard !Task.isCancelled else { return false }
+        let capturedEpoch = revocationEpoch
+
         let outcome = await verifyComparableAccess(
             cache: cache,
             service: service,
             types: nil,
+            fallbackProbeTypes: probeScope,
             calendar: calendar
         )
         switch outcome {
@@ -349,9 +385,15 @@ final class HealthRevocationCoordinator {
             return false
         case .verified:
             let cachedTypes = await cache.cachedTypes()
-            let accessProbeTypes = cachedTypes.isEmpty ? probeScope : cachedTypes
-            let hasAccess = await service.probeReadAccess(for: accessProbeTypes)
-            guard !Task.isCancelled else {
+            let observedTypes = Set(await cache.allObservedDays().keys)
+            let accessProbeTypes = cachedTypes.union(observedTypes).isEmpty
+                ? probeScope
+                : cachedTypes.union(observedTypes)
+            let hasAccess = await service.probeAllReadAccess(for: accessProbeTypes)
+            guard !Task.isCancelled,
+                  capturedEpoch == revocationEpoch,
+                  !(await cache.isPersistencePurgePending)
+            else {
                 await cache.setHydrationVerified(false)
                 isVerificationComplete = false
                 return false

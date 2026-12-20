@@ -82,10 +82,8 @@ final class HolisticDashboardState {
         }
         let interval = Self.canonicalQueryInterval(for: generatedAt)
         var points: [HealthDataPoint] = []
-        // Overview budget guard: omit wide 60-day raw `.heartRate` and `.vo2Max` fetches on
-        // the Overview path; RHR + HRV + Sleep + Activity provide full L1–L4 synthesis inputs.
         let requestedTypes: Set<HealthSampleType> = [
-            .restingHeartRate, .heartRateVariabilitySDNN,
+            .heartRate, .restingHeartRate, .heartRateVariabilitySDNN, .vo2Max,
             .sleepAnalysis, .stepCount, .activeEnergyBurned, .basalEnergyBurned,
             .appleStandTime, .flightsClimbed, .distanceWalkingRunning
         ]

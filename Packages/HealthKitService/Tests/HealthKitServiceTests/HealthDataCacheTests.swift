@@ -2593,4 +2593,70 @@ struct HealthDataCachePurgeEpochTests {
         #expect(await slowPersistence.upsertFinishedBeforeDelete == true)
         #expect(await cache.isPersistencePurgePending == false)
     }
+
+    @Test("Older overlapping purgeAllReturningSuccess never clears newer purge's isPersistencePurgePending")
+    func olderPurgeDoesNotClearNewerPurgePendingFlag() async throws {
+        let suiteName = "com.vitalstride.tests.overlap.purge.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        actor SequencedDeletePersistence: HealthCachePersisting {
+            struct SecondDeleteFailure: Error {}
+            private var callCount = 0
+            private var firstStartedContinuation: CheckedContinuation<Void, Never>?
+            private var releaseFirstContinuation: CheckedContinuation<Void, Never>?
+
+            func loadAll() async throws -> [PersistedCacheEntry] { [] }
+            func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+            func upsert(_ entry: PersistedCacheEntry) async throws {}
+            func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+            func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+            func deleteAvailableTypes() async throws {}
+
+            func waitUntilFirstDeleteStarts() async {
+                if callCount >= 1 { return }
+                await withCheckedContinuation { continuation in
+                    firstStartedContinuation = continuation
+                }
+            }
+
+            func releaseFirstDelete() {
+                releaseFirstContinuation?.resume()
+                releaseFirstContinuation = nil
+            }
+
+            func deleteAll() async throws {
+                callCount += 1
+                if callCount == 1 {
+                    firstStartedContinuation?.resume()
+                    firstStartedContinuation = nil
+                    await withCheckedContinuation { continuation in
+                        releaseFirstContinuation = continuation
+                    }
+                    return
+                }
+                throw SecondDeleteFailure()
+            }
+        }
+
+        let persistence = SequencedDeletePersistence()
+        let cache = HealthDataCache(
+            dataProvider: MockHealthDataProvider(),
+            persistence: persistence,
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "overlap-purge"
+        )
+
+        let firstPurge = Task { await cache.purgeAllReturningSuccess() }
+        await persistence.waitUntilFirstDeleteStarts()
+
+        // Start a second purge whose deleteAll throws; its pending flag must survive
+        // when the older firstPurge finishes with success.
+        let secondPurgeSucceeded = await cache.purgeAllReturningSuccess()
+        #expect(secondPurgeSucceeded == false)
+
+        await persistence.releaseFirstDelete()
+        let firstPurgeSucceeded = await firstPurge.value
+        #expect(firstPurgeSucceeded == true)
+        #expect(await cache.isPersistencePurgePending == true)
+    }
 }

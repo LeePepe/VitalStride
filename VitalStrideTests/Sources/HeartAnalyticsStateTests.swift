@@ -523,4 +523,154 @@ struct HeartAnalyticsStateTests {
         #expect(!requested.contains(.heartRate))
         #expect(!requested.contains(.heartRateVariabilitySDNN))
     }
+
+    @Test("classifyFreshFetchResult requires full observed-day coverage rather than partial overlap")
+    @MainActor
+    func comparableEmptyRequiresFullDayCoverage() async {
+        let calendar = Self.makeCalendar()
+        let observedDay = Self.makeDate(year: 2026, month: 7, day: 10, hour: 0, calendar: calendar)
+        let cache = HealthDataCache(dataProvider: RecordingHeartDataProvider())
+        await cache.recordObservedDay(observedDay, for: .heartRateVariabilitySDNN, calendar: calendar)
+
+        let coordinator = HealthRevocationCoordinator()
+        // Partial overlap: starts mid-day on July 10
+        let partialInterval = DateInterval(
+            start: Self.makeDate(year: 2026, month: 7, day: 10, hour: 12, calendar: calendar),
+            end: Self.makeDate(year: 2026, month: 7, day: 15, hour: 12, calendar: calendar)
+        )
+        let partialResult = await coordinator.classifyFreshFetchResult(
+            for: .heartRateVariabilitySDNN,
+            freshPoints: [],
+            queriedInterval: partialInterval,
+            cache: cache,
+            calendar: calendar
+        )
+        #expect(partialResult == .incomparableEmpty)
+
+        // Full coverage: covers [July 10 00:00, July 11 00:00]
+        let fullInterval = DateInterval(
+            start: observedDay,
+            end: Self.makeDate(year: 2026, month: 7, day: 15, hour: 12, calendar: calendar)
+        )
+        let fullResult = await coordinator.classifyFreshFetchResult(
+            for: .heartRateVariabilitySDNN,
+            freshPoints: [],
+            queriedInterval: fullInterval,
+            cache: cache,
+            calendar: calendar
+        )
+        #expect(fullResult == .comparableEmpty)
+    }
+
+    @Test("Detail mode surfaces historical HR-only day when today has no HR/HRV/RHR")
+    @MainActor
+    func detailModeDiscoversHistoricalHROnlyDay() async {
+        let calendar = Self.makeCalendar()
+        let now = Self.makeDate(year: 2026, month: 7, day: 15, hour: 15, calendar: calendar)
+        let twoDaysAgo = Self.makeDate(year: 2026, month: 7, day: 13, hour: 0, calendar: calendar)
+
+        struct HistoricalHRProbe: SampleExistenceProbing {
+            let targetDay: Date
+            let calendar: Calendar
+            func hasSamples(for sampleType: HealthSampleType, onLocalDay dayStart: Date, calendar: Calendar) async throws -> Bool {
+                sampleType == .heartRate && self.calendar.isDate(dayStart, inSameDayAs: targetDay)
+            }
+        }
+
+        let provider = RecordingHeartDataProvider(pointsByType: [
+            .heartRate: [
+                Self.makePoint(
+                    type: .heartRate,
+                    date: Self.makeDate(year: 2026, month: 7, day: 13, hour: 9, calendar: calendar),
+                    value: 62,
+                    unit: "bpm"
+                ),
+                Self.makePoint(
+                    type: .heartRate,
+                    date: Self.makeDate(year: 2026, month: 7, day: 13, hour: 18, calendar: calendar),
+                    value: 118,
+                    unit: "bpm"
+                )
+            ]
+        ])
+        let cache = HealthDataCache(
+            dataProvider: provider,
+            sampleExistenceProber: HistoricalHRProbe(targetDay: twoDaysAgo, calendar: calendar)
+        )
+        let state = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: false)
+        await state.load(
+            cache: cache,
+            service: nil,
+            coordinator: nil,
+            window: .sevenDays,
+            asOf: now,
+            calendar: calendar
+        )
+
+        #expect(state.loadState.windowAnalytics != nil)
+        #expect(state.selectedDayDate == twoDaysAgo)
+        #expect(state.selectedDayHeartRate?.minHeartRate == 62)
+        #expect(state.selectedDayHeartRate?.maxHeartRate == 118)
+    }
+
+    @Test("Post-midnight sleep sample records real startDate day so foreground probe never false-purges")
+    @MainActor
+    func postMidnightSleepRecordsRealSampleDay() async {
+        let calendar = Self.makeCalendar()
+        // Sleep started at 00:30 on July 15 (attributed to night of July 14 under 18:00 anchor).
+        let sleepStart = Self.makeDate(year: 2026, month: 7, day: 15, hour: 0, calendar: calendar)
+            .addingTimeInterval(30 * 60)
+        let sleepEnd = Self.makeDate(year: 2026, month: 7, day: 15, hour: 7, calendar: calendar)
+        let now = Self.makeDate(year: 2026, month: 7, day: 15, hour: 10, calendar: calendar)
+        let july15Start = calendar.startOfDay(for: sleepStart)
+
+        struct ExactStartDateSleepProbe: SampleExistenceProbing {
+            let sampleDay: Date
+            let calendar: Calendar
+            func hasSamples(for sampleType: HealthSampleType, onLocalDay dayStart: Date, calendar: Calendar) async throws -> Bool {
+                sampleType == .sleepAnalysis && self.calendar.isDate(dayStart, inSameDayAs: sampleDay)
+            }
+        }
+
+        let provider = RecordingHeartDataProvider(pointsByType: [
+            .sleepAnalysis: [
+                HealthDataPoint(
+                    id: UUID(),
+                    sampleType: .sleepAnalysis,
+                    startDate: sleepStart,
+                    endDate: sleepEnd,
+                    value: sleepEnd.timeIntervalSince(sleepStart),
+                    unit: "s",
+                    sleepStage: .asleepCore,
+                    sourceName: "Apple Watch"
+                )
+            ]
+        ])
+        let cache = HealthDataCache(
+            dataProvider: provider,
+            sampleExistenceProber: ExactStartDateSleepProbe(sampleDay: july15Start, calendar: calendar)
+        )
+        let sleepState = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: false)
+        await sleepState.load(
+            cache: cache,
+            service: nil,
+            coordinator: nil,
+            window: .sevenDays,
+            asOf: now,
+            calendar: calendar
+        )
+
+        let recordedDay = await cache.lastObservedDay(for: .sleepAnalysis)
+        #expect(recordedDay == july15Start)
+
+        let coordinator = HealthRevocationCoordinator()
+        let probeResult = await coordinator.probeObservedDay(
+            for: .sleepAnalysis,
+            observedDayStart: recordedDay ?? july15Start,
+            cache: cache,
+            calendar: calendar
+        )
+        #expect(probeResult == .observed)
+        #expect(coordinator.revocationEpoch == 0)
+    }
 }

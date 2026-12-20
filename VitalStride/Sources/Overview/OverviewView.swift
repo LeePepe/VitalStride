@@ -74,7 +74,12 @@ struct OverviewView: View {
             }
             .navigationTitle(String(localized: "overview_title", defaultValue: "概览"))
             .refreshable {
-                await snapshotState.load(cache: healthDataCache, service: healthKitService, forceRefresh: true)
+                await snapshotState.load(
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator,
+                    forceRefresh: true
+                )
                 if !snapshotState.isAuthorized {
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     sleepOverviewState.resetForAuthorizationRevoked()
@@ -145,6 +150,7 @@ struct OverviewView: View {
                 await snapshotState.load(
                     cache: healthDataCache,
                     service: healthKitService,
+                    coordinator: revocationCoordinator,
                     forceRefresh: isForegroundRevalidation
                 )
                 if !snapshotState.isAuthorized {
@@ -492,7 +498,12 @@ final class HealthSnapshotState {
         hasCompletedInitialLoad = true
     }
 
-    func load(cache: HealthDataCache, service: HealthKitService, forceRefresh: Bool = false) async {
+    func load(
+        cache: HealthDataCache,
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator? = nil,
+        forceRefresh: Bool = false
+    ) async {
         loadGeneration &+= 1
         let generation = loadGeneration
         isLoading = true
@@ -501,23 +512,43 @@ final class HealthSnapshotState {
             let status = try await service.authorizationStatus()
             guard !Task.isCancelled, generation == loadGeneration else { return }
             if status == .unnecessary {
-                let hasReadAccess = await service.probeReadAccess(for: HealthSampleType.overviewTypes)
+                let probeOutcome = await service.probeReadAccessOutcome(for: HealthSampleType.overviewTypes)
                 guard !Task.isCancelled, generation == loadGeneration else { return }
-                if hasReadAccess {
+                switch probeOutcome {
+                case .authorized:
                     probeAuthorized = true
+                case .authorizationDenied:
+                    if let coordinator {
+                        _ = await coordinator.triggerRevocation(
+                            cache: cache,
+                            service: service,
+                            reason: "overview_probe_auth_denied"
+                        )
+                    } else {
+                        await cache.handleAuthorizationRevoked()
+                        service.clearAllAnchors()
+                    }
+                    guard !Task.isCancelled, generation == loadGeneration else { return }
+                case .indeterminate:
+                    // Do not purge on transient HealthKit errors or cancellation; degrade safely.
+                    break
+                }
+            } else {
+                if let coordinator {
+                    _ = await coordinator.triggerRevocation(
+                        cache: cache,
+                        service: service,
+                        reason: "overview_status_not_unnecessary"
+                    )
                 } else {
                     await cache.handleAuthorizationRevoked()
                     service.clearAllAnchors()
-                    guard !Task.isCancelled, generation == loadGeneration else { return }
                 }
-            } else {
-                await cache.handleAuthorizationRevoked()
-                service.clearAllAnchors()
                 guard !Task.isCancelled, generation == loadGeneration else { return }
             }
         } catch {
-            await cache.handleAuthorizationRevoked()
-            service.clearAllAnchors()
+            // Transient authorization-status errors or cancellations are indeterminate — never
+            // purge persisted caches or infer revocation from an exception.
             guard !Task.isCancelled, generation == loadGeneration else { return }
         }
 

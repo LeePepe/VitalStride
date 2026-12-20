@@ -281,7 +281,8 @@ final class SleepAnalyticsState {
                 if let priorDay = await cache.lastObservedDay(for: .sleepAnalysis) ?? lastObservedSleepDayInSession {
                     let dayStart = calendar.startOfDay(for: priorDay)
                     let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
-                    isComparable = dayStart < sleepInterval.end && dayEnd > sleepInterval.start
+                    let requiredEnd = min(dayEnd, asOf)
+                    isComparable = sleepInterval.start <= dayStart && sleepInterval.end >= requiredEnd
                 } else {
                     isComparable = true
                 }
@@ -348,7 +349,17 @@ final class SleepAnalyticsState {
             } else {
                 loadedWindow = activeWindow
                 hasUnpurgedSleepData = true
-                if let latestNight = analytics.observedNights.last {
+                // Record the actual sample startDate's local calendar day rather than the 18:00
+                // night anchor so post-midnight sleep samples (e.g., 00:30–07:00) match single-day
+                // HealthKit startDate probes without false disappearance.
+                if let latestSleepSampleStart = sleepPoints
+                    .filter({ $0.startDate <= asOf })
+                    .map(\.startDate)
+                    .max() {
+                    let sampleDayStart = calendar.startOfDay(for: latestSleepSampleStart)
+                    lastObservedSleepDayInSession = sampleDayStart
+                    await cache.recordObservedDay(sampleDayStart, for: .sleepAnalysis, calendar: calendar)
+                } else if let latestNight = analytics.observedNights.last {
                     lastObservedSleepDayInSession = latestNight.nightDate
                     await cache.recordObservedDay(latestNight.nightDate, for: .sleepAnalysis, calendar: calendar)
                 }

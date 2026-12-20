@@ -393,13 +393,31 @@ public final class HealthKitService: Sendable {
         }
     }
 
+    /// Outcome of probing HealthKit read access across a set of sample types.
+    public enum ReadAccessProbeOutcome: Sendable, Equatable {
+        case authorized
+        case authorizationDenied
+        case indeterminate
+    }
+
     public func probeReadAccess(for types: Set<HealthSampleType>) async -> Bool {
-        guard type(of: healthStore).isHealthDataAvailable else { return false }
+        await probeReadAccessOutcome(for: types) == .authorized
+    }
+
+    /// Probes read access and distinguishes explicit HealthKit authorization denial from
+    /// transient errors or task cancellation.
+    public func probeReadAccessOutcome(for types: Set<HealthSampleType>) async -> ReadAccessProbeOutcome {
+        guard type(of: healthStore).isHealthDataAvailable, !types.isEmpty else { return .indeterminate }
         let window = HKQuery.predicateForSamples(
             withStart: Date(timeIntervalSinceNow: -30 * 24 * 3600),
             end: Date()
         )
+        var sawAuthorizationDenied = false
+        var sawOtherError = false
         for sampleType in types {
+            if Task.isCancelled {
+                return .indeterminate
+            }
             do {
                 _ = try await healthStore.executeAnchoredQuery(
                     type: sampleType.hkSampleType,
@@ -407,12 +425,50 @@ public final class HealthKitService: Sendable {
                     anchor: nil,
                     limit: 1
                 )
-                return true
+                return .authorized
             } catch {
+                let nsError = error as NSError
+                if nsError.domain == HKErrorDomain && (
+                    nsError.code == HKError.Code.errorAuthorizationDenied.rawValue ||
+                    nsError.code == HKError.Code.errorAuthorizationNotDetermined.rawValue
+                ) {
+                    sawAuthorizationDenied = true
+                } else {
+                    sawOtherError = true
+                }
                 continue
             }
         }
-        return false
+        if sawAuthorizationDenied && !sawOtherError {
+            return .authorizationDenied
+        }
+        return .indeterminate
+    }
+
+    /// Probes read access for every type in `types` and returns `true` only when every
+    /// requested sample type completes its query without error or cancellation.
+    public func probeAllReadAccess(for types: Set<HealthSampleType>) async -> Bool {
+        guard type(of: healthStore).isHealthDataAvailable, !types.isEmpty else { return false }
+        let window = HKQuery.predicateForSamples(
+            withStart: Date(timeIntervalSinceNow: -30 * 24 * 3600),
+            end: Date()
+        )
+        for sampleType in types {
+            if Task.isCancelled {
+                return false
+            }
+            do {
+                _ = try await healthStore.executeAnchoredQuery(
+                    type: sampleType.hkSampleType,
+                    predicate: window,
+                    anchor: nil,
+                    limit: 1
+                )
+            } catch {
+                return false
+            }
+        }
+        return !Task.isCancelled
     }
 
     public func probeAvailableTypes(from types: Set<HealthSampleType>) async -> Set<HealthSampleType> {
@@ -680,11 +736,13 @@ public final class HealthKitService: Sendable {
     }
 
     func prepareWorkoutSnapshot(dateRange: DateInterval? = nil) async throws -> PreparedWorkoutFetch {
+        let capturedEpoch = currentPurgeEpoch
         let source: WorkoutAnchorSource = dateRange == nil ? .baselineSnapshot : .explicitRangeSnapshot
         return try await prepareWorkoutFetch(
             dateRange: dateRange,
             anchor: nil,
-            source: source
+            source: source,
+            capturedEpoch: capturedEpoch
         )
     }
 
@@ -693,6 +751,7 @@ public final class HealthKitService: Sendable {
             return try await prepareWorkoutSnapshot(dateRange: dateRange)
         }
 
+        let capturedEpoch = currentPurgeEpoch
         guard let resolvedAnchor = persistedWorkoutAnchor() else {
             return try await prepareWorkoutSnapshot(dateRange: nil)
         }
@@ -700,14 +759,16 @@ public final class HealthKitService: Sendable {
         return try await prepareWorkoutFetch(
             dateRange: nil,
             anchor: resolvedAnchor,
-            source: .anchoredChanges
+            source: .anchoredChanges,
+            capturedEpoch: capturedEpoch
         )
     }
 
     private func prepareWorkoutFetch(
         dateRange: DateInterval? = nil,
         anchor: HKQueryAnchor? = nil,
-        source: WorkoutAnchorSource
+        source: WorkoutAnchorSource,
+        capturedEpoch: UInt64
     ) async throws -> PreparedWorkoutFetch {
         if source == .anchoredChanges && dateRange != nil {
             return try await prepareWorkoutSnapshot(dateRange: dateRange)
@@ -722,12 +783,22 @@ public final class HealthKitService: Sendable {
             toShare: [],
             read: [hkType]
         )
+        guard currentPurgeEpoch == capturedEpoch else {
+            logger.info("healthkit_workout_fetch discarded due to purge epoch change before query")
+            return PreparedWorkoutFetch(
+                workouts: [],
+                deletedObjectIDs: [],
+                source: source,
+                coverage: nil,
+                checkpoint: nil,
+                purgeEpoch: capturedEpoch
+            )
+        }
         guard status == .unnecessary else {
             throw HealthKitServiceError.authorizationNotDetermined
         }
 
         let start = ContinuousClock.now
-        let capturedEpoch = currentPurgeEpoch
         let effectiveCoverage: DateInterval
         if let dateRange {
             effectiveCoverage = dateRange

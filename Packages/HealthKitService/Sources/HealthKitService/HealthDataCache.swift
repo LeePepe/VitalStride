@@ -220,6 +220,20 @@ public actor HealthDataCache {
         hydrationVerified = verified
     }
 
+    /// Returns `true` when L2 persistence currently holds any cached entries.
+    /// Used by cold-start verification to avoid blindly opening L2 when no observed-day
+    /// metadata has been recorded yet (e.g., upgraded installs with pre-existing L2 cache).
+    public func hasPersistedEntries() async -> Bool {
+        guard let persistence else { return false }
+        if let entries = try? await persistence.loadAll(), !entries.isEmpty {
+            return true
+        }
+        if let available = try? await persistence.loadAvailableTypes(), !available.typeRawValues.isEmpty {
+            return true
+        }
+        return false
+    }
+
     // MARK: - Non-Numeric Comparable Observation Evidence (Cold-Start / Foreground Recovery)
 
     /// Records the latest observed local `startOfDay` for a sample type.
@@ -518,6 +532,7 @@ public actor HealthDataCache {
     /// only when L2 persistence deletion and all revocation handlers succeeded without error.
     public func purgeAllReturningSuccess() async -> Bool {
         purgeEpoch &+= 1
+        let myEpoch = purgeEpoch
         setPersistencePurgePending(true)
         clearObservedDays()
         if let healthKitService = dataProvider as? HealthKitService {
@@ -556,7 +571,7 @@ public actor HealthDataCache {
                 logger.error("authorization revoked — revocation handler #\(index) purge failed category=\(String(describing: type(of: error)), privacy: .public)")
             }
         }
-        if allSucceeded {
+        if allSucceeded && purgeEpoch == myEpoch {
             setPersistencePurgePending(false)
         }
         return allSucceeded

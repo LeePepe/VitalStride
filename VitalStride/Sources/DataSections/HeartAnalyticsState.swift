@@ -487,6 +487,7 @@ final class HeartAnalyticsState {
                     windowInterval: windowInterval,
                     cache: cache,
                     coordinator: coordinator,
+                    asOf: asOf,
                     calendar: calendar
                 )
                 guard isWindowLoadCurrent(
@@ -512,6 +513,9 @@ final class HeartAnalyticsState {
                 rhrPoints: rhrPoints,
                 vo2Points: vo2Points,
                 cache: cache,
+                coordinator: coordinator,
+                capturedWindowGen: capturedWindowGen,
+                capturedRevocationEpoch: capturedRevocationEpoch,
                 asOf: asOf,
                 calendar: calendar
             )
@@ -557,11 +561,11 @@ final class HeartAnalyticsState {
                 let dayStart = calendar.startOfDay(for: defaultCandidateDay)
                 let nextDayStart = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
                 let intervalEnd = min(nextDayStart, asOf)
-                if intervalEnd > dayStart,
-                   let hrPoints = try? await cache.fetchDirect(
-                       for: .heartRate,
-                       in: DateInterval(start: dayStart, end: intervalEnd)
-                   ) {
+                if intervalEnd > dayStart {
+                    let candidateHRPoints = try? await cache.fetchDirect(
+                        for: .heartRate,
+                        in: DateInterval(start: dayStart, end: intervalEnd)
+                    )
                     guard isWindowLoadCurrent(
                         capturedWindowGen: capturedWindowGen,
                         capturedRevocationEpoch: capturedRevocationEpoch,
@@ -569,12 +573,13 @@ final class HeartAnalyticsState {
                     ) else {
                         return
                     }
-                    if let summary = calculator.dailyHeartRateSummary(
-                        from: hrPoints,
-                        onLocalDay: dayStart,
-                        asOf: asOf,
-                        calendar: calendar
-                    ) {
+                    if let hrPoints = candidateHRPoints,
+                       let summary = calculator.dailyHeartRateSummary(
+                           from: hrPoints,
+                           onLocalDay: dayStart,
+                           asOf: asOf,
+                           calendar: calendar
+                       ) {
                         hasAnyContent = true
                         initialHRDaySummary = SelectedDayHeartRateSummary(
                             dayDate: dayStart,
@@ -593,6 +598,85 @@ final class HeartAnalyticsState {
                         }
                     }
                 }
+                // If the default candidate day (typically today) had no HR yet, check whether any
+                // earlier local day in the window has raw `.heartRate` using DST-safe limit=1 probes
+                // so Detail mode does not hide the day stepper behind `.empty` on HR-only history.
+                if !hasAnyContent {
+                    for slot in analytics.calendarDays.reversed() where slot.dayDate != dayStart {
+                        guard isWindowLoadCurrent(
+                            capturedWindowGen: capturedWindowGen,
+                            capturedRevocationEpoch: capturedRevocationEpoch,
+                            coordinator: coordinator
+                        ) else {
+                            return
+                        }
+                        let probeExists = (try? await cache.hasSamples(
+                            for: .heartRate,
+                            onLocalDay: slot.dayDate,
+                            calendar: calendar
+                        )) ?? false
+                        guard isWindowLoadCurrent(
+                            capturedWindowGen: capturedWindowGen,
+                            capturedRevocationEpoch: capturedRevocationEpoch,
+                            coordinator: coordinator
+                        ) else {
+                            return
+                        }
+                        if probeExists {
+                            let historicalStart = calendar.startOfDay(for: slot.dayDate)
+                            let historicalNext = calendar.date(byAdding: .day, value: 1, to: historicalStart) ?? historicalStart
+                            let historicalEnd = min(historicalNext, asOf)
+                            if historicalEnd > historicalStart,
+                               let hrPoints = try? await cache.fetchDirect(
+                                   for: .heartRate,
+                                   in: DateInterval(start: historicalStart, end: historicalEnd)
+                               ) {
+                                guard isWindowLoadCurrent(
+                                    capturedWindowGen: capturedWindowGen,
+                                    capturedRevocationEpoch: capturedRevocationEpoch,
+                                    coordinator: coordinator
+                                ) else {
+                                    return
+                                }
+                                if let summary = calculator.dailyHeartRateSummary(
+                                    from: hrPoints,
+                                    onLocalDay: historicalStart,
+                                    asOf: asOf,
+                                    calendar: calendar
+                                ) {
+                                    hasAnyContent = true
+                                    initialHRDaySummary = SelectedDayHeartRateSummary(
+                                        dayDate: historicalStart,
+                                        minHeartRate: summary.min,
+                                        avgHeartRate: summary.avg,
+                                        maxHeartRate: summary.max
+                                    )
+                                    selectedDayDate = historicalStart
+                                    lastObservedHRDayInSession = historicalStart
+                                    await cache.recordObservedDay(historicalStart, for: .heartRate, calendar: calendar)
+                                    guard isWindowLoadCurrent(
+                                        capturedWindowGen: capturedWindowGen,
+                                        capturedRevocationEpoch: capturedRevocationEpoch,
+                                        coordinator: coordinator
+                                    ) else {
+                                        return
+                                    }
+                                }
+                            }
+                            if hasAnyContent {
+                                break
+                            }
+                        }
+                    }
+                }
+            }
+
+            guard isWindowLoadCurrent(
+                capturedWindowGen: capturedWindowGen,
+                capturedRevocationEpoch: capturedRevocationEpoch,
+                coordinator: coordinator
+            ) else {
+                return
             }
 
             if !hasAnyContent {
@@ -892,6 +976,7 @@ final class HeartAnalyticsState {
         windowInterval: DateInterval,
         cache: HealthDataCache,
         coordinator: HealthRevocationCoordinator?,
+        asOf: Date,
         calendar: Calendar
     ) async -> Bool {
         if await isComparableDisappearance(
@@ -901,6 +986,7 @@ final class HeartAnalyticsState {
             sessionObservedDay: lastObservedHRVDayInSession,
             cache: cache,
             coordinator: coordinator,
+            asOf: asOf,
             calendar: calendar
         ) {
             return true
@@ -912,6 +998,7 @@ final class HeartAnalyticsState {
             sessionObservedDay: lastObservedRHRDayInSession,
             cache: cache,
             coordinator: coordinator,
+            asOf: asOf,
             calendar: calendar
         ) {
             return true
@@ -925,6 +1012,7 @@ final class HeartAnalyticsState {
                sessionObservedDay: lastObservedVO2DayInSession,
                cache: cache,
                coordinator: coordinator,
+               asOf: asOf,
                calendar: calendar
            ) {
             return true
@@ -939,6 +1027,7 @@ final class HeartAnalyticsState {
         sessionObservedDay: Date?,
         cache: HealthDataCache,
         coordinator: HealthRevocationCoordinator?,
+        asOf: Date,
         calendar: Calendar
     ) async -> Bool {
         guard freshPoints.isEmpty else { return false }
@@ -948,6 +1037,7 @@ final class HeartAnalyticsState {
                 freshPoints: freshPoints,
                 queriedInterval: interval,
                 cache: cache,
+                asOf: asOf,
                 calendar: calendar
             ) {
                 return true
@@ -955,14 +1045,16 @@ final class HeartAnalyticsState {
         } else if let persistedDay = await cache.lastObservedDay(for: sampleType) {
             let dayStart = calendar.startOfDay(for: persistedDay)
             let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
-            if dayStart < interval.end && dayEnd > interval.start {
+            let requiredEnd = min(dayEnd, asOf)
+            if interval.start <= dayStart && interval.end >= requiredEnd {
                 return true
             }
         }
         if let sessionObservedDay {
             let dayStart = calendar.startOfDay(for: sessionObservedDay)
             let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
-            return dayStart < interval.end && dayEnd > interval.start
+            let requiredEnd = min(dayEnd, asOf)
+            return interval.start <= dayStart && interval.end >= requiredEnd
         }
         return false
     }
@@ -972,9 +1064,19 @@ final class HeartAnalyticsState {
         rhrPoints: [HealthDataPoint],
         vo2Points: [HealthDataPoint],
         cache: HealthDataCache,
+        coordinator: HealthRevocationCoordinator?,
+        capturedWindowGen: UInt64,
+        capturedRevocationEpoch: UInt64,
         asOf: Date,
         calendar: Calendar
     ) async {
+        guard isWindowLoadCurrent(
+            capturedWindowGen: capturedWindowGen,
+            capturedRevocationEpoch: capturedRevocationEpoch,
+            coordinator: coordinator
+        ) else {
+            return
+        }
         if let latestHRV = hrvPoints
             .filter({ $0.startDate <= asOf && $0.value.isFinite && (1.0...300.0).contains($0.value) })
             .map(\.startDate)
@@ -982,6 +1084,13 @@ final class HeartAnalyticsState {
             let dayStart = calendar.startOfDay(for: latestHRV)
             lastObservedHRVDayInSession = dayStart
             await cache.recordObservedDay(dayStart, for: .heartRateVariabilitySDNN, calendar: calendar)
+            guard isWindowLoadCurrent(
+                capturedWindowGen: capturedWindowGen,
+                capturedRevocationEpoch: capturedRevocationEpoch,
+                coordinator: coordinator
+            ) else {
+                return
+            }
         }
         if let latestRHR = rhrPoints
             .filter({ $0.startDate <= asOf && $0.value.isFinite && (25.0...220.0).contains($0.value) })
@@ -990,6 +1099,13 @@ final class HeartAnalyticsState {
             let dayStart = calendar.startOfDay(for: latestRHR)
             lastObservedRHRDayInSession = dayStart
             await cache.recordObservedDay(dayStart, for: .restingHeartRate, calendar: calendar)
+            guard isWindowLoadCurrent(
+                capturedWindowGen: capturedWindowGen,
+                capturedRevocationEpoch: capturedRevocationEpoch,
+                coordinator: coordinator
+            ) else {
+                return
+            }
         }
         if !isOverviewMode,
            let latestVO2 = vo2Points
