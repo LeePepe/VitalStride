@@ -120,8 +120,10 @@ struct OverviewView: View {
                                 forceRefresh: true
                             )
                         },
-                        runHolistic: {
-                            let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
+                        loadInstinctSnapshot: {
+                            await instinctLedgerStore?.loadSnapshot()
+                        },
+                        runHolistic: { instinctSnapshot in
                             await holisticState.load(
                                 cache: healthDataCache,
                                 workouts: recentWorkouts,
@@ -236,8 +238,10 @@ struct OverviewView: View {
                                 )
                             }
                         },
-                        runHolistic: {
-                            let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
+                        loadInstinctSnapshot: {
+                            await instinctLedgerStore?.loadSnapshot()
+                        },
+                        runHolistic: { instinctSnapshot in
                             await holisticState.load(
                                 cache: healthDataCache,
                                 workouts: recentWorkouts,
@@ -385,15 +389,26 @@ struct OverviewView: View {
     /// - Cancellation (`Task.isCancelled`) returns immediately without mutating any shared state.
     /// - Revocation or loss of authorization invokes `onBlockedByRevocation` and skips `runHolistic` and `runDynamic`.
     @MainActor
-    static func runPostSnapshotPhases(
+    static func runPostSnapshotPhases<Snapshot>(
         startEpoch: UInt64?,
         currentEpoch: () -> UInt64?,
         isAuthorized: () -> Bool,
         onBlockedByRevocation: () -> Void,
         runSubLoads: () async -> Void,
-        runHolistic: () async -> Void,
+        loadInstinctSnapshot: () async -> Snapshot,
+        runHolistic: (Snapshot) async -> Void,
         runDynamic: () async -> Void
     ) async {
+        guard !Task.isCancelled else { return }
+        guard shouldProceedToHolisticAndDynamic(
+            isCancelled: false,
+            startEpoch: startEpoch,
+            currentEpoch: currentEpoch(),
+            snapshotIsAuthorized: isAuthorized()
+        ) else {
+            onBlockedByRevocation()
+            return
+        }
         await runSubLoads()
         guard !Task.isCancelled else { return }
         guard shouldProceedToHolisticAndDynamic(
@@ -405,7 +420,18 @@ struct OverviewView: View {
             onBlockedByRevocation()
             return
         }
-        await runHolistic()
+        let instinctSnapshot = await loadInstinctSnapshot()
+        guard !Task.isCancelled else { return }
+        guard shouldProceedToHolisticAndDynamic(
+            isCancelled: false,
+            startEpoch: startEpoch,
+            currentEpoch: currentEpoch(),
+            snapshotIsAuthorized: isAuthorized()
+        ) else {
+            onBlockedByRevocation()
+            return
+        }
+        await runHolistic(instinctSnapshot)
         guard !Task.isCancelled else { return }
         guard shouldProceedToHolisticAndDynamic(
             isCancelled: false,

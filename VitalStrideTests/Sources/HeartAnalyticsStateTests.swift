@@ -1051,36 +1051,56 @@ struct HeartAnalyticsStateTests {
             stateKeyPrefix: "subload-revocation"
         )
 
+        var subLoadStarted: CheckedContinuation<Void, Never>?
+        var releaseSubLoad: CheckedContinuation<Void, Never>?
+        var instinctSnapshotCalled = false
         var holisticCalled = false
         var dynamicCalled = false
         var blockedFallbackCalled = false
 
-        await OverviewView.runPostSnapshotPhases(
-            startEpoch: startEpoch,
-            currentEpoch: { coordinator.revocationEpoch },
-            isAuthorized: { snapshotState.isAuthorized },
-            onBlockedByRevocation: {
-                blockedFallbackCalled = true
-                dynamicState.enterWorkoutOnlyFallback()
-            },
-            runSubLoads: {
-                await Task.yield()
-                _ = await coordinator.triggerRevocation(
-                    cache: cache,
-                    service: service,
-                    reason: "subload_revocation"
-                )
-            },
-            runHolistic: {
-                holisticCalled = true
-            },
-            runDynamic: {
-                dynamicCalled = true
-            }
+        let task = Task { @MainActor in
+            await OverviewView.runPostSnapshotPhases(
+                startEpoch: startEpoch,
+                currentEpoch: { coordinator.revocationEpoch },
+                isAuthorized: { snapshotState.isAuthorized },
+                onBlockedByRevocation: {
+                    blockedFallbackCalled = true
+                    dynamicState.enterWorkoutOnlyFallback()
+                },
+                runSubLoads: {
+                    subLoadStarted?.resume()
+                    subLoadStarted = nil
+                    await withCheckedContinuation { continuation in
+                        releaseSubLoad = continuation
+                    }
+                },
+                loadInstinctSnapshot: {
+                    instinctSnapshotCalled = true
+                },
+                runHolistic: { _ in
+                    holisticCalled = true
+                },
+                runDynamic: {
+                    dynamicCalled = true
+                }
+            )
+        }
+
+        await withCheckedContinuation { continuation in
+            subLoadStarted = continuation
+        }
+        _ = await coordinator.triggerRevocation(
+            cache: cache,
+            service: service,
+            reason: "subload_revocation"
         )
+        releaseSubLoad?.resume()
+        releaseSubLoad = nil
+        await task.value
 
         #expect(revocationHandlerCalled == true)
         #expect(blockedFallbackCalled == true)
+        #expect(instinctSnapshotCalled == false)
         #expect(holisticCalled == false)
         #expect(dynamicCalled == false)
         #expect(coordinator.revocationEpoch > startEpoch)
@@ -1126,7 +1146,8 @@ struct HeartAnalyticsStateTests {
                         releaseSubLoad = continuation
                     }
                 },
-                runHolistic: {
+                loadInstinctSnapshot: {},
+                runHolistic: { _ in
                     holisticCalled = true
                 },
                 runDynamic: {
@@ -1150,6 +1171,157 @@ struct HeartAnalyticsStateTests {
             // Expected: cancelled stale task leaves shared dynamicState untouched.
         } else {
             Issue.record("Expected cancelled task to leave dynamicState.layoutState untouched (.loading)")
+        }
+    }
+
+    @Test("Revocation or cancellation during instinctSnapshot load blocks holistic and dynamic phases")
+    @MainActor
+    func revocationAndCancellationDuringInstinctSnapshotLoadBlockHolisticAndDynamic() async throws {
+        let suiteName = "vitalstride.test.overview-instinct-revocation.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        let schema = Schema([OverviewInsightCache.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = ModelContext(container)
+        context.insert(
+            OverviewInsightCache(
+                contentJSON: "[]",
+                generatedAt: Date(),
+                expiresAt: Date(timeIntervalSinceNow: 3_600)
+            )
+        )
+        try context.save()
+
+        // 1. Revocation while loadInstinctSnapshot is suspended blocks holistic/dynamic and enters fallback.
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let startEpoch = coordinator.revocationEpoch
+        let dynamicState = OverviewDynamicState()
+        let snapshotState = HealthSnapshotState()
+        snapshotState.isAuthorized = true
+
+        let token = coordinator.registerHandler { _ in
+            snapshotState.resetForAuthorizationRevoked()
+            dynamicState.resetForAuthorizationRevoked(container: container)
+            dynamicState.enterWorkoutOnlyFallback()
+        }
+        defer { coordinator.unregisterHandler(token) }
+
+        let mockStore = MockHealthStore()
+        let service = HealthKitService(healthStore: mockStore, deviceIdentifier: "test-instinct-revocation")
+        let cache = HealthDataCache(
+            dataProvider: service,
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "instinct-revocation"
+        )
+
+        var snapshotStarted: CheckedContinuation<Void, Never>?
+        var releaseSnapshot: CheckedContinuation<Void, Never>?
+        var holisticCalled = false
+        var dynamicCalled = false
+        var blockedFallbackCalled = false
+
+        let revocationTask = Task { @MainActor in
+            await OverviewView.runPostSnapshotPhases(
+                startEpoch: startEpoch,
+                currentEpoch: { coordinator.revocationEpoch },
+                isAuthorized: { snapshotState.isAuthorized },
+                onBlockedByRevocation: {
+                    blockedFallbackCalled = true
+                    dynamicState.enterWorkoutOnlyFallback()
+                },
+                runSubLoads: {},
+                loadInstinctSnapshot: {
+                    snapshotStarted?.resume()
+                    snapshotStarted = nil
+                    await withCheckedContinuation { continuation in
+                        releaseSnapshot = continuation
+                    }
+                },
+                runHolistic: { _ in
+                    holisticCalled = true
+                },
+                runDynamic: {
+                    dynamicCalled = true
+                }
+            )
+        }
+
+        await withCheckedContinuation { continuation in
+            snapshotStarted = continuation
+        }
+        _ = await coordinator.triggerRevocation(
+            cache: cache,
+            service: service,
+            reason: "instinct_snapshot_revocation"
+        )
+        releaseSnapshot?.resume()
+        releaseSnapshot = nil
+        await revocationTask.value
+
+        #expect(blockedFallbackCalled == true)
+        #expect(holisticCalled == false)
+        #expect(dynamicCalled == false)
+        if case .fallback = dynamicState.layoutState {
+            // Expected
+        } else {
+            Issue.record("Expected dynamicState.layoutState == .fallback after revocation during instinctSnapshot")
+        }
+        let remaining = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(remaining.isEmpty)
+
+        // 2. Cancellation while loadInstinctSnapshot is suspended exits silently without mutating dynamicState.
+        let cancelDynamicState = OverviewDynamicState()
+        let cancelSnapshotState = HealthSnapshotState()
+        cancelSnapshotState.isAuthorized = true
+        let cancelStartEpoch = coordinator.revocationEpoch
+        var cancelStarted: CheckedContinuation<Void, Never>?
+        var cancelRelease: CheckedContinuation<Void, Never>?
+        var cancelFallbackCalled = false
+        var cancelHolisticCalled = false
+        var cancelDynamicCalled = false
+
+        let cancelTask = Task { @MainActor in
+            await OverviewView.runPostSnapshotPhases(
+                startEpoch: cancelStartEpoch,
+                currentEpoch: { coordinator.revocationEpoch },
+                isAuthorized: { cancelSnapshotState.isAuthorized },
+                onBlockedByRevocation: {
+                    cancelFallbackCalled = true
+                    cancelDynamicState.enterWorkoutOnlyFallback()
+                },
+                runSubLoads: {},
+                loadInstinctSnapshot: {
+                    cancelStarted?.resume()
+                    cancelStarted = nil
+                    await withCheckedContinuation { continuation in
+                        cancelRelease = continuation
+                    }
+                },
+                runHolistic: { _ in
+                    cancelHolisticCalled = true
+                },
+                runDynamic: {
+                    cancelDynamicCalled = true
+                }
+            )
+        }
+
+        await withCheckedContinuation { continuation in
+            cancelStarted = continuation
+        }
+        cancelTask.cancel()
+        cancelRelease?.resume()
+        cancelRelease = nil
+        await cancelTask.value
+
+        #expect(cancelFallbackCalled == false)
+        #expect(cancelHolisticCalled == false)
+        #expect(cancelDynamicCalled == false)
+        if case .loading = cancelDynamicState.layoutState {
+            // Expected: cancelled task does not overwrite shared dynamicState.
+        } else {
+            Issue.record("Expected cancelled task during instinctSnapshot to leave dynamicState untouched (.loading)")
         }
     }
 }
