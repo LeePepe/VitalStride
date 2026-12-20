@@ -756,7 +756,7 @@ struct SleepAnalyticsStateTests {
     }
 
     @MainActor
-    @Test("OverviewDynamicState preserves newer refresh cache on supersession and only deletes cache on revocation")
+    @Test("OverviewDynamicState late stale commit never deletes newer cache across supersession or re-authorization")
     func overviewDynamicStateDistinguishesSupersessionFromRevocation() async throws {
         let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         let container = try ModelContainer(for: OverviewInsightCache.self, configurations: config)
@@ -810,8 +810,22 @@ struct SleepAnalyticsStateTests {
         let afterSupersession = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
         #expect(afterSupersession.count == 1)
 
-        // Now trigger revocation; late arrival with prior revocationGeneration must delete cache.
-        dynamicState.resetForAuthorizationRevoked()
+        // Trigger revocation (which clears old disk cache), then simulate re-authorization writing a new cache.
+        dynamicState.resetForAuthorizationRevoked(container: container)
+        let afterRevocation = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(afterRevocation.isEmpty)
+
+        let reauthorizedGeneration = dynamicState.loadGeneration
+        let reauthorizedRevocationGeneration = dynamicState.revocationGeneration
+        let reauthorizedCommitted = dynamicState.commitFetchedResponse(
+            newerResponse,
+            container: container,
+            expectedGeneration: reauthorizedGeneration,
+            expectedRevocationGeneration: reauthorizedRevocationGeneration
+        )
+        #expect(reauthorizedCommitted == true)
+
+        // A stale response from before revocation arriving after re-authorization must NOT delete the new cache.
         let revokedCommitted = dynamicState.commitFetchedResponse(
             staleResponse,
             container: container,
@@ -819,8 +833,8 @@ struct SleepAnalyticsStateTests {
             expectedRevocationGeneration: initialRevocationGeneration
         )
         #expect(revokedCommitted == false)
-        let afterRevocation = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
-        #expect(afterRevocation.isEmpty)
+        let afterLateArrival = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(afterLateArrival.count == 1)
     }
 
     @MainActor

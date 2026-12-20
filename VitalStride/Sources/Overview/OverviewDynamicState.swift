@@ -164,10 +164,10 @@ final class OverviewDynamicState {
         expectedGeneration: UInt64,
         expectedRevocationGeneration: UInt64
     ) -> Bool {
-        guard !Task.isCancelled, expectedGeneration == loadGeneration else {
-            if expectedRevocationGeneration != revocationGeneration {
-                deleteInsightsCache(container: container)
-            }
+        guard !Task.isCancelled,
+              expectedGeneration == loadGeneration,
+              expectedRevocationGeneration == revocationGeneration
+        else {
             return false
         }
         writeInsightsCache(response: response, container: container)

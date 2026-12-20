@@ -74,8 +74,8 @@ struct OverviewView: View {
                 if !snapshotState.isAuthorized {
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     sleepOverviewState.resetForAuthorizationRevoked()
+                    holisticState.markEmpty()
                     if !hasWorkoutData {
-                        holisticState.markEmpty()
                         return
                     }
                 } else {
@@ -116,8 +116,8 @@ struct OverviewView: View {
                 if !snapshotState.isAuthorized {
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     sleepOverviewState.resetForAuthorizationRevoked()
+                    holisticState.markEmpty()
                     if !hasWorkoutData {
-                        holisticState.markEmpty()
                         return
                     }
                 } else if isForegroundRevalidation {
