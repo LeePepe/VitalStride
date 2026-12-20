@@ -389,15 +389,15 @@ struct OverviewView: View {
     /// - Cancellation (`Task.isCancelled`) returns immediately without mutating any shared state.
     /// - Revocation or loss of authorization invokes `onBlockedByRevocation` and skips `runHolistic` and `runDynamic`.
     @MainActor
-    static func runPostSnapshotPhases<Snapshot>(
+    static func runPostSnapshotPhases<Snapshot: Sendable>(
         startEpoch: UInt64?,
-        currentEpoch: () -> UInt64?,
-        isAuthorized: () -> Bool,
-        onBlockedByRevocation: () -> Void,
-        runSubLoads: () async -> Void,
-        loadInstinctSnapshot: () async -> Snapshot,
-        runHolistic: (Snapshot) async -> Void,
-        runDynamic: () async -> Void
+        currentEpoch: @MainActor () -> UInt64?,
+        isAuthorized: @MainActor () -> Bool,
+        onBlockedByRevocation: @MainActor () -> Void,
+        runSubLoads: @MainActor () async -> Void,
+        loadInstinctSnapshot: @MainActor () async -> Snapshot,
+        runHolistic: @MainActor (Snapshot) async -> Void,
+        runDynamic: @MainActor () async -> Void
     ) async {
         guard !Task.isCancelled else { return }
         guard shouldProceedToHolisticAndDynamic(
