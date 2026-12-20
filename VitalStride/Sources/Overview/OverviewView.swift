@@ -102,61 +102,43 @@ struct OverviewView: View {
             }
             .task(id: authCheckRevision) {
                 dynamicState.signalStore = signalStore
-                sleepOverviewState.onSilentRevocationPurged = { [healthDataCache, healthKitService] in
-                    snapshotState.clearHealthSnapshotForRevocation()
-                    await snapshotState.load(
-                        cache: healthDataCache,
-                        service: healthKitService,
-                        forceRefresh: true
-                    )
-                    if !snapshotState.isAuthorized {
-                        dynamicState.resetForAuthorizationRevoked()
-                        if !hasWorkoutData {
-                            holisticState.markEmpty()
-                        }
-                    }
+                sleepOverviewState.onSilentRevocationPurged = {
+                    snapshotState.resetForAuthorizationRevoked()
+                    dynamicState.resetForAuthorizationRevoked()
+                    holisticState.markEmpty()
                 }
-                let forceRefresh = authCheckRevision > 0
+                let isForegroundRevalidation = authCheckRevision > 0
                 await snapshotState.load(
                     cache: healthDataCache,
                     service: healthKitService,
-                    forceRefresh: forceRefresh
+                    forceRefresh: isForegroundRevalidation
                 )
                 if !snapshotState.isAuthorized {
                     dynamicState.resetForAuthorizationRevoked()
                     sleepOverviewState.resetForAuthorizationRevoked()
                     if !hasWorkoutData {
                         holisticState.markEmpty()
+                        return
                     }
-                } else if authCheckRevision > 0 {
+                } else if isForegroundRevalidation {
                     await sleepOverviewState.revalidateOnForeground(
                         cache: healthDataCache,
                         service: healthKitService,
                         window: .sevenDays
                     )
-                }
-            }
-            .task(id: snapshotState.isLoading) {
-                guard !snapshotState.isLoading else { return }
-                guard snapshotState.isAuthorized || hasWorkoutData else {
-                    dynamicState.resetForAuthorizationRevoked()
-                    holisticState.markEmpty()
-                    sleepOverviewState.resetForAuthorizationRevoked()
-                    return
-                }
-                if snapshotState.isAuthorized {
+                } else {
                     await sleepOverviewState.load(
                         cache: healthDataCache,
                         service: healthKitService,
                         window: .sevenDays
                     )
-                } else {
-                    sleepOverviewState.resetForAuthorizationRevoked()
                 }
+                guard snapshotState.isAuthorized || hasWorkoutData else { return }
                 let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
                 await holisticState.load(
                     cache: healthDataCache,
                     workouts: recentWorkouts,
+                    forceRefresh: isForegroundRevalidation,
                     instinctSnapshot: instinctSnapshot
                 )
                 await dynamicState.loadInitial(
@@ -419,12 +401,15 @@ struct HealthSnapshotData: Sendable {
 final class HealthSnapshotState {
     var isLoading = true
     private(set) var hasCompletedInitialLoad = false
+    private(set) var loadGeneration: UInt64 = 0
     var isAuthorized = false
     var snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
 
     var hasAnyHealthData: Bool { snapshot.hasAnyData }
 
-    func clearHealthSnapshotForRevocation() {
+    func resetForAuthorizationRevoked() {
+        loadGeneration &+= 1
+        isAuthorized = false
         snapshot = HealthSnapshotData(
             todaySteps: nil,
             averageBPM: nil,
@@ -432,29 +417,38 @@ final class HealthSnapshotState {
             lastNightSleep: nil,
             latestWeight: nil
         )
+        isLoading = false
+        hasCompletedInitialLoad = true
     }
 
     func load(cache: HealthDataCache, service: HealthKitService, forceRefresh: Bool = false) async {
+        loadGeneration &+= 1
+        let generation = loadGeneration
         isLoading = true
         do {
             let status = try await service.authorizationStatus()
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             if status == .unnecessary {
                 let hasReadAccess = await service.probeReadAccess(for: HealthSampleType.overviewTypes)
+                guard !Task.isCancelled, generation == loadGeneration else { return }
                 if hasReadAccess {
                     isAuthorized = true
                 } else {
                     await cache.handleAuthorizationRevoked()
                     service.clearAllAnchors()
+                    guard !Task.isCancelled, generation == loadGeneration else { return }
                     isAuthorized = false
                 }
             } else {
                 await cache.handleAuthorizationRevoked()
                 service.clearAllAnchors()
+                guard !Task.isCancelled, generation == loadGeneration else { return }
                 isAuthorized = false
             }
         } catch {
             await cache.handleAuthorizationRevoked()
             service.clearAllAnchors()
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             isAuthorized = false
         }
 
@@ -466,6 +460,7 @@ final class HealthSnapshotState {
         }
 
         let data = await Self.fetchAllHealthData(cache: cache, forceRefresh: forceRefresh)
+        guard !Task.isCancelled, generation == loadGeneration else { return }
         snapshot = data
         isLoading = false
         hasCompletedInitialLoad = true

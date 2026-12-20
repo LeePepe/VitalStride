@@ -52,6 +52,7 @@ final class SleepAnalyticsState {
     private let calculator = SleepAnalyticsCalculator()
     private let logger = Logger(subsystem: "com.vitalstride", category: "SleepAnalytics")
     private var hasUnpurgedSleepData = false
+    private var isForegroundRevalidationPending = false
 
     init(selectedWindow: SleepAnalyticsWindow = .sevenDays) {
         self.selectedWindow = selectedWindow
@@ -121,6 +122,7 @@ final class SleepAnalyticsState {
         failedWindow = nil
         selectedNightDate = nil
         hasUnpurgedSleepData = false
+        isForegroundRevalidationPending = false
         loadState = .empty
     }
 
@@ -168,6 +170,10 @@ final class SleepAnalyticsState {
             hasUnpurgedSleepData = true
         }
         if revalidatingAuthorization {
+            isForegroundRevalidationPending = true
+        }
+        let effectiveRevalidating = revalidatingAuthorization || isForegroundRevalidationPending
+        if effectiveRevalidating {
             // Foreground/auth revalidation must never leave potentially revoked data on screen
             // while live HealthKit authorization and fresh samples are being verified.
             loadState = .loading
@@ -198,7 +204,7 @@ final class SleepAnalyticsState {
         let physiologyStart = calendar.date(byAdding: .day, value: -physiologyLookbackDays, to: anchorEnd) ?? anchorEnd
         let sleepInterval = DateInterval(start: min(sleepStart, asOf), end: asOf)
         let physiologyInterval = DateInterval(start: min(physiologyStart, asOf), end: asOf)
-        let shouldForceRefresh = forceRefresh || revalidatingAuthorization
+        let shouldForceRefresh = forceRefresh || effectiveRevalidating
 
         do {
             let sleepPoints: [HealthDataPoint] = shouldForceRefresh
@@ -210,7 +216,7 @@ final class SleepAnalyticsState {
             // Apple HealthKit reports silent read revocation by returning an empty sample list
             // with no error. If fresh revalidation returns zero sleep samples after previously
             // displaying cached sleep data, purge L1/L2 caches and anchors immediately.
-            if revalidatingAuthorization, sleepPoints.isEmpty, hasUnpurgedSleepData {
+            if shouldForceRefresh, sleepPoints.isEmpty, hasUnpurgedSleepData {
                 await cache.handleAuthorizationRevoked()
                 service?.clearAllAnchors()
                 guard !Task.isCancelled, generation == loadGeneration else { return }
@@ -249,7 +255,6 @@ final class SleepAnalyticsState {
             if !hasWindowOrDebtData {
                 loadedWindow = activeWindow
                 selectedNightDate = nil
-                hasUnpurgedSleepData = false
                 loadState = .empty
             } else {
                 loadedWindow = activeWindow
@@ -262,6 +267,9 @@ final class SleepAnalyticsState {
                 }
                 loadState = .populated(analytics)
             }
+            if effectiveRevalidating {
+                isForegroundRevalidationPending = false
+            }
             failedWindow = nil
             isRefreshing = false
 
@@ -272,7 +280,7 @@ final class SleepAnalyticsState {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             isRefreshing = false
             logger.error("load_failed window_days=\(activeWindow.days) reason=\(error.localizedDescription)")
-            if revalidatingAuthorization {
+            if effectiveRevalidating {
                 // Never leave stale health data on screen when foreground revalidation fails.
                 loadedWindow = nil
                 selectedNightDate = nil

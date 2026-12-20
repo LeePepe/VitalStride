@@ -1,4 +1,5 @@
 import Foundation
+import HealthKit
 import HealthKitService
 import Testing
 @testable import VitalStride
@@ -372,7 +373,7 @@ struct SleepAnalyticsStateTests {
         var purgeCallbackCount = 0
         state.onSilentRevocationPurged = {
             purgeCallbackCount += 1
-            snapshotState.clearHealthSnapshotForRevocation()
+            snapshotState.resetForAuthorizationRevoked()
         }
 
         await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
@@ -397,6 +398,92 @@ struct SleepAnalyticsStateTests {
         let telemetry = await cache.telemetry(for: .sleepAnalysis)
         #expect(telemetry.hits == 0)
         #expect(telemetry.misses == 0)
+    }
+
+    @MainActor
+    @Test("Normal load preempting foreground revalidation preserves sticky revocation check and purges")
+    func normalLoadPreemptingForegroundRevalidationStillPurges() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            if await revokedFlag.isRevoked {
+                try? await Task.sleep(for: .milliseconds(25))
+                return []
+            }
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        var purgeCallbackCount = 0
+        state.onSilentRevocationPurged = {
+            purgeCallbackCount += 1
+        }
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.observedCount == 3)
+
+        // Start foreground revalidation on silent revocation, then immediately preempt with a normal load.
+        await revokedFlag.setRevoked(true)
+        let revalidationTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+        let normalLoadTask = Task {
+            await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        await revalidationTask.value
+        await normalLoadTask.value
+
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(purgeCallbackCount == 1)
+        let telemetry = await cache.telemetry(for: .sleepAnalysis)
+        #expect(telemetry.hits == 0)
+        #expect(telemetry.misses == 0)
+    }
+
+    @MainActor
+    @Test("HealthSnapshotState generation guard blocks late in-flight write after resetForAuthorizationRevoked")
+    func snapshotStateGenerationGuardBlocksLateWriteAfterRevocation() async {
+        let calendar = makeCalendar()
+        let mockStore = MockHealthStore()
+        mockStore.authorizationRequestStatus = .unnecessary
+        let sampleNow = Date()
+        let probeSample = HKQuantitySample(
+            type: HKQuantityType(.stepCount),
+            quantity: HKQuantity(unit: .count(), doubleValue: 100),
+            start: sampleNow.addingTimeInterval(-600),
+            end: sampleNow
+        )
+        mockStore.queryResults[HKQuantityType(.stepCount)] = AnchoredQueryResult(
+            samples: [probeSample], deletedObjectUUIDs: [], newAnchor: HKQueryAnchor(fromValue: 1)
+        )
+        let defaults = UserDefaults(suiteName: "SleepAnalyticsSnapshotGuard_\(UUID().uuidString)") ?? .standard
+        let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
+        let service = HealthKitService(healthStore: mockStore, anchorStore: anchors, deviceIdentifier: "test")
+        let provider = ControlledSleepDataProvider { type, _ in
+            if type == .sleepAnalysis {
+                try? await Task.sleep(for: .milliseconds(40))
+                return self.sampleSleepNights(days: [19], calendar: calendar)
+            }
+            return []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let snapshotState = HealthSnapshotState()
+
+        let inFlightLoad = Task {
+            await snapshotState.load(cache: cache, service: service, forceRefresh: true)
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        snapshotState.resetForAuthorizationRevoked()
+        await inFlightLoad.value
+
+        #expect(snapshotState.isAuthorized == false)
+        #expect(snapshotState.snapshot.lastNightSleep == nil)
+        #expect(snapshotState.hasAnyHealthData == false)
     }
 
     @MainActor

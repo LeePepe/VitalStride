@@ -600,6 +600,7 @@ public struct SleepAnalyticsCalculator: Sendable {
         let coreMerged = SleepArchitectureAnalyzer.mergeIntervals(coreOnly + unspecifiedRemaining)
 
         let inBedMerged = SleepArchitectureAnalyzer.mergeIntervals(rawIntervals { $0 == .inBed })
+        let bridgingIntervals = SleepArchitectureAnalyzer.mergeIntervals(inBedMerged + awakeMerged)
 
         let asleepSegments = (deepMerged + remMerged + coreMerged).sorted { lhs, rhs in
             if lhs.start != rhs.start { return lhs.start < rhs.start }
@@ -607,7 +608,7 @@ public struct SleepAnalyticsCalculator: Sendable {
         }
         let episodes = Self.partitionSleepEpisodes(
             from: asleepSegments,
-            inBedMerged: inBedMerged
+            bridgingIntervals: bridgingIntervals
         )
         guard let principalIndex = Self.selectPrincipalEpisodeIndex(from: episodes) else {
             return nil
@@ -764,11 +765,12 @@ public struct SleepAnalyticsCalculator: Sendable {
     }
 
     /// Groups asleep segments into contiguous episodes. A gap `>= episodeSplitGap` splits into
-    /// a new episode unless the entire gap is continuously bridged by an `inBed` interval (indicating
-    /// a prolonged mid-night awakening in bed rather than getting out of bed before a later nap).
+    /// a new episode unless the entire gap is continuously bridged by merged `inBed` or explicit
+    /// `awake` intervals (indicating a prolonged mid-night awakening rather than an unrecorded
+    /// out-of-bed daytime period before a later nap).
     private static func partitionSleepEpisodes(
         from sortedAsleepSegments: [(start: Date, end: Date)],
-        inBedMerged: [(start: Date, end: Date)]
+        bridgingIntervals: [(start: Date, end: Date)]
     ) -> [(start: Date, end: Date, asleepDuration: TimeInterval)] {
         guard !sortedAsleepSegments.isEmpty else { return [] }
         let merged = SleepArchitectureAnalyzer.mergeIntervals(sortedAsleepSegments)
@@ -781,10 +783,10 @@ public struct SleepAnalyticsCalculator: Sendable {
 
         for segment in merged.dropFirst() {
             let gap = segment.start.timeIntervalSince(currentEnd)
-            let bridgedByInBed = inBedMerged.contains { interval in
+            let bridgedByInBedOrAwake = bridgingIntervals.contains { interval in
                 interval.start <= currentEnd && interval.end >= segment.start
             }
-            if gap >= episodeSplitGap && !bridgedByInBed {
+            if gap >= episodeSplitGap && !bridgedByInBedOrAwake {
                 episodes.append((start: currentStart, end: currentEnd, asleepDuration: currentDuration))
                 currentStart = segment.start
                 currentEnd = segment.end
