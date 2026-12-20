@@ -74,6 +74,7 @@ struct OverviewView: View {
             }
             .navigationTitle(String(localized: "overview_title", defaultValue: "概览"))
             .refreshable {
+                let startEpoch = revocationCoordinator?.revocationEpoch
                 await snapshotState.load(
                     cache: healthDataCache,
                     service: healthKitService,
@@ -109,14 +110,46 @@ struct OverviewView: View {
                         forceRefresh: true
                     )
                 }
-                guard snapshotState.isAuthorized || hasWorkoutData else { return }
+                guard Self.shouldProceedToHolisticAndDynamic(
+                    isCancelled: Task.isCancelled,
+                    startEpoch: startEpoch,
+                    currentEpoch: revocationCoordinator?.revocationEpoch,
+                    snapshotIsAuthorized: snapshotState.isAuthorized
+                ) else {
+                    if hasWorkoutData {
+                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                    }
+                    return
+                }
                 let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
+                guard Self.shouldProceedToHolisticAndDynamic(
+                    isCancelled: Task.isCancelled,
+                    startEpoch: startEpoch,
+                    currentEpoch: revocationCoordinator?.revocationEpoch,
+                    snapshotIsAuthorized: snapshotState.isAuthorized
+                ) else {
+                    if hasWorkoutData {
+                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                    }
+                    return
+                }
                 await holisticState.load(
                     cache: healthDataCache,
                     workouts: recentWorkouts,
                     forceRefresh: true,
                     instinctSnapshot: instinctSnapshot
                 )
+                guard Self.shouldProceedToHolisticAndDynamic(
+                    isCancelled: Task.isCancelled,
+                    startEpoch: startEpoch,
+                    currentEpoch: revocationCoordinator?.revocationEpoch,
+                    snapshotIsAuthorized: snapshotState.isAuthorized
+                ) else {
+                    if hasWorkoutData {
+                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                    }
+                    return
+                }
                 await dynamicState.refresh(
                     container: modelContext.container,
                     snapshot: snapshotState.snapshot,
@@ -124,6 +157,7 @@ struct OverviewView: View {
                 )
             }
             .task(id: authCheckRevision) {
+                let startEpoch = revocationCoordinator?.revocationEpoch
                 dynamicState.signalStore = signalStore
                 if revocationToken == nil {
                     revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
@@ -207,14 +241,46 @@ struct OverviewView: View {
                         window: .sevenDays
                     )
                 }
-                guard snapshotState.isAuthorized || hasWorkoutData else { return }
+                guard Self.shouldProceedToHolisticAndDynamic(
+                    isCancelled: Task.isCancelled,
+                    startEpoch: startEpoch,
+                    currentEpoch: revocationCoordinator?.revocationEpoch,
+                    snapshotIsAuthorized: snapshotState.isAuthorized
+                ) else {
+                    if hasWorkoutData {
+                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                    }
+                    return
+                }
                 let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
+                guard Self.shouldProceedToHolisticAndDynamic(
+                    isCancelled: Task.isCancelled,
+                    startEpoch: startEpoch,
+                    currentEpoch: revocationCoordinator?.revocationEpoch,
+                    snapshotIsAuthorized: snapshotState.isAuthorized
+                ) else {
+                    if hasWorkoutData {
+                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                    }
+                    return
+                }
                 await holisticState.load(
                     cache: healthDataCache,
                     workouts: recentWorkouts,
                     forceRefresh: isForegroundRevalidation,
                     instinctSnapshot: instinctSnapshot
                 )
+                guard Self.shouldProceedToHolisticAndDynamic(
+                    isCancelled: Task.isCancelled,
+                    startEpoch: startEpoch,
+                    currentEpoch: revocationCoordinator?.revocationEpoch,
+                    snapshotIsAuthorized: snapshotState.isAuthorized
+                ) else {
+                    if hasWorkoutData {
+                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                    }
+                    return
+                }
                 await dynamicState.loadInitial(
                     container: modelContext.container,
                     snapshot: snapshotState.snapshot,
@@ -328,6 +394,23 @@ struct OverviewView: View {
             return snapshotIsAuthorized || hasWorkoutData
         }
         return false
+    }
+
+    /// Pure gate checked after child overview sub-loads (`sleepOverviewState` / `heartOverviewState`)
+    /// and before entering `holisticState.load` or `dynamicState.loadInitial` / `refresh`.
+    /// If revocation occurred mid-flight (advancing `revocationEpoch` or clearing `snapshotIsAuthorized`),
+    /// overview must stay in workout-only `.fallback` and never re-read or regenerate AI insights.
+    static func shouldProceedToHolisticAndDynamic(
+        isCancelled: Bool,
+        startEpoch: UInt64?,
+        currentEpoch: UInt64?,
+        snapshotIsAuthorized: Bool
+    ) -> Bool {
+        guard !isCancelled, snapshotIsAuthorized else { return false }
+        if let startEpoch, let currentEpoch, currentEpoch != startEpoch {
+            return false
+        }
+        return true
     }
 
     @ViewBuilder

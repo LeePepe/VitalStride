@@ -1008,4 +1008,70 @@ struct HeartAnalyticsStateTests {
         let remaining = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
         #expect(remaining.isEmpty)
     }
+
+    @Test("Revocation during active overview sub-load blocks holistic/dynamic phase and stays in fallback")
+    @MainActor
+    func revocationDuringActiveOverviewSubLoadBlocksHolisticAndDynamicAndStaysFallback() async throws {
+        let suiteName = "vitalstride.test.overview-subload-revocation.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        let schema = Schema([OverviewInsightCache.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = ModelContext(container)
+        context.insert(
+            OverviewInsightCache(
+                contentJSON: "[]",
+                generatedAt: Date(),
+                expiresAt: Date(timeIntervalSinceNow: 3_600)
+            )
+        )
+        try context.save()
+
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let startEpoch = coordinator.revocationEpoch
+        let dynamicState = OverviewDynamicState()
+        let snapshotState = HealthSnapshotState()
+        snapshotState.isAuthorized = true
+
+        let token = coordinator.registerHandler { _ in
+            snapshotState.resetForAuthorizationRevoked()
+            dynamicState.resetForAuthorizationRevoked(container: container)
+            dynamicState.enterWorkoutOnlyFallback()
+        }
+        defer { coordinator.unregisterHandler(token) }
+
+        let mockStore = MockHealthStore()
+        let service = HealthKitService(healthStore: mockStore, deviceIdentifier: "test-subload-revocation")
+        let cache = HealthDataCache(
+            dataProvider: service,
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "subload-revocation"
+        )
+
+        // Simulate revocation triggered mid-flight during sleepOverviewState / heartOverviewState sub-load.
+        _ = await coordinator.triggerRevocation(
+            cache: cache,
+            service: service,
+            reason: "subload_revocation"
+        )
+
+        let shouldProceed = OverviewView.shouldProceedToHolisticAndDynamic(
+            isCancelled: false,
+            startEpoch: startEpoch,
+            currentEpoch: coordinator.revocationEpoch,
+            snapshotIsAuthorized: snapshotState.isAuthorized
+        )
+        #expect(shouldProceed == false)
+        #expect(coordinator.revocationEpoch > startEpoch)
+
+        if case .fallback = dynamicState.layoutState {
+            // Expected: stays in workout-only fallback and never enters holistic/dynamic loadInitial.
+        } else {
+            Issue.record("Expected dynamicState.layoutState == .fallback after mid-flight sub-load revocation")
+        }
+
+        let remaining = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(remaining.isEmpty)
+    }
 }
