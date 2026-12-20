@@ -222,6 +222,20 @@ final class HealthRevocationCoordinator {
             return .indeterminate
         }
 
+        // Unconditionally inspect persisted L2 inventory on disk first so mixed scenarios
+        // (some types recorded in observed-day metadata while additional persisted L2 types exist
+        // on disk, or a failing disk inventory read) never bypass per-type verification.
+        let persistedTypes: Set<HealthSampleType>
+        switch await cache.persistedInventoryState() {
+        case .empty:
+            persistedTypes = []
+        case .unknown:
+            return .indeterminate
+        case .populated(let inventoryTypes):
+            persistedTypes = inventoryTypes
+        }
+        guard !Task.isCancelled else { return .indeterminate }
+
         let observedDays = await cache.allObservedDays()
         let candidates: [(HealthSampleType, Date)]
         if let types {
@@ -229,23 +243,12 @@ final class HealthRevocationCoordinator {
         } else {
             candidates = Array(observedDays)
         }
-        if candidates.isEmpty {
-            // Inspect the exact persisted L2 inventory on disk.
-            // - `.unknown`: persistence inspection failed or contained unrecognized types -> fail closed.
-            // - `.populated(persistedTypes)`: require EVERY persisted sample type to return at least
-            //   one readable sample from fresh HealthKit before permitting L2 hydration (so a single
-            //   unrelated granted type such as steps can never unlock unverified HRV/sleep L2).
-            // - `.empty`: no persisted L2 entries exist to expose.
-            switch await cache.persistedInventoryState() {
-            case .empty:
-                return .verified
-            case .unknown:
-                return .indeterminate
-            case .populated(let persistedTypes):
-                let allReadable = await service.probeAllReadableSamplesExist(for: persistedTypes)
-                guard !Task.isCancelled else { return .indeterminate }
-                return allReadable ? .verified : .indeterminate
-            }
+        let observedCandidateTypes = Set(candidates.map(\.0))
+        let unrecordedPersistedTypes: Set<HealthSampleType>
+        if let types {
+            unrecordedPersistedTypes = persistedTypes.intersection(types).subtracting(observedCandidateTypes)
+        } else {
+            unrecordedPersistedTypes = persistedTypes.subtracting(observedCandidateTypes)
         }
 
         for (sampleType, observedDayStart) in candidates {
@@ -264,6 +267,14 @@ final class HealthRevocationCoordinator {
             case .incomparableEmpty:
                 continue
             case .failed, .cancelled:
+                return .indeterminate
+            }
+        }
+
+        if !unrecordedPersistedTypes.isEmpty {
+            let allReadable = await service.probeAllReadableSamplesExist(for: unrecordedPersistedTypes)
+            guard !Task.isCancelled else { return .indeterminate }
+            if !allReadable {
                 return .indeterminate
             }
         }

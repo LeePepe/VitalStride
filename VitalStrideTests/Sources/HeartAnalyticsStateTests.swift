@@ -841,4 +841,171 @@ struct HeartAnalyticsStateTests {
         let remaining = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
         #expect(remaining.count == 1)
     }
+
+    @Test("Mixed observed-day metadata and unverified persisted L2 type blocks L2 hydration")
+    @MainActor
+    func mixedObservedDayAndUnverifiedPersistedL2BlocksHydration() async {
+        let suiteName = "vitalstride.test.mixed-l2-inventory.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        actor MixedL2Persistence: HealthCachePersisting {
+            func loadAll() async throws -> [PersistedCacheEntry] {
+                [
+                    PersistedCacheEntry(
+                        sampleType: HealthSampleType.stepCount.rawValue,
+                        dataPointsData: Data("[]".utf8),
+                        fetchedAt: Date(),
+                        coveredRangeStart: Date(timeIntervalSinceNow: -86_400),
+                        coveredRangeEnd: Date()
+                    ),
+                    PersistedCacheEntry(
+                        sampleType: HealthSampleType.heartRateVariabilitySDNN.rawValue,
+                        dataPointsData: Data("[]".utf8),
+                        fetchedAt: Date(),
+                        coveredRangeStart: Date(timeIntervalSinceNow: -86_400),
+                        coveredRangeEnd: Date()
+                    )
+                ]
+            }
+            func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+            func upsert(_ entry: PersistedCacheEntry) async throws {}
+            func deleteAll() async throws {}
+            func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+            func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+            func deleteAvailableTypes() async throws {}
+        }
+
+        struct StepCountOnlyProbe: SampleExistenceProbing, Sendable {
+            func hasSamples(for type: HealthSampleType, onLocalDay dayStart: Date, calendar: Calendar) async throws -> Bool {
+                type == .stepCount
+            }
+            func hasSamples(for type: HealthSampleType, in dateRange: DateInterval) async throws -> Bool {
+                type == .stepCount
+            }
+        }
+
+        let mockStore = MockHealthStore()
+        mockStore.authorizationRequestStatus = .unnecessary
+        let service = HealthKitService(
+            healthStore: mockStore,
+            deviceIdentifier: "test-mixed-l2-inventory"
+        )
+        let cache = HealthDataCache(
+            dataProvider: service,
+            persistence: MixedL2Persistence(),
+            sampleExistenceProber: StepCountOnlyProbe(),
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "mixed-l2-inventory",
+            requireHydrationVerification: true
+        )
+        let calendar = Calendar.current
+        await cache.recordObservedDay(
+            Date(),
+            for: .stepCount,
+            calendar: calendar
+        )
+
+        let coordinator = HealthRevocationCoordinator()
+        let verified = await coordinator.verifyAndHydrateOnLaunch(
+            cache: cache,
+            service: service,
+            hydrateTypes: [.stepCount, .heartRateVariabilitySDNN],
+            calendar: calendar
+        )
+        #expect(verified == false)
+        #expect(await cache.isHydrationVerified == false)
+    }
+
+    @Test("Observed-day metadata with failing persisted L2 inventory read fails closed")
+    @MainActor
+    func observedDayWithFailingInventoryReadFailsClosed() async {
+        let suiteName = "vitalstride.test.observed-failing-inventory.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        actor FailingInventoryPersistence: HealthCachePersisting {
+            struct InventoryReadError: Error {}
+            func loadAll() async throws -> [PersistedCacheEntry] { throw InventoryReadError() }
+            func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+            func upsert(_ entry: PersistedCacheEntry) async throws {}
+            func deleteAll() async throws {}
+            func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+            func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+            func deleteAvailableTypes() async throws {}
+        }
+
+        struct AlwaysObservedProbe: SampleExistenceProbing, Sendable {
+            func hasSamples(for type: HealthSampleType, onLocalDay dayStart: Date, calendar: Calendar) async throws -> Bool {
+                true
+            }
+            func hasSamples(for type: HealthSampleType, in dateRange: DateInterval) async throws -> Bool {
+                true
+            }
+        }
+
+        let mockStore = MockHealthStore()
+        mockStore.authorizationRequestStatus = .unnecessary
+        let service = HealthKitService(
+            healthStore: mockStore,
+            deviceIdentifier: "test-observed-failing-inventory"
+        )
+        let cache = HealthDataCache(
+            dataProvider: service,
+            persistence: FailingInventoryPersistence(),
+            sampleExistenceProber: AlwaysObservedProbe(),
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "observed-failing-inventory",
+            requireHydrationVerification: true
+        )
+        await cache.recordObservedDay(
+            Date(),
+            for: .stepCount,
+            calendar: .current
+        )
+
+        let coordinator = HealthRevocationCoordinator()
+        let verified = await coordinator.verifyAndHydrateOnLaunch(
+            cache: cache,
+            service: service,
+            hydrateTypes: [.stepCount]
+        )
+        #expect(verified == false)
+        #expect(await cache.isHydrationVerified == false)
+    }
+
+    @Test("Confirmed revocation with local workouts enters non-loading workout-only fallback")
+    @MainActor
+    func confirmedRevocationWithLocalWorkoutsEntersWorkoutOnlyFallback() async throws {
+        let schema = Schema([OverviewInsightCache.self])
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: schema, configurations: [config])
+        let context = ModelContext(container)
+        context.insert(
+            OverviewInsightCache(
+                contentJSON: "[]",
+                generatedAt: Date(),
+                expiresAt: Date(timeIntervalSinceNow: 3_600)
+            )
+        )
+        try context.save()
+
+        let state = OverviewDynamicState()
+        state.resetForAuthorizationRevoked(container: container)
+        state.enterWorkoutOnlyFallback()
+
+        if case .fallback = state.layoutState {
+            // Expected: non-loading fallback for local workouts.
+        } else {
+            Issue.record("Expected layoutState == .fallback after entering workout-only fallback")
+        }
+        let loading = OverviewView.isAnyLoading(
+            snapshotIsLoading: false,
+            snapshotIsAuthorized: false,
+            hasWorkoutData: true,
+            dynamicLayoutState: state.layoutState
+        )
+        #expect(loading == false)
+
+        let remaining = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(remaining.isEmpty)
+    }
 }

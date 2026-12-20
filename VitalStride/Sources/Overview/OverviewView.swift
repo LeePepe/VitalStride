@@ -83,6 +83,9 @@ struct OverviewView: View {
                 if !snapshotState.isAuthorized {
                     if snapshotState.lastLoadDetectedRevocation {
                         dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                        if hasWorkoutData {
+                            dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                        }
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
                     }
@@ -126,6 +129,9 @@ struct OverviewView: View {
                     revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
                         snapshotState.resetForAuthorizationRevoked()
                         dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                        if hasWorkoutData {
+                            dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                        }
                         sleepOverviewState.resetForAuthorizationRevoked(
                             persistencePurgeSucceeded: persistencePurgeSucceeded
                         )
@@ -139,12 +145,18 @@ struct OverviewView: View {
                 sleepOverviewState.onSilentRevocationPurged = {
                     snapshotState.resetForAuthorizationRevoked()
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    if hasWorkoutData {
+                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                    }
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                 }
                 heartOverviewState.onSilentRevocationPurged = {
                     snapshotState.resetForAuthorizationRevoked()
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    if hasWorkoutData {
+                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                    }
                     sleepOverviewState.resetForAuthorizationRevoked()
                     holisticState.markEmpty()
                 }
@@ -158,6 +170,9 @@ struct OverviewView: View {
                 if !snapshotState.isAuthorized {
                     if snapshotState.lastLoadDetectedRevocation {
                         dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                        if hasWorkoutData {
+                            dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                        }
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
                     }
