@@ -746,7 +746,7 @@ struct SummaryCardReuseVerificationTests {
         )
         #expect(overviewSource.contains("StepsSummaryCard(preloaded:"))
         #expect(overviewSource.contains("HeartRateSummaryCard(preloaded:"))
-        #expect(overviewSource.contains("SleepSummaryCard(preloaded:"))
+        #expect(overviewSource.contains("SleepOverviewCard("))
         #expect(overviewSource.contains("WeightSummaryCard(preloaded:"))
     }
 

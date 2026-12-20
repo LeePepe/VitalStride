@@ -28,6 +28,7 @@ final class AppNavigation {
 
 enum SidebarSection: String, CaseIterable, Identifiable {
     case overview = "overview"
+    case sleep = "sleep"
     case workout = "workout"
     case data = "data"
     case ai = "ai"
@@ -38,6 +39,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .overview: "chart.bar.fill"
+        case .sleep: "moon.fill"
         case .workout: "dumbbell.fill"
         case .data: "heart.text.square.fill"
         case .ai: "brain"
@@ -49,6 +51,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var displayName: String {
         switch self {
         case .overview: String(localized: "概览", comment: "Sidebar section: Overview")
+        case .sleep: String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sidebar section: Sleep")
         case .workout: String(localized: "训练", comment: "Sidebar section: Workouts")
         case .data: String(localized: "数据", comment: "Sidebar section: Data")
         case .ai: String(localized: "AI 助手", comment: "Sidebar section: AI assistant")
@@ -63,6 +66,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     var detailView: some View {
         switch self {
         case .overview: MacHolisticOverview()
+        case .sleep: NavigationStack { SleepDetailView() }
         case .workout: MacWorkoutPlaceholder()
         case .data: DataView()
         case .ai: AIView()
@@ -73,7 +77,11 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 
 private struct MacHolisticOverview: View {
     @Environment(\.healthDataCache) private var healthDataCache
+    @Environment(\.healthKitService) private var healthKitService
+    @Environment(\.scenePhase) private var scenePhase
     @State private var holisticState = HolisticDashboardState()
+    @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays)
+    @State private var authCheckRevision: UInt64 = 0
     @Query private var recentWorkouts: [Workout]
 
     init() {
@@ -92,20 +100,59 @@ private struct MacHolisticOverview: View {
     }
 
     var body: some View {
-        ScrollView {
-            HolisticDashboardSection(state: holisticState, onRetry: retryLoad)
+        NavigationStack {
+            ScrollView {
+                VStack(alignment: .leading, spacing: Space.md) {
+                    SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepLoad)
+                    HolisticDashboardSection(state: holisticState, onRetry: retryLoad)
+                }
                 .padding(Space.lg)
                 .frame(maxWidth: Space.contentMaxWidth, alignment: .leading)
-        }
-        .navigationTitle(String(localized: "概览", comment: "macOS overview title"))
-        .task(id: recentWorkouts.count) {
-            await holisticState.load(cache: healthDataCache, workouts: recentWorkouts)
+            }
+            .navigationTitle(String(localized: "概览", comment: "macOS overview title"))
+            .task(id: recentWorkouts.count) {
+                await sleepOverviewState.load(
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    window: .sevenDays
+                )
+                await holisticState.load(cache: healthDataCache, workouts: recentWorkouts)
+            }
+            .task(id: authCheckRevision) {
+                guard authCheckRevision > 0 else { return }
+                await sleepOverviewState.revalidateOnForeground(
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    window: .sevenDays
+                )
+                await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
+            }
+            .onChange(of: scenePhase) { _, newPhase in
+                if newPhase == .active {
+                    authCheckRevision &+= 1
+                }
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
+                sleepOverviewState.resetForAuthorizationRevoked()
+                authCheckRevision &+= 1
+            }
         }
     }
 
     private func retryLoad() {
         Task {
             await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
+        }
+    }
+
+    private func retrySleepLoad() {
+        Task {
+            await sleepOverviewState.load(
+                cache: healthDataCache,
+                service: healthKitService,
+                window: .sevenDays,
+                forceRefresh: true
+            )
         }
     }
 }

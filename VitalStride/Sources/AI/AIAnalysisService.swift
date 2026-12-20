@@ -97,7 +97,7 @@ actor AIAnalysisService: ModelActor {
 
         let start = ContinuousClock.now
 
-        if !forceRefresh, let cached = loadInsightsCache() {
+        if !forceRefresh && !skipCache, let cached = loadInsightsCache() {
             if !cached.isExpired {
                 let age = Date().timeIntervalSince(cached.generatedAt)
                 logger.debug("cache hit: method=generateInsights age=\(Int(age))s")
@@ -201,7 +201,11 @@ actor AIAnalysisService: ModelActor {
     // MARK: - Fetch + Parse + Cache
 
     private func fetchInsights(context: OverviewContext, skipCache: Bool = false) async throws -> AIAnalysisResponse {
-        let previousInsights = loadInsightsCache().flatMap { decodeAnalysisResponse($0.contentJSON)?.insights }
+        let previousInsights: [OverviewInsight]? = if skipCache {
+            nil
+        } else {
+            loadInsightsCache().flatMap { decodeAnalysisResponse($0.contentJSON)?.insights }
+        }
 
         let messages = buildPromptWithSignpost("generateInsights") {
             AIAnalysisPrompts.buildInsightsMessages(context: context, previousInsights: previousInsights)
@@ -211,7 +215,7 @@ actor AIAnalysisService: ModelActor {
         do {
             response = try await callProvider(method: "generateInsights", messages: messages)
         } catch let error as AIServiceError where error.isNoProvider {
-            if let cached = loadInsightsCache(), let cachedResponse = decodeAnalysisResponse(cached.contentJSON) {
+            if !skipCache, let cached = loadInsightsCache(), let cachedResponse = decodeAnalysisResponse(cached.contentJSON) {
                 logger.info("noProviderAvailable: method=generateInsights returning cached data")
                 return cachedResponse
             }

@@ -13,6 +13,8 @@ private let signposter = OSSignposter(subsystem: "com.vitalstride", category: "O
 final class OverviewDynamicState {
     private(set) var layoutState: OverviewLayoutState = .loading
     private(set) var isRefreshing = false
+    private(set) var loadGeneration: UInt64 = 0
+    private(set) var revocationGeneration: UInt64 = 0
     private(set) var pendingResponse: AIAnalysisResponse?
     private(set) var refreshErrorType: String?
     private(set) var recentMuscleGroupCounts: [MuscleGroup: Int] = [:]
@@ -26,8 +28,15 @@ final class OverviewDynamicState {
     }
 
     private var isBackgroundRefreshing = false
+    private var activeContainer: ModelContainer?
 
     func loadInitial(container: ModelContainer, snapshot: HealthSnapshotData, workouts: [Workout]) async {
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        let capturedRevocationGeneration = revocationGeneration
+        activeContainer = container
+        isRefreshing = false
+        isBackgroundRefreshing = false
         recentMuscleGroupCounts = Self.computeMuscleGroupCounts(from: workouts)
         let cacheResult = readCache(container: container)
 
@@ -39,7 +48,12 @@ final class OverviewDynamicState {
 
             let isExpired = isCacheExpired(container: container)
             if isExpired {
-                await refreshInBackground(container: container, snapshot: snapshot, workouts: workouts)
+                await refreshInBackground(
+                    container: container,
+                    snapshot: snapshot,
+                    workouts: workouts,
+                    generation: generation
+                )
             }
             return
         }
@@ -47,12 +61,28 @@ final class OverviewDynamicState {
         logger.debug("overview_cache_miss")
         signposter.emitEvent("overview_cache_miss")
         TelemetryService.shared.trackNonisolated(.overviewCacheMiss)
-        await generateFromAI(container: container, snapshot: snapshot, workouts: workouts)
+        await generateFromAI(
+            container: container,
+            snapshot: snapshot,
+            workouts: workouts,
+            generation: generation,
+            revocationGeneration: capturedRevocationGeneration
+        )
     }
 
     func refresh(container: ModelContainer, snapshot: HealthSnapshotData, workouts: [Workout]) async {
         guard !isRefreshing else { return }
+        loadGeneration &+= 1
+        let generation = loadGeneration
+        let capturedRevocationGeneration = revocationGeneration
+        activeContainer = container
         isRefreshing = true
+        isBackgroundRefreshing = false
+        defer {
+            if generation == loadGeneration {
+                isRefreshing = false
+            }
+        }
         signposter.emitEvent("overview_manual_refresh")
         logger.debug("overview_manual_refresh")
 
@@ -66,7 +96,13 @@ final class OverviewDynamicState {
             let router = AIRouterFactory.makeDefault(zhipuAPIKey: apiKey, signalSink: signalStore)
             let provider = RouterBackedProvider(router: router, kind: AICallSite.overviewInsights.kind)
             let service = AIAnalysisService(modelContainer: container, provider: provider)
-            let response = try await service.generateInsights(context: context, forceRefresh: true)
+            let response = try await service.generateInsights(context: context, forceRefresh: true, skipCache: true)
+            guard commitFetchedResponse(
+                response,
+                container: container,
+                expectedGeneration: generation,
+                expectedRevocationGeneration: capturedRevocationGeneration
+            ) else { return }
 
             let elapsed = ContinuousClock.now - start
             let ms = elapsed.components.seconds * 1000
@@ -82,6 +118,7 @@ final class OverviewDynamicState {
             pendingResponse = nil
             refreshErrorType = nil
         } catch {
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             let errorType = describeErrorType(error)
             logger.error("overview_ai_generate_failure error_type=\(errorType)")
             signposter.emitEvent("overview_ai_generate_failure", "\(errorType)")
@@ -89,8 +126,6 @@ final class OverviewDynamicState {
             refreshErrorType = errorType
             showRefreshError = true
         }
-
-        isRefreshing = false
     }
 
     func acceptPendingInsights(container: ModelContainer) {
@@ -108,14 +143,47 @@ final class OverviewDynamicState {
         pendingResponse = nil
     }
 
-    func resetForAuthorizationRevoked() {
+    func resetForAuthorizationRevoked(container: ModelContainer? = nil) {
+        loadGeneration &+= 1
+        revocationGeneration &+= 1
+        isRefreshing = false
+        isBackgroundRefreshing = false
         layoutState = .loading
         pendingResponse = nil
         refreshErrorType = nil
         showRefreshError = false
+        if let targetContainer = container ?? activeContainer {
+            deleteInsightsCache(container: targetContainer)
+        }
+    }
+
+    @discardableResult
+    func commitFetchedResponse(
+        _ response: AIAnalysisResponse,
+        container: ModelContainer,
+        expectedGeneration: UInt64,
+        expectedRevocationGeneration: UInt64
+    ) -> Bool {
+        guard !Task.isCancelled,
+              expectedGeneration == loadGeneration,
+              expectedRevocationGeneration == revocationGeneration
+        else {
+            return false
+        }
+        writeInsightsCache(response: response, container: container)
+        return true
     }
 
     func applyBackgroundRefreshResult(_ response: AIAnalysisResponse, container: ModelContainer) {
+        applyBackgroundRefreshResult(response, container: container, expectedGeneration: loadGeneration)
+    }
+
+    func applyBackgroundRefreshResult(
+        _ response: AIAnalysisResponse,
+        container: ModelContainer,
+        expectedGeneration: UInt64
+    ) {
+        guard expectedGeneration == loadGeneration else { return }
         if response.headline != nil {
             pendingResponse = response
         } else {
@@ -128,7 +196,13 @@ final class OverviewDynamicState {
 
     // MARK: - Private
 
-    private func generateFromAI(container: ModelContainer, snapshot: HealthSnapshotData, workouts: [Workout]) async {
+    private func generateFromAI(
+        container: ModelContainer,
+        snapshot: HealthSnapshotData,
+        workouts: [Workout],
+        generation: UInt64,
+        revocationGeneration capturedRevocationGeneration: UInt64
+    ) async {
         layoutState = .fallback
 
         let start = ContinuousClock.now
@@ -140,7 +214,13 @@ final class OverviewDynamicState {
             let router = AIRouterFactory.makeDefault(zhipuAPIKey: apiKey, signalSink: signalStore)
             let provider = RouterBackedProvider(router: router, kind: AICallSite.overviewInsights.kind)
             let service = AIAnalysisService(modelContainer: container, provider: provider)
-            let response = try await service.generateInsights(context: context)
+            let response = try await service.generateInsights(context: context, forceRefresh: true, skipCache: true)
+            guard commitFetchedResponse(
+                response,
+                container: container,
+                expectedGeneration: generation,
+                expectedRevocationGeneration: capturedRevocationGeneration
+            ) else { return }
 
             let elapsed = ContinuousClock.now - start
             let ms = elapsed.components.seconds * 1000
@@ -167,6 +247,7 @@ final class OverviewDynamicState {
             let generatedAt = readCacheGeneratedAt(container: container) ?? Date()
             layoutState = .dynamic(response.insights, lastUpdated: generatedAt)
         } catch {
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             let errorType = describeErrorType(error)
             logger.error("overview_ai_generate_failure error_type=\(errorType)")
             signposter.emitEvent("overview_ai_generate_failure", "\(errorType)")
@@ -177,10 +258,19 @@ final class OverviewDynamicState {
         }
     }
 
-    private func refreshInBackground(container: ModelContainer, snapshot: HealthSnapshotData, workouts: [Workout]) async {
+    private func refreshInBackground(
+        container: ModelContainer,
+        snapshot: HealthSnapshotData,
+        workouts: [Workout],
+        generation: UInt64
+    ) async {
         guard !isBackgroundRefreshing else { return }
         isBackgroundRefreshing = true
-        defer { isBackgroundRefreshing = false }
+        defer {
+            if generation == loadGeneration {
+                isBackgroundRefreshing = false
+            }
+        }
 
         logger.debug("overview_bg_refresh_start")
         signposter.emitEvent("overview_bg_refresh_start")
@@ -195,6 +285,7 @@ final class OverviewDynamicState {
             let provider = RouterBackedProvider(router: router, kind: AICallSite.overviewInsights.kind)
             let service = AIAnalysisService(modelContainer: container, provider: provider)
             let response = try await service.generateInsights(context: context, forceRefresh: true, skipCache: true)
+            guard !Task.isCancelled, generation == loadGeneration else { return }
 
             let elapsed = ContinuousClock.now - start
             let ms = elapsed.components.seconds * 1000
@@ -212,8 +303,9 @@ final class OverviewDynamicState {
                 .aiInsightGenerated(durationMs: Int(ms), cardCount: response.insights.count)
             )
 
-            applyBackgroundRefreshResult(response, container: container)
+            applyBackgroundRefreshResult(response, container: container, expectedGeneration: generation)
         } catch {
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             let errorType = describeErrorType(error)
             logger.error("overview_bg_refresh_failure error_type=\(errorType)")
             signposter.emitEvent("overview_bg_refresh_failure", "\(errorType)")
@@ -275,6 +367,21 @@ final class OverviewDynamicState {
             context.insert(entry)
         }
         try? context.save()
+    }
+
+    private func deleteInsightsCache(container: ModelContainer) {
+        let context = ModelContext(container)
+        let descriptor = FetchDescriptor<OverviewInsightCache>()
+        if let entries = try? context.fetch(descriptor), !entries.isEmpty {
+            for entry in entries {
+                context.delete(entry)
+            }
+            do {
+                try context.save()
+            } catch {
+                logger.error("overview_cache_delete_failed")
+            }
+        }
     }
 
     func buildContext(snapshot: HealthSnapshotData, workouts: [Workout]) -> OverviewContext {

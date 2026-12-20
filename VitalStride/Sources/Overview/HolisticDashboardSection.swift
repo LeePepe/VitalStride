@@ -21,6 +21,7 @@ final class HolisticDashboardState {
     private(set) var snapshot: AIService.PhysiologicalSnapshot?
     private(set) var provider: PluggableAIProvider
     private(set) var isRefreshing: Bool = false
+    private(set) var loadGeneration: UInt64 = 0
     private let configuration: UserAIModelConfiguration
 
     init(configuration: UserAIModelConfiguration? = nil) {
@@ -67,8 +68,14 @@ final class HolisticDashboardState {
         instinctSnapshot: InstinctSnapshot? = nil
     ) async {
         guard !isRefreshing else { return }
+        loadGeneration &+= 1
+        let generation = loadGeneration
         isRefreshing = true
-        defer { isRefreshing = false }
+        defer {
+            if generation == loadGeneration {
+                isRefreshing = false
+            }
+        }
 
         if report == nil {
             loadState = .loading
@@ -81,13 +88,15 @@ final class HolisticDashboardState {
             .appleStandTime, .flightsClimbed, .distanceWalkingRunning, .vo2Max
         ]
         for type in requestedTypes {
-            guard !Task.isCancelled else { return }
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             let result = forceRefresh
                 ? try? await cache.refresh(type, in: interval)
                 : try? await cache.data(for: type, in: interval)
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             points.append(contentsOf: result ?? [])
         }
         let healthWorkouts = (try? await cache.workoutData(in: interval)) ?? []
+        guard !Task.isCancelled, generation == loadGeneration else { return }
         let strengthWorkouts = workouts.compactMap(\.strengthSummaryInput)
         guard let snapshot = await Self.synthesizeSnapshotOffMainActor(
             points: points,
@@ -95,19 +104,23 @@ final class HolisticDashboardState {
             strengthWorkouts: strengthWorkouts,
             generatedAt: generatedAt
         ) else {
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             report = nil
             self.snapshot = nil
             loadState = .empty
             return
         }
+        guard !Task.isCancelled, generation == loadGeneration else { return }
 
         self.snapshot = snapshot
         guard isProviderAvailable else {
-            report = await FourLayerAdviceEngine().generate(
+            let generated = await FourLayerAdviceEngine().generate(
                 snapshot: snapshot,
                 model: configuration.modelID,
                 instinctSnapshot: instinctSnapshot
             )
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            report = generated
             provider = .deterministicFallback
             loadState = .populated
             return
@@ -115,32 +128,39 @@ final class HolisticDashboardState {
         let provider = configuration.makeProvider()
         let engine = FourLayerAdviceEngine(provider: provider)
         if configuration.provider == .deterministicFallback {
-            report = await engine.generate(
+            let generated = await engine.generate(
                 snapshot: snapshot,
                 model: configuration.modelID,
                 instinctSnapshot: instinctSnapshot
             )
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            report = generated
             self.provider = .deterministicFallback
         } else {
             do {
-                report = try await engine.generateCancellable(
+                let generated = try await engine.generateCancellable(
                     snapshot: snapshot,
                     model: configuration.modelID,
                     instinctSnapshot: instinctSnapshot
                 )
+                guard !Task.isCancelled, generation == loadGeneration else { return }
+                report = generated
                 self.provider = configuration.provider
             } catch {
-                if error is CancellationError || Task.isCancelled { return }
-                report = await FourLayerAdviceEngine().generate(
+                if error is CancellationError || Task.isCancelled || generation != loadGeneration { return }
+                let fallbackReport = await FourLayerAdviceEngine().generate(
                     snapshot: snapshot,
                     model: configuration.modelID,
                     instinctSnapshot: instinctSnapshot
                 )
+                guard !Task.isCancelled, generation == loadGeneration else { return }
+                report = fallbackReport
                 self.provider = .deterministicFallback
                 loadState = .error
                 return
             }
         }
+        guard !Task.isCancelled, generation == loadGeneration else { return }
         loadState = .populated
     }
 
@@ -164,18 +184,24 @@ final class HolisticDashboardState {
     }
 
     func markError() {
+        loadGeneration &+= 1
+        isRefreshing = false
         report = nil
         snapshot = nil
         loadState = .error
     }
 
     func markEmpty() {
+        loadGeneration &+= 1
+        isRefreshing = false
         report = nil
         snapshot = nil
         loadState = .empty
     }
 
     func markLoading() {
+        loadGeneration &+= 1
+        isRefreshing = false
         report = nil
         snapshot = nil
         loadState = .loading

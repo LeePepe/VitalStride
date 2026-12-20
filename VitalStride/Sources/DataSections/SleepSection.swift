@@ -494,170 +494,18 @@ struct SleepChartView: View {
     }
 }
 
-// MARK: - Sleep Detail View
+// MARK: - Apple Health Action Helper
 
-struct SleepDetailView: View {
-    @State private var selectedRange: TimeRange = .week
-    @State private var nights: [NightSleepData] = []
-    @State private var statistics: SleepStatistics = .empty
-    @State private var isLoading = true
-    @State private var fetchError: (any Error)?
-    @State private var couplingState = HeartSleepCouplingState()
-    @Environment(\.healthDataCache) private var cache
-    @Environment(\.theme) private var theme
-
-    private let logger = Logger(subsystem: "com.vitalstride", category: "SleepDetail")
-
-    var body: some View {
-        List {
-            Section {
-                Picker(selection: $selectedRange) {
-                    ForEach(TimeRange.allCases) { range in
-                        Text(range.localizedLabel).tag(range)
-                    }
-                } label: {
-                    Text("时间范围", comment: "Time range picker label")
-                }
-                .pickerStyle(.segmented)
-                .accessibilityLabel(String(localized: "选择时间范围", comment: "Time range picker a11y"))
-            }
-            .listRowBackground(Color.clear)
-
-            if isLoading {
-                Section {
-                    ProgressView()
-                        .frame(maxWidth: .infinity)
-                        .frame(height: 200)
-                }
-                .listRowBackground(Color.clear)
-            } else if fetchError != nil {
-                Section {
-                    VStack(spacing: 4) {
-                        Image(systemName: "bed.double")
-                            .font(.title3)
-                            .foregroundStyle(theme.secondaryForeground)
-                        Text(String(localized: "无法加载睡眠数据", comment: "Sleep load error"))
-                            .font(.caption)
-                            .foregroundStyle(theme.secondaryForeground)
-                    }
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 200)
-                }
-                .listRowBackground(Color.clear)
-            } else {
-                Section {
-                    VStack(alignment: .leading, spacing: 8) {
-                        SleepChartView(nights: nights, range: selectedRange, compact: false)
-                            .frame(height: 300)
-                    }
-                    .padding()
-                }
-                .listRowInsets(EdgeInsets())
-                .listRowBackground(Color.clear)
-
-                if couplingState.loadState == .populated {
-                    Section {
-                        SleepArchitectureAndDebtCard(snapshot: couplingState.sleep)
-                        NavigationLink { HeartSleepCouplingDetailView(state: couplingState) } label: {
-                            Label(String(localized: "heart_sleep_coupling_entry", defaultValue: "Heart & Sleep coupling", comment: "Heart and sleep detail entry"), systemImage: "heart.text.square.fill")
-                                .frame(maxWidth: .infinity, minHeight: Space.minTapTarget, alignment: .leading)
-                                .contentShape(Rectangle())
-                        }
-                    }
-                }
-
-                Section {
-                    statRow(
-                        label: String(localized: "平均睡眠", comment: "Average sleep"),
-                        value: formatDuration(statistics.averageTotalSleep),
-                        image: "bed.double"
-                    )
-                    statRow(
-                        label: String(localized: "平均深睡", comment: "Average deep"),
-                        value: formatDuration(statistics.averageDeep),
-                        image: "moon.zzz"
-                    )
-                    statRow(
-                        label: String(localized: "平均REM", comment: "Average REM"),
-                        value: formatDuration(statistics.averageREM),
-                        image: "brain.head.profile"
-                    )
-                }
-
-                AIDataAnalysisSection(sampleType: .sleepAnalysis)
-                PlatformHealthDetailActionButton(
-                    title: String(localized: "four_layer_health_detail", defaultValue: "View details in Apple Health ↗", comment: "Open sleep details in Apple Health"),
-                    trend: nights.map(\.totalSleep)
-                )
-            }
-        }
-        #if os(iOS)
-        .listStyle(.insetGrouped)
-        #endif
-        .navigationTitle(String(localized: "睡眠", comment: "Sleep detail title"))
-        .task(id: selectedRange) {
-            await loadData()
-            await couplingState.load(cache: cache)
-        }
-        .onAppear {
-            logger.info("detail_opened range=\(selectedRange.rawValue)")
-        }
-    }
-
-    private func statRow(label: String, value: String, image: String) -> some View {
-        HStack {
-            Label(label, systemImage: image)
-            Spacer()
-            Text(value)
-                .foregroundStyle(theme.secondaryForeground)
-        }
-        .accessibilityElement(children: .combine)
-    }
-
-    private func stageLabel(_ name: String, duration: TimeInterval, color: Color) -> some View {
-        HStack(spacing: 2) {
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-            Text("\(name) \(formatDuration(duration))")
-                .foregroundStyle(theme.secondaryForeground)
-        }
-    }
-
-    private func nightAccessibilityLabel(for night: NightSleepData) -> String {
-        let date = night.date.formatted(.dateTime.month().day())
-        let total = formatDuration(night.totalSleep)
-        let deep = formatDuration(night.deep)
-        let core = formatDuration(night.core)
-        let rem = formatDuration(night.rem)
-        return String(localized: "\(date)，总睡眠 \(total)，深睡 \(deep)，浅睡 \(core)，REM \(rem)", comment: "Night row a11y")
-    }
-
-    private func loadData() async {
-        isLoading = true
-        fetchError = nil
-
-        let interval = selectedRange.dateInterval()
-
-        do {
-            let dataPoints = try await cache.data(for: .sleepAnalysis, in: interval)
-            guard !Task.isCancelled else { return }
-
-            let aggregated = SleepAggregator.aggregateByNight(dataPoints: dataPoints, in: interval)
-            let stats = SleepAggregator.computeStatistics(from: aggregated)
-
-            nights = aggregated
-            statistics = stats
-        } catch {
-            guard !Task.isCancelled else { return }
-            logger.error("loadData failed: \(error.localizedDescription)")
-            fetchError = error
-            nights = []
-            statistics = .empty
-        }
-
-        isLoading = false
-    }
+@MainActor
+func sleepDetailAppleHealthAction(trend: [Double]) -> some View {
+    PlatformHealthDetailActionButton(
+        title: String(
+            localized: "four_layer_health_detail",
+            defaultValue: "View details in Apple Health ↗",
+            comment: "Open sleep details in Apple Health"
+        ),
+        trend: trend
+    )
 }
 
 #Preview("SleepSection") {

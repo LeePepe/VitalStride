@@ -17,6 +17,7 @@ struct OverviewView: View {
     @State private var snapshotState = HealthSnapshotState()
     @State private var dynamicState = OverviewDynamicState()
     @State private var holisticState = HolisticDashboardState()
+    @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays)
     @State private var authCheckRevision: UInt64 = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.healthDataCache) private var healthDataCache
@@ -54,6 +55,9 @@ struct OverviewView: View {
                         OverviewEmptyState()
                         MuscleGroupFrequencyCard(counts: dynamicState.recentMuscleGroupCounts)
                     } else {
+                        if snapshotState.isAuthorized {
+                            SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepOverview)
+                        }
                         dynamicContent
                     }
                 }
@@ -67,11 +71,22 @@ struct OverviewView: View {
             .navigationTitle(String(localized: "overview_title", defaultValue: "概览"))
             .refreshable {
                 await snapshotState.load(cache: healthDataCache, service: healthKitService, forceRefresh: true)
-                guard snapshotState.isAuthorized || hasWorkoutData else {
-                    dynamicState.resetForAuthorizationRevoked()
+                if !snapshotState.isAuthorized {
+                    dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    sleepOverviewState.resetForAuthorizationRevoked()
                     holisticState.markEmpty()
-                    return
+                    if !hasWorkoutData {
+                        return
+                    }
+                } else {
+                    await sleepOverviewState.load(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        window: .sevenDays,
+                        forceRefresh: true
+                    )
                 }
+                guard snapshotState.isAuthorized || hasWorkoutData else { return }
                 let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
                 await holisticState.load(
                     cache: healthDataCache,
@@ -87,25 +102,43 @@ struct OverviewView: View {
             }
             .task(id: authCheckRevision) {
                 dynamicState.signalStore = signalStore
-                await snapshotState.load(cache: healthDataCache, service: healthKitService)
-                if !snapshotState.isAuthorized {
-                    dynamicState.resetForAuthorizationRevoked()
-                    if !hasWorkoutData {
-                        holisticState.markEmpty()
-                    }
-                }
-            }
-            .task(id: snapshotState.isLoading) {
-                guard !snapshotState.isLoading else { return }
-                guard snapshotState.isAuthorized || hasWorkoutData else {
-                    dynamicState.resetForAuthorizationRevoked()
+                sleepOverviewState.onSilentRevocationPurged = {
+                    snapshotState.resetForAuthorizationRevoked()
+                    dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     holisticState.markEmpty()
-                    return
                 }
+                let isForegroundRevalidation = authCheckRevision > 0
+                await snapshotState.load(
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    forceRefresh: isForegroundRevalidation
+                )
+                if !snapshotState.isAuthorized {
+                    dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    sleepOverviewState.resetForAuthorizationRevoked()
+                    holisticState.markEmpty()
+                    if !hasWorkoutData {
+                        return
+                    }
+                } else if isForegroundRevalidation {
+                    await sleepOverviewState.revalidateOnForeground(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        window: .sevenDays
+                    )
+                } else {
+                    await sleepOverviewState.load(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        window: .sevenDays
+                    )
+                }
+                guard snapshotState.isAuthorized || hasWorkoutData else { return }
                 let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
                 await holisticState.load(
                     cache: healthDataCache,
                     workouts: recentWorkouts,
+                    forceRefresh: isForegroundRevalidation,
                     instinctSnapshot: instinctSnapshot
                 )
                 await dynamicState.loadInitial(
@@ -118,7 +151,7 @@ struct OverviewView: View {
                 authCheckRevision &+= 1
             }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .active, !snapshotState.isLoading {
+                if newPhase == .active {
                     authCheckRevision &+= 1
                 }
             }
@@ -157,13 +190,25 @@ struct OverviewView: View {
         }
     }
 
+    private func retrySleepOverview() {
+        guard !sleepOverviewState.isRefreshing else { return }
+        Task {
+            await sleepOverviewState.load(
+                cache: healthDataCache,
+                service: healthKitService,
+                window: .sevenDays,
+                forceRefresh: true
+            )
+        }
+    }
+
     /// Combined loading truth table: overview shows a single spinner while
     /// either the HealthKit snapshot or the dynamic insights phase is still
     /// loading. Normal content only reveals once both phases have finished.
     /// See MY-1276 (two spinners on same screen).
     var isAnyLoading: Bool {
         Self.isAnyLoading(
-            snapshotIsLoading: snapshotState.isLoading,
+            snapshotIsLoading: snapshotState.isLoading && !snapshotState.hasCompletedInitialLoad,
             snapshotIsAuthorized: snapshotState.isAuthorized,
             hasWorkoutData: hasWorkoutData,
             dynamicLayoutState: dynamicState.layoutState
@@ -355,44 +400,85 @@ struct HealthSnapshotData: Sendable {
 @MainActor
 final class HealthSnapshotState {
     var isLoading = true
+    private(set) var hasCompletedInitialLoad = false
+    private(set) var loadGeneration: UInt64 = 0
+    private(set) var awaitingReadableDataAfterRevocation = false
     var isAuthorized = false
     var snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
 
     var hasAnyHealthData: Bool { snapshot.hasAnyData }
 
+    func resetForAuthorizationRevoked() {
+        loadGeneration &+= 1
+        awaitingReadableDataAfterRevocation = true
+        isAuthorized = false
+        snapshot = HealthSnapshotData(
+            todaySteps: nil,
+            averageBPM: nil,
+            restingBPM: nil,
+            lastNightSleep: nil,
+            latestWeight: nil
+        )
+        isLoading = false
+        hasCompletedInitialLoad = true
+    }
+
     func load(cache: HealthDataCache, service: HealthKitService, forceRefresh: Bool = false) async {
+        loadGeneration &+= 1
+        let generation = loadGeneration
         isLoading = true
+        var probeAuthorized = false
         do {
             let status = try await service.authorizationStatus()
+            guard !Task.isCancelled, generation == loadGeneration else { return }
             if status == .unnecessary {
                 let hasReadAccess = await service.probeReadAccess(for: HealthSampleType.overviewTypes)
+                guard !Task.isCancelled, generation == loadGeneration else { return }
                 if hasReadAccess {
-                    isAuthorized = true
+                    probeAuthorized = true
                 } else {
                     await cache.handleAuthorizationRevoked()
                     service.clearAllAnchors()
-                    isAuthorized = false
+                    guard !Task.isCancelled, generation == loadGeneration else { return }
                 }
             } else {
                 await cache.handleAuthorizationRevoked()
                 service.clearAllAnchors()
-                isAuthorized = false
+                guard !Task.isCancelled, generation == loadGeneration else { return }
             }
         } catch {
             await cache.handleAuthorizationRevoked()
             service.clearAllAnchors()
-            isAuthorized = false
+            guard !Task.isCancelled, generation == loadGeneration else { return }
         }
 
-        guard isAuthorized else {
+        guard probeAuthorized else {
+            isAuthorized = false
             snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
             isLoading = false
+            hasCompletedInitialLoad = true
             return
         }
 
         let data = await Self.fetchAllHealthData(cache: cache, forceRefresh: forceRefresh)
+        guard !Task.isCancelled, generation == loadGeneration else { return }
+        if awaitingReadableDataAfterRevocation {
+            if data.hasAnyData {
+                awaitingReadableDataAfterRevocation = false
+            } else {
+                // After silent read revocation, Apple HealthKit probes still succeed with empty
+                // results. Keep `isAuthorized = false` until at least one readable sample returns.
+                isAuthorized = false
+                snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
+                isLoading = false
+                hasCompletedInitialLoad = true
+                return
+            }
+        }
+        isAuthorized = true
         snapshot = data
         isLoading = false
+        hasCompletedInitialLoad = true
     }
 
     private nonisolated static func fetchAllHealthData(cache: HealthDataCache, forceRefresh: Bool) async -> HealthSnapshotData {
@@ -521,8 +607,8 @@ private struct OverviewHealthSnapshot: View {
                     HeartRateSummaryCard(preloaded: snapshot.averageBPM)
                 }
                 GridRow {
-                    SleepSummaryCard(preloaded: snapshot.lastNightSleep)
                     WeightSummaryCard(preloaded: snapshot.latestWeight)
+                        .gridCellColumns(2)
                 }
             }
         }

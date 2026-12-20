@@ -1,0 +1,907 @@
+import AIService
+import Foundation
+import HealthKit
+import HealthKitService
+import SwiftData
+import Testing
+import VitalModels
+@testable import VitalStride
+
+private actor ControlledSleepDataProvider: HealthDataProviding {
+    private var handler: @Sendable (HealthSampleType, DateInterval?) async throws -> [HealthDataPoint]
+
+    init(handler: @escaping @Sendable (HealthSampleType, DateInterval?) async throws -> [HealthDataPoint]) {
+        self.handler = handler
+    }
+
+    func updateHandler(_ newHandler: @escaping @Sendable (HealthSampleType, DateInterval?) async throws -> [HealthDataPoint]) {
+        handler = newHandler
+    }
+
+    func fetchData(for sampleType: HealthSampleType, dateRange: DateInterval?) async throws -> HealthFetchResult {
+        let current = handler
+        let points = try await current(sampleType, dateRange)
+        return HealthFetchResult(dataPoints: points, deletedObjectIDs: [])
+    }
+}
+
+private enum SleepTestFailure: Error {
+    case simulatedError
+}
+
+@Suite("SleepAnalyticsState")
+struct SleepAnalyticsStateTests {
+    private func makeCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone.gmt
+        return calendar
+    }
+
+    private func makeDate(year: Int, month: Int, day: Int, hour: Int, minute: Int = 0, calendar: Calendar) -> Date {
+        let components = DateComponents(
+            calendar: calendar,
+            timeZone: calendar.timeZone,
+            year: year,
+            month: month,
+            day: day,
+            hour: hour,
+            minute: minute
+        )
+        return calendar.date(from: components) ?? Date(timeIntervalSince1970: 0)
+    }
+
+    private func sampleSleepNights(days: [Int], calendar: Calendar) -> [HealthDataPoint] {
+        days.flatMap { day -> [HealthDataPoint] in
+            let onset = makeDate(year: 2026, month: 12, day: day, hour: 23, minute: 0, calendar: calendar)
+            let deepEnd = onset.addingTimeInterval(3_600)
+            let coreEnd = deepEnd.addingTimeInterval(18_000)
+            let remEnd = coreEnd.addingTimeInterval(5_400)
+            return [
+                HealthDataPoint(id: UUID(), sampleType: .sleepAnalysis, startDate: onset, endDate: deepEnd, value: 1, unit: "stage", sleepStage: .asleepDeep, sourceName: "Watch"),
+                HealthDataPoint(id: UUID(), sampleType: .sleepAnalysis, startDate: deepEnd, endDate: coreEnd, value: 1, unit: "stage", sleepStage: .asleepCore, sourceName: "Watch"),
+                HealthDataPoint(id: UUID(), sampleType: .sleepAnalysis, startDate: coreEnd, endDate: remEnd, value: 1, unit: "stage", sleepStage: .asleepREM, sourceName: "Watch")
+            ]
+        }
+    }
+
+    @MainActor
+    @Test("Four-state transitions: empty, populated with gaps, error, and revocation reset")
+    func fourStateTransitionsAndRevocation() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+
+        // 1. Empty state
+        let emptyProvider = ControlledSleepDataProvider { _, _ in [] }
+        let emptyCache = HealthDataCache(dataProvider: emptyProvider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        await state.load(cache: emptyCache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadState == .empty)
+        #expect(state.selectedNight == nil)
+
+        // 2. Error state when no prior data exists
+        let errorProvider = ControlledSleepDataProvider { _, _ in throw SleepTestFailure.simulatedError }
+        let errorCache = HealthDataCache(dataProvider: errorProvider)
+        await state.load(cache: errorCache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadState == .error)
+
+        // 3. Populated state with missing gaps (3 of 7 nights recorded)
+        let points = sampleSleepNights(days: [14, 16, 19], calendar: calendar)
+        let populatedProvider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let populatedCache = HealthDataCache(dataProvider: populatedProvider)
+        await state.load(cache: populatedCache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.calendarDays.count == 7)
+        #expect(state.windowAnalytics?.observedCount == 3)
+        #expect(state.windowAnalytics?.missingCount == 4)
+        #expect(state.selectedNight != nil)
+
+        // 4. Authorization revocation clears derived state immediately
+        state.resetForAuthorizationRevoked()
+        #expect(state.loadState == .empty)
+        #expect(state.selectedNightDate == nil)
+        #expect(state.windowAnalytics == nil)
+    }
+
+    @MainActor
+    @Test("SWR forceRefresh keeps populated data visible on transient refresh error")
+    func swrRefreshPreservesPopulatedStateOnError() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        let initialAnalytics = state.windowAnalytics
+        #expect(initialAnalytics?.observedCount == 3)
+
+        // Simulate transient error during SWR forceRefresh -> must NOT blank out existing data.
+        await provider.updateHandler { _, _ in throw SleepTestFailure.simulatedError }
+        await state.load(cache: cache, window: .sevenDays, forceRefresh: true, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics == initialAnalytics)
+        #expect(state.isRefreshing == false)
+    }
+
+    @MainActor
+    @Test("Concurrent window switch prevents stale slower request from overwriting latest window")
+    func generationGuardPreventsStaleOverwrite() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [15, 16, 17, 18, 19], calendar: calendar)
+
+        let provider = ControlledSleepDataProvider { type, interval in
+            guard type == .sleepAnalysis else { return [] }
+            let spanDays = interval.map { $0.duration / 86_400.0 } ?? 0
+            // Make the 90-day request deliberately slower than the 7-day request.
+            if spanDays > 40 {
+                try await Task.sleep(for: .milliseconds(120))
+            } else {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .ninetyDays)
+
+        let slowTask = Task {
+            await state.load(cache: cache, window: .ninetyDays, forceRefresh: true, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(15))
+        let fastTask = Task {
+            await state.load(cache: cache, window: .sevenDays, forceRefresh: true, asOf: asOf, calendar: calendar)
+        }
+
+        await fastTask.value
+        await slowTask.value
+
+        #expect(state.selectedWindow == .sevenDays)
+        #expect(state.windowAnalytics?.windowDays == 7)
+    }
+
+    @MainActor
+    @Test("Stepping and chart selection update selectedNightDate within observed nights")
+    func nightSteppingAndChartSelection() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [15, 17, 19], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+
+        #expect(state.observedNights.count == 3)
+        #expect(state.canStepToNextNight == false)
+        #expect(state.canStepToPreviousNight == true)
+
+        state.stepToPreviousNight()
+        #expect(state.selectedNight?.nightDate == state.observedNights[1].nightDate)
+        #expect(state.canStepToNextNight == true)
+
+        // Selecting a missing day (Dec 16) snaps cleanly to nearest observed night.
+        let missingDay = makeDate(year: 2026, month: 12, day: 16, hour: 12, minute: 0, calendar: calendar)
+        state.selectNight(near: missingDay, calendar: calendar)
+        #expect(state.selectedNight != nil)
+    }
+
+    @MainActor
+    @Test("7D window with zero recent nights still preserves 14D sleep debt instead of dropping to empty")
+    func preserves14DayDebtWhen7DayEmpty() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        // Trailing 7D is Dec 13..19; record nights only on Dec 8..10 (inside 14D window Dec 6..19).
+        let points = sampleSleepNights(days: [8, 9, 10], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+
+        #expect(state.windowAnalytics != nil)
+        #expect(state.windowAnalytics?.observedCount == 0)
+        #expect(state.windowAnalytics?.debt.observedNightCount7d == 0)
+        #expect(state.windowAnalytics?.debt.observedNightCount14d == 3)
+        #expect(state.selectedNight == nil)
+    }
+
+    @MainActor
+    @Test("Failed window switch rolls selectedWindow back to loadedWindow and records failedWindow")
+    func failedWindowSwitchDoesNotMislabelStaleData() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, interval in
+            guard type == .sleepAnalysis else { return [] }
+            let spanDays = interval.map { $0.duration / 86_400.0 } ?? 0
+            if spanDays > 40 {
+                throw SleepTestFailure.simulatedError
+            }
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadedWindow == .sevenDays)
+        #expect(state.selectedWindow == .sevenDays)
+        #expect(state.failedWindow == nil)
+
+        await state.load(cache: cache, window: .ninetyDays, forceRefresh: true, asOf: asOf, calendar: calendar)
+        #expect(state.selectedWindow == .sevenDays)
+        #expect(state.loadedWindow == .sevenDays)
+        #expect(state.failedWindow == .ninetyDays)
+        #expect(state.windowAnalytics?.windowDays == 7)
+
+        // Retrying the failed 90D window once provider recovers clears failedWindow and loads 90D.
+        let recoveredProvider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let recoveredCache = HealthDataCache(dataProvider: recoveredProvider)
+        await state.load(
+            cache: recoveredCache,
+            window: state.failedWindow ?? state.selectedWindow,
+            forceRefresh: true,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.selectedWindow == .ninetyDays)
+        #expect(state.loadedWindow == .ninetyDays)
+        #expect(state.failedWindow == nil)
+        #expect(state.windowAnalytics?.windowDays == 90)
+    }
+
+    @MainActor
+    @Test("DST spring-forward and fall-back nights preserve exact wall-clock wake coordinates")
+    func dstCorridorWallClockCoordinates() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .gmt
+
+        // Spring forward: 2026-03-07 23:00 EST -> 2026-03-08 07:00 EDT (7h elapsed, 07:00 wall clock)
+        let springNight = makeDate(year: 2026, month: 3, day: 7, hour: 0, minute: 0, calendar: calendar)
+        let springOnset = makeDate(year: 2026, month: 3, day: 7, hour: 23, minute: 0, calendar: calendar)
+        let springWake = makeDate(year: 2026, month: 3, day: 8, hour: 7, minute: 0, calendar: calendar)
+        let springCoords = SleepConsistencyChart.corridorWallClockHours(
+            nightDate: springNight,
+            onset: springOnset,
+            wake: springWake,
+            calendar: calendar
+        )
+        #expect(abs(springCoords.onsetHour - (-1.0)) < 1e-6)
+        #expect(abs(springCoords.wakeHour - 7.0) < 1e-6)
+
+        // Fall back: 2026-10-31 23:00 EDT -> 2026-11-01 07:00 EST (9h elapsed, 07:00 wall clock)
+        let fallNight = makeDate(year: 2026, month: 10, day: 31, hour: 0, minute: 0, calendar: calendar)
+        let fallOnset = makeDate(year: 2026, month: 10, day: 31, hour: 23, minute: 0, calendar: calendar)
+        let fallWake = makeDate(year: 2026, month: 11, day: 1, hour: 7, minute: 0, calendar: calendar)
+        let fallCoords = SleepConsistencyChart.corridorWallClockHours(
+            nightDate: fallNight,
+            onset: fallOnset,
+            wake: fallWake,
+            calendar: calendar
+        )
+        #expect(abs(fallCoords.onsetHour - (-1.0)) < 1e-6)
+        #expect(abs(fallCoords.wakeHour - 7.0) < 1e-6)
+
+        // Fall back repeated 01:00 hour: first 01:45 EDT -> second 01:15 EST (30m elapsed)
+        // must remain monotonic (~1.75 -> ~2.25) instead of jumping +24h to 25.25.
+        let first0145UTC = Date(timeIntervalSince1970: 1_793_511_900) // 2026-11-01 05:45:00Z == 01:45 EDT
+        let second0115UTC = first0145UTC.addingTimeInterval(30 * 60) // 2026-11-01 06:15:00Z == 01:15 EST
+        let repeatedHourCoords = SleepConsistencyChart.corridorWallClockHours(
+            nightDate: fallNight,
+            onset: first0145UTC,
+            wake: second0115UTC,
+            calendar: calendar
+        )
+        #expect(abs(repeatedHourCoords.onsetHour - 1.75) < 1e-6)
+        #expect(abs(repeatedHourCoords.wakeHour - 2.25) < 1e-6)
+        #expect(repeatedHourCoords.wakeHour < 24.0)
+
+        // Fall back repeated 01:00 hour with identical wall-clock times:
+        // first 01:15 EDT -> second 01:15 EST (1.0h elapsed) must preserve 1.0h bar height.
+        let first0115UTC = Date(timeIntervalSince1970: 1_793_510_100) // 2026-11-01 05:15:00Z == 01:15 EDT
+        let second0115EqualUTC = first0115UTC.addingTimeInterval(3_600) // 2026-11-01 06:15:00Z == 01:15 EST
+        let equalWallClockCoords = SleepConsistencyChart.corridorWallClockHours(
+            nightDate: fallNight,
+            onset: first0115UTC,
+            wake: second0115EqualUTC,
+            calendar: calendar
+        )
+        #expect(abs(equalWallClockCoords.onsetHour - 1.25) < 1e-6)
+        #expect(abs((equalWallClockCoords.wakeHour - equalWallClockCoords.onsetHour) - 1.0) < 1e-6)
+    }
+
+    @MainActor
+    @Test("Foreground revalidation purges cached sleep data on silent HealthKit read revocation")
+    func foregroundRevalidationPurgesSilentRevocation() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            return await revokedFlag.isRevoked ? [] : points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.observedCount == 3)
+        #expect(state.selectedNight != nil)
+
+        // Simulate silent HealthKit Settings revocation: fresh query returns [] without throwing.
+        await revokedFlag.setRevoked(true)
+        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(state.selectedNight == nil)
+        #expect(state.loadedWindow == nil)
+        let telemetry = await cache.telemetry(for: .sleepAnalysis)
+        #expect(telemetry.hits == 0)
+        #expect(telemetry.misses == 0)
+    }
+
+    @MainActor
+    @Test("Overlapping foreground revalidations still purge cache and notify callback on silent revocation")
+    func overlappingForegroundRevalidationsStillPurgeSilentRevocation() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            if await revokedFlag.isRevoked {
+                try? await Task.sleep(for: .milliseconds(30))
+                return []
+            }
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        let snapshotState = HealthSnapshotState()
+        snapshotState.snapshot = HealthSnapshotData(
+            todaySteps: 5_000,
+            averageBPM: 70,
+            restingBPM: 55,
+            lastNightSleep: 7.5,
+            latestWeight: nil
+        )
+        var purgeCallbackCount = 0
+        state.onSilentRevocationPurged = {
+            purgeCallbackCount += 1
+            snapshotState.resetForAuthorizationRevoked()
+        }
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.observedCount == 3)
+
+        // Trigger two overlapping foreground revalidations (e.g. scenePhase == .active + auth notification).
+        await revokedFlag.setRevoked(true)
+        let firstTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+        let secondTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        await firstTask.value
+        await secondTask.value
+
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(purgeCallbackCount == 1)
+        #expect(snapshotState.snapshot.lastNightSleep == nil)
+        let telemetry = await cache.telemetry(for: .sleepAnalysis)
+        #expect(telemetry.hits == 0)
+        #expect(telemetry.misses == 0)
+    }
+
+    @MainActor
+    @Test("Normal load preempting foreground revalidation preserves sticky revocation check and purges")
+    func normalLoadPreemptingForegroundRevalidationStillPurges() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            if await revokedFlag.isRevoked {
+                try? await Task.sleep(for: .milliseconds(25))
+                return []
+            }
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        var purgeCallbackCount = 0
+        state.onSilentRevocationPurged = {
+            purgeCallbackCount += 1
+        }
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.observedCount == 3)
+
+        // Start foreground revalidation on silent revocation, then immediately preempt with a normal load.
+        await revokedFlag.setRevoked(true)
+        let revalidationTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+        let normalLoadTask = Task {
+            await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        await revalidationTask.value
+        await normalLoadTask.value
+
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(purgeCallbackCount == 1)
+        let telemetry = await cache.telemetry(for: .sleepAnalysis)
+        #expect(telemetry.hits == 0)
+        #expect(telemetry.misses == 0)
+    }
+
+    @MainActor
+    @Test("HealthSnapshotState generation guard blocks late in-flight write after resetForAuthorizationRevoked")
+    func snapshotStateGenerationGuardBlocksLateWriteAfterRevocation() async {
+        let calendar = makeCalendar()
+        let mockStore = MockHealthStore()
+        mockStore.authorizationRequestStatus = .unnecessary
+        let sampleNow = Date()
+        let probeSample = HKQuantitySample(
+            type: HKQuantityType(.stepCount),
+            quantity: HKQuantity(unit: .count(), doubleValue: 100),
+            start: sampleNow.addingTimeInterval(-600),
+            end: sampleNow
+        )
+        mockStore.queryResults[HKQuantityType(.stepCount)] = AnchoredQueryResult(
+            samples: [probeSample], deletedObjectUUIDs: [], newAnchor: HKQueryAnchor(fromValue: 1)
+        )
+        let defaults = UserDefaults(suiteName: "SleepAnalyticsSnapshotGuard_\(UUID().uuidString)") ?? .standard
+        let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
+        let service = HealthKitService(healthStore: mockStore, anchorStore: anchors, deviceIdentifier: "test")
+        let provider = ControlledSleepDataProvider { type, _ in
+            if type == .sleepAnalysis {
+                try? await Task.sleep(for: .milliseconds(40))
+                return self.sampleSleepNights(days: [19], calendar: calendar)
+            }
+            return []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let snapshotState = HealthSnapshotState()
+
+        let inFlightLoad = Task {
+            await snapshotState.load(cache: cache, service: service, forceRefresh: true)
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        snapshotState.resetForAuthorizationRevoked()
+        await inFlightLoad.value
+
+        #expect(snapshotState.isAuthorized == false)
+        #expect(snapshotState.snapshot.lastNightSleep == nil)
+        #expect(snapshotState.hasAnyHealthData == false)
+
+        // Even if a subsequent probe succeeds with empty data (silent read revocation),
+        // HealthSnapshotState must stay unauthorized until real readable data appears.
+        let emptyProvider = ControlledSleepDataProvider { _, _ in [] }
+        let emptyCache = HealthDataCache(dataProvider: emptyProvider)
+        await snapshotState.load(cache: emptyCache, service: service, forceRefresh: true)
+        #expect(snapshotState.isAuthorized == false)
+        #expect(snapshotState.hasAnyHealthData == false)
+    }
+
+    @MainActor
+    @Test("Cancelled normal load does not cancel active foreground revalidation or clear pending flag")
+    func cancelledNormalLoadDoesNotLoseForegroundRevalidation() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            if await revokedFlag.isRevoked {
+                try? await Task.sleep(for: .milliseconds(35))
+                return []
+            }
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        var purgeCount = 0
+        state.onSilentRevocationPurged = { purgeCount += 1 }
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.observedCount == 3)
+
+        await revokedFlag.setRevoked(true)
+        let revalidationTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+        let cancelledNormalLoad = Task {
+            await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        cancelledNormalLoad.cancel()
+        await cancelledNormalLoad.value
+        await revalidationTask.value
+
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(purgeCount == 1)
+    }
+
+    @MainActor
+    @Test("Persistence deletion failure during silent revocation keeps hasUnpurgedSleepData true for retry")
+    func persistenceDeleteFailureRetainsUnpurgedFlagForRetry() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            return await revokedFlag.isRevoked ? [] : points
+        }
+        let persistence = FailingDeletePersistenceActor()
+        let cache = HealthDataCache(dataProvider: provider, persistence: persistence)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.hasUnpurgedSleepData == true)
+
+        await revokedFlag.setRevoked(true)
+        await persistence.setShouldFailDelete(true)
+        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadState == .empty)
+        #expect(state.hasUnpurgedSleepData == true)
+        #expect(await persistence.deleteAttempts == 1)
+
+        // Next foreground revalidation retries the purge and clears the flag once persistence succeeds.
+        await persistence.setShouldFailDelete(false)
+        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadState == .empty)
+        #expect(state.hasUnpurgedSleepData == false)
+        #expect(await persistence.deleteAttempts == 2)
+    }
+
+    @MainActor
+    @Test("External resetForAuthorizationRevoked preserves failed persistence purge retry flag by default")
+    func externalResetPreservesFailedPurgeRetryFlag() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            return await revokedFlag.isRevoked ? [] : points
+        }
+        let persistence = FailingDeletePersistenceActor()
+        let cache = HealthDataCache(dataProvider: provider, persistence: persistence)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await revokedFlag.setRevoked(true)
+        await persistence.setShouldFailDelete(true)
+        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.hasUnpurgedSleepData == true)
+
+        // External memory-only reset must not clear the retry flag.
+        state.resetForAuthorizationRevoked()
+        #expect(state.loadState == .empty)
+        #expect(state.hasUnpurgedSleepData == true)
+    }
+
+    @MainActor
+    @Test("Switching window during foreground revalidation preserves and loads the newly selected window")
+    func windowSwitchDuringForegroundRevalidationLoadsNewWindow() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [10, 15, 18, 19], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            try? await Task.sleep(for: .milliseconds(35))
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        let revalidationTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        await state.load(cache: cache, window: .thirtyDays, asOf: asOf, calendar: calendar)
+        await revalidationTask.value
+
+        #expect(state.selectedWindow == .thirtyDays)
+        #expect(state.loadedWindow == .thirtyDays)
+        #expect(state.windowAnalytics?.windowDays == 30)
+        #expect(state.isForegroundRevalidationPending == false)
+    }
+
+    @MainActor
+    @Test("Foreground revalidation failure preserves newly selected window as retry target")
+    func foregroundRevalidationFailurePreservesNewWindowForRetry() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            try? await Task.sleep(for: .milliseconds(35))
+            throw SleepTestFailure.simulatedError
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        let revalidationTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        await state.load(cache: cache, window: .ninetyDays, asOf: asOf, calendar: calendar)
+        await revalidationTask.value
+
+        #expect(state.loadState == .error)
+        #expect(state.selectedWindow == .ninetyDays)
+        #expect(state.failedWindow == .ninetyDays)
+    }
+
+    @MainActor
+    @Test("HealthSnapshotState does not set isAuthorized early if cancelled mid-probe")
+    func healthSnapshotStateDoesNotPrematurelyAuthorizeWhenCancelled() async {
+        let mockStore = MockHealthStore()
+        mockStore.authorizationRequestStatus = .unnecessary
+        let defaults = UserDefaults(suiteName: "SleepAnalyticsCancelProbe_\(UUID().uuidString)") ?? .standard
+        let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
+        let service = HealthKitService(healthStore: mockStore, anchorStore: anchors, deviceIdentifier: "test")
+        let provider = ControlledSleepDataProvider { _, _ in
+            try? await Task.sleep(for: .milliseconds(80))
+            return []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let snapshotState = HealthSnapshotState()
+        snapshotState.resetForAuthorizationRevoked()
+
+        let task = Task {
+            await snapshotState.load(cache: cache, service: service, forceRefresh: true)
+        }
+        try? await Task.sleep(for: .milliseconds(15))
+        task.cancel()
+        await task.value
+
+        #expect(snapshotState.isAuthorized == false)
+    }
+
+    @MainActor
+    @Test("HolisticDashboardState generation guard blocks late in-flight load after markEmpty")
+    func holisticDashboardGenerationGuardBlocksLateWriteAfterMarkEmpty() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            if type == .sleepAnalysis {
+                try? await Task.sleep(for: .milliseconds(40))
+                return points
+            }
+            return []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let holisticState = HolisticDashboardState(
+            configuration: UserAIModelConfiguration(provider: .deterministicFallback)
+        )
+
+        let inFlightLoad = Task {
+            await holisticState.load(cache: cache, workouts: [], forceRefresh: true, generatedAt: asOf)
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        holisticState.markEmpty()
+        await inFlightLoad.value
+
+        #expect(holisticState.loadState == .empty)
+        #expect(holisticState.report == nil)
+        #expect(holisticState.snapshot == nil)
+    }
+
+    @MainActor
+    @Test("OverviewDynamicState generation guard blocks stale background result after resetForAuthorizationRevoked")
+    func overviewDynamicStateGenerationGuardBlocksStaleWriteAfterRevocation() throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: OverviewInsightCache.self, configurations: config)
+        let dynamicState = OverviewDynamicState()
+        let staleGeneration = dynamicState.loadGeneration
+
+        dynamicState.resetForAuthorizationRevoked()
+
+        // Seed persisted OverviewInsightCache and verify resetForAuthorizationRevoked deletes it.
+        let context = ModelContext(container)
+        context.insert(
+            OverviewInsightCache(
+                contentJSON: "[]",
+                generatedAt: Date(),
+                expiresAt: Date().addingTimeInterval(3600)
+            )
+        )
+        try context.save()
+        dynamicState.resetForAuthorizationRevoked(container: container)
+        let remaining = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(remaining.isEmpty)
+
+        let staleResponse = AIAnalysisResponse(
+            headline: "Stale headline",
+            insights: [
+                OverviewInsight(
+                    key: "stale-sleep",
+                    cardType: "metric",
+                    cardSize: "medium",
+                    title: "Stale Sleep",
+                    content: "Old summary"
+                )
+            ]
+        )
+        dynamicState.applyBackgroundRefreshResult(
+            staleResponse,
+            container: container,
+            expectedGeneration: staleGeneration
+        )
+
+        #expect(dynamicState.pendingResponse == nil)
+        if case .loading = dynamicState.layoutState {
+            // Expected: stale background result did not overwrite reset layoutState.
+        } else {
+            Issue.record("Expected layoutState to remain .loading after stale background refresh")
+        }
+    }
+
+    @MainActor
+    @Test("OverviewDynamicState late stale commit never deletes newer cache across supersession or re-authorization")
+    func overviewDynamicStateDistinguishesSupersessionFromRevocation() async throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: OverviewInsightCache.self, configurations: config)
+        let dynamicState = OverviewDynamicState()
+        let staleGeneration = dynamicState.loadGeneration
+        let initialRevocationGeneration = dynamicState.revocationGeneration
+
+        // Simulate a newer legitimate load superseding staleGeneration without revocation.
+        let emptySnapshot = HealthSnapshotData(
+            todaySteps: nil,
+            averageBPM: nil,
+            restingBPM: nil,
+            lastNightSleep: nil,
+            latestWeight: nil
+        )
+        await dynamicState.loadInitial(container: container, snapshot: emptySnapshot, workouts: [])
+        let newerGeneration = dynamicState.loadGeneration
+        #expect(newerGeneration != staleGeneration)
+        #expect(dynamicState.revocationGeneration == initialRevocationGeneration)
+
+        let newerResponse = AIAnalysisResponse(
+            headline: nil,
+            insights: [
+                OverviewInsight(key: "n1", cardType: "metric", cardSize: "medium", title: "New 1", content: "Fresh 1"),
+                OverviewInsight(key: "n2", cardType: "metric", cardSize: "medium", title: "New 2", content: "Fresh 2"),
+                OverviewInsight(key: "n3", cardType: "metric", cardSize: "medium", title: "New 3", content: "Fresh 3")
+            ]
+        )
+        let newerCommitted = dynamicState.commitFetchedResponse(
+            newerResponse,
+            container: container,
+            expectedGeneration: newerGeneration,
+            expectedRevocationGeneration: initialRevocationGeneration
+        )
+        #expect(newerCommitted == true)
+
+        // Late arrival from staleGeneration (same revocationGeneration) must NOT wipe newer cache.
+        let staleResponse = AIAnalysisResponse(
+            headline: nil,
+            insights: [
+                OverviewInsight(key: "s1", cardType: "metric", cardSize: "medium", title: "Stale 1", content: "Old 1")
+            ]
+        )
+        let staleCommitted = dynamicState.commitFetchedResponse(
+            staleResponse,
+            container: container,
+            expectedGeneration: staleGeneration,
+            expectedRevocationGeneration: initialRevocationGeneration
+        )
+        #expect(staleCommitted == false)
+        let afterSupersession = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(afterSupersession.count == 1)
+
+        // Trigger revocation (which clears old disk cache), then simulate re-authorization writing a new cache.
+        dynamicState.resetForAuthorizationRevoked(container: container)
+        let afterRevocation = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(afterRevocation.isEmpty)
+
+        let reauthorizedGeneration = dynamicState.loadGeneration
+        let reauthorizedRevocationGeneration = dynamicState.revocationGeneration
+        let reauthorizedCommitted = dynamicState.commitFetchedResponse(
+            newerResponse,
+            container: container,
+            expectedGeneration: reauthorizedGeneration,
+            expectedRevocationGeneration: reauthorizedRevocationGeneration
+        )
+        #expect(reauthorizedCommitted == true)
+
+        // A stale response from before revocation arriving after re-authorization must NOT delete the new cache.
+        let revokedCommitted = dynamicState.commitFetchedResponse(
+            staleResponse,
+            container: container,
+            expectedGeneration: newerGeneration,
+            expectedRevocationGeneration: initialRevocationGeneration
+        )
+        #expect(revokedCommitted == false)
+        let afterLateArrival = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(afterLateArrival.count == 1)
+    }
+
+    @MainActor
+    @Test("SleepOverviewCard accessibility label announces missing last night and stale record date")
+    func sleepOverviewCardAccessibilityLabelAnnouncesMissingLastNight() {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        // Dec 19 (last night) is missing; latest observed record is Dec 17.
+        let points = sampleSleepNights(days: [16, 17], calendar: calendar)
+        let calculator = SleepAnalyticsCalculator()
+        let analytics = calculator.analyzeWindow(
+            windowDays: 7,
+            sleepPoints: points,
+            asOf: asOf,
+            calendar: calendar
+        )
+        guard let fallbackNight = analytics.observedNights.last else {
+            Issue.record("Expected fallback observed night")
+            return
+        }
+        let staleDate = fallbackNight.nightDate.formatted(.dateTime.month().day())
+        let staleLabel = "Latest · \(staleDate)"
+        let primaryText = SleepAnalyticsFormatter.duration(fallbackNight.totalSleepDuration)
+        let a11y = SleepOverviewCard.populatedAccessibilityLabel(
+            analytics: analytics,
+            primaryText: primaryText,
+            badge: nil,
+            staleRecordDateLabel: staleLabel
+        )
+        let missingBadge = String(
+            localized: "sleep_overview_missing_last_night_badge",
+            defaultValue: "Last night missing",
+            comment: "Badge shown when last night has no recorded sleep"
+        )
+        #expect(a11y.contains(missingBadge))
+        #expect(a11y.contains(staleDate))
+        #expect(a11y.contains(primaryText))
+    }
+}
+
+private actor RevocationFlagActor {
+    var isRevoked = false
+
+    func setRevoked(_ newValue: Bool) {
+        isRevoked = newValue
+    }
+}
+
+private actor FailingDeletePersistenceActor: HealthCachePersisting {
+    private struct DeleteFailure: Error {}
+    private var shouldFailDelete = false
+    private(set) var deleteAttempts = 0
+
+    func setShouldFailDelete(_ fail: Bool) {
+        shouldFailDelete = fail
+    }
+
+    func loadAll() async throws -> [PersistedCacheEntry] { [] }
+    func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+    func upsert(_ entry: PersistedCacheEntry) async throws {}
+    func deleteAll() async throws {
+        deleteAttempts += 1
+        if shouldFailDelete {
+            throw DeleteFailure()
+        }
+    }
+    func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+    func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+    func deleteAvailableTypes() async throws {}
+}

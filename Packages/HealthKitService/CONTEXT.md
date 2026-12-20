@@ -16,7 +16,7 @@ red_lines:
 roles:
   Types:   [HealthDataPoint, HealthSampleType, HealthWorkoutRecord]
   Repo:    [HealthKitAnchorStore, SwiftDataCachePersistence, HealthCachePersisting]
-  Service: [HealthDataCache, HealthKitService, WorkoutSessionManager, HealthMetricsCalculator, TrainingLoadCalculator, SleepArchitectureAnalyzer, AerobicEfficiencyCalculator]
+  Service: [HealthDataCache, HealthKitService, WorkoutSessionManager, HealthMetricsCalculator, TrainingLoadCalculator, SleepArchitectureAnalyzer, SleepAnalyticsCalculator, AerobicEfficiencyCalculator]
 test: swift test --package-path Packages/HealthKitService
 owns: [HealthKitService, HealthDataCache, HealthKitAnchorStore, HealthSampleType]
 ---
@@ -101,6 +101,10 @@ L2 miss → HealthKit fetch → L1+L2 回填 → 返回
   - 按日历与傍晚 18:00 分界 (`nightAnchorDate`) 将跨午夜及夏令时切换的睡眠样本归入同一睡眠夜；输入顺序无关，排除 `> asOf` 样本。
   - 同一晚多源重叠区间按 `awake` 优先扣除、`asleepDeep > asleepREM > asleepCore > asleepUnspecified` 优先级去重归并，`inBed` 与全部睡眠/清醒区间取并集计算在床时长与睡眠效率。
   - `analyze` 返回最新睡眠夜结构（不把多晚累加为一晚）；`debtSummary` 在锚定 `asOf` 的 7 日 / 14 日日历窗口上计算累积睡眠负债，并显式输出观测夜数与缺失夜数 (`observedNightCount7d` / `missingNightCount7d` 等)。
+- **`SleepAnalyticsCalculator`**:
+  - 独立于既有 `SleepArchitectureAnalyzer` 的纯值 `Sendable` 睡眠分析引擎：按 `awake > deep > rem > core > unspecified(归入 core)` 消重并合并相邻同分期区间，输出与各分期总时长严格守恒的去重 `intervals`（仅 `[sleepOnset, finalWake]` 内清醒计入 WASO 与 `wakeCount`）。
+  - 按 `[sleepOnset, finalWake]` 严格过滤睡眠心率 (`minSleepHeartRate`/`avgSleepHeartRate`) 与 `sleepHRV`；无有效 `inBed` 潜伏段或无生理样本时返回 `nil`（不伪造 `0`）。
+  - `calendarDebt` 锚定到最近一个已完成日历夜（默认 `7.5h` 目标），绝不回锚掩盖近期缺测夜；`consistencyMetrics` 用墙钟圆均值计算跨午夜入睡/起床均值、环形标准差与工作日/周末社交时差；`analyzeWindow` 输出精确长度 `7/30/90` 且保留缺测空洞 (`night == nil`) 的日历槽位数组。
 - **`AerobicEfficiencyCalculator`**:
   - 单位：距离 `m`（兼容 `km` 单位转换）、速度 `km/h`、心率 `bpm`、`EF = (km/h) / bpm`、`VO2max = mL/(kg·min)`。
   - 将距离样本按有氧训练窗口或连续位移簇（间隔 `<= 20 min`）切分会话，剔除跨天睡眠/静坐空白；在最新有效会话内将前半程与后半程分别计算各自的真实配速与时间对齐心率（例如恒定心率下配速由 12 km/h 掉至 9 km/h 时准确输出 `25%` 有氧解耦率 `Pa:Hr`）。无距离或心率样本时仍保留 `<= asOf` 的 `vo2Max` 与 `vo2MaxTrend`。

@@ -130,6 +130,30 @@ struct AIAnalysisServiceTests {
         #expect(callCount.withLock { $0 } == 1)
     }
 
+    @Test("generateInsights with skipCache never reads or returns disk cache on noProviderAvailable")
+    func testGenerateInsightsSkipCacheNeverReadsDiskCache() async throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let seedService = AIAnalysisService(
+            modelContainer: container,
+            provider: MockAIProvider { _, _ in ChatResponse(content: validInsightsJSON) },
+            cacheTTL: 3600
+        )
+        _ = try await seedService.generateInsights(context: makeOverviewContext())
+
+        let noProviderService = AIAnalysisService(
+            modelContainer: container,
+            provider: MockAIProvider { _, _ in throw AIServiceError.noProviderAvailable },
+            cacheTTL: 3600
+        )
+        await #expect(throws: AIServiceError.self) {
+            _ = try await noProviderService.generateInsights(
+                context: makeOverviewContext(),
+                forceRefresh: true,
+                skipCache: true
+            )
+        }
+    }
+
     @Test("generateInsights with forceRefresh bypasses cache")
     func testGenerateInsightsForceRefresh() async throws {
         let callCount = Mutex(0)
