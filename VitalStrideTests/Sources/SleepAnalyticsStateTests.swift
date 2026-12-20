@@ -298,6 +298,19 @@ struct SleepAnalyticsStateTests {
         #expect(abs(repeatedHourCoords.onsetHour - 1.75) < 1e-6)
         #expect(abs(repeatedHourCoords.wakeHour - 2.25) < 1e-6)
         #expect(repeatedHourCoords.wakeHour < 24.0)
+
+        // Fall back repeated 01:00 hour with identical wall-clock times:
+        // first 01:15 EDT -> second 01:15 EST (1.0h elapsed) must preserve 1.0h bar height.
+        let first0115UTC = Date(timeIntervalSince1970: 1_793_510_100) // 2026-11-01 05:15:00Z == 01:15 EDT
+        let second0115EqualUTC = first0115UTC.addingTimeInterval(3_600) // 2026-11-01 06:15:00Z == 01:15 EST
+        let equalWallClockCoords = SleepConsistencyChart.corridorWallClockHours(
+            nightDate: fallNight,
+            onset: first0115UTC,
+            wake: second0115EqualUTC,
+            calendar: calendar
+        )
+        #expect(abs(equalWallClockCoords.onsetHour - 1.25) < 1e-6)
+        #expect(abs((equalWallClockCoords.wakeHour - equalWallClockCoords.onsetHour) - 1.0) < 1e-6)
     }
 
     @MainActor
@@ -326,6 +339,61 @@ struct SleepAnalyticsStateTests {
         #expect(state.windowAnalytics == nil)
         #expect(state.selectedNight == nil)
         #expect(state.loadedWindow == nil)
+        let telemetry = await cache.telemetry(for: .sleepAnalysis)
+        #expect(telemetry.hits == 0)
+        #expect(telemetry.misses == 0)
+    }
+
+    @MainActor
+    @Test("Overlapping foreground revalidations still purge cache and notify callback on silent revocation")
+    func overlappingForegroundRevalidationsStillPurgeSilentRevocation() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            if await revokedFlag.isRevoked {
+                try? await Task.sleep(for: .milliseconds(30))
+                return []
+            }
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        let snapshotState = HealthSnapshotState()
+        snapshotState.snapshot = HealthSnapshotData(
+            todaySteps: 5_000,
+            averageBPM: 70,
+            restingBPM: 55,
+            lastNightSleep: 7.5,
+            latestWeight: nil
+        )
+        var purgeCallbackCount = 0
+        state.onSilentRevocationPurged = {
+            purgeCallbackCount += 1
+            snapshotState.clearHealthSnapshotForRevocation()
+        }
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.observedCount == 3)
+
+        // Trigger two overlapping foreground revalidations (e.g. scenePhase == .active + auth notification).
+        await revokedFlag.setRevoked(true)
+        let firstTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+        let secondTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        await firstTask.value
+        await secondTask.value
+
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(purgeCallbackCount == 1)
+        #expect(snapshotState.snapshot.lastNightSleep == nil)
         let telemetry = await cache.telemetry(for: .sleepAnalysis)
         #expect(telemetry.hits == 0)
         #expect(telemetry.misses == 0)

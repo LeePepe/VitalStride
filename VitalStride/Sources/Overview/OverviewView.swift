@@ -102,7 +102,26 @@ struct OverviewView: View {
             }
             .task(id: authCheckRevision) {
                 dynamicState.signalStore = signalStore
-                await snapshotState.load(cache: healthDataCache, service: healthKitService)
+                sleepOverviewState.onSilentRevocationPurged = { [healthDataCache, healthKitService] in
+                    snapshotState.clearHealthSnapshotForRevocation()
+                    await snapshotState.load(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        forceRefresh: true
+                    )
+                    if !snapshotState.isAuthorized {
+                        dynamicState.resetForAuthorizationRevoked()
+                        if !hasWorkoutData {
+                            holisticState.markEmpty()
+                        }
+                    }
+                }
+                let forceRefresh = authCheckRevision > 0
+                await snapshotState.load(
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    forceRefresh: forceRefresh
+                )
                 if !snapshotState.isAuthorized {
                     dynamicState.resetForAuthorizationRevoked()
                     sleepOverviewState.resetForAuthorizationRevoked()
@@ -404,6 +423,16 @@ final class HealthSnapshotState {
     var snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
 
     var hasAnyHealthData: Bool { snapshot.hasAnyData }
+
+    func clearHealthSnapshotForRevocation() {
+        snapshot = HealthSnapshotData(
+            todaySteps: nil,
+            averageBPM: nil,
+            restingBPM: nil,
+            lastNightSleep: nil,
+            latestWeight: nil
+        )
+    }
 
     func load(cache: HealthDataCache, service: HealthKitService, forceRefresh: Bool = false) async {
         isLoading = true

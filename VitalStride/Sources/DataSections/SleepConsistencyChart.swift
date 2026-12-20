@@ -196,13 +196,17 @@ struct SleepConsistencyChart: View {
         )
         let elapsedHours = max(0.0, wake.timeIntervalSince(onset) / 3_600.0)
         let wakeHour: Double
-        if rawWakeHour >= onsetHour {
+        if rawWakeHour > onsetHour {
             wakeHour = rawWakeHour
-        } else if elapsedHours < 4.0,
+        } else if elapsedHours > 0,
+                  elapsedHours < 4.0,
                   calendar.isDate(onset, inSameDayAs: wake) {
-            // Fall-back DST repeated 01:00 hour: wall clock moved backward within the same calendar day
-            // despite `wake > onset`. Preserve monotonic elapsed progression instead of jumping +24h.
+            // Fall-back DST repeated 01:00 hour: wall clock stayed equal (e.g. first 01:15 -> second 01:15)
+            // or moved backward (e.g. first 01:45 -> second 01:15) within the same calendar day despite
+            // `wake > onset`. Preserve monotonic elapsed progression instead of zero-height or +24h jump.
             wakeHour = onsetHour + elapsedHours
+        } else if rawWakeHour == onsetHour {
+            wakeHour = rawWakeHour
         } else {
             wakeHour = rawWakeHour + 24.0
         }

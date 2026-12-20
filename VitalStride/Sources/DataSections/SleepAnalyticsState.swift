@@ -47,9 +47,11 @@ final class SleepAnalyticsState {
     private(set) var failedWindow: SleepAnalyticsWindow?
     var selectedWindow: SleepAnalyticsWindow
     var selectedNightDate: Date?
+    var onSilentRevocationPurged: (@MainActor () async -> Void)?
 
     private let calculator = SleepAnalyticsCalculator()
     private let logger = Logger(subsystem: "com.vitalstride", category: "SleepAnalytics")
+    private var hasUnpurgedSleepData = false
 
     init(selectedWindow: SleepAnalyticsWindow = .sevenDays) {
         self.selectedWindow = selectedWindow
@@ -118,6 +120,7 @@ final class SleepAnalyticsState {
         loadedWindow = nil
         failedWindow = nil
         selectedNightDate = nil
+        hasUnpurgedSleepData = false
         loadState = .empty
     }
 
@@ -161,7 +164,9 @@ final class SleepAnalyticsState {
         failedWindow = nil
 
         let hasPopulatedData = loadState.windowAnalytics != nil
-        let hadDisplayedSleepData = hasPopulatedData
+        if hasPopulatedData {
+            hasUnpurgedSleepData = true
+        }
         if revalidatingAuthorization {
             // Foreground/auth revalidation must never leave potentially revoked data on screen
             // while live HealthKit authorization and fresh samples are being verified.
@@ -178,6 +183,7 @@ final class SleepAnalyticsState {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             if !authorized {
                 resetForAuthorizationRevoked()
+                await onSilentRevocationPurged?()
                 logger.info("auth_revoked_cleared window_days=\(activeWindow.days)")
                 return
             }
@@ -204,11 +210,12 @@ final class SleepAnalyticsState {
             // Apple HealthKit reports silent read revocation by returning an empty sample list
             // with no error. If fresh revalidation returns zero sleep samples after previously
             // displaying cached sleep data, purge L1/L2 caches and anchors immediately.
-            if revalidatingAuthorization, sleepPoints.isEmpty, hadDisplayedSleepData {
+            if revalidatingAuthorization, sleepPoints.isEmpty, hasUnpurgedSleepData {
                 await cache.handleAuthorizationRevoked()
                 service?.clearAllAnchors()
                 guard !Task.isCancelled, generation == loadGeneration else { return }
                 resetForAuthorizationRevoked()
+                await onSilentRevocationPurged?()
                 logger.info("silent_revocation_purged window_days=\(activeWindow.days)")
                 return
             }
@@ -242,9 +249,11 @@ final class SleepAnalyticsState {
             if !hasWindowOrDebtData {
                 loadedWindow = activeWindow
                 selectedNightDate = nil
+                hasUnpurgedSleepData = false
                 loadState = .empty
             } else {
                 loadedWindow = activeWindow
+                hasUnpurgedSleepData = true
                 if let currentSelected = selectedNightDate,
                    analytics.observedNights.contains(where: { $0.nightDate == currentSelected }) {
                     selectedNightDate = currentSelected

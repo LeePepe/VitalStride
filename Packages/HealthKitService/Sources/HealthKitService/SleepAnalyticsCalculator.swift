@@ -599,13 +599,21 @@ public struct SleepAnalyticsCalculator: Sendable {
         )
         let coreMerged = SleepArchitectureAnalyzer.mergeIntervals(coreOnly + unspecifiedRemaining)
 
+        let inBedMerged = SleepArchitectureAnalyzer.mergeIntervals(rawIntervals { $0 == .inBed })
+
         let asleepSegments = (deepMerged + remMerged + coreMerged).sorted { lhs, rhs in
             if lhs.start != rhs.start { return lhs.start < rhs.start }
             return lhs.end < rhs.end
         }
-        guard let principalEpisode = Self.principalSleepEpisode(from: asleepSegments) else {
+        let episodes = Self.partitionSleepEpisodes(
+            from: asleepSegments,
+            inBedMerged: inBedMerged
+        )
+        guard let principalIndex = Self.selectPrincipalEpisodeIndex(from: episodes) else {
             return nil
         }
+        let principalEpisode = episodes[principalIndex]
+        let nextEpisodeStart: Date? = principalIndex + 1 < episodes.count ? episodes[principalIndex + 1].start : nil
         let sleepOnset = principalEpisode.start
         let finalWake = principalEpisode.end
         guard finalWake > sleepOnset else {
@@ -651,9 +659,10 @@ public struct SleepAnalyticsCalculator: Sendable {
         )
         let episodeBedStart = sleepOnsetLatency.map { sleepOnset.addingTimeInterval(-$0) } ?? sleepOnset
         let episodeBedEnd = Self.episodeBedEnd(
-            points: points,
+            inBedMerged: inBedMerged,
             sleepOnset: sleepOnset,
-            finalWake: finalWake
+            finalWake: finalWake,
+            nextEpisodeStart: nextEpisodeStart
         )
         let episodeOccupiedIntervals = SleepArchitectureAnalyzer.mergeIntervals(
             Self.clipIntervals(
@@ -733,38 +742,37 @@ public struct SleepAnalyticsCalculator: Sendable {
         return latency
     }
 
-    /// Extends the episode's `inBed` end to include post-wake lying-in-bed intervals that are
-    /// continuous with `finalWake` (excluding separate daytime nap/rest intervals).
+    /// Extends the episode's `inBed` end to include post-wake lying-in-bed (`inBed`) intervals
+    /// that are continuous with `finalWake`, while excluding daytime awake gaps and any separate
+    /// later nap episodes.
     private static func episodeBedEnd(
-        points: [HealthDataPoint],
+        inBedMerged: [(start: Date, end: Date)],
         sleepOnset: Date,
-        finalWake: Date
+        finalWake: Date,
+        nextEpisodeStart: Date?
     ) -> Date {
-        let nonAsleepMerged = SleepArchitectureAnalyzer.mergeIntervals(
-            points.compactMap { point -> (start: Date, end: Date)? in
-                guard point.sleepStage == .inBed || point.sleepStage == .awake else { return nil }
-                return (start: point.startDate, end: point.endDate)
-            }
-        )
-        let continuousTailEnd = nonAsleepMerged
+        let continuousTailEnd = inBedMerged
             .filter { interval in
-                interval.start <= finalWake.addingTimeInterval(inBedContinuityTolerance)
+                interval.start <= finalWake
                     && interval.end >= finalWake
                     && interval.end.timeIntervalSince(finalWake) <= maxSleepOnsetLatency
+                    && (nextEpisodeStart.map { interval.end <= $0 } ?? true)
             }
             .map(\.end)
             .max()
         return max(finalWake, continuousTailEnd ?? finalWake)
     }
 
-    /// Groups asleep segments into contiguous episodes split by gaps `>= episodeSplitGap`
-    /// and selects the episode with the greatest total asleep duration (tie-breaking on earliest start).
-    private static func principalSleepEpisode(
-        from sortedAsleepSegments: [(start: Date, end: Date)]
-    ) -> (start: Date, end: Date)? {
-        guard !sortedAsleepSegments.isEmpty else { return nil }
+    /// Groups asleep segments into contiguous episodes. A gap `>= episodeSplitGap` splits into
+    /// a new episode unless the entire gap is continuously bridged by an `inBed` interval (indicating
+    /// a prolonged mid-night awakening in bed rather than getting out of bed before a later nap).
+    private static func partitionSleepEpisodes(
+        from sortedAsleepSegments: [(start: Date, end: Date)],
+        inBedMerged: [(start: Date, end: Date)]
+    ) -> [(start: Date, end: Date, asleepDuration: TimeInterval)] {
+        guard !sortedAsleepSegments.isEmpty else { return [] }
         let merged = SleepArchitectureAnalyzer.mergeIntervals(sortedAsleepSegments)
-        guard let first = merged.first else { return nil }
+        guard let first = merged.first else { return [] }
 
         var episodes: [(start: Date, end: Date, asleepDuration: TimeInterval)] = []
         var currentStart = first.start
@@ -773,7 +781,10 @@ public struct SleepAnalyticsCalculator: Sendable {
 
         for segment in merged.dropFirst() {
             let gap = segment.start.timeIntervalSince(currentEnd)
-            if gap >= episodeSplitGap {
+            let bridgedByInBed = inBedMerged.contains { interval in
+                interval.start <= currentEnd && interval.end >= segment.start
+            }
+            if gap >= episodeSplitGap && !bridgedByInBed {
                 episodes.append((start: currentStart, end: currentEnd, asleepDuration: currentDuration))
                 currentStart = segment.start
                 currentEnd = segment.end
@@ -784,16 +795,22 @@ public struct SleepAnalyticsCalculator: Sendable {
             }
         }
         episodes.append((start: currentStart, end: currentEnd, asleepDuration: currentDuration))
+        return episodes
+    }
 
-        guard let best = episodes.max(by: { lhs, rhs in
+    /// Selects the episode with the greatest total asleep duration (tie-breaking on earliest start).
+    private static func selectPrincipalEpisodeIndex(
+        from episodes: [(start: Date, end: Date, asleepDuration: TimeInterval)]
+    ) -> Int? {
+        guard !episodes.isEmpty else { return nil }
+        return episodes.indices.max { lhsIndex, rhsIndex in
+            let lhs = episodes[lhsIndex]
+            let rhs = episodes[rhsIndex]
             if abs(lhs.asleepDuration - rhs.asleepDuration) > 1e-6 {
                 return lhs.asleepDuration < rhs.asleepDuration
             }
             return lhs.start > rhs.start
-        }) else {
-            return nil
         }
-        return (start: best.start, end: best.end)
     }
 
     private func deduplicateNightsByAnchor(

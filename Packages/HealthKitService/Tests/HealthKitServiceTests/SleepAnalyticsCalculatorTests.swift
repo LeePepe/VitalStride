@@ -535,9 +535,43 @@ struct SleepAnalyticsCalculatorTests {
         #expect(night.sleepOnset == onset)
         #expect(night.finalWake == wake)
         #expect(abs(night.totalSleepDuration - (8.25 * 3_600)) < 1e-6)
+        #expect(abs(night.inBedDuration - (8.25 * 3_600)) < 1e-6)
+        #expect(abs(night.sleepEfficiency - 1.0) < 1e-6)
         #expect(abs(night.awakeDuration) < 1e-6)
         #expect(night.wakeCount == 0)
         #expect(night.minSleepHeartRate == 50)
         #expect(night.sleepHRV == 72)
+    }
+
+    @Test("Continuous inBed bridges prolonged 2h mid-night awakening into single principal episode")
+    func continuousInBedBridgesProlongedMidNightAwakening() {
+        let calendar = makeCalendar()
+        let bedStart = makeDate(year: 2026, month: 6, day: 19, hour: 22, minute: 30, calendar: calendar)
+        let sleep1Start = makeDate(year: 2026, month: 6, day: 19, hour: 23, minute: 0, calendar: calendar)
+        let sleep1End = makeDate(year: 2026, month: 6, day: 20, hour: 2, minute: 0, calendar: calendar)
+        let sleep2Start = makeDate(year: 2026, month: 6, day: 20, hour: 4, minute: 0, calendar: calendar)
+        let sleep2End = makeDate(year: 2026, month: 6, day: 20, hour: 7, minute: 0, calendar: calendar)
+
+        let sleepPoints = [
+            sleepPoint(start: bedStart, end: sleep2End, stage: .inBed),
+            sleepPoint(start: sleep1Start, end: sleep1End, stage: .asleepCore),
+            sleepPoint(start: sleep1End, end: sleep2Start, stage: .awake),
+            sleepPoint(start: sleep2Start, end: sleep2End, stage: .asleepDeep)
+        ]
+
+        let nights = calculator.analyzeByNight(
+            sleepPoints: sleepPoints,
+            asOf: makeDate(year: 2026, month: 6, day: 20, hour: 10, minute: 0, calendar: calendar),
+            calendar: calendar
+        )
+        #expect(nights.count == 1)
+        guard let night = nights.first else { return }
+        #expect(night.sleepOnset == sleep1Start)
+        #expect(night.finalWake == sleep2End)
+        #expect(abs(night.totalSleepDuration - (6 * 3_600)) < 1e-6)
+        #expect(abs(night.awakeDuration - (2 * 3_600)) < 1e-6)
+        #expect(night.wakeCount == 1)
+        #expect(abs(night.inBedDuration - (8.5 * 3_600)) < 1e-6)
+        #expect(abs((night.sleepOnsetLatency ?? -1) - (30 * 60)) < 1e-6)
     }
 }
