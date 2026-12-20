@@ -175,13 +175,15 @@ public struct PreparedWorkoutFetch: Sendable, Equatable {
     public let source: WorkoutAnchorSource
     public let coverage: DateInterval?
     public let checkpoint: WorkoutAnchorCheckpoint?
+    public let purgeEpoch: UInt64?
 
     public init(
         workouts: [HealthWorkoutRecord],
         deletedObjectIDs: [UUID],
         source: WorkoutAnchorSource,
         coverage: DateInterval? = nil,
-        checkpoint: WorkoutAnchorCheckpoint?
+        checkpoint: WorkoutAnchorCheckpoint?,
+        purgeEpoch: UInt64? = nil
     ) {
         let normalizedCheckpoint: WorkoutAnchorCheckpoint?
         switch source {
@@ -196,6 +198,7 @@ public struct PreparedWorkoutFetch: Sendable, Equatable {
         self.source = source
         self.coverage = coverage
         self.checkpoint = normalizedCheckpoint
+        self.purgeEpoch = purgeEpoch
     }
 }
 

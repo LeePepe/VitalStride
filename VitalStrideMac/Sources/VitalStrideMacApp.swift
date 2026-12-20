@@ -14,6 +14,7 @@ struct VitalStrideMacApp: App {
     @State private var container: ModelContainer?
     @State private var containerError: String?
     @State private var healthDataCache: HealthDataCache
+    @State private var healthRevocationCoordinator: HealthRevocationCoordinator
     @State private var routingSignalStore: RoutingSignalStore?
     @State private var instinctLedgerStore: InstinctLedgerStore?
     private let healthKitService: HealthKitService
@@ -36,7 +37,9 @@ struct VitalStrideMacApp: App {
         }
         #endif
 
-        let loaded = Self.loadRuntime(service: service)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: false)
+        _healthRevocationCoordinator = State(initialValue: coordinator)
+        let loaded = Self.loadRuntime(service: service, coordinator: coordinator)
         _container = State(initialValue: loaded.container)
         _containerError = State(initialValue: loaded.errorMessage)
         _routingSignalStore = State(initialValue: loaded.routingSignalStore)
@@ -44,7 +47,10 @@ struct VitalStrideMacApp: App {
         _healthDataCache = State(initialValue: loaded.healthDataCache)
     }
 
-    private static func loadRuntime(service: HealthKitService) -> (
+    private static func loadRuntime(
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator
+    ) -> (
         container: ModelContainer?,
         errorMessage: String?,
         routingSignalStore: RoutingSignalStore?,
@@ -61,27 +67,32 @@ struct VitalStrideMacApp: App {
                 dataProvider: service,
                 persistence: persistence,
                 typesProber: service,
-                revocationHandlers: [store, aiCacheRevocation]
+                revocationHandlers: [store, aiCacheRevocation],
+                stateDefaults: .standard,
+                requireHydrationVerification: true
             )
             Task {
                 ExerciseSeeder.seedIfNeeded(context: modelContainer.mainContext)
-                let status = try? await service.authorizationStatus()
-                if status == .unnecessary {
-                    await cache.hydrate(types: HealthSampleType.overviewTypes)
-                } else {
-                    await cache.handleAuthorizationRevoked()
-                    service.clearAllAnchors()
-                }
+                _ = await coordinator.verifyAndHydrateOnLaunch(
+                    cache: cache,
+                    service: service,
+                    hydrateTypes: HealthSampleType.overviewTypes
+                )
             }
             return (modelContainer, nil, store, instinctStore, cache)
         } catch {
-            let fallbackCache = HealthDataCache(dataProvider: service, typesProber: service)
+            let fallbackCache = HealthDataCache(
+                dataProvider: service,
+                typesProber: service,
+                stateDefaults: .standard,
+                requireHydrationVerification: true
+            )
             return (nil, error.localizedDescription, nil, nil, fallbackCache)
         }
     }
 
     private func retryLoadContainer() {
-        let loaded = Self.loadRuntime(service: healthKitService)
+        let loaded = Self.loadRuntime(service: healthKitService, coordinator: healthRevocationCoordinator)
         container = loaded.container
         containerError = loaded.errorMessage
         routingSignalStore = loaded.routingSignalStore
@@ -98,6 +109,7 @@ struct VitalStrideMacApp: App {
                             .modelContainer(container)
                             .environment(\.healthDataCache, healthDataCache)
                             .environment(\.healthKitService, healthKitService)
+                            .environment(\.healthRevocationCoordinator, healthRevocationCoordinator)
                             .environment(\.routingSignalStore, routingSignalStore)
                             .environment(\.instinctLedgerStore, instinctLedgerStore)
                     } else {

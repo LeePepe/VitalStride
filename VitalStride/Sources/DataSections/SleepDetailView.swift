@@ -11,8 +11,10 @@ struct SleepDetailView: View {
     @State private var authCheckRevision: UInt64 = 0
     @State private var windowLoadTrigger: UInt64 = 0
     @State private var requestedWindow: SleepAnalyticsWindow
+    @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @Environment(\.healthDataCache) private var cache
     @Environment(\.healthKitService) private var healthKitService
+    @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.theme) private var theme
 
@@ -97,18 +99,25 @@ struct SleepDetailView: View {
             await state.load(
                 cache: cache,
                 service: healthKitService,
+                coordinator: revocationCoordinator,
                 window: state.selectedWindow,
                 forceRefresh: true
             )
         }
         .task(id: windowLoadTrigger) {
-            await state.load(cache: cache, service: healthKitService, window: requestedWindow)
+            await state.load(
+                cache: cache,
+                service: healthKitService,
+                coordinator: revocationCoordinator,
+                window: requestedWindow
+            )
         }
         .task(id: authCheckRevision) {
             guard authCheckRevision > 0 else { return }
             await state.revalidateOnForeground(
                 cache: cache,
                 service: healthKitService,
+                coordinator: revocationCoordinator,
                 window: state.selectedWindow
             )
         }
@@ -122,7 +131,18 @@ struct SleepDetailView: View {
             authCheckRevision &+= 1
         }
         .onAppear {
+            if revocationToken == nil {
+                revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
+                    state.resetForAuthorizationRevoked(persistencePurgeSucceeded: persistencePurgeSucceeded)
+                }
+            }
             logger.info("sleep_detail_opened window_days=\(state.selectedWindow.days)")
+        }
+        .onDisappear {
+            if let token = revocationToken {
+                revocationCoordinator?.unregisterHandler(token)
+                revocationToken = nil
+            }
         }
     }
 
@@ -133,6 +153,7 @@ struct SleepDetailView: View {
             await state.load(
                 cache: cache,
                 service: healthKitService,
+                coordinator: revocationCoordinator,
                 window: targetWindow,
                 forceRefresh: true
             )

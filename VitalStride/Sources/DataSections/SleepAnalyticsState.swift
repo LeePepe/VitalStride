@@ -40,6 +40,8 @@ enum SleepAnalyticsLoadState: Equatable, Sendable {
 @MainActor
 @Observable
 final class SleepAnalyticsState {
+    let isOverviewMode: Bool
+
     private(set) var loadState: SleepAnalyticsLoadState = .loading
     private(set) var isRefreshing = false
     private(set) var loadGeneration: UInt64 = 0
@@ -55,9 +57,14 @@ final class SleepAnalyticsState {
     private(set) var isForegroundRevalidationPending = false
     private var isRevalidatingInFlight = false
     private var pendingRevalidationWindow: SleepAnalyticsWindow?
+    private var lastObservedSleepDayInSession: Date?
 
-    init(selectedWindow: SleepAnalyticsWindow = .sevenDays) {
+    init(
+        selectedWindow: SleepAnalyticsWindow = .sevenDays,
+        isOverviewMode: Bool = false
+    ) {
         self.selectedWindow = selectedWindow
+        self.isOverviewMode = isOverviewMode
     }
 
     var windowAnalytics: SleepWindowAnalytics? {
@@ -125,6 +132,7 @@ final class SleepAnalyticsState {
         selectedNightDate = nil
         if persistencePurgeSucceeded {
             hasUnpurgedSleepData = false
+            lastObservedSleepDayInSession = nil
         }
         isForegroundRevalidationPending = false
         isRevalidatingInFlight = false
@@ -158,6 +166,7 @@ final class SleepAnalyticsState {
     func load(
         cache: HealthDataCache,
         service: HealthKitService? = nil,
+        coordinator: HealthRevocationCoordinator? = nil,
         window: SleepAnalyticsWindow? = nil,
         targetDuration: TimeInterval = SleepAnalyticsCalculator.defaultTargetSleepDuration,
         forceRefresh: Bool = false,
@@ -177,6 +186,7 @@ final class SleepAnalyticsState {
         selectedWindow = activeWindow
         loadGeneration &+= 1
         let generation = loadGeneration
+        let capturedRevocationEpoch = coordinator?.revocationEpoch ?? 0
         failedWindow = nil
 
         let hasPopulatedData = loadState.windowAnalytics != nil
@@ -208,12 +218,41 @@ final class SleepAnalyticsState {
         }
 
         if let service {
-            let (authorized, purgeSucceeded) = await Self.verifySleepReadAccess(cache: cache, service: service)
-            guard !Task.isCancelled, generation == loadGeneration else { return }
-            if !authorized {
+            let authResult = await Self.verifySleepReadAccess(
+                cache: cache,
+                service: service,
+                coordinator: coordinator
+            )
+            guard !Task.isCancelled,
+                  generation == loadGeneration,
+                  (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+            else { return }
+            switch authResult {
+            case .authorized:
+                break
+            case .revoked(let purgeSucceeded):
                 resetForAuthorizationRevoked(persistencePurgeSucceeded: purgeSucceeded)
                 await onSilentRevocationPurged?()
                 logger.info("auth_revoked_cleared window_days=\(activeWindow.days)")
+                return
+            case .indeterminate(let error):
+                isRefreshing = false
+                logger.error("auth_check_indeterminate window_days=\(activeWindow.days)")
+                if effectiveRevalidating {
+                    let retryWindow = pendingRevalidationWindow ?? activeWindow
+                    pendingRevalidationWindow = nil
+                    selectedWindow = retryWindow
+                    loadedWindow = nil
+                    selectedNightDate = nil
+                    failedWindow = retryWindow
+                    loadState = .error
+                } else if !hasPopulatedData {
+                    failedWindow = activeWindow
+                    loadState = .error
+                } else {
+                    failedWindow = activeWindow
+                }
+                _ = error
                 return
             }
         }
@@ -234,35 +273,76 @@ final class SleepAnalyticsState {
                 ? try await cache.refresh(.sleepAnalysis, in: sleepInterval)
                 : try await cache.data(for: .sleepAnalysis, in: sleepInterval)
 
-            guard !Task.isCancelled, generation == loadGeneration else { return }
+            guard !Task.isCancelled,
+                  generation == loadGeneration,
+                  (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+            else { return }
 
             // Apple HealthKit reports silent read revocation by returning an empty sample list
-            // with no error. If fresh revalidation returns zero sleep samples after previously
-            // displaying cached sleep data, purge L1/L2 caches and anchors immediately.
+            // with no error. Only trigger comparable revocation when the queried interval
+            // actually covers a previously observed sleep day (or when no day metadata exists
+            // yet during legacy in-session revalidation) so switching to an incomparable
+            // blank short window never triggers a false purge.
             if shouldForceRefresh, sleepPoints.isEmpty, hasUnpurgedSleepData {
-                let purgeSucceeded = await cache.purgeAllReturningSuccess()
-                service?.clearAllAnchors()
-                guard !Task.isCancelled, generation == loadGeneration else { return }
-                resetForAuthorizationRevoked(persistencePurgeSucceeded: purgeSucceeded)
-                await onSilentRevocationPurged?()
-                logger.info("silent_revocation_purged window_days=\(activeWindow.days)")
-                return
+                let isComparable: Bool
+                if let priorDay = await cache.lastObservedDay(for: .sleepAnalysis) ?? lastObservedSleepDayInSession {
+                    let dayStart = calendar.startOfDay(for: priorDay)
+                    let dayEnd = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
+                    let requiredEnd = min(dayEnd, asOf)
+                    isComparable = sleepInterval.start <= dayStart && sleepInterval.end >= requiredEnd
+                } else {
+                    isComparable = true
+                }
+                guard !Task.isCancelled,
+                      generation == loadGeneration,
+                      (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+                else { return }
+                if isComparable {
+                    let purgeSucceeded: Bool
+                    if let coordinator {
+                        purgeSucceeded = await coordinator.triggerRevocation(
+                            cache: cache,
+                            service: service,
+                            reason: "sleep_silent_revocation"
+                        )
+                    } else {
+                        purgeSucceeded = await cache.purgeAllReturningSuccess()
+                        service?.clearAllAnchors()
+                    }
+                    guard !Task.isCancelled, generation == loadGeneration else { return }
+                    resetForAuthorizationRevoked(persistencePurgeSucceeded: purgeSucceeded)
+                    await onSilentRevocationPurged?()
+                    logger.info("silent_revocation_purged window_days=\(activeWindow.days)")
+                    return
+                }
             }
 
-            let heartRatePoints = await Self.fetchOptionalPoints(
-                cache: cache,
-                type: .heartRate,
-                interval: physiologyInterval,
-                forceRefresh: shouldForceRefresh
-            )
-            let hrvPoints = await Self.fetchOptionalPoints(
-                cache: cache,
-                type: .heartRateVariabilitySDNN,
-                interval: physiologyInterval,
-                forceRefresh: shouldForceRefresh
-            )
+            // Overview card only renders sleep duration, 7-day trend, and sleep debt — skip
+            // raw `.heartRate` and `.heartRateVariabilitySDNN` fetches on the Overview path.
+            let heartRatePoints: [HealthDataPoint]
+            let hrvPoints: [HealthDataPoint]
+            if isOverviewMode {
+                heartRatePoints = []
+                hrvPoints = []
+            } else {
+                heartRatePoints = await Self.fetchOptionalPoints(
+                    cache: cache,
+                    type: .heartRate,
+                    interval: physiologyInterval,
+                    forceRefresh: shouldForceRefresh
+                )
+                hrvPoints = await Self.fetchOptionalPoints(
+                    cache: cache,
+                    type: .heartRateVariabilitySDNN,
+                    interval: physiologyInterval,
+                    forceRefresh: shouldForceRefresh
+                )
+            }
 
-            guard !Task.isCancelled, generation == loadGeneration else { return }
+            guard !Task.isCancelled,
+                  generation == loadGeneration,
+                  (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+            else { return }
 
             let analytics = calculator.analyzeWindow(
                 windowDays: activeWindow.days,
@@ -280,6 +360,32 @@ final class SleepAnalyticsState {
                 selectedNightDate = nil
                 loadState = .empty
             } else {
+                // Record the actual sample startDate's local calendar day rather than the 18:00
+                // night anchor so post-midnight sleep samples (e.g., 00:30–07:00) match single-day
+                // HealthKit startDate probes without false disappearance.
+                if let latestSleepSampleStart = sleepPoints
+                    .filter({ $0.startDate <= asOf })
+                    .map(\.startDate)
+                    .max() {
+                    let sampleDayStart = calendar.startOfDay(for: latestSleepSampleStart)
+                    await cache.recordObservedDay(sampleDayStart, for: .sleepAnalysis, calendar: calendar)
+                    guard !Task.isCancelled,
+                          generation == loadGeneration,
+                          (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+                    else { return }
+                    lastObservedSleepDayInSession = sampleDayStart
+                } else if let latestNight = analytics.observedNights.last {
+                    await cache.recordObservedDay(latestNight.nightDate, for: .sleepAnalysis, calendar: calendar)
+                    guard !Task.isCancelled,
+                          generation == loadGeneration,
+                          (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+                    else { return }
+                    lastObservedSleepDayInSession = latestNight.nightDate
+                }
+                guard !Task.isCancelled,
+                      generation == loadGeneration,
+                      (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+                else { return }
                 loadedWindow = activeWindow
                 hasUnpurgedSleepData = true
                 if let currentSelected = selectedNightDate,
@@ -304,6 +410,7 @@ final class SleepAnalyticsState {
                 await load(
                     cache: cache,
                     service: service,
+                    coordinator: coordinator,
                     window: followUpWindow,
                     targetDuration: targetDuration,
                     forceRefresh: forceRefresh,
@@ -318,7 +425,10 @@ final class SleepAnalyticsState {
             let ms = elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000
             logger.info("load_complete window_days=\(activeWindow.days) observed=\(analytics.observedCount) ms=\(ms)")
         } catch {
-            guard !Task.isCancelled, generation == loadGeneration else { return }
+            guard !Task.isCancelled,
+                  generation == loadGeneration,
+                  (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+            else { return }
             isRefreshing = false
             logger.error("load_failed window_days=\(activeWindow.days) reason=\(error.localizedDescription)")
             if effectiveRevalidating {
@@ -348,6 +458,7 @@ final class SleepAnalyticsState {
     func revalidateOnForeground(
         cache: HealthDataCache,
         service: HealthKitService? = nil,
+        coordinator: HealthRevocationCoordinator? = nil,
         window: SleepAnalyticsWindow? = nil,
         targetDuration: TimeInterval = SleepAnalyticsCalculator.defaultTargetSleepDuration,
         asOf: Date = Date(),
@@ -356,6 +467,7 @@ final class SleepAnalyticsState {
         await load(
             cache: cache,
             service: service,
+            coordinator: coordinator,
             window: window,
             targetDuration: targetDuration,
             forceRefresh: true,
@@ -366,25 +478,46 @@ final class SleepAnalyticsState {
     }
 
     /// Re-verifies HealthKit sleep authorization against the live HealthStore.
-    /// Mirrors `HealthSnapshotState.load` so silent Settings revocations immediately purge cached data.
-    private nonisolated static func verifySleepReadAccess(
+    /// Distinguishes explicit revocation from transient errors / cancellation so errors never
+    /// cause false cache purges.
+    private enum SleepAuthCheckResult {
+        case authorized
+        case revoked(purgeSucceeded: Bool)
+        case indeterminate((any Error)?)
+    }
+
+    private static func verifySleepReadAccess(
         cache: HealthDataCache,
-        service: HealthKitService
-    ) async -> (authorized: Bool, purgeSucceeded: Bool) {
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator?
+    ) async -> SleepAuthCheckResult {
         do {
             let status = try await service.authorizationStatus()
+            guard !Task.isCancelled else { return .indeterminate(CancellationError()) }
             if status == .unnecessary {
                 let hasReadAccess = await service.probeReadAccess(for: [.sleepAnalysis])
+                guard !Task.isCancelled else { return .indeterminate(CancellationError()) }
                 if hasReadAccess {
-                    return (true, true)
+                    return .authorized
                 }
+                return .indeterminate(nil)
             }
+        } catch is CancellationError {
+            return .indeterminate(CancellationError())
         } catch {
-            // Fall through to revocation cleanup.
+            return .indeterminate(error)
+        }
+        if let coordinator {
+            let purgeSucceeded = await coordinator.triggerRevocation(
+                cache: cache,
+                service: service,
+                reason: "sleep_read_access_denied"
+            )
+            return .revoked(purgeSucceeded: purgeSucceeded)
         }
         let purgeSucceeded = await cache.purgeAllReturningSuccess()
         service.clearAllAnchors()
-        return (false, purgeSucceeded)
+        return .revoked(purgeSucceeded: purgeSucceeded)
     }
 
     private nonisolated static func fetchOptionalPoints(

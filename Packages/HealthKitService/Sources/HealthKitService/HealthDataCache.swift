@@ -40,6 +40,31 @@ public protocol AvailableTypesProbing: Sendable {
 
 extension HealthKitService: AvailableTypesProbing {}
 
+// MARK: - SampleExistenceProbing
+
+public protocol SampleExistenceProbing: Sendable {
+    func hasSamples(
+        for sampleType: HealthSampleType,
+        onLocalDay dayStart: Date,
+        calendar: Calendar
+    ) async throws -> Bool
+    func hasSamples(
+        for sampleType: HealthSampleType,
+        in dateRange: DateInterval
+    ) async throws -> Bool
+}
+
+public extension SampleExistenceProbing {
+    func hasSamples(
+        for sampleType: HealthSampleType,
+        in dateRange: DateInterval
+    ) async throws -> Bool {
+        try await hasSamples(for: sampleType, onLocalDay: dateRange.start, calendar: .current)
+    }
+}
+
+extension HealthKitService: SampleExistenceProbing {}
+
 // MARK: - CacheTelemetry
 
 public struct CacheTelemetry: Sendable, Equatable {
@@ -57,6 +82,8 @@ public struct CacheTelemetry: Sendable, Equatable {
 // MARK: - HealthDataCache
 
 public actor HealthDataCache {
+    private static let purgePendingDefaultsKey = "com.vitalstride.healthdatacache.persistencePurgePending"
+    private static let comparableEvidenceDefaultsKey = "com.vitalstride.healthdatacache.comparableObservedDays"
 
     private struct CacheEntry {
         let dataPoints: [HealthDataPoint]
@@ -108,6 +135,7 @@ public actor HealthDataCache {
     private var inFlightFetches: [FetchKey: Task<[HealthDataPoint], any Error>] = [:]
     private var backgroundRefreshTasks: [HealthSampleType: Task<Void, Never>] = [:]
     private var persistTasks: [HealthSampleType: Task<Void, Never>] = [:]
+    private var activePersistenceWrites: [UUID: Task<Void, Never>] = [:]
     private let dataProvider: any HealthDataProviding
     private let persistence: (any HealthCachePersisting)?
     /// Optional cross-package revocation hooks. Each conformer is invoked
@@ -118,6 +146,12 @@ public actor HealthDataCache {
     private let revocationHandlers: [any AuthorizationRevocationHandling]
     private let cacheTTL: TimeInterval
     private var generation: UInt64 = 0
+    private var purgeEpoch: UInt64 = 0
+    private let stateDefaults: UserDefaults?
+    private let stateKeyPrefix: String
+    private var inMemoryPurgePending: Bool = false
+    private var inMemoryObservedDays: [HealthSampleType: Date] = [:]
+    private var hydrationVerified: Bool
     // Per-type explicit-refresh generation. Bumped on every refresh() and on
     // invalidate/invalidateAll so any in-flight background refresh whose
     // performFetch started under the old value must NOT commit its result to
@@ -147,6 +181,7 @@ public actor HealthDataCache {
     private var availableTypesProbeTask: Task<Void, Never>?
     private var availableTypesPersistTask: Task<Void, Never>?
     private let typesProber: (any AvailableTypesProbing)?
+    private let sampleExistenceProber: (any SampleExistenceProbing)?
 
     private let logger = Logger(subsystem: "com.vitalstride", category: "HealthDataCache")
     private let signposter = OSSignposter(subsystem: "com.vitalstride", category: "HealthDataCache")
@@ -158,27 +193,230 @@ public actor HealthDataCache {
         workoutProvider: (any WorkoutDataProviding)? = nil,
         persistence: (any HealthCachePersisting)? = nil,
         typesProber: (any AvailableTypesProbing)? = nil,
+        sampleExistenceProber: (any SampleExistenceProbing)? = nil,
         revocationHandlers: [any AuthorizationRevocationHandling] = [],
-        cacheTTL: TimeInterval = HealthDataCache.defaultTTL
+        cacheTTL: TimeInterval = HealthDataCache.defaultTTL,
+        stateDefaults: UserDefaults? = nil,
+        stateKeyPrefix: String = "default",
+        requireHydrationVerification: Bool = false
     ) {
         self.dataProvider = dataProvider
         self.workoutProvider = workoutProvider
         self.persistence = persistence
         self.typesProber = typesProber
+        self.sampleExistenceProber = sampleExistenceProber ?? (dataProvider as? any SampleExistenceProbing)
         self.revocationHandlers = revocationHandlers
         self.cacheTTL = cacheTTL
+        self.stateDefaults = stateDefaults
+        self.stateKeyPrefix = stateKeyPrefix
+        self.hydrationVerified = !requireHydrationVerification
+    }
+
+    // MARK: - Purge Epoch & Cold-Start Gate
+
+    public var currentPurgeEpoch: UInt64 {
+        purgeEpoch
+    }
+
+    public var isPersistencePurgePending: Bool {
+        if let stateDefaults {
+            return stateDefaults.bool(forKey: purgePendingStorageKey)
+        }
+        return inMemoryPurgePending
+    }
+
+    public var isHydrationVerified: Bool {
+        hydrationVerified
+    }
+
+    /// Atomically updates `hydrationVerified` inside the cache actor.
+    /// Setting `verified == true` requires an exact match against the current `purgeEpoch`
+    /// and `!isPersistencePurgePending`, eliminating cross-actor TOCTOU windows where an
+    /// intervening revocation could be overwritten by a stale verification result.
+    @discardableResult
+    public func setHydrationVerified(
+        _ verified: Bool = true,
+        expectedPurgeEpoch: UInt64
+    ) -> Bool {
+        if !verified {
+            hydrationVerified = false
+            return true
+        }
+        guard !isPersistencePurgePending else {
+            hydrationVerified = false
+            return false
+        }
+        guard expectedPurgeEpoch == purgeEpoch else {
+            return false
+        }
+        hydrationVerified = true
+        return true
+    }
+
+    /// Explicitly clears `hydrationVerified` without requiring an epoch check.
+    public func resetHydrationVerification() {
+        hydrationVerified = false
+    }
+
+    /// Result of inspecting persisted L2 cache inventory on disk.
+    /// Distinguishes an empty store, concrete persisted sample types, and unknown/failed reads
+    /// so cold-start verification can fail closed when disk state is unreadable.
+    public enum PersistedInventoryState: Sendable, Equatable {
+        case empty
+        case populated(Set<HealthSampleType>)
+        case unknown
+    }
+
+    /// Returns the exact set of sample types currently stored in L2 persistence.
+    /// Returns `.unknown` when persistence inspection throws or contains unrecognized sample types
+    /// so callers fail closed instead of opening unverified disk caches.
+    public func persistedInventoryState() async -> PersistedInventoryState {
+        guard let persistence else { return .empty }
+        do {
+            let entries = try await persistence.loadAll()
+            let available = try await persistence.loadAvailableTypes()
+            var sampleTypes: Set<HealthSampleType> = []
+            for entry in entries {
+                guard let parsed = HealthSampleType(rawValue: entry.sampleType) else {
+                    return .unknown
+                }
+                sampleTypes.insert(parsed)
+            }
+            if let available {
+                for rawValue in available.typeRawValues {
+                    guard let parsed = HealthSampleType(rawValue: rawValue) else {
+                        return .unknown
+                    }
+                    sampleTypes.insert(parsed)
+                }
+            }
+            return sampleTypes.isEmpty ? .empty : .populated(sampleTypes)
+        } catch {
+            logger.error("healthkit_cache_inventory_read_failed")
+            return .unknown
+        }
+    }
+
+    // MARK: - Non-Numeric Comparable Observation Evidence (Cold-Start / Foreground Recovery)
+
+    /// Records the latest observed local `startOfDay` for a sample type.
+    /// Privacy (Constitution §I): stores ONLY sample type identifiers and local day timestamps — never numeric values.
+    public func recordObservedDay(
+        _ dayStart: Date,
+        for sampleType: HealthSampleType,
+        calendar: Calendar = .current
+    ) {
+        guard !isPersistencePurgePending else { return }
+        let normalizedDay = calendar.startOfDay(for: dayStart)
+        var map = comparableObservedDaysMap()
+        if let existing = map[sampleType], existing >= normalizedDay {
+            return
+        }
+        map[sampleType] = normalizedDay
+        saveComparableObservedDaysMap(map)
+    }
+
+    public func lastObservedDay(for sampleType: HealthSampleType) -> Date? {
+        comparableObservedDaysMap()[sampleType]
+    }
+
+    public func allObservedDays() -> [HealthSampleType: Date] {
+        comparableObservedDaysMap()
+    }
+
+    public func clearObservedDays() {
+        if let stateDefaults {
+            stateDefaults.removeObject(forKey: comparableEvidenceStorageKey)
+        } else {
+            inMemoryObservedDays = [:]
+        }
+    }
+
+    // MARK: - Single-Day Existence Probe & Uncached Range Read
+
+    /// DST-safe single local-day existence probe (`limit = 1`), forwarded to `HealthKitService`.
+    public func hasSamples(
+        for sampleType: HealthSampleType,
+        onLocalDay dayStart: Date,
+        calendar: Calendar = .current
+    ) async throws -> Bool {
+        guard let sampleExistenceProber else {
+            return false
+        }
+        let capturedEpoch = purgeEpoch
+        let exists = try await sampleExistenceProber.hasSamples(
+            for: sampleType,
+            onLocalDay: dayStart,
+            calendar: calendar
+        )
+        guard purgeEpoch == capturedEpoch else {
+            return false
+        }
+        return exists
+    }
+
+    /// Interval existence probe (`limit = 1`) forwarded to `HealthKitService`, used for
+    /// sleep-night comparable windows spanning past midnight (legacy 18:00 anchor compatibility).
+    public func hasSamples(
+        for sampleType: HealthSampleType,
+        in dateRange: DateInterval
+    ) async throws -> Bool {
+        guard let sampleExistenceProber else {
+            return false
+        }
+        let capturedEpoch = purgeEpoch
+        let exists = try await sampleExistenceProber.hasSamples(
+            for: sampleType,
+            in: dateRange
+        )
+        guard purgeEpoch == capturedEpoch else {
+            return false
+        }
+        return exists
+    }
+
+    /// Reads an explicit date range directly from the provider without reading or mutating
+    /// the wide-window L1/L2 cache or scheduling SWR.
+    public func fetchDirect(
+        for sampleType: HealthSampleType,
+        in dateRange: DateInterval
+    ) async throws -> [HealthDataPoint] {
+        let capturedEpoch = purgeEpoch
+        let result = try await dataProvider.fetchData(for: sampleType, dateRange: dateRange)
+        guard purgeEpoch == capturedEpoch else {
+            return []
+        }
+        return Self.filtered(result.dataPoints, by: dateRange)
     }
 
     // MARK: - Hydration
 
     public func hydrate(types: Set<HealthSampleType>? = nil) async {
         guard let persistence else { return }
+        guard !isPersistencePurgePending else {
+            logger.info("hydrate skipped — persistence purge pending")
+            return
+        }
+        guard hydrationVerified else {
+            logger.info("hydrate skipped — cold-start verification pending")
+            return
+        }
+        let capturedEpoch = purgeEpoch
+        let capturedGeneration = generation
 
         let signpostID = signposter.makeSignpostID()
         let state = signposter.beginInterval("hydrate_available_types", id: signpostID)
 
         do {
             if let persisted = try await persistence.loadAvailableTypes() {
+                guard purgeEpoch == capturedEpoch,
+                      generation == capturedGeneration,
+                      !isPersistencePurgePending,
+                      hydrationVerified else {
+                    signposter.endInterval("hydrate_available_types", state)
+                    logger.info("hydrate available types discarded due to epoch/gate change")
+                    return
+                }
                 let restored = Set(persisted.typeRawValues.compactMap { HealthSampleType(rawValue: $0) })
                 availableTypes = restored
                 availableTypesFetchedAt = persisted.fetchedAt
@@ -198,6 +436,13 @@ public actor HealthDataCache {
                 entries = try await loadEntries(for: types, from: persistence)
             } else {
                 entries = try await persistence.loadAll()
+            }
+            guard purgeEpoch == capturedEpoch,
+                  generation == capturedGeneration,
+                  !isPersistencePurgePending,
+                  hydrationVerified else {
+                logger.info("hydrate entries discarded due to epoch/gate change")
+                return
             }
             var hydratedCount = 0
             for entry in entries {
@@ -235,6 +480,11 @@ public actor HealthDataCache {
         for sampleType: HealthSampleType,
         in dateRange: DateInterval? = nil
     ) async throws -> [HealthDataPoint] {
+        if isPersistencePurgePending {
+            logger.info("healthkit_cache_read_blocked_purge_pending type=\(sampleType.rawValue)")
+            return []
+        }
+
         if let entry = cache[sampleType], Self.coversRange(entry.coveredRange, requested: dateRange) {
             hitCounts[sampleType, default: 0] += 1
             let stale = Self.isStale(entry.fetchedAt, ttl: cacheTTL)
@@ -247,24 +497,35 @@ public actor HealthDataCache {
             return Self.filtered(entry.dataPoints, by: dateRange)
         }
 
-        if let persistence, let persisted = try? await persistence.load(sampleType: sampleType.rawValue),
-           let decoded = decodePersisted(persisted),
-           Self.coversRange(decoded.coveredRange, requested: dateRange)
-        {
-            let entry = CacheEntry(
-                dataPoints: decoded.dataPoints,
-                coveredRange: decoded.coveredRange,
-                fetchedAt: persisted.fetchedAt
-            )
-            cache[sampleType] = entry
-            hitCounts[sampleType, default: 0] += 1
-            logger.info(
-                "healthkit_cache_l2_hit type=\(sampleType.rawValue) total=\(self.hitCounts[sampleType, default: 0])"
-            )
-            if Self.isStale(persisted.fetchedAt, ttl: cacheTTL) {
-                scheduleBackgroundRefresh(sampleType: sampleType, dateRange: decoded.coveredRange)
+        if hydrationVerified, let persistence {
+            let l2Epoch = purgeEpoch
+            let l2Generation = generation
+            if let persisted = try? await persistence.load(sampleType: sampleType.rawValue),
+               purgeEpoch == l2Epoch,
+               generation == l2Generation,
+               !isPersistencePurgePending,
+               hydrationVerified,
+               let decoded = decodePersisted(persisted),
+               Self.coversRange(decoded.coveredRange, requested: dateRange)
+            {
+                let entry = CacheEntry(
+                    dataPoints: decoded.dataPoints,
+                    coveredRange: decoded.coveredRange,
+                    fetchedAt: persisted.fetchedAt
+                )
+                cache[sampleType] = entry
+                hitCounts[sampleType, default: 0] += 1
+                logger.info(
+                    "healthkit_cache_l2_hit type=\(sampleType.rawValue) total=\(self.hitCounts[sampleType, default: 0])"
+                )
+                if Self.isStale(persisted.fetchedAt, ttl: cacheTTL) {
+                    scheduleBackgroundRefresh(sampleType: sampleType, dateRange: decoded.coveredRange)
+                }
+                return Self.filtered(decoded.dataPoints, by: dateRange)
             }
-            return Self.filtered(decoded.dataPoints, by: dateRange)
+            if purgeEpoch != l2Epoch || isPersistencePurgePending {
+                return []
+            }
         }
 
         missCounts[sampleType, default: 0] += 1
@@ -282,6 +543,10 @@ public actor HealthDataCache {
         _ sampleType: HealthSampleType,
         in dateRange: DateInterval? = nil
     ) async throws -> [HealthDataPoint] {
+        if isPersistencePurgePending {
+            logger.info("healthkit_cache_refresh_blocked_purge_pending type=\(sampleType.rawValue)")
+            return []
+        }
         cancelInFlightFetches(for: sampleType)
         // Cancel any already-scheduled background refresh for this type and
         // bump the per-type refresh generation. An in-flight background
@@ -349,7 +614,20 @@ public actor HealthDataCache {
     /// Clears L1 caches, L2 persistence, and registered revocation handlers, returning `true`
     /// only when L2 persistence deletion and all revocation handlers succeeded without error.
     public func purgeAllReturningSuccess() async -> Bool {
+        purgeEpoch &+= 1
+        let myEpoch = purgeEpoch
+        setPersistencePurgePending(true)
+        clearObservedDays()
+        if let healthKitService = dataProvider as? HealthKitService {
+            healthKitService.clearAllAnchors()
+        }
+        let inFlightWrites = Array(activePersistenceWrites.values)
         invalidateAll()
+        // Fence and drain all in-flight persistence writes started under previous epochs
+        // before executing L2 deletion so a slow write cannot land after deleteAll().
+        for writeTask in inFlightWrites {
+            await writeTask.value
+        }
         var allSucceeded = true
         if let persistence {
             do {
@@ -375,6 +653,9 @@ public actor HealthDataCache {
                 allSucceeded = false
                 logger.error("authorization revoked — revocation handler #\(index) purge failed category=\(String(describing: type(of: error)), privacy: .public)")
             }
+        }
+        if allSucceeded && purgeEpoch == myEpoch {
+            setPersistencePurgePending(false)
         }
         return allSucceeded
     }
@@ -423,8 +704,10 @@ public actor HealthDataCache {
 
     public func probeAndUpdateAvailableTypes(from types: Set<HealthSampleType>) async {
         guard let typesProber else { return }
+        guard !isPersistencePurgePending else { return }
 
         let probeGeneration = generation
+        let probeEpoch = purgeEpoch
         let signpostID = signposter.makeSignpostID()
         let state = signposter.beginInterval("probe_available_types", id: signpostID)
 
@@ -432,23 +715,30 @@ public actor HealthDataCache {
 
         signposter.endInterval("probe_available_types", state)
 
-        guard generation == probeGeneration else { return }
+        guard generation == probeGeneration, purgeEpoch == probeEpoch, !isPersistencePurgePending else { return }
         let fetchedAt = Date()
         availableTypes = probed
         availableTypesFetchedAt = fetchedAt
         logger.info("probe updated: \(probed.count) available types")
 
-        persistAvailableTypesInBackground(types: probed, fetchedAt: fetchedAt, probeGeneration: probeGeneration)
+        persistAvailableTypesInBackground(
+            types: probed,
+            fetchedAt: fetchedAt,
+            probeGeneration: probeGeneration,
+            probeEpoch: probeEpoch
+        )
     }
 
     public func scheduleAvailableTypesProbe(from types: Set<HealthSampleType>) {
         guard typesProber != nil else { return }
+        guard !isPersistencePurgePending else { return }
         guard availableTypesProbeTask == nil else { return }
 
         let probeGeneration = generation
+        let probeEpoch = purgeEpoch
         let task = Task {
             defer { availableTypesProbeTask = nil }
-            guard self.generation == probeGeneration else { return }
+            guard self.generation == probeGeneration, self.purgeEpoch == probeEpoch, !self.isPersistencePurgePending else { return }
             await probeAndUpdateAvailableTypes(from: types)
         }
         availableTypesProbeTask = task
@@ -548,6 +838,7 @@ public actor HealthDataCache {
         let state = signposter.beginInterval("healthkit_fetch", id: signpostID)
         let start = ContinuousClock.now
         let fetchGeneration = generation
+        let fetchEpoch = purgeEpoch
         // For background refreshes, use the generation captured at SCHEDULE
         // time (in scheduleBackgroundRefresh). This closes the pre-dispatch
         // window: a bg refresh scheduled before refresh() bumped the counter
@@ -566,6 +857,12 @@ public actor HealthDataCache {
         do {
             let points = try await task.value
             inFlightFetches[key] = nil
+
+            if purgeEpoch != fetchEpoch || isPersistencePurgePending {
+                signposter.endInterval("healthkit_fetch", state)
+                logger.info("healthkit_fetch_discarded_purge_epoch type=\(sampleType.rawValue)")
+                return []
+            }
 
             var resultPoints = points
             let refreshWinsOverBackground =
@@ -593,7 +890,13 @@ public actor HealthDataCache {
                         coveredRange: existing.coveredRange,
                         fetchedAt: Date()
                     )
-                    persistInBackground(sampleType: sampleType, dataPoints: merged, dateRange: existing.coveredRange, fetchGeneration: fetchGeneration)
+                    persistInBackground(
+                        sampleType: sampleType,
+                        dataPoints: merged,
+                        dateRange: existing.coveredRange,
+                        fetchGeneration: fetchGeneration,
+                        fetchEpoch: fetchEpoch
+                    )
                     resultPoints = merged
                 } else if !replaceExistingRange,
                           let existing,
@@ -611,7 +914,13 @@ public actor HealthDataCache {
                         coveredRange: dateRange,
                         fetchedAt: Date()
                     )
-                    persistInBackground(sampleType: sampleType, dataPoints: points, dateRange: dateRange, fetchGeneration: fetchGeneration)
+                    persistInBackground(
+                        sampleType: sampleType,
+                        dataPoints: points,
+                        dateRange: dateRange,
+                        fetchGeneration: fetchGeneration,
+                        fetchEpoch: fetchEpoch
+                    )
                     resultPoints = points
                 }
             } else if refreshWinsOverBackground {
@@ -642,9 +951,11 @@ public actor HealthDataCache {
         sampleType: HealthSampleType,
         dataPoints: [HealthDataPoint],
         dateRange: DateInterval?,
-        fetchGeneration: UInt64
+        fetchGeneration: UInt64,
+        fetchEpoch: UInt64
     ) {
         guard let persistence else { return }
+        guard !isPersistencePurgePending else { return }
         guard let data = try? jsonEncoder.encode(dataPoints) else { return }
 
         let entry = PersistedCacheEntry(
@@ -655,12 +966,16 @@ public actor HealthDataCache {
             coveredRangeEnd: dateRange?.end
         )
 
+        let writeID = UUID()
         let task = Task {
-            defer { persistTasks[sampleType] = nil }
-            guard self.generation == fetchGeneration else { return }
+            defer {
+                persistTasks[sampleType] = nil
+                activePersistenceWrites[writeID] = nil
+            }
+            guard self.generation == fetchGeneration, self.purgeEpoch == fetchEpoch, !self.isPersistencePurgePending else { return }
             do {
                 try await persistence.upsert(entry)
-                if self.generation != fetchGeneration {
+                if self.generation != fetchGeneration || self.purgeEpoch != fetchEpoch || self.isPersistencePurgePending {
                     try? await persistence.deleteAll()
                 }
             } catch {
@@ -668,26 +983,33 @@ public actor HealthDataCache {
             }
         }
         persistTasks[sampleType] = task
+        activePersistenceWrites[writeID] = task
     }
 
     private func persistAvailableTypesInBackground(
         types: Set<HealthSampleType>,
         fetchedAt: Date,
-        probeGeneration: UInt64
+        probeGeneration: UInt64,
+        probeEpoch: UInt64
     ) {
         guard let persistence else { return }
+        guard !isPersistencePurgePending else { return }
 
         let entry = PersistedAvailableTypes(
             typeRawValues: Set(types.map(\.rawValue)),
             fetchedAt: fetchedAt
         )
 
+        let writeID = UUID()
         let task = Task {
-            defer { availableTypesPersistTask = nil }
-            guard self.generation == probeGeneration else { return }
+            defer {
+                availableTypesPersistTask = nil
+                activePersistenceWrites[writeID] = nil
+            }
+            guard self.generation == probeGeneration, self.purgeEpoch == probeEpoch, !self.isPersistencePurgePending else { return }
             do {
                 try await persistence.saveAvailableTypes(entry)
-                if self.generation != probeGeneration {
+                if self.generation != probeGeneration || self.purgeEpoch != probeEpoch || self.isPersistencePurgePending {
                     try? await persistence.deleteAvailableTypes()
                 }
             } catch {
@@ -695,6 +1017,7 @@ public actor HealthDataCache {
             }
         }
         availableTypesPersistTask = task
+        activePersistenceWrites[writeID] = task
     }
 
     private func decodePersisted(
@@ -722,7 +1045,9 @@ public actor HealthDataCache {
         dateRange: DateInterval?
     ) {
         guard backgroundRefreshTasks[sampleType] == nil else { return }
+        guard !isPersistencePurgePending else { return }
         let refreshGeneration = generation
+        let refreshEpoch = purgeEpoch
         // Capture the per-type refresh generation at SCHEDULE time, not when
         // the Task body starts executing. Passing this into performFetch as
         // scheduledRefreshGeneration closes the pre-dispatch window: a bg
@@ -733,7 +1058,7 @@ public actor HealthDataCache {
 
         let task = Task {
             defer { backgroundRefreshTasks[sampleType] = nil }
-            guard self.generation == refreshGeneration else { return }
+            guard self.generation == refreshGeneration, self.purgeEpoch == refreshEpoch, !self.isPersistencePurgePending else { return }
             // Also short-circuit before dispatching the fetch when a
             // refresh() has already superseded us. This avoids a needless
             // provider round-trip; correctness still relies on the
@@ -752,6 +1077,7 @@ public actor HealthDataCache {
                     mergeWithExisting: true,
                     scheduledRefreshGeneration: scheduledRefreshGeneration
                 )
+                guard self.purgeEpoch == refreshEpoch, !self.isPersistencePurgePending else { return }
                 refreshCounts[sampleType, default: 0] += 1
                 logger.info("background refresh completed type=\(sampleType.rawValue)")
             } catch {
@@ -762,6 +1088,54 @@ public actor HealthDataCache {
     }
 
     // MARK: - Private — Helpers
+
+    private var purgePendingStorageKey: String {
+        "\(Self.purgePendingDefaultsKey).\(stateKeyPrefix)"
+    }
+
+    private var comparableEvidenceStorageKey: String {
+        "\(Self.comparableEvidenceDefaultsKey).\(stateKeyPrefix)"
+    }
+
+    private func setPersistencePurgePending(_ pending: Bool) {
+        if let stateDefaults {
+            if pending {
+                stateDefaults.set(true, forKey: purgePendingStorageKey)
+            } else {
+                stateDefaults.removeObject(forKey: purgePendingStorageKey)
+            }
+        } else {
+            inMemoryPurgePending = pending
+        }
+    }
+
+    private func comparableObservedDaysMap() -> [HealthSampleType: Date] {
+        guard let stateDefaults else {
+            return inMemoryObservedDays
+        }
+        guard let rawDict = stateDefaults.dictionary(forKey: comparableEvidenceStorageKey) as? [String: TimeInterval] else {
+            return [:]
+        }
+        var result: [HealthSampleType: Date] = [:]
+        for (rawKey, timestamp) in rawDict {
+            if let sampleType = HealthSampleType(rawValue: rawKey), timestamp.isFinite {
+                result[sampleType] = Date(timeIntervalSince1970: timestamp)
+            }
+        }
+        return result
+    }
+
+    private func saveComparableObservedDaysMap(_ map: [HealthSampleType: Date]) {
+        guard let stateDefaults else {
+            inMemoryObservedDays = map
+            return
+        }
+        var encoded: [String: TimeInterval] = [:]
+        for (sampleType, date) in map {
+            encoded[sampleType.rawValue] = date.timeIntervalSince1970
+        }
+        stateDefaults.set(encoded, forKey: comparableEvidenceStorageKey)
+    }
 
     private func cancelInFlightFetches(for sampleType: HealthSampleType) {
         let keysToRemove = inFlightFetches.keys.filter { $0.sampleType == sampleType }

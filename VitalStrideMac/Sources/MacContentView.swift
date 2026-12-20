@@ -29,6 +29,7 @@ final class AppNavigation {
 enum SidebarSection: String, CaseIterable, Identifiable {
     case overview = "overview"
     case sleep = "sleep"
+    case heart = "heart"
     case workout = "workout"
     case data = "data"
     case ai = "ai"
@@ -40,6 +41,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .overview: "chart.bar.fill"
         case .sleep: "moon.fill"
+        case .heart: "heart.fill"
         case .workout: "dumbbell.fill"
         case .data: "heart.text.square.fill"
         case .ai: "brain"
@@ -52,6 +54,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .overview: String(localized: "概览", comment: "Sidebar section: Overview")
         case .sleep: String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sidebar section: Sleep")
+        case .heart: String(localized: "heart_card_title", defaultValue: "Heart & Recovery", comment: "Sidebar section: Heart & Recovery")
         case .workout: String(localized: "训练", comment: "Sidebar section: Workouts")
         case .data: String(localized: "数据", comment: "Sidebar section: Data")
         case .ai: String(localized: "AI 助手", comment: "Sidebar section: AI assistant")
@@ -67,6 +70,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         switch self {
         case .overview: MacHolisticOverview()
         case .sleep: NavigationStack { SleepDetailView() }
+        case .heart: NavigationStack { HeartDetailView() }
         case .workout: MacWorkoutPlaceholder()
         case .data: DataView()
         case .ai: AIView()
@@ -78,9 +82,12 @@ enum SidebarSection: String, CaseIterable, Identifiable {
 private struct MacHolisticOverview: View {
     @Environment(\.healthDataCache) private var healthDataCache
     @Environment(\.healthKitService) private var healthKitService
+    @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @Environment(\.scenePhase) private var scenePhase
     @State private var holisticState = HolisticDashboardState()
-    @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays)
+    @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+    @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+    @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
     @Query private var recentWorkouts: [Workout]
 
@@ -104,6 +111,7 @@ private struct MacHolisticOverview: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.md) {
                     SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepLoad)
+                    HeartOverviewCard(state: heartOverviewState, onRetry: retryHeartLoad)
                     HolisticDashboardSection(state: holisticState, onRetry: retryLoad)
                 }
                 .padding(Space.lg)
@@ -111,9 +119,28 @@ private struct MacHolisticOverview: View {
             }
             .navigationTitle(String(localized: "概览", comment: "macOS overview title"))
             .task(id: recentWorkouts.count) {
+                if revocationToken == nil {
+                    revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
+                        sleepOverviewState.resetForAuthorizationRevoked(
+                            persistencePurgeSucceeded: persistencePurgeSucceeded
+                        )
+                        heartOverviewState.resetForAuthorizationRevoked(
+                            newEpoch: revocationCoordinator?.revocationEpoch,
+                            persistencePurgeSucceeded: persistencePurgeSucceeded
+                        )
+                        holisticState.markEmpty()
+                    }
+                }
                 await sleepOverviewState.load(
                     cache: healthDataCache,
                     service: healthKitService,
+                    coordinator: revocationCoordinator,
+                    window: .sevenDays
+                )
+                await heartOverviewState.load(
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator,
                     window: .sevenDays
                 )
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts)
@@ -123,6 +150,13 @@ private struct MacHolisticOverview: View {
                 await sleepOverviewState.revalidateOnForeground(
                     cache: healthDataCache,
                     service: healthKitService,
+                    coordinator: revocationCoordinator,
+                    window: .sevenDays
+                )
+                await heartOverviewState.revalidateOnForeground(
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator,
                     window: .sevenDays
                 )
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
@@ -134,7 +168,14 @@ private struct MacHolisticOverview: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
                 sleepOverviewState.resetForAuthorizationRevoked()
+                heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                 authCheckRevision &+= 1
+            }
+            .onDisappear {
+                if let token = revocationToken {
+                    revocationCoordinator?.unregisterHandler(token)
+                    revocationToken = nil
+                }
             }
         }
     }
@@ -150,6 +191,19 @@ private struct MacHolisticOverview: View {
             await sleepOverviewState.load(
                 cache: healthDataCache,
                 service: healthKitService,
+                coordinator: revocationCoordinator,
+                window: .sevenDays,
+                forceRefresh: true
+            )
+        }
+    }
+
+    private func retryHeartLoad() {
+        Task {
+            await heartOverviewState.load(
+                cache: healthDataCache,
+                service: healthKitService,
+                coordinator: revocationCoordinator,
                 window: .sevenDays,
                 forceRefresh: true
             )

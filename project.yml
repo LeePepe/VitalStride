@@ -204,9 +204,11 @@ targets:
       - path: VitalStride/Sources/AI/InstinctLedgerStore.swift
       - path: VitalStride/Sources/AI/IntentRouteCoordinator.swift
       - path: VitalStride/Sources/Overview/HealthDataCacheEnvironment.swift
+      - path: VitalStride/Sources/Overview/HealthRevocationCoordinator.swift
       - path: VitalStride/Sources/Overview/FourLayerSummaryComponents.swift
       - path: VitalStride/Sources/Overview/HolisticDashboardSection.swift
       - path: VitalStride/Sources/Overview/SleepOverviewCard.swift
+      - path: VitalStride/Sources/Overview/HeartOverviewCard.swift
       - path: VitalStride/Sources/App/OnboardingView.swift
       - path: VitalStride/Sources/WorkoutHistory/WorkoutHeartRateStats.swift
     dependencies:

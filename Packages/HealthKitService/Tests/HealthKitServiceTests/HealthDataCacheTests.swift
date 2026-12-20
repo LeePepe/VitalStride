@@ -2329,3 +2329,359 @@ private extension JSONEncoder {
         try encode(points)
     }
 }
+
+@Suite("HealthDataCache purgeEpoch & uncached direct reads")
+struct HealthDataCachePurgeEpochTests {
+    private actor GatedProvider: HealthDataProviding {
+        private let points: [HealthDataPoint]
+        private var started = false
+        private var startedCont: CheckedContinuation<Void, Never>?
+        private var released = false
+        private var releaseCont: CheckedContinuation<Void, Never>?
+
+        init(points: [HealthDataPoint]) {
+            self.points = points
+        }
+
+        func waitUntilStarted() async {
+            if started { return }
+            await withCheckedContinuation { startedCont = $0 }
+        }
+
+        func release() {
+            released = true
+            releaseCont?.resume()
+            releaseCont = nil
+        }
+
+        func fetchData(
+            for sampleType: HealthSampleType,
+            dateRange: DateInterval?
+        ) async throws -> HealthFetchResult {
+            started = true
+            startedCont?.resume()
+            startedCont = nil
+            if !released {
+                await withCheckedContinuation { releaseCont = $0 }
+            }
+            return HealthFetchResult(dataPoints: points, deletedObjectIDs: [])
+        }
+    }
+
+    private actor GatedPersistence: HealthCachePersisting {
+        private let entry: PersistedCacheEntry
+        private var loadStarted = false
+        private var loadStartedCont: CheckedContinuation<Void, Never>?
+        private var loadReleased = false
+        private var loadReleaseCont: CheckedContinuation<Void, Never>?
+        private var upserts = 0
+
+        init(entry: PersistedCacheEntry) {
+            self.entry = entry
+        }
+
+        func waitUntilLoadStarted() async {
+            if loadStarted { return }
+            await withCheckedContinuation { loadStartedCont = $0 }
+        }
+
+        func releaseLoad() {
+            loadReleased = true
+            loadReleaseCont?.resume()
+            loadReleaseCont = nil
+        }
+
+        func upsertCount() -> Int { upserts }
+
+        func loadAll() async throws -> [PersistedCacheEntry] {
+            loadStarted = true
+            loadStartedCont?.resume()
+            loadStartedCont = nil
+            if !loadReleased {
+                await withCheckedContinuation { loadReleaseCont = $0 }
+            }
+            return [entry]
+        }
+
+        func load(sampleType: String) async throws -> PersistedCacheEntry? {
+            entry.sampleType == sampleType ? entry : nil
+        }
+
+        func upsert(_ entry: PersistedCacheEntry) async throws {
+            upserts += 1
+        }
+
+        func deleteAll() async throws {}
+        func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+        func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+        func deleteAvailableTypes() async throws {}
+    }
+
+    @Test("In-flight fetch racing with purgeAllReturningSuccess returns empty and does not write L1/L2")
+    func inFlightFetchDiscardedOnPurgeEpochChange() async throws {
+        let suiteName = "com.vitalstride.tests.epoch.fetch.\(UUID().uuidString)"
+        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        let point = makeDataPoint(.heartRateVariabilitySDNN, date: Date(), value: 65)
+        let provider = GatedProvider(points: [point])
+        let persistence = MockHealthCachePersistence()
+        let cache = HealthDataCache(
+            dataProvider: provider,
+            persistence: persistence,
+            stateDefaults: try #require(UserDefaults(suiteName: suiteName)),
+            stateKeyPrefix: "in-flight-fetch"
+        )
+
+        let fetchTask = Task {
+            try await cache.data(for: .heartRateVariabilitySDNN)
+        }
+
+        await provider.waitUntilStarted()
+        let purged = await cache.purgeAllReturningSuccess()
+        #expect(purged)
+        await provider.release()
+
+        let returned = try await fetchTask.value
+        #expect(returned.isEmpty)
+        #expect(await cache.cachedTypes().isEmpty)
+        #expect(persistence.upsertCallCount == 0)
+    }
+
+    @Test("In-flight hydrate racing with purgeAllReturningSuccess does not repopulate L1")
+    func inFlightHydrateDiscardedOnPurgeEpochChange() async throws {
+        let suiteName = "com.vitalstride.tests.epoch.hydrate.\(UUID().uuidString)"
+        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        let point = makeDataPoint(.restingHeartRate, date: Date(), value: 55)
+        let entry = PersistedCacheEntry(
+            sampleType: HealthSampleType.restingHeartRate.rawValue,
+            dataPointsData: try JSONEncoder().encode([point]),
+            fetchedAt: Date(),
+            coveredRangeStart: nil,
+            coveredRangeEnd: nil
+        )
+        let gatedPersistence = GatedPersistence(entry: entry)
+        let cache = HealthDataCache(
+            dataProvider: MockHealthDataProvider(),
+            persistence: gatedPersistence,
+            stateDefaults: try #require(UserDefaults(suiteName: suiteName)),
+            stateKeyPrefix: "in-flight-hydrate"
+        )
+
+        let hydrateTask = Task {
+            await cache.hydrate()
+        }
+
+        await gatedPersistence.waitUntilLoadStarted()
+        _ = await cache.purgeAllReturningSuccess()
+        await gatedPersistence.releaseLoad()
+        await hydrateTask.value
+
+        #expect(await cache.cachedTypes().isEmpty)
+    }
+
+    @Test("fetchDirect reads explicit single-day heart rate without polluting wide-window cache")
+    func fetchDirectDoesNotPolluteCache() async throws {
+        let suiteName = "com.vitalstride.tests.direct.\(UUID().uuidString)"
+        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        let now = Date()
+        let dayRange = DateInterval(start: now.addingTimeInterval(-3600), end: now)
+        let provider = MockHealthDataProvider()
+        provider.fetchResults[.heartRate] = HealthFetchResult(
+            dataPoints: [makeDataPoint(.heartRate, date: now.addingTimeInterval(-1800), value: 72)],
+            deletedObjectIDs: []
+        )
+        let persistence = MockHealthCachePersistence()
+        let cache = HealthDataCache(
+            dataProvider: provider,
+            persistence: persistence,
+            stateDefaults: try #require(UserDefaults(suiteName: suiteName)),
+            stateKeyPrefix: "direct-read"
+        )
+
+        let result = try await cache.fetchDirect(for: .heartRate, in: dayRange)
+        #expect(result.count == 1)
+        #expect(await cache.cachedTypes().isEmpty)
+        #expect(persistence.upsertCallCount == 0)
+    }
+
+    @Test("purgeAllReturningSuccess fences and drains in-flight L2 writes before clearing purgePending")
+    func purgeFencesInFlightPersistenceWrites() async throws {
+        let suiteName = "com.vitalstride.tests.fence.\(UUID().uuidString)"
+        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        actor SlowUpsertPersistence: HealthCachePersisting {
+            private var upsertStartedContinuation: CheckedContinuation<Void, Never>?
+            private var upsertReleaseContinuation: CheckedContinuation<Void, Never>?
+            private var hasStarted = false
+            private(set) var storedCount = 0
+            private(set) var upsertFinishedBeforeDelete = false
+            private var upsertCompleted = false
+
+            func waitUntilUpsertStarted() async {
+                if hasStarted { return }
+                await withCheckedContinuation { continuation in
+                    upsertStartedContinuation = continuation
+                }
+            }
+
+            func releaseUpsert() {
+                upsertReleaseContinuation?.resume()
+                upsertReleaseContinuation = nil
+            }
+
+            func loadAll() async throws -> [PersistedCacheEntry] { [] }
+            func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+
+            func upsert(_ entry: PersistedCacheEntry) async throws {
+                hasStarted = true
+                upsertStartedContinuation?.resume()
+                upsertStartedContinuation = nil
+                await withCheckedContinuation { continuation in
+                    upsertReleaseContinuation = continuation
+                }
+                storedCount += 1
+                upsertCompleted = true
+            }
+
+            func deleteAll() async throws {
+                if upsertCompleted {
+                    upsertFinishedBeforeDelete = true
+                }
+                storedCount = 0
+            }
+
+            func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+            func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+            func deleteAvailableTypes() async throws {}
+        }
+
+        let now = Date()
+        let provider = MockHealthDataProvider()
+        provider.fetchResults[.heartRateVariabilitySDNN] = HealthFetchResult(
+            dataPoints: [makeDataPoint(.heartRateVariabilitySDNN, date: now.addingTimeInterval(-300), value: 65)],
+            deletedObjectIDs: []
+        )
+        let slowPersistence = SlowUpsertPersistence()
+        let cache = HealthDataCache(
+            dataProvider: provider,
+            persistence: slowPersistence,
+            stateDefaults: try #require(UserDefaults(suiteName: suiteName)),
+            stateKeyPrefix: "fence-writes"
+        )
+
+        _ = try await cache.data(
+            for: .heartRateVariabilitySDNN,
+            in: DateInterval(start: now.addingTimeInterval(-3600), end: now)
+        )
+        await slowPersistence.waitUntilUpsertStarted()
+
+        let purgeTask = Task {
+            await cache.purgeAllReturningSuccess()
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        await slowPersistence.releaseUpsert()
+        let purged = await purgeTask.value
+
+        #expect(purged == true)
+        #expect(await slowPersistence.storedCount == 0)
+        #expect(await slowPersistence.upsertFinishedBeforeDelete == true)
+        #expect(await cache.isPersistencePurgePending == false)
+    }
+
+    @Test("Older overlapping purgeAllReturningSuccess never clears newer purge's isPersistencePurgePending")
+    func olderPurgeDoesNotClearNewerPurgePendingFlag() async throws {
+        let suiteName = "com.vitalstride.tests.overlap.purge.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        actor SequencedDeletePersistence: HealthCachePersisting {
+            struct SecondDeleteFailure: Error {}
+            private var callCount = 0
+            private var firstStartedContinuation: CheckedContinuation<Void, Never>?
+            private var releaseFirstContinuation: CheckedContinuation<Void, Never>?
+
+            func loadAll() async throws -> [PersistedCacheEntry] { [] }
+            func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+            func upsert(_ entry: PersistedCacheEntry) async throws {}
+            func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+            func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+            func deleteAvailableTypes() async throws {}
+
+            func waitUntilFirstDeleteStarts() async {
+                if callCount >= 1 { return }
+                await withCheckedContinuation { continuation in
+                    firstStartedContinuation = continuation
+                }
+            }
+
+            func releaseFirstDelete() {
+                releaseFirstContinuation?.resume()
+                releaseFirstContinuation = nil
+            }
+
+            func deleteAll() async throws {
+                callCount += 1
+                if callCount == 1 {
+                    firstStartedContinuation?.resume()
+                    firstStartedContinuation = nil
+                    await withCheckedContinuation { continuation in
+                        releaseFirstContinuation = continuation
+                    }
+                    return
+                }
+                throw SecondDeleteFailure()
+            }
+        }
+
+        let persistence = SequencedDeletePersistence()
+        let cache = HealthDataCache(
+            dataProvider: MockHealthDataProvider(),
+            persistence: persistence,
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "overlap-purge"
+        )
+
+        let firstPurge = Task { await cache.purgeAllReturningSuccess() }
+        await persistence.waitUntilFirstDeleteStarts()
+
+        // Start a second purge whose deleteAll throws; its pending flag must survive
+        // when the older firstPurge finishes with success.
+        let secondPurgeSucceeded = await cache.purgeAllReturningSuccess()
+        #expect(secondPurgeSucceeded == false)
+
+        await persistence.releaseFirstDelete()
+        let firstPurgeSucceeded = await firstPurge.value
+        #expect(firstPurgeSucceeded == true)
+        #expect(await cache.isPersistencePurgePending == true)
+    }
+
+    @Test("Atomic setHydrationVerified rejects stale purgeEpoch inside cache actor")
+    func atomicSetHydrationVerifiedRejectsStaleEpoch() async {
+        let suiteName = "vitalstride.test.atomic-verify.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        let cache = HealthDataCache(
+            dataProvider: MockHealthDataProvider(),
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "atomic-verify",
+            requireHydrationVerification: true
+        )
+        let staleEpoch = await cache.currentPurgeEpoch
+        _ = await cache.purgeAllReturningSuccess()
+        let currentEpoch = await cache.currentPurgeEpoch
+        #expect(currentEpoch > staleEpoch)
+
+        let staleAccepted = await cache.setHydrationVerified(true, expectedPurgeEpoch: staleEpoch)
+        #expect(staleAccepted == false)
+        #expect(await cache.isHydrationVerified == false)
+
+        let currentAccepted = await cache.setHydrationVerified(true, expectedPurgeEpoch: currentEpoch)
+        #expect(currentAccepted == true)
+        #expect(await cache.isHydrationVerified == true)
+    }
+}

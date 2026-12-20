@@ -157,6 +157,29 @@ final class OverviewDynamicState {
         }
     }
 
+    /// Hides unverified in-memory health insights when HealthKit access cannot be verified due to
+    /// an indeterminate/transient failure, WITHOUT deleting persisted `OverviewInsightCache` on disk.
+    func resetInMemoryForIndeterminateAccess() {
+        loadGeneration &+= 1
+        isRefreshing = false
+        isBackgroundRefreshing = false
+        pendingResponse = nil
+        layoutState = .fallback
+    }
+
+    /// Transitions into a workout-only fallback state after confirmed HealthKit revocation when
+    /// the user still has local workouts, clearing any spinner without re-reading old AI insights.
+    func enterWorkoutOnlyFallback(workouts: [Workout] = []) {
+        loadGeneration &+= 1
+        isRefreshing = false
+        isBackgroundRefreshing = false
+        pendingResponse = nil
+        refreshErrorType = nil
+        showRefreshError = false
+        recentMuscleGroupCounts = Self.computeMuscleGroupCounts(from: workouts)
+        layoutState = .fallback
+    }
+
     @discardableResult
     func commitFetchedResponse(
         _ response: AIAnalysisResponse,

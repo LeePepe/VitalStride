@@ -83,9 +83,9 @@ final class HolisticDashboardState {
         let interval = Self.canonicalQueryInterval(for: generatedAt)
         var points: [HealthDataPoint] = []
         let requestedTypes: Set<HealthSampleType> = [
-            .restingHeartRate, .heartRateVariabilitySDNN, .heartRate,
+            .heartRate, .restingHeartRate, .heartRateVariabilitySDNN, .vo2Max,
             .sleepAnalysis, .stepCount, .activeEnergyBurned, .basalEnergyBurned,
-            .appleStandTime, .flightsClimbed, .distanceWalkingRunning, .vo2Max
+            .appleStandTime, .flightsClimbed, .distanceWalkingRunning
         ]
         for type in requestedTypes {
             guard !Task.isCancelled, generation == loadGeneration else { return }

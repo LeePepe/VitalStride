@@ -19,6 +19,7 @@ struct VitalStrideApp: App {
     private let containerError: String?
     private let healthKitService: HealthKitService
     private let healthDataCache: HealthDataCache
+    private let healthRevocationCoordinator: HealthRevocationCoordinator
     private let flightStore: FlightStore
     private let blobTelemetryProvider: BlobTelemetryProvider?
     // Spec 019 Stage 3c (T017/T018): shared sink for `RoutingSignal` emitted
@@ -42,6 +43,8 @@ struct VitalStrideApp: App {
 
         let service = HealthKitService(deviceIdentifier: "ios-display")
         healthKitService = service
+        let revocationCoordinator = HealthRevocationCoordinator(initiallyVerified: false)
+        healthRevocationCoordinator = revocationCoordinator
         let resolvedFlightStore = FlightStore()
         flightStore = resolvedFlightStore
         jevArenaCoordinator = JevArenaCoordinator(
@@ -135,7 +138,9 @@ struct VitalStrideApp: App {
                 workoutProvider: service,
                 persistence: persistence,
                 typesProber: service,
-                revocationHandlers: [store, aiCacheRevocation]
+                revocationHandlers: [store, aiCacheRevocation],
+                stateDefaults: .standard,
+                requireHydrationVerification: true
             )
 
             let cache = healthDataCache
@@ -145,20 +150,24 @@ struct VitalStrideApp: App {
                 if !isExercisePickerUITest {
                     ExerciseSeeder.seedIfNeeded(context: context)
                 }
-                let status = try? await service.authorizationStatus()
-                if status == .unnecessary {
-                    await cache.hydrate(types: HealthSampleType.overviewTypes)
-                } else {
-                    await cache.handleAuthorizationRevoked()
-                    service.clearAllAnchors()
-                }
+                _ = await revocationCoordinator.verifyAndHydrateOnLaunch(
+                    cache: cache,
+                    service: service,
+                    hydrateTypes: HealthSampleType.overviewTypes
+                )
             }
         } catch {
             container = nil
             containerError = error.localizedDescription
             routingSignalStore = nil
             instinctLedgerStore = nil
-            healthDataCache = HealthDataCache(dataProvider: service, workoutProvider: service, typesProber: service)
+            healthDataCache = HealthDataCache(
+                dataProvider: service,
+                workoutProvider: service,
+                typesProber: service,
+                stateDefaults: .standard,
+                requireHydrationVerification: true
+            )
         }
     }
 
@@ -171,6 +180,7 @@ struct VitalStrideApp: App {
                             .modelContainer(container)
                             .environment(\.healthDataCache, healthDataCache)
                             .environment(\.healthKitService, healthKitService)
+                            .environment(\.healthRevocationCoordinator, healthRevocationCoordinator)
                             .environment(\.routingSignalStore, routingSignalStore)
                             .environment(\.instinctLedgerStore, instinctLedgerStore)
                             .environment(\.jevArenaCoordinator, jevArenaCoordinator)
