@@ -1,0 +1,399 @@
+import Foundation
+import HealthKit
+import HealthKitService
+import Testing
+@testable import VitalStride
+
+private actor RecordingHeartDataProvider: HealthDataProviding {
+    struct FetchRecord: Sendable {
+        let sampleType: HealthSampleType
+        let dateRange: DateInterval?
+    }
+
+    var pointsByType: [HealthSampleType: [HealthDataPoint]]
+    var errorTypes: Set<HealthSampleType> = []
+    var failNextFetchForWindowDurationDays: Int?
+    var records: [FetchRecord] = []
+
+    init(pointsByType: [HealthSampleType: [HealthDataPoint]] = [:]) {
+        self.pointsByType = pointsByType
+    }
+
+    func setPoints(_ points: [HealthDataPoint], for type: HealthSampleType) {
+        pointsByType[type] = points
+    }
+
+    func setError(_ enabled: Bool, for type: HealthSampleType) {
+        if enabled {
+            errorTypes.insert(type)
+        } else {
+            errorTypes.remove(type)
+        }
+    }
+
+    func fetchData(
+        for sampleType: HealthSampleType,
+        dateRange: DateInterval?
+    ) async throws -> HealthFetchResult {
+        records.append(FetchRecord(sampleType: sampleType, dateRange: dateRange))
+        if errorTypes.contains(sampleType) {
+            throw NSError(domain: "HeartTest", code: 42)
+        }
+        let all = pointsByType[sampleType] ?? []
+        let filtered: [HealthDataPoint]
+        if let range = dateRange {
+            filtered = all.filter { $0.startDate >= range.start && $0.startDate <= range.end }
+        } else {
+            filtered = all
+        }
+        return HealthFetchResult(dataPoints: filtered, deletedObjectIDs: [])
+    }
+
+    func fetchedTypes() -> [HealthSampleType] {
+        records.map(\.sampleType)
+    }
+
+    func recordsFor(_ type: HealthSampleType) -> [FetchRecord] {
+        records.filter { $0.sampleType == type }
+    }
+}
+
+private actor FlakyHeartPersistence: HealthCachePersisting {
+    var entries: [String: PersistedCacheEntry] = [:]
+    var availableTypes: PersistedAvailableTypes?
+    var shouldFailDeleteAll = false
+
+    func setShouldFailDeleteAll(_ fail: Bool) {
+        shouldFailDeleteAll = fail
+    }
+
+    func loadAll() async throws -> [PersistedCacheEntry] {
+        Array(entries.values)
+    }
+
+    func load(sampleType: String) async throws -> PersistedCacheEntry? {
+        entries[sampleType]
+    }
+
+    func upsert(_ entry: PersistedCacheEntry) async throws {
+        entries[entry.sampleType] = entry
+    }
+
+    func deleteAll() async throws {
+        if shouldFailDeleteAll {
+            throw NSError(domain: "HeartPersistenceTest", code: 99)
+        }
+        entries.removeAll()
+    }
+
+    func loadAvailableTypes() async throws -> PersistedAvailableTypes? {
+        availableTypes
+    }
+
+    func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {
+        availableTypes = entry
+    }
+
+    func deleteAvailableTypes() async throws {
+        availableTypes = nil
+    }
+}
+
+@Suite("HeartAnalyticsState & HealthRevocationCoordinator Tests")
+struct HeartAnalyticsStateTests {
+    private static func makeCalendar() -> Calendar {
+        var cal = Calendar(identifier: .gregorian)
+        cal.timeZone = TimeZone(identifier: "Asia/Shanghai") ?? .current
+        return cal
+    }
+
+    private static func makeDate(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int = 9,
+        calendar: Calendar
+    ) -> Date {
+        let components = DateComponents(year: year, month: month, day: day, hour: hour)
+        return calendar.date(from: components) ?? Date(timeIntervalSince1970: 0)
+    }
+
+    private static func makePoint(
+        type: HealthSampleType,
+        date: Date,
+        value: Double,
+        unit: String
+    ) -> HealthDataPoint {
+        HealthDataPoint(
+            id: UUID(),
+            sampleType: type,
+            startDate: date,
+            endDate: date.addingTimeInterval(60),
+            value: value,
+            unit: unit,
+            sleepStage: nil,
+            sourceName: "Apple Watch"
+        )
+    }
+
+    @Test("Overview mode never fetches VO2Max or raw heartRate")
+    @MainActor
+    func overviewModeTieredFetching() async {
+        let calendar = Self.makeCalendar()
+        let asOf = Self.makeDate(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+        let todayStart = calendar.startOfDay(for: asOf)
+
+        var hrv: [HealthDataPoint] = []
+        var rhr: [HealthDataPoint] = []
+        for offset in 0..<20 {
+            if let day = calendar.date(byAdding: .day, value: -offset, to: todayStart) {
+                hrv.append(Self.makePoint(type: .heartRateVariabilitySDNN, date: day.addingTimeInterval(25_200), value: 65, unit: "ms"))
+                rhr.append(Self.makePoint(type: .restingHeartRate, date: day.addingTimeInterval(25_200), value: 54, unit: "bpm"))
+            }
+        }
+        let provider = RecordingHeartDataProvider(pointsByType: [
+            .heartRateVariabilitySDNN: hrv,
+            .restingHeartRate: rhr,
+            .vo2Max: [Self.makePoint(type: .vo2Max, date: todayStart.addingTimeInterval(36_000), value: 48.0, unit: "mL/kg·min")],
+            .heartRate: [Self.makePoint(type: .heartRate, date: todayStart.addingTimeInterval(36_000), value: 72.0, unit: "bpm")],
+        ])
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+
+        await state.load(cache: cache, asOf: asOf, calendar: calendar)
+
+        let fetched = await provider.fetchedTypes()
+        #expect(fetched.contains(.heartRateVariabilitySDNN))
+        #expect(fetched.contains(.restingHeartRate))
+        #expect(!fetched.contains(.vo2Max))
+        #expect(!fetched.contains(.heartRate))
+        #expect(state.windowAnalytics?.hrvCorridor.isAvailable == true)
+    }
+
+    @Test("Detail mode fetches single-day raw heartRate strictly on demand without wide-window HR fetch")
+    @MainActor
+    func detailModeSingleDayHeartRateIsolation() async {
+        let calendar = Self.makeCalendar()
+        let asOf = Self.makeDate(year: 2026, month: 5, day: 20, hour: 18, calendar: calendar)
+        let todayStart = calendar.startOfDay(for: asOf)
+        let yesterdayStart = calendar.date(byAdding: .day, value: -1, to: todayStart) ?? todayStart
+
+        let provider = RecordingHeartDataProvider(pointsByType: [
+            .heartRateVariabilitySDNN: [
+                Self.makePoint(type: .heartRateVariabilitySDNN, date: yesterdayStart.addingTimeInterval(25_200), value: 58, unit: "ms"),
+                Self.makePoint(type: .heartRateVariabilitySDNN, date: todayStart.addingTimeInterval(25_200), value: 66, unit: "ms"),
+            ],
+            .restingHeartRate: [
+                Self.makePoint(type: .restingHeartRate, date: todayStart.addingTimeInterval(25_200), value: 52, unit: "bpm"),
+            ],
+            .heartRate: [
+                Self.makePoint(type: .heartRate, date: todayStart.addingTimeInterval(28_800), value: 55, unit: "bpm"),
+                Self.makePoint(type: .heartRate, date: todayStart.addingTimeInterval(43_200), value: 115, unit: "bpm"),
+                Self.makePoint(type: .heartRate, date: yesterdayStart.addingTimeInterval(36_000), value: 78, unit: "bpm"),
+            ],
+        ])
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = HeartAnalyticsState(selectedWindow: .thirtyDays, isOverviewMode: false)
+
+        await state.load(cache: cache, asOf: asOf, calendar: calendar)
+
+        let hrRecords = await provider.recordsFor(.heartRate)
+        #expect(hrRecords.count == 1)
+        if let hrInterval = hrRecords.first?.dateRange {
+            #expect(hrInterval.duration <= 24 * 3_600)
+        }
+        #expect(state.selectedDayHeartRate?.minHeartRate == 55)
+        #expect(state.selectedDayHeartRate?.maxHeartRate == 115)
+        #expect(await cache.cachedTypes().contains(.heartRate) == false)
+
+        let initialWindowGen = state.windowGeneration
+        let initialHRGen = state.selectedDayHRGeneration
+        if let prevDay = state.stepToPreviousDay() {
+            await state.loadSelectedDayHeartRate(dayDate: prevDay, cache: cache, asOf: asOf, calendar: calendar)
+        }
+        #expect(state.windowGeneration == initialWindowGen)
+        #expect(state.selectedDayHRGeneration == initialHRGen + 1)
+        #expect(state.selectedDayHeartRate?.avgHeartRate == 78)
+    }
+
+    @Test("Window switch error rolls back selectedWindow without clearing existing populated data")
+    @MainActor
+    func windowSwitchErrorRollsBackSelectedWindow() async {
+        let calendar = Self.makeCalendar()
+        let asOf = Self.makeDate(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+        let todayStart = calendar.startOfDay(for: asOf)
+
+        let provider = RecordingHeartDataProvider(pointsByType: [
+            .heartRateVariabilitySDNN: [
+                Self.makePoint(type: .heartRateVariabilitySDNN, date: todayStart.addingTimeInterval(25_200), value: 64, unit: "ms"),
+            ],
+            .restingHeartRate: [
+                Self.makePoint(type: .restingHeartRate, date: todayStart.addingTimeInterval(25_200), value: 53, unit: "bpm"),
+            ],
+        ])
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: false)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadedWindow == .sevenDays)
+        #expect(state.windowAnalytics != nil)
+
+        await provider.setError(true, for: .heartRateVariabilitySDNN)
+        await state.load(cache: cache, window: .ninetyDays, forceRefresh: true, asOf: asOf, calendar: calendar)
+
+        #expect(state.selectedWindow == .sevenDays)
+        #expect(state.failedWindow == .ninetyDays)
+        #expect(state.windowAnalytics != nil)
+    }
+
+    @Test("Comparable disappearance triggers global revocation while unobserved or transient errors do not")
+    @MainActor
+    func comparableDisappearancePolicy() async {
+        let calendar = Self.makeCalendar()
+        let asOf = Self.makeDate(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+        let todayStart = calendar.startOfDay(for: asOf)
+        let provider = RecordingHeartDataProvider(pointsByType: [
+            .heartRateVariabilitySDNN: [
+                Self.makePoint(type: .heartRateVariabilitySDNN, date: todayStart.addingTimeInterval(25_200), value: 60, unit: "ms"),
+            ],
+            .restingHeartRate: [
+                Self.makePoint(type: .restingHeartRate, date: todayStart.addingTimeInterval(25_200), value: 55, unit: "bpm"),
+            ],
+        ])
+        let cache = HealthDataCache(dataProvider: provider)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+
+        var broadcastCount = 0
+        let token = coordinator.registerHandler { _ in
+            broadcastCount += 1
+        }
+        defer { coordinator.unregisterHandler(token) }
+
+        await state.load(cache: cache, coordinator: coordinator, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics != nil)
+        #expect(broadcastCount == 0)
+
+        // Transient error must NOT trigger revocation.
+        await provider.setError(true, for: .heartRateVariabilitySDNN)
+        await state.revalidateOnForeground(cache: cache, coordinator: coordinator, asOf: asOf, calendar: calendar)
+        #expect(broadcastCount == 0)
+        #expect(state.loadState == .error)
+
+        // Silent revocation of HRV (previously observed on todayStart, now empty without error) MUST trigger revocation.
+        await provider.setError(false, for: .heartRateVariabilitySDNN)
+        await provider.setPoints([], for: .heartRateVariabilitySDNN)
+        await state.revalidateOnForeground(cache: cache, coordinator: coordinator, asOf: asOf, calendar: calendar)
+        #expect(broadcastCount == 1)
+        #expect(state.loadState == .empty)
+        #expect(coordinator.revocationEpoch == 1)
+    }
+
+    @Test("Failed persistence purge persists across cold-start HealthDataCache instances and blocks L2 reads")
+    @MainActor
+    func failedPurgeBlocksL2AcrossRestart() async throws {
+        let suiteName = "HeartPurgeRestart_\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        let persistence = FlakyHeartPersistence()
+        let now = Date()
+        let sample = Self.makePoint(
+            type: .heartRateVariabilitySDNN,
+            date: now.addingTimeInterval(-3_600),
+            value: 70,
+            unit: "ms"
+        )
+        let encoded = try JSONEncoder().encode([sample])
+        try await persistence.upsert(
+            PersistedCacheEntry(
+                sampleType: HealthSampleType.heartRateVariabilitySDNN.rawValue,
+                dataPointsData: encoded,
+                fetchedAt: now,
+                coveredRangeStart: now.addingTimeInterval(-86_400),
+                coveredRangeEnd: now
+            )
+        )
+        await persistence.setShouldFailDeleteAll(true)
+
+        let emptyProvider = RecordingHeartDataProvider()
+        let firstCache = HealthDataCache(
+            dataProvider: emptyProvider,
+            persistence: persistence,
+            stateDefaults: UserDefaults(suiteName: suiteName)
+        )
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let firstPurgeOk = await coordinator.triggerRevocation(
+            cache: firstCache,
+            service: nil,
+            reason: "test_failed_purge"
+        )
+        #expect(firstPurgeOk == false)
+        #expect(await firstCache.isPersistencePurgePending == true)
+
+        // Simulate process restart with a brand new HealthDataCache pointing at same UserDefaults & persistence.
+        let restartedCache = HealthDataCache(
+            dataProvider: emptyProvider,
+            persistence: persistence,
+            stateDefaults: UserDefaults(suiteName: suiteName)
+        )
+        #expect(await restartedCache.isPersistencePurgePending == true)
+        await restartedCache.hydrate(types: Set([HealthSampleType.heartRateVariabilitySDNN]))
+        #expect(await restartedCache.cachedTypes().isEmpty)
+
+        // Once persistence recovers, retry purge clears pending flag.
+        await persistence.setShouldFailDeleteAll(false)
+        let retryPurgeOk = await coordinator.triggerRevocation(
+            cache: restartedCache,
+            service: nil,
+            reason: "test_retry_purge"
+        )
+        #expect(retryPurgeOk == true)
+        #expect(await restartedCache.isPersistencePurgePending == false)
+    }
+
+    @Test("HeartOverviewCard VoiceOver label explicitly announces missing today and latest real date")
+    @MainActor
+    func overviewCardVoiceOverAnnouncesMissingTodayAndRealDate() {
+        let state = HeartAnalyticsState.previewPopulated(
+            window: .sevenDays,
+            isOverviewMode: true,
+            todayMissing: true
+        )
+        guard let analytics = state.windowAnalytics else {
+            Issue.record("Expected populated preview analytics")
+            return
+        }
+        let staleLabel = HeartOverviewCard.staleDateLabel(for: analytics)
+        #expect(staleLabel != nil)
+        let a11y = HeartOverviewCard.populatedAccessibilityLabel(
+            analytics: analytics,
+            primaryText: "64 ms",
+            badge: nil,
+            staleRecordDateLabel: staleLabel
+        )
+        #expect(a11y.contains("64 ms"))
+        if let staleLabel {
+            #expect(a11y.contains(staleLabel))
+        }
+    }
+
+    @Test("HeartDetailView More Analysis is strictly local-only with zero remote AI dependencies")
+    func heartDetailMoreAnalysisIsStrictlyLocalOnly() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+        let detailPath = repoRoot
+            .appendingPathComponent("VitalStride/Sources/DataSections/HeartDetailView.swift")
+            .path
+        let detailSource = try String(
+            contentsOfFile: detailPath,
+            encoding: .utf8
+        )
+        #expect(!detailSource.contains("AIDataAnalysisSection"))
+        #expect(!detailSource.contains("HeartSleepCouplingDetailView"))
+        #expect(!detailSource.contains("AIAnalysisService"))
+        #expect(detailSource.contains("HeartLocalNarrativeBuilder"))
+        #expect(detailSource.contains("PlatformHealthDetailActionButton"))
+    }
+}

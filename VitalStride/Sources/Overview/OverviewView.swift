@@ -18,10 +18,13 @@ struct OverviewView: View {
     @State private var dynamicState = OverviewDynamicState()
     @State private var holisticState = HolisticDashboardState()
     @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays)
+    @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+    @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.healthDataCache) private var healthDataCache
     @Environment(\.healthKitService) private var healthKitService
+    @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.routingSignalStore) private var signalStore
@@ -57,6 +60,7 @@ struct OverviewView: View {
                     } else {
                         if snapshotState.isAuthorized {
                             SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepOverview)
+                            HeartOverviewCard(state: heartOverviewState, onRetry: retryHeartOverview)
                         }
                         dynamicContent
                     }
@@ -74,6 +78,7 @@ struct OverviewView: View {
                 if !snapshotState.isAuthorized {
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     sleepOverviewState.resetForAuthorizationRevoked()
+                    heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                     if !hasWorkoutData {
                         return
@@ -82,6 +87,14 @@ struct OverviewView: View {
                     await sleepOverviewState.load(
                         cache: healthDataCache,
                         service: healthKitService,
+                        coordinator: revocationCoordinator,
+                        window: .sevenDays,
+                        forceRefresh: true
+                    )
+                    await heartOverviewState.load(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        coordinator: revocationCoordinator,
                         window: .sevenDays,
                         forceRefresh: true
                     )
@@ -102,9 +115,30 @@ struct OverviewView: View {
             }
             .task(id: authCheckRevision) {
                 dynamicState.signalStore = signalStore
+                if revocationToken == nil {
+                    revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
+                        snapshotState.resetForAuthorizationRevoked()
+                        dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                        sleepOverviewState.resetForAuthorizationRevoked(
+                            persistencePurgeSucceeded: persistencePurgeSucceeded
+                        )
+                        heartOverviewState.resetForAuthorizationRevoked(
+                            newEpoch: revocationCoordinator?.revocationEpoch,
+                            persistencePurgeSucceeded: persistencePurgeSucceeded
+                        )
+                        holisticState.markEmpty()
+                    }
+                }
                 sleepOverviewState.onSilentRevocationPurged = {
                     snapshotState.resetForAuthorizationRevoked()
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                    holisticState.markEmpty()
+                }
+                heartOverviewState.onSilentRevocationPurged = {
+                    snapshotState.resetForAuthorizationRevoked()
+                    dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    sleepOverviewState.resetForAuthorizationRevoked()
                     holisticState.markEmpty()
                 }
                 let isForegroundRevalidation = authCheckRevision > 0
@@ -116,6 +150,7 @@ struct OverviewView: View {
                 if !snapshotState.isAuthorized {
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     sleepOverviewState.resetForAuthorizationRevoked()
+                    heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                     if !hasWorkoutData {
                         return
@@ -124,12 +159,26 @@ struct OverviewView: View {
                     await sleepOverviewState.revalidateOnForeground(
                         cache: healthDataCache,
                         service: healthKitService,
+                        coordinator: revocationCoordinator,
+                        window: .sevenDays
+                    )
+                    await heartOverviewState.revalidateOnForeground(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        coordinator: revocationCoordinator,
                         window: .sevenDays
                     )
                 } else {
                     await sleepOverviewState.load(
                         cache: healthDataCache,
                         service: healthKitService,
+                        coordinator: revocationCoordinator,
+                        window: .sevenDays
+                    )
+                    await heartOverviewState.load(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        coordinator: revocationCoordinator,
                         window: .sevenDays
                     )
                 }
@@ -153,6 +202,12 @@ struct OverviewView: View {
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
                     authCheckRevision &+= 1
+                }
+            }
+            .onDisappear {
+                if let token = revocationToken {
+                    revocationCoordinator?.unregisterHandler(token)
+                    revocationToken = nil
                 }
             }
             .snackbar(isPresented: $dynamicState.showRefreshError, edge: .top) {
@@ -196,6 +251,20 @@ struct OverviewView: View {
             await sleepOverviewState.load(
                 cache: healthDataCache,
                 service: healthKitService,
+                coordinator: revocationCoordinator,
+                window: .sevenDays,
+                forceRefresh: true
+            )
+        }
+    }
+
+    private func retryHeartOverview() {
+        guard !heartOverviewState.isRefreshing else { return }
+        Task {
+            await heartOverviewState.load(
+                cache: healthDataCache,
+                service: healthKitService,
+                coordinator: revocationCoordinator,
                 window: .sevenDays,
                 forceRefresh: true
             )
@@ -604,11 +673,7 @@ private struct OverviewHealthSnapshot: View {
             Grid(horizontalSpacing: 12, verticalSpacing: 12) {
                 GridRow {
                     StepsSummaryCard(preloaded: snapshot.todaySteps)
-                    HeartRateSummaryCard(preloaded: snapshot.averageBPM)
-                }
-                GridRow {
                     WeightSummaryCard(preloaded: snapshot.latestWeight)
-                        .gridCellColumns(2)
                 }
             }
         }

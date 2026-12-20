@@ -20,10 +20,12 @@ struct DataView: View {
     @State private var tapInterestTask: Task<Void, Never>?
     @State private var availableTypes: Set<HealthSampleType>?
     @State private var aiSummaryState = DataAISummaryState()
+    @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @AppStorage(aiPrivacyConsentKey) private var aiPrivacyConsented = false
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.healthKitService) private var healthKitService
     @Environment(\.healthDataCache) private var healthDataCache
+    @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @Environment(\.modelContext) private var modelContext
     @Environment(\.routingSignalStore) private var signalStore
     @Environment(\.theme) private var theme
@@ -122,6 +124,12 @@ struct DataView: View {
                         modelContainer: modelContext.container,
                         healthDataCache: healthDataCache
                     )
+                }
+            }
+            .onDisappear {
+                if let token = revocationToken {
+                    revocationCoordinator?.unregisterHandler(token)
+                    revocationToken = nil
                 }
             }
         }
@@ -515,35 +523,29 @@ struct DataView: View {
     // MARK: - Auth & Available Types
 
     private func checkAuthorizationStatus() async {
-        do {
-            let status = try await healthKitService.authorizationStatus()
-            if status == .shouldRequest {
-                if !needsAuthorization {
-                    await healthDataCache.handleAuthorizationRevoked()
-                    healthKitService.clearAllAnchors()
-                }
+        if revocationToken == nil {
+            revocationToken = revocationCoordinator?.registerHandler { _ in
+                availableTypes = nil
                 needsAuthorization = true
-            } else {
-                let cachedTypes = await healthDataCache.cachedTypes()
-                let accessProbeTypes = cachedTypes.isEmpty
-                    ? Self.availableTypesProbeScope
-                    : cachedTypes
-                let hasAccess = await healthKitService.probeReadAccess(for: accessProbeTypes)
-                if !hasAccess {
-                    await healthDataCache.handleAuthorizationRevoked()
-                    healthKitService.clearAllAnchors()
-                    needsAuthorization = true
-                } else {
-                    needsAuthorization = false
-                }
             }
-        } catch {
-            if !needsAuthorization {
-                await healthDataCache.handleAuthorizationRevoked()
-                healthKitService.clearAllAnchors()
-            }
-            needsAuthorization = true
         }
+
+        let hasAccess: Bool
+        if let revocationCoordinator {
+            hasAccess = await revocationCoordinator.verifyDataViewAccess(
+                cache: healthDataCache,
+                service: healthKitService,
+                probeScope: Self.availableTypesProbeScope
+            )
+        } else {
+            let fallback = HealthRevocationCoordinator(initiallyVerified: true)
+            hasAccess = await fallback.verifyDataViewAccess(
+                cache: healthDataCache,
+                service: healthKitService,
+                probeScope: Self.availableTypesProbeScope
+            )
+        }
+        needsAuthorization = !hasAccess
 
         if !needsAuthorization {
             availableTypes = await healthDataCache.getAvailableTypes()

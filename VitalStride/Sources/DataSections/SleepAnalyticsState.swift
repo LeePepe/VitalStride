@@ -158,6 +158,7 @@ final class SleepAnalyticsState {
     func load(
         cache: HealthDataCache,
         service: HealthKitService? = nil,
+        coordinator: HealthRevocationCoordinator? = nil,
         window: SleepAnalyticsWindow? = nil,
         targetDuration: TimeInterval = SleepAnalyticsCalculator.defaultTargetSleepDuration,
         forceRefresh: Bool = false,
@@ -208,7 +209,11 @@ final class SleepAnalyticsState {
         }
 
         if let service {
-            let (authorized, purgeSucceeded) = await Self.verifySleepReadAccess(cache: cache, service: service)
+            let (authorized, purgeSucceeded) = await Self.verifySleepReadAccess(
+                cache: cache,
+                service: service,
+                coordinator: coordinator
+            )
             guard !Task.isCancelled, generation == loadGeneration else { return }
             if !authorized {
                 resetForAuthorizationRevoked(persistencePurgeSucceeded: purgeSucceeded)
@@ -240,8 +245,17 @@ final class SleepAnalyticsState {
             // with no error. If fresh revalidation returns zero sleep samples after previously
             // displaying cached sleep data, purge L1/L2 caches and anchors immediately.
             if shouldForceRefresh, sleepPoints.isEmpty, hasUnpurgedSleepData {
-                let purgeSucceeded = await cache.purgeAllReturningSuccess()
-                service?.clearAllAnchors()
+                let purgeSucceeded: Bool
+                if let coordinator {
+                    purgeSucceeded = await coordinator.triggerRevocation(
+                        cache: cache,
+                        service: service,
+                        reason: "sleep_silent_revocation"
+                    )
+                } else {
+                    purgeSucceeded = await cache.purgeAllReturningSuccess()
+                    service?.clearAllAnchors()
+                }
                 guard !Task.isCancelled, generation == loadGeneration else { return }
                 resetForAuthorizationRevoked(persistencePurgeSucceeded: purgeSucceeded)
                 await onSilentRevocationPurged?()
@@ -282,6 +296,9 @@ final class SleepAnalyticsState {
             } else {
                 loadedWindow = activeWindow
                 hasUnpurgedSleepData = true
+                if let latestNight = analytics.observedNights.last {
+                    await cache.recordObservedDay(latestNight.nightDate, for: .sleepAnalysis, calendar: calendar)
+                }
                 if let currentSelected = selectedNightDate,
                    analytics.observedNights.contains(where: { $0.nightDate == currentSelected }) {
                     selectedNightDate = currentSelected
@@ -304,6 +321,7 @@ final class SleepAnalyticsState {
                 await load(
                     cache: cache,
                     service: service,
+                    coordinator: coordinator,
                     window: followUpWindow,
                     targetDuration: targetDuration,
                     forceRefresh: forceRefresh,
@@ -348,6 +366,7 @@ final class SleepAnalyticsState {
     func revalidateOnForeground(
         cache: HealthDataCache,
         service: HealthKitService? = nil,
+        coordinator: HealthRevocationCoordinator? = nil,
         window: SleepAnalyticsWindow? = nil,
         targetDuration: TimeInterval = SleepAnalyticsCalculator.defaultTargetSleepDuration,
         asOf: Date = Date(),
@@ -356,6 +375,7 @@ final class SleepAnalyticsState {
         await load(
             cache: cache,
             service: service,
+            coordinator: coordinator,
             window: window,
             targetDuration: targetDuration,
             forceRefresh: true,
@@ -367,9 +387,10 @@ final class SleepAnalyticsState {
 
     /// Re-verifies HealthKit sleep authorization against the live HealthStore.
     /// Mirrors `HealthSnapshotState.load` so silent Settings revocations immediately purge cached data.
-    private nonisolated static func verifySleepReadAccess(
+    private static func verifySleepReadAccess(
         cache: HealthDataCache,
-        service: HealthKitService
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator?
     ) async -> (authorized: Bool, purgeSucceeded: Bool) {
         do {
             let status = try await service.authorizationStatus()
@@ -381,6 +402,14 @@ final class SleepAnalyticsState {
             }
         } catch {
             // Fall through to revocation cleanup.
+        }
+        if let coordinator {
+            let purgeSucceeded = await coordinator.triggerRevocation(
+                cache: cache,
+                service: service,
+                reason: "sleep_read_access_denied"
+            )
+            return (false, purgeSucceeded)
         }
         let purgeSucceeded = await cache.purgeAllReturningSuccess()
         service.clearAllAnchors()
