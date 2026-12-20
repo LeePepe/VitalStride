@@ -184,4 +184,88 @@ struct SleepAnalyticsStateTests {
         state.selectNight(near: missingDay, calendar: calendar)
         #expect(state.selectedNight != nil)
     }
+
+    @MainActor
+    @Test("7D window with zero recent nights still preserves 14D sleep debt instead of dropping to empty")
+    func preserves14DayDebtWhen7DayEmpty() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        // Trailing 7D is Dec 13..19; record nights only on Dec 8..10 (inside 14D window Dec 6..19).
+        let points = sampleSleepNights(days: [8, 9, 10], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+
+        #expect(state.windowAnalytics != nil)
+        #expect(state.windowAnalytics?.observedCount == 0)
+        #expect(state.windowAnalytics?.debt.observedNightCount7d == 0)
+        #expect(state.windowAnalytics?.debt.observedNightCount14d == 3)
+        #expect(state.selectedNight == nil)
+    }
+
+    @MainActor
+    @Test("Failed window switch rolls selectedWindow back to loadedWindow and records failedWindow")
+    func failedWindowSwitchDoesNotMislabelStaleData() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, interval in
+            guard type == .sleepAnalysis else { return [] }
+            let spanDays = interval.map { $0.duration / 86_400.0 } ?? 0
+            if spanDays > 40 {
+                throw SleepTestFailure.simulatedError
+            }
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadedWindow == .sevenDays)
+        #expect(state.selectedWindow == .sevenDays)
+        #expect(state.failedWindow == nil)
+
+        await state.load(cache: cache, window: .ninetyDays, forceRefresh: true, asOf: asOf, calendar: calendar)
+        #expect(state.selectedWindow == .sevenDays)
+        #expect(state.loadedWindow == .sevenDays)
+        #expect(state.failedWindow == .ninetyDays)
+        #expect(state.windowAnalytics?.windowDays == 7)
+    }
+
+    @MainActor
+    @Test("DST spring-forward and fall-back nights preserve exact wall-clock wake coordinates")
+    func dstCorridorWallClockCoordinates() {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(identifier: "America/New_York") ?? .gmt
+
+        // Spring forward: 2026-03-07 23:00 EST -> 2026-03-08 07:00 EDT (7h elapsed, 07:00 wall clock)
+        let springNight = makeDate(year: 2026, month: 3, day: 7, hour: 0, minute: 0, calendar: calendar)
+        let springOnset = makeDate(year: 2026, month: 3, day: 7, hour: 23, minute: 0, calendar: calendar)
+        let springWake = makeDate(year: 2026, month: 3, day: 8, hour: 7, minute: 0, calendar: calendar)
+        let springCoords = SleepConsistencyChart.corridorWallClockHours(
+            nightDate: springNight,
+            onset: springOnset,
+            wake: springWake,
+            calendar: calendar
+        )
+        #expect(abs(springCoords.onsetHour - (-1.0)) < 1e-6)
+        #expect(abs(springCoords.wakeHour - 7.0) < 1e-6)
+
+        // Fall back: 2026-10-31 23:00 EDT -> 2026-11-01 07:00 EST (9h elapsed, 07:00 wall clock)
+        let fallNight = makeDate(year: 2026, month: 10, day: 31, hour: 0, minute: 0, calendar: calendar)
+        let fallOnset = makeDate(year: 2026, month: 10, day: 31, hour: 23, minute: 0, calendar: calendar)
+        let fallWake = makeDate(year: 2026, month: 11, day: 1, hour: 7, minute: 0, calendar: calendar)
+        let fallCoords = SleepConsistencyChart.corridorWallClockHours(
+            nightDate: fallNight,
+            onset: fallOnset,
+            wake: fallWake,
+            calendar: calendar
+        )
+        #expect(abs(fallCoords.onsetHour - (-1.0)) < 1e-6)
+        #expect(abs(fallCoords.wakeHour - 7.0) < 1e-6)
+    }
 }

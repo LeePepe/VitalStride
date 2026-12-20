@@ -6,8 +6,12 @@ import SwiftUI
 
 struct SleepDetailView: View {
     @State private var state: SleepAnalyticsState
+    @State private var couplingState = HeartSleepCouplingState()
     @State private var chartSelectionDate: Date?
+    @State private var authCheckRevision: UInt64 = 0
     @Environment(\.healthDataCache) private var cache
+    @Environment(\.healthKitService) private var healthKitService
+    @Environment(\.scenePhase) private var scenePhase
     @Environment(\.theme) private var theme
 
     private let logger = Logger(subsystem: "com.vitalstride", category: "SleepDetail")
@@ -21,6 +25,15 @@ struct SleepDetailView: View {
             let useTwoColumns = geometry.size.width >= 820
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.md) {
+                    DesignSegmentedBar(
+                        items: SleepAnalyticsWindow.allCases.map { ($0, $0.localizedShortLabel) },
+                        selection: $state.selectedWindow
+                    )
+
+                    if let failedWindow = state.failedWindow, state.loadState.windowAnalytics != nil {
+                        windowFailureBanner(failedWindow: failedWindow)
+                    }
+
                     switch state.loadState {
                     case .loading:
                         DesignStateView(
@@ -55,6 +68,8 @@ struct SleepDetailView: View {
                             trendsAndRhythmColumn(analytics: analytics)
                         }
 
+                        moreAnalysisSection
+
                         sleepDetailAppleHealthAction(
                             trend: analytics.observedNights.map(\.totalSleepDuration)
                         )
@@ -67,13 +82,33 @@ struct SleepDetailView: View {
         }
         .navigationTitle(String(localized: "sleep_detail_title", defaultValue: "Sleep", comment: "Sleep detail navigation title"))
         .refreshable {
-            await state.load(cache: cache, window: state.selectedWindow, forceRefresh: true)
+            await state.load(
+                cache: cache,
+                service: healthKitService,
+                window: state.selectedWindow,
+                forceRefresh: true
+            )
         }
         .task(id: state.selectedWindow) {
-            await state.load(cache: cache, window: state.selectedWindow)
+            await state.load(cache: cache, service: healthKitService, window: state.selectedWindow)
+        }
+        .task(id: authCheckRevision) {
+            guard authCheckRevision > 0 else { return }
+            await state.load(
+                cache: cache,
+                service: healthKitService,
+                window: state.selectedWindow,
+                forceRefresh: true
+            )
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                authCheckRevision &+= 1
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
             state.resetForAuthorizationRevoked()
+            authCheckRevision &+= 1
         }
         .onAppear {
             logger.info("sleep_detail_opened window_days=\(state.selectedWindow.days)")
@@ -81,8 +116,76 @@ struct SleepDetailView: View {
     }
 
     private func triggerRefresh() {
+        let targetWindow = state.failedWindow ?? state.selectedWindow
         Task {
-            await state.load(cache: cache, window: state.selectedWindow, forceRefresh: true)
+            await state.load(
+                cache: cache,
+                service: healthKitService,
+                window: targetWindow,
+                forceRefresh: true
+            )
+        }
+    }
+
+    private func windowFailureBanner(failedWindow: SleepAnalyticsWindow) -> some View {
+        let windowLabel = failedWindow.localizedShortLabel
+        return Card {
+            HStack(spacing: Space.sm) {
+                Text(
+                    String(
+                        localized: "sleep_window_switch_failed",
+                        defaultValue: "Unable to load \(windowLabel) sleep data.",
+                        comment: "Inline banner when switching sleep window fails while keeping previous data"
+                    )
+                )
+                .font(TypeScale.meta)
+                .foregroundStyle(theme.neutrals.text2)
+                Spacer(minLength: Space.xs)
+                Button {
+                    triggerRefresh()
+                } label: {
+                    Text(String(localized: "sleep_retry_action", defaultValue: "Retry", comment: "Retry loading sleep data"))
+                        .font(TypeScale.meta.weight(.semibold))
+                        .foregroundStyle(theme.primary.primary)
+                        .frame(minHeight: Space.minTapTarget)
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private var moreAnalysisSection: some View {
+        VStack(alignment: .leading, spacing: Space.sm) {
+            AIDataAnalysisSection(sampleType: .sleepAnalysis)
+
+            Card {
+                NavigationLink {
+                    HeartSleepCouplingDetailView(state: couplingState)
+                        .task {
+                            await couplingState.load(cache: cache)
+                        }
+                } label: {
+                    HStack(spacing: Space.xs) {
+                        Label(
+                            String(
+                                localized: "heart_sleep_coupling_entry",
+                                defaultValue: "Heart & Sleep coupling",
+                                comment: "Heart and sleep detail entry"
+                            ),
+                            systemImage: "heart.text.square.fill"
+                        )
+                        .font(TypeScale.body.weight(.medium))
+                        .foregroundStyle(theme.neutrals.text1)
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(theme.neutrals.text3)
+                    }
+                    .frame(maxWidth: .infinity, minHeight: Space.minTapTarget, alignment: .leading)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         }
     }
 
@@ -96,6 +199,22 @@ struct SleepDetailView: View {
                 nightHeroAndHypnogramCard(night: night, targetDuration: analytics.debt.targetDuration)
                 stageBreakdownCard(night: night)
                 nocturnalPhysiologyCard(night: night)
+            } else {
+                Card {
+                    SectionHeader(
+                        String(localized: "sleep_night_empty_title", defaultValue: "No sleep in this window", comment: "Empty night detail card when window has no observations but 14D debt exists"),
+                        icon: "moon.zzz"
+                    )
+                    Text(
+                        String(
+                            localized: "sleep_night_empty_subtitle",
+                            defaultValue: "Try switching to 30D or 90D to inspect earlier nights.",
+                            comment: "Hint to switch sleep window when current window has no recorded nights"
+                        )
+                    )
+                    .font(TypeScale.meta)
+                    .foregroundStyle(theme.neutrals.text2)
+                }
             }
         }
     }
@@ -296,8 +415,8 @@ struct SleepDetailView: View {
 
     private func nocturnalPhysiologyCard(night: SleepNightAnalytics) -> some View {
         let latencyText = night.sleepOnsetLatency.map { SleepAnalyticsFormatter.duration($0) } ?? "--"
-        let minHRText = night.minSleepHeartRate.map { "\(Int($0.rounded())) bpm" } ?? "--"
-        let hrvText = night.sleepHRV.map { "\(Int($0.rounded())) ms" } ?? "--"
+        let minHRText = night.minSleepHeartRate.map { SleepAnalyticsFormatter.bpm($0) } ?? "--"
+        let hrvText = night.sleepHRV.map { SleepAnalyticsFormatter.milliseconds($0) } ?? "--"
 
         return Card {
             SectionHeader(
@@ -355,11 +474,6 @@ struct SleepDetailView: View {
     @ViewBuilder
     private func trendsAndRhythmColumn(analytics: SleepWindowAnalytics) -> some View {
         VStack(alignment: .leading, spacing: Space.md) {
-            DesignSegmentedBar(
-                items: SleepAnalyticsWindow.allCases.map { ($0, $0.localizedShortLabel) },
-                selection: $state.selectedWindow
-            )
-
             stackedTrendCard(analytics: analytics)
             sleepDebtCard(debt: analytics.debt)
             SleepConsistencyChart(analytics: analytics)
@@ -450,7 +564,7 @@ struct SleepDetailView: View {
                     AxisGridLine()
                     AxisValueLabel {
                         if let hours = value.as(Double.self) {
-                            Text("\(Int(hours))h")
+                            Text(SleepAnalyticsFormatter.axisHours(Int(hours)))
                                 .font(TypeScale.meta.monospacedDigit())
                                 .foregroundStyle(theme.neutrals.text3)
                         }
@@ -475,8 +589,10 @@ struct SleepDetailView: View {
     }
 
     private func sleepDebtCard(debt: SleepCalendarDebt) -> some View {
-        let sevenDayText = SleepAnalyticsFormatter.signedDebtHours(debt.sevenDayDebt)
-        let fourteenDayText = SleepAnalyticsFormatter.signedDebtHours(debt.fourteenDayDebt)
+        let has7d = debt.observedNightCount7d > 0
+        let has14d = debt.observedNightCount14d > 0
+        let sevenDayText = has7d ? SleepAnalyticsFormatter.signedDebtHours(debt.sevenDayDebt) : "--"
+        let fourteenDayText = has14d ? SleepAnalyticsFormatter.signedDebtHours(debt.fourteenDayDebt) : "--"
         let missing7 = debt.missingNightCount7d
         let missing14 = debt.missingNightCount14d
 
@@ -490,14 +606,14 @@ struct SleepDetailView: View {
                 debtMetricCell(
                     title: String(localized: "sleep_debt_7d", defaultValue: "7D Debt", comment: "7-day sleep debt label"),
                     value: sevenDayText,
-                    ratio: min(1.0, debt.sevenDayDebt / max(1.0, debt.targetDuration * 2.0)),
-                    tint: debt.sevenDayDebt > 3 * 3_600 ? theme.warning : theme.accent
+                    ratio: has7d ? min(1.0, debt.sevenDayDebt / max(1.0, debt.targetDuration * 2.0)) : 0,
+                    tint: has7d && debt.sevenDayDebt > 3 * 3_600 ? theme.warning : theme.accent
                 )
                 debtMetricCell(
                     title: String(localized: "sleep_debt_14d", defaultValue: "14D Debt", comment: "14-day sleep debt label"),
                     value: fourteenDayText,
-                    ratio: min(1.0, debt.fourteenDayDebt / max(1.0, debt.targetDuration * 3.0)),
-                    tint: debt.fourteenDayDebt > 6 * 3_600 ? theme.danger : theme.primary.primary
+                    ratio: has14d ? min(1.0, debt.fourteenDayDebt / max(1.0, debt.targetDuration * 3.0)) : 0,
+                    tint: has14d && debt.fourteenDayDebt > 6 * 3_600 ? theme.danger : theme.primary.primary
                 )
             }
 

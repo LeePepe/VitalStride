@@ -218,6 +218,8 @@ public struct SleepAnalyticsCalculator: Sendable {
     public static let maxSleepOnsetLatency: TimeInterval = 4 * 3_600
     private static let minutesPerDay: Double = 1_440.0
     private static let halfDayMinutes: Double = 720.0
+    private static let episodeSplitGap: TimeInterval = 3 * 3_600
+    private static let inBedContinuityTolerance: TimeInterval = 60
 
     public init() {}
 
@@ -601,13 +603,20 @@ public struct SleepAnalyticsCalculator: Sendable {
             if lhs.start != rhs.start { return lhs.start < rhs.start }
             return lhs.end < rhs.end
         }
-        guard let sleepOnset = asleepSegments.first?.start,
-              let finalWake = asleepSegments.map(\.end).max(),
-              finalWake > sleepOnset else {
+        guard let principalEpisode = Self.principalSleepEpisode(from: asleepSegments) else {
+            return nil
+        }
+        let sleepOnset = principalEpisode.start
+        let finalWake = principalEpisode.end
+        guard finalWake > sleepOnset else {
             return nil
         }
 
-        // Only awake segments strictly within [sleepOnset, finalWake] count as WASO.
+        let principalDeep = Self.clipIntervals(deepMerged, toStart: sleepOnset, end: finalWake)
+        let principalREM = Self.clipIntervals(remMerged, toStart: sleepOnset, end: finalWake)
+        let principalCore = Self.clipIntervals(coreMerged, toStart: sleepOnset, end: finalWake)
+
+        // Only awake segments strictly within the principal episode [sleepOnset, finalWake] count as WASO.
         let wasoAwakeMerged = Self.clipIntervals(
             awakeMerged,
             toStart: sleepOnset,
@@ -615,9 +624,9 @@ public struct SleepAnalyticsCalculator: Sendable {
         )
 
         let combinedIntervals = Self.buildCanonicalTimeline(
-            deep: deepMerged,
-            rem: remMerged,
-            core: coreMerged,
+            deep: principalDeep,
+            rem: principalREM,
+            core: principalCore,
             awake: wasoAwakeMerged
         )
 
@@ -636,22 +645,32 @@ public struct SleepAnalyticsCalculator: Sendable {
         let totalSleepDuration = deepDuration + coreDuration + remDuration
         guard totalSleepDuration > 0 else { return nil }
 
-        let allOccupiedIntervals = SleepArchitectureAnalyzer.mergeIntervals(
-            points.map { (start: $0.startDate, end: $0.endDate) }
+        let sleepOnsetLatency = computeSleepOnsetLatency(
+            points: points,
+            sleepOnset: sleepOnset
+        )
+        let episodeBedStart = sleepOnsetLatency.map { sleepOnset.addingTimeInterval(-$0) } ?? sleepOnset
+        let episodeBedEnd = Self.episodeBedEnd(
+            points: points,
+            sleepOnset: sleepOnset,
+            finalWake: finalWake
+        )
+        let episodeOccupiedIntervals = SleepArchitectureAnalyzer.mergeIntervals(
+            Self.clipIntervals(
+                points.map { (start: $0.startDate, end: $0.endDate) },
+                toStart: episodeBedStart,
+                end: episodeBedEnd
+            )
         )
         let inBedDuration = max(
             totalSleepDuration,
-            SleepArchitectureAnalyzer.totalDuration(of: allOccupiedIntervals)
+            SleepArchitectureAnalyzer.totalDuration(of: episodeOccupiedIntervals)
         )
         let sleepEfficiency = inBedDuration > 0
             ? min(1.0, max(0.0, totalSleepDuration / inBedDuration))
             : 0.0
 
-        let bedtimeStart = points.map(\.startDate).min()
-        let sleepOnsetLatency = computeSleepOnsetLatency(
-            points: points,
-            sleepOnset: sleepOnset
-        )
+        let bedtimeStart = episodeBedStart
         let wakeCount = combinedIntervals.filter { $0.stage == .awake }.count
 
         let nightHRValues = heartRatePoints
@@ -694,15 +713,87 @@ public struct SleepAnalyticsCalculator: Sendable {
         points: [HealthDataPoint],
         sleepOnset: Date
     ) -> TimeInterval? {
-        let candidateStarts = points.compactMap { point -> Date? in
+        let rawInBed = points.compactMap { point -> (start: Date, end: Date)? in
             guard point.sleepStage == .inBed else { return nil }
-            guard point.startDate < sleepOnset else { return nil }
-            let latency = sleepOnset.timeIntervalSince(point.startDate)
-            guard latency >= 0, latency <= Self.maxSleepOnsetLatency else { return nil }
-            return point.startDate
+            return (start: point.startDate, end: point.endDate)
         }
-        guard let earliestStart = candidateStarts.min() else { return nil }
-        return sleepOnset.timeIntervalSince(earliestStart)
+        guard !rawInBed.isEmpty else { return nil }
+        let mergedInBed = SleepArchitectureAnalyzer.mergeIntervals(rawInBed)
+        let matching = mergedInBed.filter { interval in
+            interval.start <= sleepOnset
+                && interval.end.addingTimeInterval(Self.inBedContinuityTolerance) >= sleepOnset
+        }
+        guard let episodeInBed = matching.max(by: { $0.start < $1.start }) else {
+            return nil
+        }
+        let latency = sleepOnset.timeIntervalSince(episodeInBed.start)
+        guard latency >= 0, latency <= Self.maxSleepOnsetLatency else {
+            return nil
+        }
+        return latency
+    }
+
+    /// Extends the episode's `inBed` end to include post-wake lying-in-bed intervals that are
+    /// continuous with `finalWake` (excluding separate daytime nap/rest intervals).
+    private static func episodeBedEnd(
+        points: [HealthDataPoint],
+        sleepOnset: Date,
+        finalWake: Date
+    ) -> Date {
+        let nonAsleepMerged = SleepArchitectureAnalyzer.mergeIntervals(
+            points.compactMap { point -> (start: Date, end: Date)? in
+                guard point.sleepStage == .inBed || point.sleepStage == .awake else { return nil }
+                return (start: point.startDate, end: point.endDate)
+            }
+        )
+        let continuousTailEnd = nonAsleepMerged
+            .filter { interval in
+                interval.start <= finalWake.addingTimeInterval(inBedContinuityTolerance)
+                    && interval.end >= finalWake
+                    && interval.end.timeIntervalSince(finalWake) <= maxSleepOnsetLatency
+            }
+            .map(\.end)
+            .max()
+        return max(finalWake, continuousTailEnd ?? finalWake)
+    }
+
+    /// Groups asleep segments into contiguous episodes split by gaps `>= episodeSplitGap`
+    /// and selects the episode with the greatest total asleep duration (tie-breaking on earliest start).
+    private static func principalSleepEpisode(
+        from sortedAsleepSegments: [(start: Date, end: Date)]
+    ) -> (start: Date, end: Date)? {
+        guard !sortedAsleepSegments.isEmpty else { return nil }
+        let merged = SleepArchitectureAnalyzer.mergeIntervals(sortedAsleepSegments)
+        guard let first = merged.first else { return nil }
+
+        var episodes: [(start: Date, end: Date, asleepDuration: TimeInterval)] = []
+        var currentStart = first.start
+        var currentEnd = first.end
+        var currentDuration = first.end.timeIntervalSince(first.start)
+
+        for segment in merged.dropFirst() {
+            let gap = segment.start.timeIntervalSince(currentEnd)
+            if gap >= episodeSplitGap {
+                episodes.append((start: currentStart, end: currentEnd, asleepDuration: currentDuration))
+                currentStart = segment.start
+                currentEnd = segment.end
+                currentDuration = segment.end.timeIntervalSince(segment.start)
+            } else {
+                currentEnd = max(currentEnd, segment.end)
+                currentDuration += segment.end.timeIntervalSince(segment.start)
+            }
+        }
+        episodes.append((start: currentStart, end: currentEnd, asleepDuration: currentDuration))
+
+        guard let best = episodes.max(by: { lhs, rhs in
+            if abs(lhs.asleepDuration - rhs.asleepDuration) > 1e-6 {
+                return lhs.asleepDuration < rhs.asleepDuration
+            }
+            return lhs.start > rhs.start
+        }) else {
+            return nil
+        }
+        return (start: best.start, end: best.end)
     }
 
     private func deduplicateNightsByAnchor(

@@ -385,4 +385,93 @@ struct SleepAnalyticsCalculatorTests {
         let badNights = calculator.analyzeByNight(sleepPoints: badPoints, asOf: asOf, calendar: calendar)
         #expect(badNights.isEmpty)
     }
+
+    @Test("Principal overnight episode excludes afternoon nap from WASO and daytime HR/HRV")
+    func principalEpisodeExcludesAfternoonNap() {
+        let calendar = makeCalendar()
+        let onset = makeDate(year: 2026, month: 6, day: 19, hour: 23, minute: 0, calendar: calendar)
+        let wake = makeDate(year: 2026, month: 6, day: 20, hour: 7, minute: 0, calendar: calendar)
+        let daytimeAwakeStart = makeDate(year: 2026, month: 6, day: 20, hour: 9, minute: 0, calendar: calendar)
+        let daytimeAwakeEnd = makeDate(year: 2026, month: 6, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let napStart = makeDate(year: 2026, month: 6, day: 20, hour: 13, minute: 30, calendar: calendar)
+        let napEnd = makeDate(year: 2026, month: 6, day: 20, hour: 14, minute: 15, calendar: calendar)
+
+        let sleepPoints = [
+            sleepPoint(start: onset, end: wake, stage: .asleepCore),
+            sleepPoint(start: daytimeAwakeStart, end: daytimeAwakeEnd, stage: .awake),
+            sleepPoint(start: napStart, end: napEnd, stage: .asleepCore)
+        ]
+        let hrPoints = [
+            hrPoint(
+                at: makeDate(year: 2026, month: 6, day: 20, hour: 2, minute: 0, calendar: calendar),
+                bpm: 52
+            ),
+            hrPoint(
+                at: makeDate(year: 2026, month: 6, day: 20, hour: 11, minute: 0, calendar: calendar),
+                bpm: 145
+            )
+        ]
+        let hrvPoints = [
+            hrvPoint(
+                at: makeDate(year: 2026, month: 6, day: 20, hour: 3, minute: 0, calendar: calendar),
+                milliseconds: 68
+            ),
+            hrvPoint(
+                at: makeDate(year: 2026, month: 6, day: 20, hour: 11, minute: 30, calendar: calendar),
+                milliseconds: 20
+            )
+        ]
+
+        let nights = calculator.analyzeByNight(
+            sleepPoints: sleepPoints,
+            heartRatePoints: hrPoints,
+            hrvPoints: hrvPoints,
+            asOf: makeDate(year: 2026, month: 6, day: 20, hour: 16, minute: 0, calendar: calendar),
+            calendar: calendar
+        )
+        #expect(nights.count == 1)
+        guard let night = nights.first else { return }
+
+        #expect(night.sleepOnset == onset)
+        #expect(night.finalWake == wake)
+        #expect(abs(night.totalSleepDuration - 8 * 3_600) < 1e-6)
+        #expect(abs(night.awakeDuration) < 1e-6)
+        #expect(night.wakeCount == 0)
+        #expect(night.minSleepHeartRate == 52)
+        #expect(night.avgSleepHeartRate == 52)
+        #expect(night.sleepHRV == 68)
+    }
+
+    @Test("Sleep onset latency allows zero when inBed starts at sleepOnset and ignores disconnected earlier inBed")
+    func onsetLatencyZeroAndDisconnectedInBed() {
+        let calendar = makeCalendar()
+        let onset = makeDate(year: 2026, month: 6, day: 19, hour: 23, minute: 0, calendar: calendar)
+        let wake = makeDate(year: 2026, month: 6, day: 20, hour: 7, minute: 0, calendar: calendar)
+
+        // Case 1: inBed starts exactly at sleepOnset -> 0s latency
+        let zeroLatencyPoints = [
+            sleepPoint(start: onset, end: wake, stage: .inBed),
+            sleepPoint(start: onset, end: wake, stage: .asleepCore)
+        ]
+        let zeroNight = calculator.analyzeLatestNight(
+            sleepPoints: zeroLatencyPoints,
+            asOf: wake.addingTimeInterval(3_600),
+            calendar: calendar
+        )
+        #expect(zeroNight?.sleepOnsetLatency == 0)
+
+        // Case 2: disconnected earlier inBed (21:00-21:30) does not reach sleepOnset (23:00) -> nil latency
+        let earlyInBedStart = makeDate(year: 2026, month: 6, day: 19, hour: 21, minute: 0, calendar: calendar)
+        let earlyInBedEnd = makeDate(year: 2026, month: 6, day: 19, hour: 21, minute: 30, calendar: calendar)
+        let disconnectedPoints = [
+            sleepPoint(start: earlyInBedStart, end: earlyInBedEnd, stage: .inBed),
+            sleepPoint(start: onset, end: wake, stage: .asleepCore)
+        ]
+        let disconnectedNight = calculator.analyzeLatestNight(
+            sleepPoints: disconnectedPoints,
+            asOf: wake.addingTimeInterval(3_600),
+            calendar: calendar
+        )
+        #expect(disconnectedNight?.sleepOnsetLatency == nil)
+    }
 }

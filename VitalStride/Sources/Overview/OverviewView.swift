@@ -78,7 +78,12 @@ struct OverviewView: View {
                     return
                 }
                 if snapshotState.isAuthorized {
-                    await sleepOverviewState.load(cache: healthDataCache, window: .sevenDays, forceRefresh: true)
+                    await sleepOverviewState.load(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        window: .sevenDays,
+                        forceRefresh: true
+                    )
                 } else {
                     sleepOverviewState.resetForAuthorizationRevoked()
                 }
@@ -115,7 +120,11 @@ struct OverviewView: View {
                     return
                 }
                 if snapshotState.isAuthorized {
-                    await sleepOverviewState.load(cache: healthDataCache, window: .sevenDays)
+                    await sleepOverviewState.load(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        window: .sevenDays
+                    )
                 } else {
                     sleepOverviewState.resetForAuthorizationRevoked()
                 }
@@ -177,7 +186,12 @@ struct OverviewView: View {
     private func retrySleepOverview() {
         guard !sleepOverviewState.isRefreshing else { return }
         Task {
-            await sleepOverviewState.load(cache: healthDataCache, window: .sevenDays, forceRefresh: true)
+            await sleepOverviewState.load(
+                cache: healthDataCache,
+                service: healthKitService,
+                window: .sevenDays,
+                forceRefresh: true
+            )
         }
     }
 
@@ -187,7 +201,7 @@ struct OverviewView: View {
     /// See MY-1276 (two spinners on same screen).
     var isAnyLoading: Bool {
         Self.isAnyLoading(
-            snapshotIsLoading: snapshotState.isLoading,
+            snapshotIsLoading: snapshotState.isLoading && !snapshotState.hasCompletedInitialLoad,
             snapshotIsAuthorized: snapshotState.isAuthorized,
             hasWorkoutData: hasWorkoutData,
             dynamicLayoutState: dynamicState.layoutState
@@ -379,6 +393,7 @@ struct HealthSnapshotData: Sendable {
 @MainActor
 final class HealthSnapshotState {
     var isLoading = true
+    private(set) var hasCompletedInitialLoad = false
     var isAuthorized = false
     var snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
 
@@ -411,12 +426,14 @@ final class HealthSnapshotState {
         guard isAuthorized else {
             snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
             isLoading = false
+            hasCompletedInitialLoad = true
             return
         }
 
         let data = await Self.fetchAllHealthData(cache: cache, forceRefresh: forceRefresh)
         snapshot = data
         isLoading = false
+        hasCompletedInitialLoad = true
     }
 
     private nonisolated static func fetchAllHealthData(cache: HealthDataCache, forceRefresh: Bool) async -> HealthSnapshotData {
@@ -545,8 +562,8 @@ private struct OverviewHealthSnapshot: View {
                     HeartRateSummaryCard(preloaded: snapshot.averageBPM)
                 }
                 GridRow {
-                    SleepSummaryCard(preloaded: snapshot.lastNightSleep)
                     WeightSummaryCard(preloaded: snapshot.latestWeight)
+                        .gridCellColumns(2)
                 }
             }
         }

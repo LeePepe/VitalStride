@@ -25,9 +25,12 @@ struct SleepConsistencyChart: View {
                   wake > onset else {
                 return nil
             }
-            let onsetHour = Self.hoursRelativeToMidnight(for: onset, calendar: calendar)
-            let durationHours = wake.timeIntervalSince(onset) / 3_600.0
-            let wakeHour = onsetHour + durationHours
+            let (onsetHour, wakeHour) = Self.corridorWallClockHours(
+                nightDate: slot.nightDate,
+                onset: onset,
+                wake: wake,
+                calendar: calendar
+            )
             return NightCorridorPoint(
                 id: slot.nightDate,
                 nightDate: slot.nightDate,
@@ -157,8 +160,8 @@ struct SleepConsistencyChart: View {
     }
 
     private func formatVariability(_ metrics: SleepConsistencyMetrics) -> String {
-        let stdDev = metrics.bedtimeStdDevMinutes.map { "±\(Int($0.rounded()))m" }
-        let jetlag = metrics.socialJetlagMinutes.map { "\(Int($0.rounded()))m" }
+        let stdDev = metrics.bedtimeStdDevMinutes.map { SleepAnalyticsFormatter.plusMinusMinutes($0) }
+        let jetlag = metrics.socialJetlagMinutes.map { SleepAnalyticsFormatter.minutesShort($0) }
         switch (stdDev, jetlag) {
         case (let s?, let j?):
             return "\(s) / \(j)"
@@ -171,10 +174,40 @@ struct SleepConsistencyChart: View {
         }
     }
 
-    private static func hoursRelativeToMidnight(for date: Date, calendar: Calendar) -> Double {
+    /// Computes wall-clock onset and wake Y-axis hours relative to the midnight separating
+    /// `nightDate` and `nightDate + 1 day`, immune to DST spring-forward/fall-back 1h shifts.
+    static func corridorWallClockHours(
+        nightDate: Date,
+        onset: Date,
+        wake: Date,
+        calendar: Calendar
+    ) -> (onsetHour: Double, wakeHour: Double) {
+        let midnightAnchorDay = calendar.date(byAdding: .day, value: 1, to: calendar.startOfDay(for: nightDate))
+            ?? calendar.startOfDay(for: nightDate)
+        let onsetHour = wallClockHoursRelativeToMidnightDay(
+            for: onset,
+            midnightDay: midnightAnchorDay,
+            calendar: calendar
+        )
+        let rawWakeHour = wallClockHoursRelativeToMidnightDay(
+            for: wake,
+            midnightDay: midnightAnchorDay,
+            calendar: calendar
+        )
+        let wakeHour = rawWakeHour >= onsetHour ? rawWakeHour : rawWakeHour + 24.0
+        return (onsetHour, wakeHour)
+    }
+
+    private static func wallClockHoursRelativeToMidnightDay(
+        for date: Date,
+        midnightDay: Date,
+        calendar: Calendar
+    ) -> Double {
+        let dateDay = calendar.startOfDay(for: date)
+        let dayDelta = calendar.dateComponents([.day], from: midnightDay, to: dateDay).day ?? 0
         let components = calendar.dateComponents([.hour, .minute], from: date)
-        let rawHours = Double(components.hour ?? 0) + Double(components.minute ?? 0) / 60.0
-        return rawHours >= 18.0 ? rawHours - 24.0 : rawHours
+        let wallHours = Double(components.hour ?? 0) + Double(components.minute ?? 0) / 60.0
+        return Double(dayDelta) * 24.0 + wallHours
     }
 
     private static func formatAxisHour(_ hourOffset: Double) -> String {

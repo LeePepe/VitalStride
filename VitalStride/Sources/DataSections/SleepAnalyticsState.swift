@@ -43,6 +43,8 @@ final class SleepAnalyticsState {
     private(set) var loadState: SleepAnalyticsLoadState = .loading
     private(set) var isRefreshing = false
     private(set) var loadGeneration: UInt64 = 0
+    private(set) var loadedWindow: SleepAnalyticsWindow?
+    private(set) var failedWindow: SleepAnalyticsWindow?
     var selectedWindow: SleepAnalyticsWindow
     var selectedNightDate: Date?
 
@@ -113,6 +115,8 @@ final class SleepAnalyticsState {
     func resetForAuthorizationRevoked() {
         loadGeneration &+= 1
         isRefreshing = false
+        loadedWindow = nil
+        failedWindow = nil
         selectedNightDate = nil
         loadState = .empty
     }
@@ -120,12 +124,15 @@ final class SleepAnalyticsState {
     func markLoading() {
         loadGeneration &+= 1
         isRefreshing = false
+        failedWindow = nil
         loadState = .loading
     }
 
     func markEmpty() {
         loadGeneration &+= 1
         isRefreshing = false
+        loadedWindow = nil
+        failedWindow = nil
         selectedNightDate = nil
         loadState = .empty
     }
@@ -133,11 +140,13 @@ final class SleepAnalyticsState {
     func markError() {
         loadGeneration &+= 1
         isRefreshing = false
+        failedWindow = selectedWindow
         loadState = .error
     }
 
     func load(
         cache: HealthDataCache,
+        service: HealthKitService? = nil,
         window: SleepAnalyticsWindow? = nil,
         targetDuration: TimeInterval = SleepAnalyticsCalculator.defaultTargetSleepDuration,
         forceRefresh: Bool = false,
@@ -148,12 +157,23 @@ final class SleepAnalyticsState {
         selectedWindow = activeWindow
         loadGeneration &+= 1
         let generation = loadGeneration
+        failedWindow = nil
 
         let hasPopulatedData = loadState.windowAnalytics != nil
         if hasPopulatedData {
             isRefreshing = true
         } else {
             loadState = .loading
+        }
+
+        if let service {
+            let authorized = await Self.verifySleepReadAccess(cache: cache, service: service)
+            guard !Task.isCancelled, generation == loadGeneration else { return }
+            if !authorized {
+                resetForAuthorizationRevoked()
+                logger.info("auth_revoked_cleared window_days=\(activeWindow.days)")
+                return
+            }
         }
 
         let startClock = ContinuousClock.now
@@ -198,10 +218,13 @@ final class SleepAnalyticsState {
                 calendar: calendar
             )
 
-            if analytics.observedCount == 0 {
+            let hasWindowOrDebtData = analytics.observedCount > 0 || analytics.debt.observedNightCount14d > 0
+            if !hasWindowOrDebtData {
+                loadedWindow = activeWindow
                 selectedNightDate = nil
                 loadState = .empty
             } else {
+                loadedWindow = activeWindow
                 if let currentSelected = selectedNightDate,
                    analytics.observedNights.contains(where: { $0.nightDate == currentSelected }) {
                     selectedNightDate = currentSelected
@@ -210,6 +233,7 @@ final class SleepAnalyticsState {
                 }
                 loadState = .populated(analytics)
             }
+            failedWindow = nil
             isRefreshing = false
 
             let elapsed = ContinuousClock.now - startClock
@@ -219,10 +243,39 @@ final class SleepAnalyticsState {
             guard !Task.isCancelled, generation == loadGeneration else { return }
             isRefreshing = false
             logger.error("load_failed window_days=\(activeWindow.days) reason=\(error.localizedDescription)")
-            if !hasPopulatedData {
+            if hasPopulatedData, let loadedWindow, loadedWindow != activeWindow {
+                // Roll back selectedWindow to match the displayed data and surface the failed window for retry.
+                selectedWindow = loadedWindow
+                failedWindow = activeWindow
+            } else if !hasPopulatedData {
+                failedWindow = activeWindow
                 loadState = .error
+            } else {
+                failedWindow = activeWindow
             }
         }
+    }
+
+    /// Re-verifies HealthKit sleep authorization against the live HealthStore.
+    /// Mirrors `HealthSnapshotState.load` so silent Settings revocations immediately purge cached data.
+    private nonisolated static func verifySleepReadAccess(
+        cache: HealthDataCache,
+        service: HealthKitService
+    ) async -> Bool {
+        do {
+            let status = try await service.authorizationStatus()
+            if status == .unnecessary {
+                let hasReadAccess = await service.probeReadAccess(for: [.sleepAnalysis])
+                if hasReadAccess {
+                    return true
+                }
+            }
+        } catch {
+            // Fall through to revocation cleanup.
+        }
+        await cache.handleAuthorizationRevoked()
+        service.clearAllAnchors()
+        return false
     }
 
     private nonisolated static func fetchOptionalPoints(
@@ -265,9 +318,62 @@ enum SleepAnalyticsFormatter {
     static func signedDebtHours(_ debtSeconds: TimeInterval) -> String {
         let hours = max(0, debtSeconds / 3_600.0)
         if hours < 0.05 {
-            return "0h"
+            return String(
+                localized: "sleep_debt_zero_hours",
+                defaultValue: "0h",
+                comment: "Zero sleep debt hours"
+            )
         }
-        return String(format: "-%.1fh", hours)
+        let formatted = String(format: "%.1f", hours)
+        return String(
+            localized: "sleep_debt_negative_hours",
+            defaultValue: "-\(formatted)h",
+            comment: "Negative sleep debt in hours"
+        )
+    }
+
+    static func axisHours(_ hours: Int) -> String {
+        String(
+            localized: "sleep_axis_hours",
+            defaultValue: "\(hours)h",
+            comment: "Chart Y-axis hours tick label"
+        )
+    }
+
+    static func bpm(_ value: Double) -> String {
+        let rounded = Int(value.rounded())
+        return String(
+            localized: "sleep_unit_bpm",
+            defaultValue: "\(rounded) bpm",
+            comment: "Heart rate in beats per minute"
+        )
+    }
+
+    static func milliseconds(_ value: Double) -> String {
+        let rounded = Int(value.rounded())
+        return String(
+            localized: "sleep_unit_ms",
+            defaultValue: "\(rounded) ms",
+            comment: "HRV in milliseconds"
+        )
+    }
+
+    static func plusMinusMinutes(_ minutes: Double) -> String {
+        let rounded = Int(minutes.rounded())
+        return String(
+            localized: "sleep_unit_plus_minus_min",
+            defaultValue: "±\(rounded)m",
+            comment: "Bedtime standard deviation in minutes"
+        )
+    }
+
+    static func minutesShort(_ minutes: Double) -> String {
+        let rounded = Int(minutes.rounded())
+        return String(
+            localized: "sleep_unit_min_short",
+            defaultValue: "\(rounded)m",
+            comment: "Duration in minutes (short)"
+        )
     }
 
     static func wallClockFromMidnightMinutes(_ minutesFromMidnight: Double) -> String {
