@@ -97,7 +97,7 @@ actor AIAnalysisService: ModelActor {
 
         let start = ContinuousClock.now
 
-        if !forceRefresh, let cached = loadInsightsCache() {
+        if !forceRefresh && !skipCache, let cached = loadInsightsCache() {
             if !cached.isExpired {
                 let age = Date().timeIntervalSince(cached.generatedAt)
                 logger.debug("cache hit: method=generateInsights age=\(Int(age))s")

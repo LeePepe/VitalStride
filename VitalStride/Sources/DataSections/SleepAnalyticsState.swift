@@ -323,9 +323,12 @@ final class SleepAnalyticsState {
             logger.error("load_failed window_days=\(activeWindow.days) reason=\(error.localizedDescription)")
             if effectiveRevalidating {
                 // Never leave stale health data on screen when foreground revalidation fails.
+                let retryWindow = pendingRevalidationWindow ?? activeWindow
+                pendingRevalidationWindow = nil
+                selectedWindow = retryWindow
                 loadedWindow = nil
                 selectedNightDate = nil
-                failedWindow = activeWindow
+                failedWindow = retryWindow
                 loadState = .error
             } else if hasPopulatedData, let loadedWindow, loadedWindow != activeWindow {
                 // Roll back selectedWindow to match the displayed data and surface the failed window for retry.

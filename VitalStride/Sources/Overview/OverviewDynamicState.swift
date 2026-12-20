@@ -14,6 +14,7 @@ final class OverviewDynamicState {
     private(set) var layoutState: OverviewLayoutState = .loading
     private(set) var isRefreshing = false
     private(set) var loadGeneration: UInt64 = 0
+    private(set) var revocationGeneration: UInt64 = 0
     private(set) var pendingResponse: AIAnalysisResponse?
     private(set) var refreshErrorType: String?
     private(set) var recentMuscleGroupCounts: [MuscleGroup: Int] = [:]
@@ -32,6 +33,7 @@ final class OverviewDynamicState {
     func loadInitial(container: ModelContainer, snapshot: HealthSnapshotData, workouts: [Workout]) async {
         loadGeneration &+= 1
         let generation = loadGeneration
+        let capturedRevocationGeneration = revocationGeneration
         activeContainer = container
         isRefreshing = false
         isBackgroundRefreshing = false
@@ -63,7 +65,8 @@ final class OverviewDynamicState {
             container: container,
             snapshot: snapshot,
             workouts: workouts,
-            generation: generation
+            generation: generation,
+            revocationGeneration: capturedRevocationGeneration
         )
     }
 
@@ -71,6 +74,7 @@ final class OverviewDynamicState {
         guard !isRefreshing else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
+        let capturedRevocationGeneration = revocationGeneration
         activeContainer = container
         isRefreshing = true
         isBackgroundRefreshing = false
@@ -93,11 +97,12 @@ final class OverviewDynamicState {
             let provider = RouterBackedProvider(router: router, kind: AICallSite.overviewInsights.kind)
             let service = AIAnalysisService(modelContainer: container, provider: provider)
             let response = try await service.generateInsights(context: context, forceRefresh: true, skipCache: true)
-            guard !Task.isCancelled, generation == loadGeneration else {
-                deleteInsightsCache(container: container)
-                return
-            }
-            writeInsightsCache(response: response, container: container)
+            guard commitFetchedResponse(
+                response,
+                container: container,
+                expectedGeneration: generation,
+                expectedRevocationGeneration: capturedRevocationGeneration
+            ) else { return }
 
             let elapsed = ContinuousClock.now - start
             let ms = elapsed.components.seconds * 1000
@@ -140,6 +145,7 @@ final class OverviewDynamicState {
 
     func resetForAuthorizationRevoked(container: ModelContainer? = nil) {
         loadGeneration &+= 1
+        revocationGeneration &+= 1
         isRefreshing = false
         isBackgroundRefreshing = false
         layoutState = .loading
@@ -149,6 +155,23 @@ final class OverviewDynamicState {
         if let targetContainer = container ?? activeContainer {
             deleteInsightsCache(container: targetContainer)
         }
+    }
+
+    @discardableResult
+    func commitFetchedResponse(
+        _ response: AIAnalysisResponse,
+        container: ModelContainer,
+        expectedGeneration: UInt64,
+        expectedRevocationGeneration: UInt64
+    ) -> Bool {
+        guard !Task.isCancelled, expectedGeneration == loadGeneration else {
+            if expectedRevocationGeneration != revocationGeneration {
+                deleteInsightsCache(container: container)
+            }
+            return false
+        }
+        writeInsightsCache(response: response, container: container)
+        return true
     }
 
     func applyBackgroundRefreshResult(_ response: AIAnalysisResponse, container: ModelContainer) {
@@ -177,7 +200,8 @@ final class OverviewDynamicState {
         container: ModelContainer,
         snapshot: HealthSnapshotData,
         workouts: [Workout],
-        generation: UInt64
+        generation: UInt64,
+        revocationGeneration capturedRevocationGeneration: UInt64
     ) async {
         layoutState = .fallback
 
@@ -190,12 +214,13 @@ final class OverviewDynamicState {
             let router = AIRouterFactory.makeDefault(zhipuAPIKey: apiKey, signalSink: signalStore)
             let provider = RouterBackedProvider(router: router, kind: AICallSite.overviewInsights.kind)
             let service = AIAnalysisService(modelContainer: container, provider: provider)
-            let response = try await service.generateInsights(context: context, skipCache: true)
-            guard !Task.isCancelled, generation == loadGeneration else {
-                deleteInsightsCache(container: container)
-                return
-            }
-            writeInsightsCache(response: response, container: container)
+            let response = try await service.generateInsights(context: context, forceRefresh: true, skipCache: true)
+            guard commitFetchedResponse(
+                response,
+                container: container,
+                expectedGeneration: generation,
+                expectedRevocationGeneration: capturedRevocationGeneration
+            ) else { return }
 
             let elapsed = ContinuousClock.now - start
             let ms = elapsed.components.seconds * 1000

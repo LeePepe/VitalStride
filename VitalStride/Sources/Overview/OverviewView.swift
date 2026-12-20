@@ -71,22 +71,22 @@ struct OverviewView: View {
             .navigationTitle(String(localized: "overview_title", defaultValue: "概览"))
             .refreshable {
                 await snapshotState.load(cache: healthDataCache, service: healthKitService, forceRefresh: true)
-                guard snapshotState.isAuthorized || hasWorkoutData else {
+                if !snapshotState.isAuthorized {
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
-                    holisticState.markEmpty()
                     sleepOverviewState.resetForAuthorizationRevoked()
-                    return
-                }
-                if snapshotState.isAuthorized {
+                    if !hasWorkoutData {
+                        holisticState.markEmpty()
+                        return
+                    }
+                } else {
                     await sleepOverviewState.load(
                         cache: healthDataCache,
                         service: healthKitService,
                         window: .sevenDays,
                         forceRefresh: true
                     )
-                } else {
-                    sleepOverviewState.resetForAuthorizationRevoked()
                 }
+                guard snapshotState.isAuthorized || hasWorkoutData else { return }
                 let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
                 await holisticState.load(
                     cache: healthDataCache,

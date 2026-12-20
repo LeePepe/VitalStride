@@ -625,6 +625,31 @@ struct SleepAnalyticsStateTests {
     }
 
     @MainActor
+    @Test("Foreground revalidation failure preserves newly selected window as retry target")
+    func foregroundRevalidationFailurePreservesNewWindowForRetry() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            try? await Task.sleep(for: .milliseconds(35))
+            throw SleepTestFailure.simulatedError
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        let revalidationTask = Task {
+            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        await state.load(cache: cache, window: .ninetyDays, asOf: asOf, calendar: calendar)
+        await revalidationTask.value
+
+        #expect(state.loadState == .error)
+        #expect(state.selectedWindow == .ninetyDays)
+        #expect(state.failedWindow == .ninetyDays)
+    }
+
+    @MainActor
     @Test("HealthSnapshotState does not set isAuthorized early if cancelled mid-probe")
     func healthSnapshotStateDoesNotPrematurelyAuthorizeWhenCancelled() async {
         let mockStore = MockHealthStore()
@@ -728,6 +753,74 @@ struct SleepAnalyticsStateTests {
         } else {
             Issue.record("Expected layoutState to remain .loading after stale background refresh")
         }
+    }
+
+    @MainActor
+    @Test("OverviewDynamicState preserves newer refresh cache on supersession and only deletes cache on revocation")
+    func overviewDynamicStateDistinguishesSupersessionFromRevocation() async throws {
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
+        let container = try ModelContainer(for: OverviewInsightCache.self, configurations: config)
+        let dynamicState = OverviewDynamicState()
+        let staleGeneration = dynamicState.loadGeneration
+        let initialRevocationGeneration = dynamicState.revocationGeneration
+
+        // Simulate a newer legitimate load superseding staleGeneration without revocation.
+        let emptySnapshot = HealthSnapshotData(
+            todaySteps: nil,
+            averageBPM: nil,
+            restingBPM: nil,
+            lastNightSleep: nil,
+            latestWeight: nil
+        )
+        await dynamicState.loadInitial(container: container, snapshot: emptySnapshot, workouts: [])
+        let newerGeneration = dynamicState.loadGeneration
+        #expect(newerGeneration != staleGeneration)
+        #expect(dynamicState.revocationGeneration == initialRevocationGeneration)
+
+        let newerResponse = AIAnalysisResponse(
+            headline: nil,
+            insights: [
+                OverviewInsight(key: "n1", cardType: "metric", cardSize: "medium", title: "New 1", content: "Fresh 1"),
+                OverviewInsight(key: "n2", cardType: "metric", cardSize: "medium", title: "New 2", content: "Fresh 2"),
+                OverviewInsight(key: "n3", cardType: "metric", cardSize: "medium", title: "New 3", content: "Fresh 3")
+            ]
+        )
+        let newerCommitted = dynamicState.commitFetchedResponse(
+            newerResponse,
+            container: container,
+            expectedGeneration: newerGeneration,
+            expectedRevocationGeneration: initialRevocationGeneration
+        )
+        #expect(newerCommitted == true)
+
+        // Late arrival from staleGeneration (same revocationGeneration) must NOT wipe newer cache.
+        let staleResponse = AIAnalysisResponse(
+            headline: nil,
+            insights: [
+                OverviewInsight(key: "s1", cardType: "metric", cardSize: "medium", title: "Stale 1", content: "Old 1")
+            ]
+        )
+        let staleCommitted = dynamicState.commitFetchedResponse(
+            staleResponse,
+            container: container,
+            expectedGeneration: staleGeneration,
+            expectedRevocationGeneration: initialRevocationGeneration
+        )
+        #expect(staleCommitted == false)
+        let afterSupersession = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(afterSupersession.count == 1)
+
+        // Now trigger revocation; late arrival with prior revocationGeneration must delete cache.
+        dynamicState.resetForAuthorizationRevoked()
+        let revokedCommitted = dynamicState.commitFetchedResponse(
+            staleResponse,
+            container: container,
+            expectedGeneration: newerGeneration,
+            expectedRevocationGeneration: initialRevocationGeneration
+        )
+        #expect(revokedCommitted == false)
+        let afterRevocation = try ModelContext(container).fetch(FetchDescriptor<OverviewInsightCache>())
+        #expect(afterRevocation.isEmpty)
     }
 
     @MainActor
