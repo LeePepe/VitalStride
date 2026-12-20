@@ -396,4 +396,131 @@ struct HeartAnalyticsStateTests {
         #expect(detailSource.contains("HeartLocalNarrativeBuilder"))
         #expect(detailSource.contains("PlatformHealthDetailActionButton"))
     }
+
+    @Test("Indeterminate probe error keeps L2 hydration unverified and never false-purges")
+    @MainActor
+    func indeterminateProbeKeepsL2BlockedWithoutFalsePurge() async throws {
+        let suiteName = "com.vitalstride.tests.indeterminate.\(UUID().uuidString)"
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        struct ThrowingProbe: SampleExistenceProbing {
+            struct ProbeFailure: Error {}
+            func hasSamples(for sampleType: HealthSampleType, onLocalDay dayStart: Date, calendar: Calendar) async throws -> Bool {
+                throw ProbeFailure()
+            }
+        }
+
+        let calendar = Self.makeCalendar()
+        let now = Self.makeDate(year: 2026, month: 7, day: 15, hour: 12, calendar: calendar)
+        let provider = RecordingHeartDataProvider()
+        let cache = HealthDataCache(
+            dataProvider: provider,
+            sampleExistenceProber: ThrowingProbe(),
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "indeterminate",
+            requireHydrationVerification: true
+        )
+        await cache.recordObservedDay(now, for: .heartRateVariabilitySDNN, calendar: calendar)
+
+        let coordinator = HealthRevocationCoordinator()
+        let probeResult = await coordinator.probeObservedDay(
+            for: .heartRateVariabilitySDNN,
+            observedDayStart: now,
+            cache: cache,
+            calendar: calendar
+        )
+        #expect(probeResult == .failed)
+        #expect(coordinator.revocationEpoch == 0)
+        #expect(await cache.isHydrationVerified == false)
+
+        // HeartAnalyticsState must never bypass HealthRevocationCoordinator to set hydrationVerified = true.
+        let state = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: false)
+        await state.load(
+            cache: cache,
+            service: nil,
+            coordinator: coordinator,
+            window: .sevenDays,
+            asOf: now,
+            calendar: calendar
+        )
+        #expect(await cache.isHydrationVerified == false)
+    }
+
+    @Test("Detail mode supports HR-only local days without HRV or RHR")
+    @MainActor
+    func detailModeSupportsHROnlyLocalDay() async {
+        let calendar = Self.makeCalendar()
+        let now = Self.makeDate(year: 2026, month: 7, day: 15, hour: 15, calendar: calendar)
+        let provider = RecordingHeartDataProvider(pointsByType: [
+            .heartRate: [
+                Self.makePoint(
+                    type: .heartRate,
+                    date: Self.makeDate(year: 2026, month: 7, day: 15, hour: 8, calendar: calendar),
+                    value: 58,
+                    unit: "count/min"
+                ),
+                Self.makePoint(
+                    type: .heartRate,
+                    date: Self.makeDate(year: 2026, month: 7, day: 15, hour: 12, calendar: calendar),
+                    value: 110,
+                    unit: "count/min"
+                )
+            ]
+        ])
+
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: false)
+        await state.load(
+            cache: cache,
+            service: nil,
+            coordinator: nil,
+            window: .sevenDays,
+            asOf: now,
+            calendar: calendar
+        )
+
+        #expect(state.windowAnalytics != nil)
+        #expect(state.selectedDay != nil)
+        #expect(state.selectedDay?.hrvSDNN == nil)
+        #expect(state.selectedDay?.restingHeartRate == nil)
+        #expect(state.selectedDayHeartRate?.minHeartRate == 58)
+        #expect(state.selectedDayHeartRate?.maxHeartRate == 110)
+        #expect(state.canStepToPreviousDay == true)
+    }
+
+    @Test("Overview SleepAnalyticsState skips raw heartRate and HRV fetches")
+    @MainActor
+    func overviewSleepStateSkipsHeartRateAndHRV() async {
+        let calendar = Self.makeCalendar()
+        let now = Self.makeDate(year: 2026, month: 7, day: 15, hour: 10, calendar: calendar)
+        let provider = RecordingHeartDataProvider(pointsByType: [
+            .sleepAnalysis: [
+                HealthDataPoint(
+                    id: UUID(),
+                    sampleType: .sleepAnalysis,
+                    startDate: Self.makeDate(year: 2026, month: 7, day: 14, hour: 23, calendar: calendar),
+                    endDate: Self.makeDate(year: 2026, month: 7, day: 15, hour: 7, calendar: calendar),
+                    value: 8 * 3600,
+                    unit: "s",
+                    sleepStage: .asleepCore,
+                    sourceName: "Apple Watch"
+                )
+            ]
+        ])
+        let cache = HealthDataCache(dataProvider: provider)
+        let sleepOverview = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+        await sleepOverview.load(
+            cache: cache,
+            service: nil,
+            coordinator: nil,
+            window: .sevenDays,
+            asOf: now,
+            calendar: calendar
+        )
+
+        let requested = await provider.fetchedTypes()
+        #expect(requested.contains(.sleepAnalysis))
+        #expect(!requested.contains(.heartRate))
+        #expect(!requested.contains(.heartRateVariabilitySDNN))
+    }
 }

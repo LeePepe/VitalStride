@@ -2508,4 +2508,89 @@ struct HealthDataCachePurgeEpochTests {
         #expect(await cache.cachedTypes().isEmpty)
         #expect(persistence.upsertCallCount == 0)
     }
+
+    @Test("purgeAllReturningSuccess fences and drains in-flight L2 writes before clearing purgePending")
+    func purgeFencesInFlightPersistenceWrites() async throws {
+        let suiteName = "com.vitalstride.tests.fence.\(UUID().uuidString)"
+        UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        defer { UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName) }
+
+        actor SlowUpsertPersistence: HealthCachePersisting {
+            private var upsertStartedContinuation: CheckedContinuation<Void, Never>?
+            private var upsertReleaseContinuation: CheckedContinuation<Void, Never>?
+            private var hasStarted = false
+            private(set) var storedCount = 0
+            private(set) var upsertFinishedBeforeDelete = false
+            private var upsertCompleted = false
+
+            func waitUntilUpsertStarted() async {
+                if hasStarted { return }
+                await withCheckedContinuation { continuation in
+                    upsertStartedContinuation = continuation
+                }
+            }
+
+            func releaseUpsert() {
+                upsertReleaseContinuation?.resume()
+                upsertReleaseContinuation = nil
+            }
+
+            func loadAll() async throws -> [PersistedCacheEntry] { [] }
+            func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+
+            func upsert(_ entry: PersistedCacheEntry) async throws {
+                hasStarted = true
+                upsertStartedContinuation?.resume()
+                upsertStartedContinuation = nil
+                await withCheckedContinuation { continuation in
+                    upsertReleaseContinuation = continuation
+                }
+                storedCount += 1
+                upsertCompleted = true
+            }
+
+            func deleteAll() async throws {
+                if upsertCompleted {
+                    upsertFinishedBeforeDelete = true
+                }
+                storedCount = 0
+            }
+
+            func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+            func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+            func deleteAvailableTypes() async throws {}
+        }
+
+        let now = Date()
+        let provider = MockHealthDataProvider()
+        provider.fetchResults[.heartRateVariabilitySDNN] = HealthFetchResult(
+            dataPoints: [makeDataPoint(.heartRateVariabilitySDNN, date: now.addingTimeInterval(-300), value: 65)],
+            deletedObjectIDs: []
+        )
+        let slowPersistence = SlowUpsertPersistence()
+        let cache = HealthDataCache(
+            dataProvider: provider,
+            persistence: slowPersistence,
+            stateDefaults: try #require(UserDefaults(suiteName: suiteName)),
+            stateKeyPrefix: "fence-writes"
+        )
+
+        _ = try await cache.data(
+            for: .heartRateVariabilitySDNN,
+            in: DateInterval(start: now.addingTimeInterval(-3600), end: now)
+        )
+        await slowPersistence.waitUntilUpsertStarted()
+
+        let purgeTask = Task {
+            await cache.purgeAllReturningSuccess()
+        }
+        try await Task.sleep(for: .milliseconds(30))
+        await slowPersistence.releaseUpsert()
+        let purged = await purgeTask.value
+
+        #expect(purged == true)
+        #expect(await slowPersistence.storedCount == 0)
+        #expect(await slowPersistence.upsertFinishedBeforeDelete == true)
+        #expect(await cache.isPersistencePurgePending == false)
+    }
 }

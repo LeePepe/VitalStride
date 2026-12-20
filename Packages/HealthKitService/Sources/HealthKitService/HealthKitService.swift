@@ -762,7 +762,8 @@ public final class HealthKitService: Sendable {
                     deletedObjectIDs: [],
                     source: source,
                     coverage: nil,
-                    checkpoint: nil
+                    checkpoint: nil,
+                    purgeEpoch: capturedEpoch
                 )
             }
 
@@ -789,7 +790,8 @@ public final class HealthKitService: Sendable {
                 deletedObjectIDs: deletedObjectIDs,
                 source: source,
                 coverage: source == .explicitRangeSnapshot || source == .baselineSnapshot ? effectiveCoverage : nil,
-                checkpoint: checkpoint
+                checkpoint: checkpoint,
+                purgeEpoch: capturedEpoch
             )
         } catch {
             logWorkoutQuery(count: 0, start: start, isFirstSync: false, error: error)
@@ -805,8 +807,9 @@ public final class HealthKitService: Sendable {
         else {
             return
         }
-        let capturedEpoch = currentPurgeEpoch
-        acceptWorkoutCheckpoint(checkpoint, expectedEpoch: capturedEpoch)
+        let expectedEpoch = prepared.purgeEpoch ?? currentPurgeEpoch
+        guard currentPurgeEpoch == expectedEpoch else { return }
+        acceptWorkoutCheckpoint(checkpoint, expectedEpoch: expectedEpoch)
     }
 
     func rejectPreparedWorkoutFetch(_ prepared: PreparedWorkoutFetch) {

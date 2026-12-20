@@ -304,6 +304,40 @@ struct AuthorizationRevocationHandlerTests {
         #expect(evaluation?.matchedInside == true)
         #expect(evaluation?.matchedOutside == false)
     }
+
+    @Test("acceptPreparedWorkoutFetch discards stale checkpoint from pre-revocation purgeEpoch")
+    func acceptPreparedWorkoutFetchDiscardsStaleEpochCheckpoint() throws {
+        let defaultsSuite = "com.vitalstride.tests.workout.epoch.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: defaultsSuite))
+        defer { defaults.removePersistentDomain(forName: defaultsSuite) }
+
+        let anchorStore = HealthKitAnchorStore(defaults: defaults)
+        let service = HealthKitService(
+            healthStore: ProbeSpyHealthStore(returnSample: true),
+            anchorStore: anchorStore,
+            deviceIdentifier: "test-workout-epoch"
+        )
+
+        let preRevocationEpoch = service.currentPurgeEpoch
+        let staleCheckpoint = WorkoutAnchorCheckpoint(
+            source: .baselineSnapshot,
+            anchor: HKQueryAnchor(fromValue: 42)
+        )
+        let stalePrepared = PreparedWorkoutFetch(
+            workouts: [],
+            deletedObjectIDs: [],
+            source: .baselineSnapshot,
+            coverage: nil,
+            checkpoint: staleCheckpoint,
+            purgeEpoch: preRevocationEpoch
+        )
+
+        // Simulate revocation advancing purgeEpoch before the prepared workout fetch is accepted.
+        service.clearAllAnchors()
+        service.acceptPreparedWorkoutFetch(stalePrepared)
+
+        #expect(anchorStore.workoutAnchor(for: "test-workout-epoch") == nil)
+    }
 }
 
 private actor GatedAnchoredHealthStore: HealthStoreProviding {

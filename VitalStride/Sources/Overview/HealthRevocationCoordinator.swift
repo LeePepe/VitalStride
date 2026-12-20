@@ -12,6 +12,24 @@ final class HealthRevocationCoordinator {
     typealias CleanupToken = UUID
     typealias CleanupHandler = @MainActor (_ persistencePurgeSucceeded: Bool) async -> Void
 
+    /// Three-state verification result distinguishing confirmed access, confirmed revocation,
+    /// and indeterminate outcomes (transient errors, cancellation, or incomplete verification).
+    enum VerificationOutcome: Equatable, Sendable {
+        case verified
+        case revoked
+        case indeterminate
+    }
+
+    /// Typed probe result preventing transient errors, task cancellations, or incomparable
+    /// empty short windows from ever triggering a false revocation purge.
+    enum SampleProbeResult: Equatable, Sendable {
+        case observed
+        case comparableEmpty
+        case incomparableEmpty
+        case failed
+        case cancelled
+    }
+
     private(set) var revocationEpoch: UInt64 = 0
     private(set) var isVerificationComplete = false
     private(set) var isRevocationInFlight = false
@@ -85,6 +103,10 @@ final class HealthRevocationCoordinator {
     /// Cold-start gate: verifies HealthKit authorization and previously observed sample
     /// types before permitting `HealthDataCache.hydrate` or cache reads to expose L2 data.
     ///
+    /// `HealthRevocationCoordinator` is the sole authority allowed to flip
+    /// `cache.setHydrationVerified(true)`. Only `.verified` opens L2 cache exposure;
+    /// `.indeterminate` (transient error / cancellation) neither purges nor exposes L2.
+    ///
     /// - If a prior purge failed across process restarts (`isPersistencePurgePending`),
     ///   retries purge first and keeps L2 blocked until confirmed deleted.
     /// - Uses DST-safe single-day `limit = 1` probes for raw `.heartRate` and comparable
@@ -117,31 +139,21 @@ final class HealthRevocationCoordinator {
                 }
             }
 
-            do {
-                let status = try await service.authorizationStatus()
-                guard !Task.isCancelled else { return false }
-                if status != .unnecessary {
-                    _ = await self.triggerRevocation(
-                        cache: cache,
-                        service: service,
-                        reason: "launch_status_not_unnecessary"
-                    )
-                    self.isVerificationComplete = true
-                    return false
-                }
-            } catch {
-                self.logger.error("launch_auth_check_error reason=\(error.localizedDescription)")
-                return false
-            }
-
-            let comparableDisappearance = await self.detectComparableDisappearance(
+            let outcome = await self.verifyComparableAccess(
                 cache: cache,
                 service: service,
+                types: nil,
                 calendar: calendar
             )
             guard !Task.isCancelled else { return false }
 
-            if comparableDisappearance {
+            switch outcome {
+            case .verified:
+                await cache.setHydrationVerified(true)
+                await cache.hydrate(types: hydrateTypes)
+                self.isVerificationComplete = true
+                return true
+            case .revoked:
                 _ = await self.triggerRevocation(
                     cache: cache,
                     service: service,
@@ -149,12 +161,11 @@ final class HealthRevocationCoordinator {
                 )
                 self.isVerificationComplete = true
                 return false
+            case .indeterminate:
+                await cache.setHydrationVerified(false)
+                self.isVerificationComplete = false
+                return false
             }
-
-            await cache.setHydrationVerified(true)
-            await cache.hydrate(types: hydrateTypes)
-            self.isVerificationComplete = true
-            return true
         }
 
         activeColdStartTask = task
@@ -163,16 +174,29 @@ final class HealthRevocationCoordinator {
         return verified
     }
 
-    /// Privacy-conservative comparable disappearance policy:
-    /// Checks only sample types that have previously been observed on a recorded local day.
-    /// Returns `true` only when a previously observed sample type now returns zero samples
-    /// on its exact previously observed local calendar day without error or cancellation.
-    func detectComparableDisappearance(
+    /// Re-verifies authorization and all previously recorded comparable observation days
+    /// (including DST-safe single-day `limit = 1` probes for raw `.heartRate`).
+    /// Only returns `.verified` when every candidate probe completes cleanly without
+    /// disappearance, error, or cancellation.
+    func verifyComparableAccess(
         cache: HealthDataCache,
         service: HealthKitService,
         types: Set<HealthSampleType>? = nil,
         calendar: Calendar = .current
-    ) async -> Bool {
+    ) async -> VerificationOutcome {
+        do {
+            let status = try await service.authorizationStatus()
+            guard !Task.isCancelled else { return .indeterminate }
+            if status != .unnecessary {
+                return .revoked
+            }
+        } catch is CancellationError {
+            return .indeterminate
+        } catch {
+            logger.error("comparable_auth_check_error reason=\(error.localizedDescription)")
+            return .indeterminate
+        }
+
         let observedDays = await cache.allObservedDays()
         let candidates: [(HealthSampleType, Date)]
         if let types {
@@ -180,28 +204,90 @@ final class HealthRevocationCoordinator {
         } else {
             candidates = Array(observedDays)
         }
-        guard !candidates.isEmpty else { return false }
+        guard !candidates.isEmpty else { return .verified }
 
         for (sampleType, observedDayStart) in candidates {
-            guard !Task.isCancelled else { return false }
-            do {
-                let stillExists = try await cache.hasSamples(
-                    for: sampleType,
-                    onLocalDay: observedDayStart,
-                    calendar: calendar
-                )
-                if !stillExists {
-                    logger.info("comparable_disappearance_detected type=\(sampleType.rawValue)")
-                    return true
-                }
-            } catch is CancellationError {
-                return false
-            } catch {
-                logger.error("comparable_probe_error type=\(sampleType.rawValue)")
-                return false
+            let probe = await probeObservedDay(
+                for: sampleType,
+                observedDayStart: observedDayStart,
+                cache: cache,
+                calendar: calendar
+            )
+            switch probe {
+            case .observed:
+                continue
+            case .comparableEmpty:
+                logger.info("comparable_disappearance_detected type=\(sampleType.rawValue)")
+                return .revoked
+            case .incomparableEmpty:
+                continue
+            case .failed, .cancelled:
+                return .indeterminate
             }
         }
-        return false
+        return .verified
+    }
+
+    /// Probes a single previously recorded local calendar day using the DST-safe `limit = 1`
+    /// existence query. Distinguishes `.observed`, `.comparableEmpty`, `.failed`, `.cancelled`.
+    func probeObservedDay(
+        for sampleType: HealthSampleType,
+        observedDayStart: Date,
+        cache: HealthDataCache,
+        calendar: Calendar = .current
+    ) async -> SampleProbeResult {
+        guard !Task.isCancelled else { return .cancelled }
+        do {
+            let stillExists = try await cache.hasSamples(
+                for: sampleType,
+                onLocalDay: observedDayStart,
+                calendar: calendar
+            )
+            guard !Task.isCancelled else { return .cancelled }
+            return stillExists ? .observed : .comparableEmpty
+        } catch is CancellationError {
+            return .cancelled
+        } catch {
+            logger.error("comparable_probe_error type=\(sampleType.rawValue)")
+            return .failed
+        }
+    }
+
+    /// Privacy-conservative comparable disappearance policy:
+    /// Returns `true` only when `verifyComparableAccess` confirms `.revoked`.
+    func detectComparableDisappearance(
+        cache: HealthDataCache,
+        service: HealthKitService,
+        types: Set<HealthSampleType>? = nil,
+        calendar: Calendar = .current
+    ) async -> Bool {
+        await verifyComparableAccess(
+            cache: cache,
+            service: service,
+            types: types,
+            calendar: calendar
+        ) == .revoked
+    }
+
+    /// Classifies a completed fresh fetch result against previously recorded non-numeric
+    /// observed-day metadata.
+    func classifyFreshFetchResult(
+        for sampleType: HealthSampleType,
+        freshPoints: [HealthDataPoint],
+        queriedInterval: DateInterval,
+        cache: HealthDataCache,
+        calendar: Calendar = .current
+    ) async -> SampleProbeResult {
+        if !freshPoints.isEmpty {
+            return .observed
+        }
+        guard let lastObservedDay = await cache.lastObservedDay(for: sampleType) else {
+            return .incomparableEmpty
+        }
+        let observedStart = calendar.startOfDay(for: lastObservedDay)
+        let observedEnd = calendar.date(byAdding: .day, value: 1, to: observedStart) ?? observedStart
+        let overlaps = observedStart < queriedInterval.end && observedEnd > queriedInterval.start
+        return overlaps ? .comparableEmpty : .incomparableEmpty
     }
 
     /// Evaluates whether fresh HealthKit results for a given sample type represent a
@@ -213,17 +299,19 @@ final class HealthRevocationCoordinator {
         cache: HealthDataCache,
         calendar: Calendar = .current
     ) async -> Bool {
-        guard freshPoints.isEmpty else { return false }
-        guard let lastObservedDay = await cache.lastObservedDay(for: sampleType) else {
-            return false
-        }
-        let observedStart = calendar.startOfDay(for: lastObservedDay)
-        let observedEnd = calendar.date(byAdding: .day, value: 1, to: observedStart) ?? observedStart
-        return observedStart < queriedInterval.end && observedEnd > queriedInterval.start
+        await classifyFreshFetchResult(
+            for: sampleType,
+            freshPoints: freshPoints,
+            queriedInterval: queriedInterval,
+            cache: cache,
+            calendar: calendar
+        ) == .comparableEmpty
     }
 
     /// Verifies read access for `DataView` through the single serial coordinator rather than
-    /// ad-hoc cache purges. Does not purge on transient errors.
+    /// ad-hoc cache purges. Does not purge on transient errors, cancellation, or indeterminate
+    /// probes, and never opens L2 hydration verification unless full comparable verification
+    /// succeeds (`.verified`).
     func verifyDataViewAccess(
         cache: HealthDataCache,
         service: HealthKitService,
@@ -241,52 +329,43 @@ final class HealthRevocationCoordinator {
             }
         }
 
-        do {
-            let status = try await service.authorizationStatus()
-            if status == .shouldRequest {
-                _ = await triggerRevocation(
-                    cache: cache,
-                    service: service,
-                    reason: "dataview_status_should_request"
-                )
-                return false
-            }
-
-            let disappeared = await detectComparableDisappearance(
+        let outcome = await verifyComparableAccess(
+            cache: cache,
+            service: service,
+            types: nil,
+            calendar: calendar
+        )
+        switch outcome {
+        case .revoked:
+            _ = await triggerRevocation(
                 cache: cache,
                 service: service,
-                types: probeScope,
-                calendar: calendar
+                reason: "dataview_comparable_disappearance"
             )
-            if disappeared {
-                _ = await triggerRevocation(
-                    cache: cache,
-                    service: service,
-                    reason: "dataview_comparable_disappearance"
-                )
-                return false
-            }
-
+            return false
+        case .indeterminate:
+            await cache.setHydrationVerified(false)
+            isVerificationComplete = false
+            return false
+        case .verified:
             let cachedTypes = await cache.cachedTypes()
             let accessProbeTypes = cachedTypes.isEmpty ? probeScope : cachedTypes
             let hasAccess = await service.probeReadAccess(for: accessProbeTypes)
-            if !hasAccess {
-                _ = await triggerRevocation(
-                    cache: cache,
-                    service: service,
-                    reason: "dataview_probe_denied"
-                )
+            guard !Task.isCancelled else {
+                await cache.setHydrationVerified(false)
+                isVerificationComplete = false
                 return false
             }
-
+            if !hasAccess {
+                // Do not purge on probe failure alone because `probeReadAccess` returns `false`
+                // on transient query errors; keep L2 unverified and require re-verification.
+                await cache.setHydrationVerified(false)
+                isVerificationComplete = false
+                return false
+            }
             await cache.setHydrationVerified(true)
             isVerificationComplete = true
             return true
-        } catch is CancellationError {
-            return false
-        } catch {
-            logger.error("dataview_auth_check_error reason=\(error.localizedDescription)")
-            return false
         }
     }
 }

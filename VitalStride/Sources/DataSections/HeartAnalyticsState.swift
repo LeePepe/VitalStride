@@ -89,15 +89,46 @@ final class HeartAnalyticsState {
         windowAnalytics?.calendarDays.compactMap(\.day) ?? []
     }
 
+    /// All calendar local days in the active window (inclusive of HR-only or empty days),
+    /// allowing users to step to and inspect any day in the window independently of HRV/RHR.
+    var selectableCalendarDates: [Date] {
+        windowAnalytics?.calendarDays.map(\.dayDate) ?? []
+    }
+
     var selectedDay: HeartDayAnalytics? {
         guard let analytics = windowAnalytics else { return nil }
-        if let selectedDayDate,
-           let matched = analytics.calendarDays.compactMap(\.day).first(where: { $0.dayDate == selectedDayDate }) {
-            return matched
+        if let selectedDayDate {
+            if let matched = analytics.calendarDays.compactMap(\.day).first(where: { $0.dayDate == selectedDayDate }) {
+                return matched
+            }
+            if analytics.calendarDays.contains(where: { $0.dayDate == selectedDayDate }) {
+                return HeartDayAnalytics(
+                    dayDate: selectedDayDate,
+                    hrvSDNN: nil,
+                    restingHeartRate: nil,
+                    minHeartRate: selectedDayHeartRate?.dayDate == selectedDayDate ? selectedDayHeartRate?.minHeartRate : nil,
+                    avgHeartRate: selectedDayHeartRate?.dayDate == selectedDayDate ? selectedDayHeartRate?.avgHeartRate : nil,
+                    maxHeartRate: selectedDayHeartRate?.dayDate == selectedDayDate ? selectedDayHeartRate?.maxHeartRate : nil,
+                    vo2Max: nil,
+                    hrvCorridorStatus: .missing,
+                    rhrElevatedAboveBaseline: false
+                )
+            }
         }
         return analytics.latestObservedHRVDay
             ?? analytics.latestObservedRHRDay
             ?? analytics.calendarDays.compactMap(\.day).last
+            ?? HeartDayAnalytics(
+                dayDate: analytics.todaySlot.dayDate,
+                hrvSDNN: nil,
+                restingHeartRate: nil,
+                minHeartRate: selectedDayHeartRate?.dayDate == analytics.todaySlot.dayDate ? selectedDayHeartRate?.minHeartRate : nil,
+                avgHeartRate: selectedDayHeartRate?.dayDate == analytics.todaySlot.dayDate ? selectedDayHeartRate?.avgHeartRate : nil,
+                maxHeartRate: selectedDayHeartRate?.dayDate == analytics.todaySlot.dayDate ? selectedDayHeartRate?.maxHeartRate : nil,
+                vo2Max: nil,
+                hrvCorridorStatus: .missing,
+                rhrElevatedAboveBaseline: false
+            )
     }
 
     var canStepToPreviousDay: Bool {
@@ -107,41 +138,41 @@ final class HeartAnalyticsState {
 
     var canStepToNextDay: Bool {
         guard let index = selectedDayIndex else { return false }
-        return index + 1 < observedDays.count
+        return index + 1 < selectableCalendarDates.count
     }
 
     private var selectedDayIndex: Int? {
-        guard let current = selectedDay else { return nil }
-        return observedDays.firstIndex(where: { $0.dayDate == current.dayDate })
+        guard let currentDate = selectedDayDate ?? selectedDay?.dayDate else { return nil }
+        return selectableCalendarDates.firstIndex(where: { $0 == currentDate })
     }
 
     func stepToPreviousDay() -> Date? {
         guard let index = selectedDayIndex, index > 0 else { return nil }
-        let target = observedDays[index - 1].dayDate
+        let target = selectableCalendarDates[index - 1]
         selectedDayDate = target
         return target
     }
 
     func stepToNextDay() -> Date? {
-        guard let index = selectedDayIndex, index + 1 < observedDays.count else { return nil }
-        let target = observedDays[index + 1].dayDate
+        guard let index = selectedDayIndex, index + 1 < selectableCalendarDates.count else { return nil }
+        let target = selectableCalendarDates[index + 1]
         selectedDayDate = target
         return target
     }
 
     func selectDay(near date: Date, calendar: Calendar = .current) -> Date? {
-        let days = observedDays
-        guard !days.isEmpty else { return nil }
+        let dates = selectableCalendarDates
+        guard !dates.isEmpty else { return nil }
         let targetDay = calendar.startOfDay(for: date)
-        if let exact = days.first(where: { calendar.isDate($0.dayDate, inSameDayAs: targetDay) }) {
-            selectedDayDate = exact.dayDate
-            return exact.dayDate
+        if let exact = dates.first(where: { calendar.isDate($0, inSameDayAs: targetDay) }) {
+            selectedDayDate = exact
+            return exact
         }
-        if let nearest = days.min(by: {
-            abs($0.dayDate.timeIntervalSince(targetDay)) < abs($1.dayDate.timeIntervalSince(targetDay))
+        if let nearest = dates.min(by: {
+            abs($0.timeIntervalSince(targetDay)) < abs($1.timeIntervalSince(targetDay))
         }) {
-            selectedDayDate = nearest.dayDate
-            return nearest.dayDate
+            selectedDayDate = nearest
+            return nearest
         }
         return nil
     }
@@ -235,7 +266,7 @@ final class HeartAnalyticsState {
         selectedWindow = activeWindow
         windowGeneration &+= 1
         let capturedWindowGen = windowGeneration
-        let capturedRevocationEpoch = revocationEpoch
+        let capturedRevocationEpoch = currentEffectiveRevocationEpoch(coordinator: coordinator)
         failedWindow = nil
 
         let hasPopulatedData = loadState.windowAnalytics != nil
@@ -246,9 +277,11 @@ final class HeartAnalyticsState {
         let hydrationUnverified = !(await cache.isHydrationVerified)
         let purgePending = await cache.isPersistencePurgePending
 
-        guard !Task.isCancelled,
-              capturedWindowGen == windowGeneration,
-              capturedRevocationEpoch == revocationEpoch else {
+        guard isWindowLoadCurrent(
+            capturedWindowGen: capturedWindowGen,
+            capturedRevocationEpoch: capturedRevocationEpoch,
+            coordinator: coordinator
+        ) else {
             return
         }
 
@@ -271,6 +304,13 @@ final class HeartAnalyticsState {
                 if !purged {
                     return
                 }
+            }
+            guard isWindowLoadCurrent(
+                capturedWindowGen: capturedWindowGen,
+                capturedRevocationEpoch: capturedRevocationEpoch,
+                coordinator: coordinator
+            ) else {
+                return
             }
         }
 
@@ -296,9 +336,11 @@ final class HeartAnalyticsState {
         if let service {
             do {
                 let status = try await service.authorizationStatus()
-                guard !Task.isCancelled,
-                      capturedWindowGen == windowGeneration,
-                      capturedRevocationEpoch == revocationEpoch else {
+                guard isWindowLoadCurrent(
+                    capturedWindowGen: capturedWindowGen,
+                    capturedRevocationEpoch: capturedRevocationEpoch,
+                    coordinator: coordinator
+                ) else {
                     return
                 }
                 if status != .unnecessary {
@@ -314,6 +356,13 @@ final class HeartAnalyticsState {
                 return
             } catch {
                 // Transient authorization status error must never trigger a false revocation purge.
+                guard isWindowLoadCurrent(
+                    capturedWindowGen: capturedWindowGen,
+                    capturedRevocationEpoch: capturedRevocationEpoch,
+                    coordinator: coordinator
+                ) else {
+                    return
+                }
                 handleLoadError(
                     activeWindow: activeWindow,
                     hasPopulatedData: hasPopulatedData,
@@ -321,6 +370,70 @@ final class HeartAnalyticsState {
                     error: error
                 )
                 return
+            }
+
+            // Foreground / unverified revalidation must also probe any previously recorded
+            // raw `.heartRate` local day using Slice 1's DST-safe `limit = 1` existence probe.
+            if (effectiveRevalidating || hydrationUnverified),
+               let priorHRDay = await cache.lastObservedDay(for: .heartRate) ?? lastObservedHRDayInSession {
+                guard isWindowLoadCurrent(
+                    capturedWindowGen: capturedWindowGen,
+                    capturedRevocationEpoch: capturedRevocationEpoch,
+                    coordinator: coordinator
+                ) else {
+                    return
+                }
+                let probeResult: HealthRevocationCoordinator.SampleProbeResult
+                if let coordinator {
+                    probeResult = await coordinator.probeObservedDay(
+                        for: .heartRate,
+                        observedDayStart: priorHRDay,
+                        cache: cache,
+                        calendar: calendar
+                    )
+                } else {
+                    do {
+                        let exists = try await cache.hasSamples(
+                            for: .heartRate,
+                            onLocalDay: priorHRDay,
+                            calendar: calendar
+                        )
+                        probeResult = exists ? .observed : .comparableEmpty
+                    } catch is CancellationError {
+                        probeResult = .cancelled
+                    } catch {
+                        probeResult = .failed
+                    }
+                }
+                guard isWindowLoadCurrent(
+                    capturedWindowGen: capturedWindowGen,
+                    capturedRevocationEpoch: capturedRevocationEpoch,
+                    coordinator: coordinator
+                ) else {
+                    return
+                }
+                switch probeResult {
+                case .comparableEmpty:
+                    await performRevocation(
+                        cache: cache,
+                        service: service,
+                        coordinator: coordinator,
+                        reason: "heart_foreground_hr_probe_disappearance"
+                    )
+                    return
+                case .cancelled:
+                    return
+                case .failed:
+                    handleLoadError(
+                        activeWindow: activeWindow,
+                        hasPopulatedData: hasPopulatedData,
+                        effectiveRevalidating: effectiveRevalidating || hydrationUnverified,
+                        error: HealthKitServiceError.queryFailed(underlying: CancellationError())
+                    )
+                    return
+                case .observed, .incomparableEmpty:
+                    break
+                }
             }
         }
 
@@ -344,21 +457,24 @@ final class HeartAnalyticsState {
             let hrvPoints = try await hrvFetch
             let rhrPoints = try await rhrFetch
 
-            let vo2Points: [HealthDataPoint]
+            let vo2FetchOutcome: OptionalFetchOutcome
             if isOverviewMode {
-                vo2Points = []
+                vo2FetchOutcome = .skipped
             } else {
-                vo2Points = await Self.fetchOptionalPoints(
+                vo2FetchOutcome = await Self.fetchOptionalPoints(
                     cache: cache,
                     type: .vo2Max,
                     interval: windowInterval,
                     forceRefresh: shouldForceRefresh
                 )
             }
+            let vo2Points = vo2FetchOutcome.points
 
-            guard !Task.isCancelled,
-                  capturedWindowGen == windowGeneration,
-                  capturedRevocationEpoch == revocationEpoch else {
+            guard isWindowLoadCurrent(
+                capturedWindowGen: capturedWindowGen,
+                capturedRevocationEpoch: capturedRevocationEpoch,
+                coordinator: coordinator
+            ) else {
                 return
             }
 
@@ -366,16 +482,18 @@ final class HeartAnalyticsState {
                 let disappeared = await checkComparableDisappearance(
                     hrvPoints: hrvPoints,
                     rhrPoints: rhrPoints,
-                    vo2Points: vo2Points,
+                    vo2Outcome: vo2FetchOutcome,
                     baselineInterval: baselineInterval,
                     windowInterval: windowInterval,
                     cache: cache,
                     coordinator: coordinator,
                     calendar: calendar
                 )
-                guard !Task.isCancelled,
-                      capturedWindowGen == windowGeneration,
-                      capturedRevocationEpoch == revocationEpoch else {
+                guard isWindowLoadCurrent(
+                    capturedWindowGen: capturedWindowGen,
+                    capturedRevocationEpoch: capturedRevocationEpoch,
+                    coordinator: coordinator
+                ) else {
                     return
                 }
                 if disappeared {
@@ -398,6 +516,16 @@ final class HeartAnalyticsState {
                 calendar: calendar
             )
 
+            // Re-verify generation AND live global coordinator revocationEpoch after the
+            // suspension point above so a reentrant revocation can never be overwritten.
+            guard isWindowLoadCurrent(
+                capturedWindowGen: capturedWindowGen,
+                capturedRevocationEpoch: capturedRevocationEpoch,
+                coordinator: coordinator
+            ) else {
+                return
+            }
+
             let analytics = calculator.analyzeWindow(
                 hrvPoints: hrvPoints,
                 restingHeartRatePoints: rhrPoints,
@@ -408,11 +536,64 @@ final class HeartAnalyticsState {
                 calendar: calendar
             )
 
-            let hasAnyContent = analytics.hrvObservedDays > 0
+            var hasAnyContent = analytics.hrvObservedDays > 0
                 || analytics.rhrObservedDays > 0
                 || !analytics.vo2MaxPoints.isEmpty
                 || analytics.hrvCorridor.observedDays > 0
                 || analytics.rhrCorridor.observedDays > 0
+
+            // Support HR-only local days in Detail mode even when HRV/RHR/VO2Max are absent.
+            var initialHRDaySummary: SelectedDayHeartRateSummary?
+            let defaultCandidateDay = selectedDayDate
+                .flatMap { current in
+                    analytics.calendarDays.contains(where: { $0.dayDate == current }) ? current : nil
+                }
+                ?? analytics.latestObservedHRVDay?.dayDate
+                ?? analytics.latestObservedRHRDay?.dayDate
+                ?? analytics.calendarDays.compactMap(\.day).last?.dayDate
+                ?? analytics.todaySlot.dayDate
+
+            if !isOverviewMode, !hasAnyContent {
+                let dayStart = calendar.startOfDay(for: defaultCandidateDay)
+                let nextDayStart = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
+                let intervalEnd = min(nextDayStart, asOf)
+                if intervalEnd > dayStart,
+                   let hrPoints = try? await cache.fetchDirect(
+                       for: .heartRate,
+                       in: DateInterval(start: dayStart, end: intervalEnd)
+                   ) {
+                    guard isWindowLoadCurrent(
+                        capturedWindowGen: capturedWindowGen,
+                        capturedRevocationEpoch: capturedRevocationEpoch,
+                        coordinator: coordinator
+                    ) else {
+                        return
+                    }
+                    if let summary = calculator.dailyHeartRateSummary(
+                        from: hrPoints,
+                        onLocalDay: dayStart,
+                        asOf: asOf,
+                        calendar: calendar
+                    ) {
+                        hasAnyContent = true
+                        initialHRDaySummary = SelectedDayHeartRateSummary(
+                            dayDate: dayStart,
+                            minHeartRate: summary.min,
+                            avgHeartRate: summary.avg,
+                            maxHeartRate: summary.max
+                        )
+                        lastObservedHRDayInSession = dayStart
+                        await cache.recordObservedDay(dayStart, for: .heartRate, calendar: calendar)
+                        guard isWindowLoadCurrent(
+                            capturedWindowGen: capturedWindowGen,
+                            capturedRevocationEpoch: capturedRevocationEpoch,
+                            coordinator: coordinator
+                        ) else {
+                            return
+                        }
+                    }
+                }
+            }
 
             if !hasAnyContent {
                 loadedWindow = activeWindow
@@ -422,19 +603,23 @@ final class HeartAnalyticsState {
             } else {
                 loadedWindow = activeWindow
                 if let currentSelected = selectedDayDate,
-                   analytics.calendarDays.compactMap(\.day).contains(where: { $0.dayDate == currentSelected }) {
+                   analytics.calendarDays.contains(where: { $0.dayDate == currentSelected }) {
                     selectedDayDate = currentSelected
                 } else {
                     selectedDayDate = analytics.latestObservedHRVDay?.dayDate
                         ?? analytics.latestObservedRHRDay?.dayDate
                         ?? analytics.calendarDays.compactMap(\.day).last?.dayDate
+                        ?? defaultCandidateDay
+                }
+                if let initialHRDaySummary {
+                    selectedDayHeartRate = initialHRDaySummary
+                    isLoadingSelectedDayHeartRate = false
                 }
                 loadState = .populated(analytics)
             }
 
             if effectiveRevalidating || hydrationUnverified {
                 isForegroundRevalidationPending = false
-                await cache.setHydrationVerified(true)
             }
             failedWindow = nil
             isRefreshing = false
@@ -457,7 +642,7 @@ final class HeartAnalyticsState {
                 return
             }
 
-            if !isOverviewMode, let dayToLoad = selectedDayDate {
+            if !isOverviewMode, initialHRDaySummary == nil, let dayToLoad = selectedDayDate {
                 await loadSelectedDayHeartRate(
                     dayDate: dayToLoad,
                     cache: cache,
@@ -477,9 +662,11 @@ final class HeartAnalyticsState {
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled,
-                  capturedWindowGen == windowGeneration,
-                  capturedRevocationEpoch == revocationEpoch else {
+            guard isWindowLoadCurrent(
+                capturedWindowGen: capturedWindowGen,
+                capturedRevocationEpoch: capturedRevocationEpoch,
+                coordinator: coordinator
+            ) else {
                 return
             }
             handleLoadError(
@@ -505,7 +692,7 @@ final class HeartAnalyticsState {
         guard !isOverviewMode else { return }
         selectedDayHRGeneration &+= 1
         let capturedHRGen = selectedDayHRGeneration
-        let capturedRevocationEpoch = revocationEpoch
+        let capturedRevocationEpoch = currentEffectiveRevocationEpoch(coordinator: coordinator)
         let dayStart = calendar.startOfDay(for: dayDate)
         let nextDayStart = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
         let intervalEnd = min(nextDayStart, asOf)
@@ -525,27 +712,45 @@ final class HeartAnalyticsState {
 
         do {
             let points = try await cache.fetchDirect(for: .heartRate, in: interval)
-            guard !Task.isCancelled,
-                  capturedHRGen == selectedDayHRGeneration,
-                  capturedRevocationEpoch == revocationEpoch else {
+            guard isSelectedDayHRLoadCurrent(
+                capturedHRGen: capturedHRGen,
+                capturedRevocationEpoch: capturedRevocationEpoch,
+                coordinator: coordinator
+            ) else {
                 return
             }
 
-            if points.isEmpty,
-               let priorDay = await cache.lastObservedDay(for: .heartRate) ?? lastObservedHRDayInSession,
-               calendar.isDate(priorDay, inSameDayAs: dayStart) {
-                await performRevocation(
-                    cache: cache,
-                    service: service,
-                    coordinator: coordinator,
-                    reason: "heart_single_day_hr_disappearance"
-                )
-                return
+            if points.isEmpty {
+                let persistedHRDay = await cache.lastObservedDay(for: .heartRate)
+                guard isSelectedDayHRLoadCurrent(
+                    capturedHRGen: capturedHRGen,
+                    capturedRevocationEpoch: capturedRevocationEpoch,
+                    coordinator: coordinator
+                ) else {
+                    return
+                }
+                if let priorDay = persistedHRDay ?? lastObservedHRDayInSession,
+                   calendar.isDate(priorDay, inSameDayAs: dayStart) {
+                    await performRevocation(
+                        cache: cache,
+                        service: service,
+                        coordinator: coordinator,
+                        reason: "heart_single_day_hr_disappearance"
+                    )
+                    return
+                }
             }
 
             if !points.isEmpty {
                 lastObservedHRDayInSession = dayStart
                 await cache.recordObservedDay(dayStart, for: .heartRate, calendar: calendar)
+                guard isSelectedDayHRLoadCurrent(
+                    capturedHRGen: capturedHRGen,
+                    capturedRevocationEpoch: capturedRevocationEpoch,
+                    coordinator: coordinator
+                ) else {
+                    return
+                }
             }
 
             let summary = calculator.dailyHeartRateSummary(
@@ -564,9 +769,11 @@ final class HeartAnalyticsState {
         } catch is CancellationError {
             return
         } catch {
-            guard !Task.isCancelled,
-                  capturedHRGen == selectedDayHRGeneration,
-                  capturedRevocationEpoch == revocationEpoch else {
+            guard isSelectedDayHRLoadCurrent(
+                capturedHRGen: capturedHRGen,
+                capturedRevocationEpoch: capturedRevocationEpoch,
+                coordinator: coordinator
+            ) else {
                 return
             }
             selectedDayHeartRate = SelectedDayHeartRateSummary(
@@ -602,6 +809,56 @@ final class HeartAnalyticsState {
 
     // MARK: - Helpers
 
+    private enum OptionalFetchOutcome: Sendable {
+        case loaded([HealthDataPoint])
+        case failed
+        case cancelled
+        case skipped
+
+        var points: [HealthDataPoint] {
+            if case .loaded(let points) = self { return points }
+            return []
+        }
+    }
+
+    private func currentEffectiveRevocationEpoch(
+        coordinator: HealthRevocationCoordinator?
+    ) -> UInt64 {
+        max(revocationEpoch, coordinator?.revocationEpoch ?? 0)
+    }
+
+    private func isWindowLoadCurrent(
+        capturedWindowGen: UInt64,
+        capturedRevocationEpoch: UInt64,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        guard !Task.isCancelled,
+              capturedWindowGen == windowGeneration,
+              capturedRevocationEpoch == revocationEpoch else {
+            return false
+        }
+        if let coordinator, coordinator.revocationEpoch != capturedRevocationEpoch {
+            return false
+        }
+        return true
+    }
+
+    private func isSelectedDayHRLoadCurrent(
+        capturedHRGen: UInt64,
+        capturedRevocationEpoch: UInt64,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        guard !Task.isCancelled,
+              capturedHRGen == selectedDayHRGeneration,
+              capturedRevocationEpoch == revocationEpoch else {
+            return false
+        }
+        if let coordinator, coordinator.revocationEpoch != capturedRevocationEpoch {
+            return false
+        }
+        return true
+    }
+
     private func performRevocation(
         cache: HealthDataCache,
         service: HealthKitService?,
@@ -630,7 +887,7 @@ final class HeartAnalyticsState {
     private func checkComparableDisappearance(
         hrvPoints: [HealthDataPoint],
         rhrPoints: [HealthDataPoint],
-        vo2Points: [HealthDataPoint],
+        vo2Outcome: OptionalFetchOutcome,
         baselineInterval: DateInterval,
         windowInterval: DateInterval,
         cache: HealthDataCache,
@@ -660,6 +917,7 @@ final class HeartAnalyticsState {
             return true
         }
         if !isOverviewMode,
+           case .loaded(let vo2Points) = vo2Outcome,
            await isComparableDisappearance(
                sampleType: .vo2Max,
                freshPoints: vo2Points,
@@ -777,13 +1035,16 @@ final class HeartAnalyticsState {
         type: HealthSampleType,
         interval: DateInterval,
         forceRefresh: Bool
-    ) async -> [HealthDataPoint] {
+    ) async -> OptionalFetchOutcome {
         do {
-            return forceRefresh
+            let points = forceRefresh
                 ? try await cache.refresh(type, in: interval)
                 : try await cache.data(for: type, in: interval)
+            return .loaded(points)
+        } catch is CancellationError {
+            return .cancelled
         } catch {
-            return []
+            return .failed
         }
     }
 }

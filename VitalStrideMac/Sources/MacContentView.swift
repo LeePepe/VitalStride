@@ -85,7 +85,7 @@ private struct MacHolisticOverview: View {
     @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @Environment(\.scenePhase) private var scenePhase
     @State private var holisticState = HolisticDashboardState()
-    @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays)
+    @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0

@@ -122,6 +122,7 @@ public actor HealthDataCache {
     private var inFlightFetches: [FetchKey: Task<[HealthDataPoint], any Error>] = [:]
     private var backgroundRefreshTasks: [HealthSampleType: Task<Void, Never>] = [:]
     private var persistTasks: [HealthSampleType: Task<Void, Never>] = [:]
+    private var activePersistenceWrites: [UUID: Task<Void, Never>] = [:]
     private let dataProvider: any HealthDataProviding
     private let persistence: (any HealthCachePersisting)?
     /// Optional cross-package revocation hooks. Each conformer is invoked
@@ -522,7 +523,13 @@ public actor HealthDataCache {
         if let healthKitService = dataProvider as? HealthKitService {
             healthKitService.clearAllAnchors()
         }
+        let inFlightWrites = Array(activePersistenceWrites.values)
         invalidateAll()
+        // Fence and drain all in-flight persistence writes started under previous epochs
+        // before executing L2 deletion so a slow write cannot land after deleteAll().
+        for writeTask in inFlightWrites {
+            await writeTask.value
+        }
         var allSucceeded = true
         if let persistence {
             do {
@@ -861,8 +868,12 @@ public actor HealthDataCache {
             coveredRangeEnd: dateRange?.end
         )
 
+        let writeID = UUID()
         let task = Task {
-            defer { persistTasks[sampleType] = nil }
+            defer {
+                persistTasks[sampleType] = nil
+                activePersistenceWrites[writeID] = nil
+            }
             guard self.generation == fetchGeneration, self.purgeEpoch == fetchEpoch, !self.isPersistencePurgePending else { return }
             do {
                 try await persistence.upsert(entry)
@@ -874,6 +885,7 @@ public actor HealthDataCache {
             }
         }
         persistTasks[sampleType] = task
+        activePersistenceWrites[writeID] = task
     }
 
     private func persistAvailableTypesInBackground(
@@ -890,8 +902,12 @@ public actor HealthDataCache {
             fetchedAt: fetchedAt
         )
 
+        let writeID = UUID()
         let task = Task {
-            defer { availableTypesPersistTask = nil }
+            defer {
+                availableTypesPersistTask = nil
+                activePersistenceWrites[writeID] = nil
+            }
             guard self.generation == probeGeneration, self.purgeEpoch == probeEpoch, !self.isPersistencePurgePending else { return }
             do {
                 try await persistence.saveAvailableTypes(entry)
@@ -903,6 +919,7 @@ public actor HealthDataCache {
             }
         }
         availableTypesPersistTask = task
+        activePersistenceWrites[writeID] = task
     }
 
     private func decodePersisted(
