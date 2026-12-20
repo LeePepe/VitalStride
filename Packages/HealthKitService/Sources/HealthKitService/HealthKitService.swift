@@ -280,6 +280,7 @@ public final class HealthKitService: Sendable {
     private let deviceIdentifier: String
     private let logger: Logger
     private let signposter: OSSignposter
+    private let purgeEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
 
     public static let writeTypes: Set<HKSampleType> = [
         HKWorkoutType.workoutType(),
@@ -330,8 +331,66 @@ public final class HealthKitService: Sendable {
         self.signposter = OSSignposter(subsystem: "com.vitalstride", category: "HealthKitService")
     }
 
+    public var currentPurgeEpoch: UInt64 {
+        purgeEpochLock.withLock { $0 }
+    }
+
+    @discardableResult
+    public func advancePurgeEpoch() -> UInt64 {
+        purgeEpochLock.withLock { state in
+            state &+= 1
+            return state
+        }
+    }
+
     public func clearAllAnchors() {
+        advancePurgeEpoch()
         anchorStore.removeAllAnchors(for: deviceIdentifier)
+    }
+
+    /// DST-safe single local-day existence probe using `limit = 1` so callers can detect
+    /// whether any raw samples (e.g. `.heartRate`) exist on a local calendar day without
+    /// fetching the full day's raw sample stream.
+    public func hasSamples(
+        for sampleType: HealthSampleType,
+        onLocalDay dayStart: Date,
+        calendar: Calendar = .current
+    ) async throws -> Bool {
+        guard type(of: healthStore).isHealthDataAvailable else {
+            throw HealthKitServiceError.healthDataNotAvailable
+        }
+
+        let hkType = sampleType.hkSampleType
+        let status = try await healthStore.statusForAuthorizationRequest(
+            toShare: [],
+            read: [hkType]
+        )
+        guard status == .unnecessary else {
+            throw HealthKitServiceError.authorizationNotDetermined
+        }
+
+        let normalizedStart = calendar.startOfDay(for: dayStart)
+        let nextDayStart = calendar.date(byAdding: .day, value: 1, to: normalizedStart)
+            ?? normalizedStart.addingTimeInterval(86_400)
+        let predicate = HKQuery.predicateForSamples(
+            withStart: normalizedStart,
+            end: nextDayStart,
+            options: .strictStartDate
+        )
+
+        let start = ContinuousClock.now
+        do {
+            let samples = try await healthStore.executeSampleQuery(
+                type: hkType,
+                predicate: predicate,
+                limit: 1
+            )
+            logQuery(sampleType: sampleType, count: samples.count, start: start, isFirstSync: false, error: nil)
+            return !samples.isEmpty
+        } catch {
+            logQuery(sampleType: sampleType, count: 0, start: start, isFirstSync: false, error: error)
+            throw HealthKitServiceError.queryFailed(underlying: error)
+        }
     }
 
     public func probeReadAccess(for types: Set<HealthSampleType>) async -> Bool {
@@ -444,6 +503,7 @@ public final class HealthKitService: Sendable {
         }
 
         let start = ContinuousClock.now
+        let capturedEpoch = currentPurgeEpoch
         let existingRecord = anchorStore.anchor(for: sampleType, deviceIdentifier: deviceIdentifier)
         let isFirstSync = existingRecord == nil
 
@@ -474,7 +534,14 @@ public final class HealthKitService: Sendable {
             )
 
             if dateRange == nil, let newAnchor = result.newAnchor {
-                saveAnchor(newAnchor, for: sampleType)
+                saveAnchor(newAnchor, for: sampleType, expectedEpoch: capturedEpoch)
+            }
+
+            guard currentPurgeEpoch == capturedEpoch else {
+                logger.info(
+                    "query discarded due to purge epoch change type=\(sampleType.rawValue, privacy: .private)"
+                )
+                return HealthFetchResult(dataPoints: [], deletedObjectIDs: [])
             }
 
             let dataPoints = result.samples.compactMap { sample in
@@ -660,6 +727,7 @@ public final class HealthKitService: Sendable {
         }
 
         let start = ContinuousClock.now
+        let capturedEpoch = currentPurgeEpoch
         let effectiveCoverage: DateInterval
         if let dateRange {
             effectiveCoverage = dateRange
@@ -686,6 +754,17 @@ public final class HealthKitService: Sendable {
                 anchor: source == .explicitRangeSnapshot ? nil : anchor,
                 limit: HKObjectQueryNoLimit
             )
+
+            guard currentPurgeEpoch == capturedEpoch else {
+                logger.info("healthkit_workout_fetch discarded due to purge epoch change")
+                return PreparedWorkoutFetch(
+                    workouts: [],
+                    deletedObjectIDs: [],
+                    source: source,
+                    coverage: nil,
+                    checkpoint: nil
+                )
+            }
 
             var workouts: [HealthWorkoutRecord] = []
             workouts.reserveCapacity(result.samples.count)
@@ -726,7 +805,8 @@ public final class HealthKitService: Sendable {
         else {
             return
         }
-        acceptWorkoutCheckpoint(checkpoint)
+        let capturedEpoch = currentPurgeEpoch
+        acceptWorkoutCheckpoint(checkpoint, expectedEpoch: capturedEpoch)
     }
 
     func rejectPreparedWorkoutFetch(_ prepared: PreparedWorkoutFetch) {
@@ -772,13 +852,20 @@ public final class HealthKitService: Sendable {
 
     // MARK: - Private Helpers
 
-    private func saveAnchor(_ anchor: HKQueryAnchor, for sampleType: HealthSampleType) {
+    private func saveAnchor(
+        _ anchor: HKQueryAnchor,
+        for sampleType: HealthSampleType,
+        expectedEpoch: UInt64
+    ) {
         guard let data = try? NSKeyedArchiver.archivedData(
             withRootObject: anchor,
             requiringSecureCoding: true
         ) else { return }
         let record = AnchorRecord(anchorData: data, lastSyncDate: Date())
-        anchorStore.setAnchor(record, for: sampleType, deviceIdentifier: deviceIdentifier)
+        purgeEpochLock.withLock { epoch in
+            guard epoch == expectedEpoch else { return }
+            anchorStore.setAnchor(record, for: sampleType, deviceIdentifier: deviceIdentifier)
+        }
     }
 
     private func convertToDataPoint(_ sample: HKSample, sampleType: HealthSampleType) -> HealthDataPoint? {
@@ -915,18 +1002,27 @@ public final class HealthKitService: Sendable {
         )
     }
 
-    private func acceptWorkoutCheckpoint(_ checkpoint: WorkoutAnchorCheckpoint) {
+    private func acceptWorkoutCheckpoint(
+        _ checkpoint: WorkoutAnchorCheckpoint,
+        expectedEpoch: UInt64
+    ) {
         guard let anchor = checkpoint.anchor else { return }
-        saveWorkoutAnchor(anchor)
+        saveWorkoutAnchor(anchor, expectedEpoch: expectedEpoch)
     }
 
-    private func saveWorkoutAnchor(_ anchor: HKQueryAnchor) {
+    private func saveWorkoutAnchor(
+        _ anchor: HKQueryAnchor,
+        expectedEpoch: UInt64
+    ) {
         guard let data = try? NSKeyedArchiver.archivedData(
             withRootObject: anchor,
             requiringSecureCoding: true
         ) else { return }
         let record = AnchorRecord(anchorData: data, lastSyncDate: Date())
-        anchorStore.setWorkoutAnchor(record, for: deviceIdentifier)
+        purgeEpochLock.withLock { epoch in
+            guard epoch == expectedEpoch else { return }
+            anchorStore.setWorkoutAnchor(record, for: deviceIdentifier)
+        }
     }
 
     private func logWorkoutQuery(

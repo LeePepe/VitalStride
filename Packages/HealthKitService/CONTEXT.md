@@ -16,7 +16,7 @@ red_lines:
 roles:
   Types:   [HealthDataPoint, HealthSampleType, HealthWorkoutRecord]
   Repo:    [HealthKitAnchorStore, SwiftDataCachePersistence, HealthCachePersisting]
-  Service: [HealthDataCache, HealthKitService, WorkoutSessionManager, HealthMetricsCalculator, TrainingLoadCalculator, SleepArchitectureAnalyzer, SleepAnalyticsCalculator, AerobicEfficiencyCalculator]
+  Service: [HealthDataCache, HealthKitService, WorkoutSessionManager, HealthMetricsCalculator, TrainingLoadCalculator, SleepArchitectureAnalyzer, SleepAnalyticsCalculator, HeartRecoveryAnalyticsCalculator, AerobicEfficiencyCalculator]
 test: swift test --package-path Packages/HealthKitService
 owns: [HealthKitService, HealthDataCache, HealthKitAnchorStore, HealthSampleType]
 ---
@@ -105,6 +105,9 @@ L2 miss → HealthKit fetch → L1+L2 回填 → 返回
   - 独立于既有 `SleepArchitectureAnalyzer` 的纯值 `Sendable` 睡眠分析引擎：按 `awake > deep > rem > core > unspecified(归入 core)` 消重并合并相邻同分期区间，输出与各分期总时长严格守恒的去重 `intervals`（仅 `[sleepOnset, finalWake]` 内清醒计入 WASO 与 `wakeCount`）。
   - 按 `[sleepOnset, finalWake]` 严格过滤睡眠心率 (`minSleepHeartRate`/`avgSleepHeartRate`) 与 `sleepHRV`；无有效 `inBed` 潜伏段或无生理样本时返回 `nil`（不伪造 `0`）。
   - `calendarDebt` 锚定到最近一个已完成日历夜（默认 `7.5h` 目标），绝不回锚掩盖近期缺测夜；`consistencyMetrics` 用墙钟圆均值计算跨午夜入睡/起床均值、环形标准差与工作日/周末社交时差；`analyzeWindow` 输出精确长度 `7/30/90` 且保留缺测空洞 (`night == nil`) 的日历槽位数组。
+- **`HeartRecoveryAnalyticsCalculator`**:
+  - 纯值 `Sendable` 心脏与恢复分析引擎：针对 HRV (`1...300 ms`) 与 RHR (`25...220 bpm`) 分别在过去 60 个已完成本地日历日（不含今天，按注入 `Calendar` 的本地日界）上计算总体均值 ± 1 总体标准差参考走廊（`< 14` 个观测日时 `isAvailable == false`，HRV 下界钳位 `>= 0`，RHR 超过 `mean + SD` 触发偏高标记）。
+  - 全天原始心率（`.heartRate`，有效区间 `25...240 bpm`）按本地日历日聚合 `min/avg/max`；支持 `7D (7) / 30D (30) / 90D (90) / 1Y (365)` 精确槽位窗口并锚定 `todaySlot`，缺测日留空 (`day == nil`) 绝不补零；稀疏 VO₂Max 按真实时间戳升序输出并计算窗口首尾差值；全入口过滤未来样本 (`> asOf`) 与非有限值。
 - **`AerobicEfficiencyCalculator`**:
   - 单位：距离 `m`（兼容 `km` 单位转换）、速度 `km/h`、心率 `bpm`、`EF = (km/h) / bpm`、`VO2max = mL/(kg·min)`。
   - 将距离样本按有氧训练窗口或连续位移簇（间隔 `<= 20 min`）切分会话，剔除跨天睡眠/静坐空白；在最新有效会话内将前半程与后半程分别计算各自的真实配速与时间对齐心率（例如恒定心率下配速由 12 km/h 掉至 9 km/h 时准确输出 `25%` 有氧解耦率 `Pa:Hr`）。无距离或心率样本时仍保留 `<= asOf` 的 `vo2Max` 与 `vo2MaxTrend`。
