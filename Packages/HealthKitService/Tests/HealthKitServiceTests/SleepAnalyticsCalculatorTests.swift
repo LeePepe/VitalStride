@@ -473,5 +473,71 @@ struct SleepAnalyticsCalculatorTests {
             calendar: calendar
         )
         #expect(disconnectedNight?.sleepOnsetLatency == nil)
+
+        // Case 3: inBed ending 30s before sleepOnset is disconnected and must return nil
+        let nearMissInBedStart = onset.addingTimeInterval(-15 * 60)
+        let nearMissInBedEnd = onset.addingTimeInterval(-30)
+        let nearMissPoints = [
+            sleepPoint(start: nearMissInBedStart, end: nearMissInBedEnd, stage: .inBed),
+            sleepPoint(start: onset, end: wake, stage: .asleepCore)
+        ]
+        let nearMissNight = calculator.analyzeLatestNight(
+            sleepPoints: nearMissPoints,
+            asOf: wake.addingTimeInterval(3_600),
+            calendar: calendar
+        )
+        #expect(nearMissNight?.sleepOnsetLatency == nil)
+    }
+
+    @Test("Late-riser principal sleep (03:00-11:15) excludes 13:30 afternoon nap separated by 2h15m")
+    func lateRiserPrincipalEpisodeExcludesShortGapNap() {
+        let calendar = makeCalendar()
+        let onset = makeDate(year: 2026, month: 6, day: 20, hour: 3, minute: 0, calendar: calendar)
+        let wake = makeDate(year: 2026, month: 6, day: 20, hour: 11, minute: 15, calendar: calendar)
+        let napStart = makeDate(year: 2026, month: 6, day: 20, hour: 13, minute: 30, calendar: calendar)
+        let napEnd = makeDate(year: 2026, month: 6, day: 20, hour: 14, minute: 15, calendar: calendar)
+
+        let sleepPoints = [
+            sleepPoint(start: onset, end: wake, stage: .asleepCore),
+            sleepPoint(start: wake, end: napStart, stage: .awake),
+            sleepPoint(start: napStart, end: napEnd, stage: .asleepCore)
+        ]
+        let hrPoints = [
+            hrPoint(
+                at: makeDate(year: 2026, month: 6, day: 20, hour: 6, minute: 0, calendar: calendar),
+                bpm: 50
+            ),
+            hrPoint(
+                at: makeDate(year: 2026, month: 6, day: 20, hour: 12, minute: 15, calendar: calendar),
+                bpm: 115
+            )
+        ]
+        let hrvPoints = [
+            hrvPoint(
+                at: makeDate(year: 2026, month: 6, day: 20, hour: 6, minute: 0, calendar: calendar),
+                milliseconds: 72
+            ),
+            hrvPoint(
+                at: makeDate(year: 2026, month: 6, day: 20, hour: 12, minute: 15, calendar: calendar),
+                milliseconds: 18
+            )
+        ]
+
+        let nights = calculator.analyzeByNight(
+            sleepPoints: sleepPoints,
+            heartRatePoints: hrPoints,
+            hrvPoints: hrvPoints,
+            asOf: makeDate(year: 2026, month: 6, day: 20, hour: 16, minute: 0, calendar: calendar),
+            calendar: calendar
+        )
+        #expect(nights.count == 1)
+        guard let night = nights.first else { return }
+        #expect(night.sleepOnset == onset)
+        #expect(night.finalWake == wake)
+        #expect(abs(night.totalSleepDuration - (8.25 * 3_600)) < 1e-6)
+        #expect(abs(night.awakeDuration) < 1e-6)
+        #expect(night.wakeCount == 0)
+        #expect(night.minSleepHeartRate == 50)
+        #expect(night.sleepHRV == 72)
     }
 }

@@ -9,6 +9,8 @@ struct SleepDetailView: View {
     @State private var couplingState = HeartSleepCouplingState()
     @State private var chartSelectionDate: Date?
     @State private var authCheckRevision: UInt64 = 0
+    @State private var windowLoadTrigger: UInt64 = 0
+    @State private var requestedWindow: SleepAnalyticsWindow
     @Environment(\.healthDataCache) private var cache
     @Environment(\.healthKitService) private var healthKitService
     @Environment(\.scenePhase) private var scenePhase
@@ -17,7 +19,9 @@ struct SleepDetailView: View {
     private let logger = Logger(subsystem: "com.vitalstride", category: "SleepDetail")
 
     init(state: SleepAnalyticsState? = nil) {
-        _state = State(initialValue: state ?? SleepAnalyticsState(selectedWindow: .sevenDays))
+        let resolvedState = state ?? SleepAnalyticsState(selectedWindow: .sevenDays)
+        _state = State(initialValue: resolvedState)
+        _requestedWindow = State(initialValue: resolvedState.selectedWindow)
     }
 
     var body: some View {
@@ -27,7 +31,15 @@ struct SleepDetailView: View {
                 VStack(alignment: .leading, spacing: Space.md) {
                     DesignSegmentedBar(
                         items: SleepAnalyticsWindow.allCases.map { ($0, $0.localizedShortLabel) },
-                        selection: $state.selectedWindow
+                        selection: Binding(
+                            get: { state.selectedWindow },
+                            set: { newWindow in
+                                guard newWindow != state.selectedWindow else { return }
+                                state.selectedWindow = newWindow
+                                requestedWindow = newWindow
+                                windowLoadTrigger &+= 1
+                            }
+                        )
                     )
 
                     if let failedWindow = state.failedWindow, state.loadState.windowAnalytics != nil {
@@ -89,16 +101,15 @@ struct SleepDetailView: View {
                 forceRefresh: true
             )
         }
-        .task(id: state.selectedWindow) {
-            await state.load(cache: cache, service: healthKitService, window: state.selectedWindow)
+        .task(id: windowLoadTrigger) {
+            await state.load(cache: cache, service: healthKitService, window: requestedWindow)
         }
         .task(id: authCheckRevision) {
             guard authCheckRevision > 0 else { return }
-            await state.load(
+            await state.revalidateOnForeground(
                 cache: cache,
                 service: healthKitService,
-                window: state.selectedWindow,
-                forceRefresh: true
+                window: state.selectedWindow
             )
         }
         .onChange(of: scenePhase) { _, newPhase in
@@ -117,6 +128,7 @@ struct SleepDetailView: View {
 
     private func triggerRefresh() {
         let targetWindow = state.failedWindow ?? state.selectedWindow
+        requestedWindow = targetWindow
         Task {
             await state.load(
                 cache: cache,

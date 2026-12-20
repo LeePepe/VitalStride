@@ -234,6 +234,23 @@ struct SleepAnalyticsStateTests {
         #expect(state.loadedWindow == .sevenDays)
         #expect(state.failedWindow == .ninetyDays)
         #expect(state.windowAnalytics?.windowDays == 7)
+
+        // Retrying the failed 90D window once provider recovers clears failedWindow and loads 90D.
+        let recoveredProvider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let recoveredCache = HealthDataCache(dataProvider: recoveredProvider)
+        await state.load(
+            cache: recoveredCache,
+            window: state.failedWindow ?? state.selectedWindow,
+            forceRefresh: true,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.selectedWindow == .ninetyDays)
+        #expect(state.loadedWindow == .ninetyDays)
+        #expect(state.failedWindow == nil)
+        #expect(state.windowAnalytics?.windowDays == 90)
     }
 
     @MainActor
@@ -267,5 +284,95 @@ struct SleepAnalyticsStateTests {
         )
         #expect(abs(fallCoords.onsetHour - (-1.0)) < 1e-6)
         #expect(abs(fallCoords.wakeHour - 7.0) < 1e-6)
+
+        // Fall back repeated 01:00 hour: first 01:45 EDT -> second 01:15 EST (30m elapsed)
+        // must remain monotonic (~1.75 -> ~2.25) instead of jumping +24h to 25.25.
+        let first0145UTC = Date(timeIntervalSince1970: 1_793_511_900) // 2026-11-01 05:45:00Z == 01:45 EDT
+        let second0115UTC = first0145UTC.addingTimeInterval(30 * 60) // 2026-11-01 06:15:00Z == 01:15 EST
+        let repeatedHourCoords = SleepConsistencyChart.corridorWallClockHours(
+            nightDate: fallNight,
+            onset: first0145UTC,
+            wake: second0115UTC,
+            calendar: calendar
+        )
+        #expect(abs(repeatedHourCoords.onsetHour - 1.75) < 1e-6)
+        #expect(abs(repeatedHourCoords.wakeHour - 2.25) < 1e-6)
+        #expect(repeatedHourCoords.wakeHour < 24.0)
+    }
+
+    @MainActor
+    @Test("Foreground revalidation purges cached sleep data on silent HealthKit read revocation")
+    func foregroundRevalidationPurgesSilentRevocation() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let revokedFlag = RevocationFlagActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            return await revokedFlag.isRevoked ? [] : points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.observedCount == 3)
+        #expect(state.selectedNight != nil)
+
+        // Simulate silent HealthKit Settings revocation: fresh query returns [] without throwing.
+        await revokedFlag.setRevoked(true)
+        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(state.selectedNight == nil)
+        #expect(state.loadedWindow == nil)
+        let telemetry = await cache.telemetry(for: .sleepAnalysis)
+        #expect(telemetry.hits == 0)
+        #expect(telemetry.misses == 0)
+    }
+
+    @MainActor
+    @Test("SleepOverviewCard accessibility label announces missing last night and stale record date")
+    func sleepOverviewCardAccessibilityLabelAnnouncesMissingLastNight() {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        // Dec 19 (last night) is missing; latest observed record is Dec 17.
+        let points = sampleSleepNights(days: [16, 17], calendar: calendar)
+        let calculator = SleepAnalyticsCalculator()
+        let analytics = calculator.analyzeWindow(
+            windowDays: 7,
+            sleepPoints: points,
+            asOf: asOf,
+            calendar: calendar
+        )
+        guard let fallbackNight = analytics.observedNights.last else {
+            Issue.record("Expected fallback observed night")
+            return
+        }
+        let staleDate = fallbackNight.nightDate.formatted(.dateTime.month().day())
+        let staleLabel = "Latest · \(staleDate)"
+        let primaryText = SleepAnalyticsFormatter.duration(fallbackNight.totalSleepDuration)
+        let a11y = SleepOverviewCard.populatedAccessibilityLabel(
+            analytics: analytics,
+            primaryText: primaryText,
+            badge: nil,
+            staleRecordDateLabel: staleLabel
+        )
+        let missingBadge = String(
+            localized: "sleep_overview_missing_last_night_badge",
+            defaultValue: "Last night missing",
+            comment: "Badge shown when last night has no recorded sleep"
+        )
+        #expect(a11y.contains(missingBadge))
+        #expect(a11y.contains(staleDate))
+        #expect(a11y.contains(primaryText))
+    }
+}
+
+private actor RevocationFlagActor {
+    var isRevoked = false
+
+    func setRevoked(_ newValue: Bool) {
+        isRevoked = newValue
     }
 }

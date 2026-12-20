@@ -218,7 +218,7 @@ public struct SleepAnalyticsCalculator: Sendable {
     public static let maxSleepOnsetLatency: TimeInterval = 4 * 3_600
     private static let minutesPerDay: Double = 1_440.0
     private static let halfDayMinutes: Double = 720.0
-    private static let episodeSplitGap: TimeInterval = 3 * 3_600
+    private static let episodeSplitGap: TimeInterval = 90 * 60
     private static let inBedContinuityTolerance: TimeInterval = 60
 
     public init() {}
@@ -721,7 +721,7 @@ public struct SleepAnalyticsCalculator: Sendable {
         let mergedInBed = SleepArchitectureAnalyzer.mergeIntervals(rawInBed)
         let matching = mergedInBed.filter { interval in
             interval.start <= sleepOnset
-                && interval.end.addingTimeInterval(Self.inBedContinuityTolerance) >= sleepOnset
+                && interval.end >= sleepOnset
         }
         guard let episodeInBed = matching.max(by: { $0.start < $1.start }) else {
             return nil

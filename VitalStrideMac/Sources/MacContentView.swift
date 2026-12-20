@@ -120,11 +120,10 @@ private struct MacHolisticOverview: View {
             }
             .task(id: authCheckRevision) {
                 guard authCheckRevision > 0 else { return }
-                await sleepOverviewState.load(
+                await sleepOverviewState.revalidateOnForeground(
                     cache: healthDataCache,
                     service: healthKitService,
-                    window: .sevenDays,
-                    forceRefresh: true
+                    window: .sevenDays
                 )
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
             }

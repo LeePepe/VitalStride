@@ -115,7 +115,14 @@ struct SleepOverviewCard: View {
         .frame(minHeight: Space.minTapTarget)
         .contentShape(Rectangle())
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(populatedAccessibilityLabel(analytics: analytics, primaryText: primaryText, badge: badge))
+        .accessibilityLabel(
+            Self.populatedAccessibilityLabel(
+                analytics: analytics,
+                primaryText: primaryText,
+                badge: badge,
+                staleRecordDateLabel: staleRecordDateLabel
+            )
+        )
         .accessibilityHint(
             String(
                 localized: "sleep_overview_card_a11y_hint",
@@ -140,6 +147,10 @@ struct SleepOverviewCard: View {
     }
 
     private func secondarySummary(for analytics: SleepWindowAnalytics) -> String {
+        Self.secondarySummaryText(for: analytics)
+    }
+
+    static func secondarySummaryText(for analytics: SleepWindowAnalytics) -> String {
         let avgText = analytics.observedCount > 0
             ? SleepAnalyticsFormatter.duration(analytics.averageTotalSleep)
             : "--"
@@ -163,19 +174,33 @@ struct SleepOverviewCard: View {
         return base
     }
 
-    private func populatedAccessibilityLabel(
+    static func populatedAccessibilityLabel(
         analytics: SleepWindowAnalytics,
         primaryText: String,
-        badge: (label: String, tone: SleepPillCategory)?
+        badge: (label: String, tone: SleepPillCategory)?,
+        staleRecordDateLabel: String?
     ) -> String {
+        let lastNightMissing = analytics.calendarDays.last?.night == nil
         var parts: [String] = [
-            String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sleep overview card title"),
-            primaryText
+            String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sleep overview card title")
         ]
+        if lastNightMissing {
+            parts.append(
+                String(
+                    localized: "sleep_overview_missing_last_night_badge",
+                    defaultValue: "Last night missing",
+                    comment: "Badge shown when last night has no recorded sleep"
+                )
+            )
+        }
+        if let staleRecordDateLabel {
+            parts.append(staleRecordDateLabel)
+        }
+        parts.append(primaryText)
         if let badge {
             parts.append(badge.label)
         }
-        parts.append(secondarySummary(for: analytics))
+        parts.append(secondarySummaryText(for: analytics))
         return parts.joined(separator: ", ")
     }
 

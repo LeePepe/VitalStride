@@ -109,6 +109,12 @@ struct OverviewView: View {
                     if !hasWorkoutData {
                         holisticState.markEmpty()
                     }
+                } else if authCheckRevision > 0 {
+                    await sleepOverviewState.revalidateOnForeground(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        window: .sevenDays
+                    )
                 }
             }
             .task(id: snapshotState.isLoading) {
@@ -144,7 +150,7 @@ struct OverviewView: View {
                 authCheckRevision &+= 1
             }
             .onChange(of: scenePhase) { _, newPhase in
-                if newPhase == .active, !snapshotState.isLoading {
+                if newPhase == .active {
                     authCheckRevision &+= 1
                 }
             }
