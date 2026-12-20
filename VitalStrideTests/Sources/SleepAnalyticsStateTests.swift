@@ -1,0 +1,187 @@
+import Foundation
+import HealthKitService
+import Testing
+@testable import VitalStride
+
+private actor ControlledSleepDataProvider: HealthDataProviding {
+    private var handler: @Sendable (HealthSampleType, DateInterval?) async throws -> [HealthDataPoint]
+
+    init(handler: @escaping @Sendable (HealthSampleType, DateInterval?) async throws -> [HealthDataPoint]) {
+        self.handler = handler
+    }
+
+    func updateHandler(_ newHandler: @escaping @Sendable (HealthSampleType, DateInterval?) async throws -> [HealthDataPoint]) {
+        handler = newHandler
+    }
+
+    func fetchData(for sampleType: HealthSampleType, dateRange: DateInterval?) async throws -> HealthFetchResult {
+        let current = handler
+        let points = try await current(sampleType, dateRange)
+        return HealthFetchResult(dataPoints: points, deletedObjectIDs: [])
+    }
+}
+
+private enum SleepTestFailure: Error {
+    case simulatedError
+}
+
+@Suite("SleepAnalyticsState")
+struct SleepAnalyticsStateTests {
+    private func makeCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone.gmt
+        return calendar
+    }
+
+    private func makeDate(year: Int, month: Int, day: Int, hour: Int, minute: Int = 0, calendar: Calendar) -> Date {
+        let components = DateComponents(
+            calendar: calendar,
+            timeZone: calendar.timeZone,
+            year: year,
+            month: month,
+            day: day,
+            hour: hour,
+            minute: minute
+        )
+        return calendar.date(from: components) ?? Date(timeIntervalSince1970: 0)
+    }
+
+    private func sampleSleepNights(days: [Int], calendar: Calendar) -> [HealthDataPoint] {
+        days.flatMap { day -> [HealthDataPoint] in
+            let onset = makeDate(year: 2026, month: 12, day: day, hour: 23, minute: 0, calendar: calendar)
+            let deepEnd = onset.addingTimeInterval(3_600)
+            let coreEnd = deepEnd.addingTimeInterval(18_000)
+            let remEnd = coreEnd.addingTimeInterval(5_400)
+            return [
+                HealthDataPoint(id: UUID(), sampleType: .sleepAnalysis, startDate: onset, endDate: deepEnd, value: 1, unit: "stage", sleepStage: .asleepDeep, sourceName: "Watch"),
+                HealthDataPoint(id: UUID(), sampleType: .sleepAnalysis, startDate: deepEnd, endDate: coreEnd, value: 1, unit: "stage", sleepStage: .asleepCore, sourceName: "Watch"),
+                HealthDataPoint(id: UUID(), sampleType: .sleepAnalysis, startDate: coreEnd, endDate: remEnd, value: 1, unit: "stage", sleepStage: .asleepREM, sourceName: "Watch")
+            ]
+        }
+    }
+
+    @MainActor
+    @Test("Four-state transitions: empty, populated with gaps, error, and revocation reset")
+    func fourStateTransitionsAndRevocation() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+
+        // 1. Empty state
+        let emptyProvider = ControlledSleepDataProvider { _, _ in [] }
+        let emptyCache = HealthDataCache(dataProvider: emptyProvider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        await state.load(cache: emptyCache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadState == .empty)
+        #expect(state.selectedNight == nil)
+
+        // 2. Error state when no prior data exists
+        let errorProvider = ControlledSleepDataProvider { _, _ in throw SleepTestFailure.simulatedError }
+        let errorCache = HealthDataCache(dataProvider: errorProvider)
+        await state.load(cache: errorCache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadState == .error)
+
+        // 3. Populated state with missing gaps (3 of 7 nights recorded)
+        let points = sampleSleepNights(days: [14, 16, 19], calendar: calendar)
+        let populatedProvider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let populatedCache = HealthDataCache(dataProvider: populatedProvider)
+        await state.load(cache: populatedCache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.calendarDays.count == 7)
+        #expect(state.windowAnalytics?.observedCount == 3)
+        #expect(state.windowAnalytics?.missingCount == 4)
+        #expect(state.selectedNight != nil)
+
+        // 4. Authorization revocation clears derived state immediately
+        state.resetForAuthorizationRevoked()
+        #expect(state.loadState == .empty)
+        #expect(state.selectedNightDate == nil)
+        #expect(state.windowAnalytics == nil)
+    }
+
+    @MainActor
+    @Test("SWR forceRefresh keeps populated data visible on transient refresh error")
+    func swrRefreshPreservesPopulatedStateOnError() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        let initialAnalytics = state.windowAnalytics
+        #expect(initialAnalytics?.observedCount == 3)
+
+        // Simulate transient error during SWR forceRefresh -> must NOT blank out existing data.
+        await provider.updateHandler { _, _ in throw SleepTestFailure.simulatedError }
+        await state.load(cache: cache, window: .sevenDays, forceRefresh: true, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics == initialAnalytics)
+        #expect(state.isRefreshing == false)
+    }
+
+    @MainActor
+    @Test("Concurrent window switch prevents stale slower request from overwriting latest window")
+    func generationGuardPreventsStaleOverwrite() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [15, 16, 17, 18, 19], calendar: calendar)
+
+        let provider = ControlledSleepDataProvider { type, interval in
+            guard type == .sleepAnalysis else { return [] }
+            let spanDays = interval.map { $0.duration / 86_400.0 } ?? 0
+            // Make the 90-day request deliberately slower than the 7-day request.
+            if spanDays > 40 {
+                try await Task.sleep(for: .milliseconds(120))
+            } else {
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            return points
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .ninetyDays)
+
+        let slowTask = Task {
+            await state.load(cache: cache, window: .ninetyDays, forceRefresh: true, asOf: asOf, calendar: calendar)
+        }
+        try? await Task.sleep(for: .milliseconds(15))
+        let fastTask = Task {
+            await state.load(cache: cache, window: .sevenDays, forceRefresh: true, asOf: asOf, calendar: calendar)
+        }
+
+        await fastTask.value
+        await slowTask.value
+
+        #expect(state.selectedWindow == .sevenDays)
+        #expect(state.windowAnalytics?.windowDays == 7)
+    }
+
+    @MainActor
+    @Test("Stepping and chart selection update selectedNightDate within observed nights")
+    func nightSteppingAndChartSelection() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let points = sampleSleepNights(days: [15, 17, 19], calendar: calendar)
+        let provider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+
+        #expect(state.observedNights.count == 3)
+        #expect(state.canStepToNextNight == false)
+        #expect(state.canStepToPreviousNight == true)
+
+        state.stepToPreviousNight()
+        #expect(state.selectedNight?.nightDate == state.observedNights[1].nightDate)
+        #expect(state.canStepToNextNight == true)
+
+        // Selecting a missing day (Dec 16) snaps cleanly to nearest observed night.
+        let missingDay = makeDate(year: 2026, month: 12, day: 16, hour: 12, minute: 0, calendar: calendar)
+        state.selectNight(near: missingDay, calendar: calendar)
+        #expect(state.selectedNight != nil)
+    }
+}

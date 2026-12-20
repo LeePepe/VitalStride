@@ -17,6 +17,7 @@ struct OverviewView: View {
     @State private var snapshotState = HealthSnapshotState()
     @State private var dynamicState = OverviewDynamicState()
     @State private var holisticState = HolisticDashboardState()
+    @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays)
     @State private var authCheckRevision: UInt64 = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.healthDataCache) private var healthDataCache
@@ -54,6 +55,9 @@ struct OverviewView: View {
                         OverviewEmptyState()
                         MuscleGroupFrequencyCard(counts: dynamicState.recentMuscleGroupCounts)
                     } else {
+                        if snapshotState.isAuthorized {
+                            SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepOverview)
+                        }
                         dynamicContent
                     }
                 }
@@ -70,7 +74,13 @@ struct OverviewView: View {
                 guard snapshotState.isAuthorized || hasWorkoutData else {
                     dynamicState.resetForAuthorizationRevoked()
                     holisticState.markEmpty()
+                    sleepOverviewState.resetForAuthorizationRevoked()
                     return
+                }
+                if snapshotState.isAuthorized {
+                    await sleepOverviewState.load(cache: healthDataCache, window: .sevenDays, forceRefresh: true)
+                } else {
+                    sleepOverviewState.resetForAuthorizationRevoked()
                 }
                 let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
                 await holisticState.load(
@@ -90,6 +100,7 @@ struct OverviewView: View {
                 await snapshotState.load(cache: healthDataCache, service: healthKitService)
                 if !snapshotState.isAuthorized {
                     dynamicState.resetForAuthorizationRevoked()
+                    sleepOverviewState.resetForAuthorizationRevoked()
                     if !hasWorkoutData {
                         holisticState.markEmpty()
                     }
@@ -100,7 +111,13 @@ struct OverviewView: View {
                 guard snapshotState.isAuthorized || hasWorkoutData else {
                     dynamicState.resetForAuthorizationRevoked()
                     holisticState.markEmpty()
+                    sleepOverviewState.resetForAuthorizationRevoked()
                     return
+                }
+                if snapshotState.isAuthorized {
+                    await sleepOverviewState.load(cache: healthDataCache, window: .sevenDays)
+                } else {
+                    sleepOverviewState.resetForAuthorizationRevoked()
                 }
                 let instinctSnapshot = await instinctLedgerStore?.loadSnapshot()
                 await holisticState.load(
@@ -154,6 +171,13 @@ struct OverviewView: View {
                 forceRefresh: true,
                 instinctSnapshot: instinctSnapshot
             )
+        }
+    }
+
+    private func retrySleepOverview() {
+        guard !sleepOverviewState.isRefreshing else { return }
+        Task {
+            await sleepOverviewState.load(cache: healthDataCache, window: .sevenDays, forceRefresh: true)
         }
     }
 

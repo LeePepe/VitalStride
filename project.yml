@@ -206,6 +206,7 @@ targets:
       - path: VitalStride/Sources/Overview/HealthDataCacheEnvironment.swift
       - path: VitalStride/Sources/Overview/FourLayerSummaryComponents.swift
       - path: VitalStride/Sources/Overview/HolisticDashboardSection.swift
+      - path: VitalStride/Sources/Overview/SleepOverviewCard.swift
       - path: VitalStride/Sources/App/OnboardingView.swift
       - path: VitalStride/Sources/WorkoutHistory/WorkoutHeartRateStats.swift
     dependencies:
