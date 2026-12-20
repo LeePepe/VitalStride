@@ -141,6 +141,7 @@ final class HealthRevocationCoordinator {
 
         guard !Task.isCancelled else { return false }
         let capturedEpoch = revocationEpoch
+        let capturedCachePurgeEpoch = await cache.currentPurgeEpoch
 
         let outcome = await verifyComparableAccess(
             cache: cache,
@@ -165,7 +166,15 @@ final class HealthRevocationCoordinator {
                 isVerificationComplete = false
                 return false
             }
-            await cache.setHydrationVerified(true)
+            let accepted = await cache.setHydrationVerified(
+                true,
+                expectedPurgeEpoch: capturedCachePurgeEpoch
+            )
+            guard accepted, capturedEpoch == revocationEpoch, !Task.isCancelled else {
+                await cache.setHydrationVerified(false)
+                isVerificationComplete = false
+                return false
+            }
             await cache.hydrate(types: hydrateTypes)
             guard capturedEpoch == revocationEpoch, !Task.isCancelled else {
                 await cache.setHydrationVerified(false)
@@ -222,14 +231,15 @@ final class HealthRevocationCoordinator {
         }
         if candidates.isEmpty {
             // If L2 already holds persisted entries from a prior version without observed-day
-            // metadata, require a fresh read-access probe across all fallback types before
-            // permitting L2 hydration instead of blindly trusting unverified disk state.
+            // metadata, empty HealthKit success cannot prove authorization because silent read
+            // revocation also returns empty arrays with no error. Require at least one readable
+            // sample from fresh HealthKit before permitting L2 hydration.
             if await cache.hasPersistedEntries() {
                 let probeScope = types ?? fallbackProbeTypes
                 guard !probeScope.isEmpty else { return .indeterminate }
-                let allAccessible = await service.probeAllReadAccess(for: probeScope)
+                let readableSamplesExist = await service.probeReadableSamplesExist(for: probeScope)
                 guard !Task.isCancelled else { return .indeterminate }
-                return allAccessible ? .verified : .indeterminate
+                return readableSamplesExist ? .verified : .indeterminate
             }
             return .verified
         }
@@ -266,11 +276,27 @@ final class HealthRevocationCoordinator {
     ) async -> SampleProbeResult {
         guard !Task.isCancelled else { return .cancelled }
         do {
-            let stillExists = try await cache.hasSamples(
-                for: sampleType,
-                onLocalDay: observedDayStart,
-                calendar: calendar
-            )
+            let stillExists: Bool
+            if sampleType == .sleepAnalysis {
+                // Cover both calendar-day startDate metadata and legacy 18:00 night-anchor
+                // metadata (`nightDate` on day D with post-midnight sleep starting on day D+1
+                // before 18:00) so post-midnight sleep never triggers a false disappearance purge.
+                let windowStart = calendar.startOfDay(for: observedDayStart)
+                let nextDayStart = calendar.date(byAdding: .day, value: 1, to: windowStart)
+                    ?? windowStart.addingTimeInterval(86_400)
+                let windowEnd = calendar.date(byAdding: .hour, value: 18, to: nextDayStart)
+                    ?? nextDayStart.addingTimeInterval(18 * 3_600)
+                stillExists = try await cache.hasSamples(
+                    for: .sleepAnalysis,
+                    in: DateInterval(start: windowStart, end: windowEnd)
+                )
+            } else {
+                stillExists = try await cache.hasSamples(
+                    for: sampleType,
+                    onLocalDay: observedDayStart,
+                    calendar: calendar
+                )
+            }
             guard !Task.isCancelled else { return .cancelled }
             return stillExists ? .observed : .comparableEmpty
         } catch is CancellationError {
@@ -363,6 +389,7 @@ final class HealthRevocationCoordinator {
 
         guard !Task.isCancelled else { return false }
         let capturedEpoch = revocationEpoch
+        let capturedCachePurgeEpoch = await cache.currentPurgeEpoch
 
         let outcome = await verifyComparableAccess(
             cache: cache,
@@ -405,7 +432,15 @@ final class HealthRevocationCoordinator {
                 isVerificationComplete = false
                 return false
             }
-            await cache.setHydrationVerified(true)
+            let accepted = await cache.setHydrationVerified(
+                true,
+                expectedPurgeEpoch: capturedCachePurgeEpoch
+            )
+            guard accepted, capturedEpoch == revocationEpoch, !Task.isCancelled else {
+                await cache.setHydrationVerified(false)
+                isVerificationComplete = false
+                return false
+            }
             isVerificationComplete = true
             return true
         }

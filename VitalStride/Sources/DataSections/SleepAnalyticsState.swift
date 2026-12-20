@@ -186,6 +186,7 @@ final class SleepAnalyticsState {
         selectedWindow = activeWindow
         loadGeneration &+= 1
         let generation = loadGeneration
+        let capturedRevocationEpoch = coordinator?.revocationEpoch ?? 0
         failedWindow = nil
 
         let hasPopulatedData = loadState.windowAnalytics != nil
@@ -222,7 +223,10 @@ final class SleepAnalyticsState {
                 service: service,
                 coordinator: coordinator
             )
-            guard !Task.isCancelled, generation == loadGeneration else { return }
+            guard !Task.isCancelled,
+                  generation == loadGeneration,
+                  (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+            else { return }
             switch authResult {
             case .authorized:
                 break
@@ -269,7 +273,10 @@ final class SleepAnalyticsState {
                 ? try await cache.refresh(.sleepAnalysis, in: sleepInterval)
                 : try await cache.data(for: .sleepAnalysis, in: sleepInterval)
 
-            guard !Task.isCancelled, generation == loadGeneration else { return }
+            guard !Task.isCancelled,
+                  generation == loadGeneration,
+                  (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+            else { return }
 
             // Apple HealthKit reports silent read revocation by returning an empty sample list
             // with no error. Only trigger comparable revocation when the queried interval
@@ -286,7 +293,10 @@ final class SleepAnalyticsState {
                 } else {
                     isComparable = true
                 }
-                guard !Task.isCancelled, generation == loadGeneration else { return }
+                guard !Task.isCancelled,
+                      generation == loadGeneration,
+                      (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+                else { return }
                 if isComparable {
                     let purgeSucceeded: Bool
                     if let coordinator {
@@ -329,7 +339,10 @@ final class SleepAnalyticsState {
                 )
             }
 
-            guard !Task.isCancelled, generation == loadGeneration else { return }
+            guard !Task.isCancelled,
+                  generation == loadGeneration,
+                  (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+            else { return }
 
             let analytics = calculator.analyzeWindow(
                 windowDays: activeWindow.days,
@@ -347,8 +360,6 @@ final class SleepAnalyticsState {
                 selectedNightDate = nil
                 loadState = .empty
             } else {
-                loadedWindow = activeWindow
-                hasUnpurgedSleepData = true
                 // Record the actual sample startDate's local calendar day rather than the 18:00
                 // night anchor so post-midnight sleep samples (e.g., 00:30–07:00) match single-day
                 // HealthKit startDate probes without false disappearance.
@@ -357,12 +368,26 @@ final class SleepAnalyticsState {
                     .map(\.startDate)
                     .max() {
                     let sampleDayStart = calendar.startOfDay(for: latestSleepSampleStart)
-                    lastObservedSleepDayInSession = sampleDayStart
                     await cache.recordObservedDay(sampleDayStart, for: .sleepAnalysis, calendar: calendar)
+                    guard !Task.isCancelled,
+                          generation == loadGeneration,
+                          (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+                    else { return }
+                    lastObservedSleepDayInSession = sampleDayStart
                 } else if let latestNight = analytics.observedNights.last {
-                    lastObservedSleepDayInSession = latestNight.nightDate
                     await cache.recordObservedDay(latestNight.nightDate, for: .sleepAnalysis, calendar: calendar)
+                    guard !Task.isCancelled,
+                          generation == loadGeneration,
+                          (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+                    else { return }
+                    lastObservedSleepDayInSession = latestNight.nightDate
                 }
+                guard !Task.isCancelled,
+                      generation == loadGeneration,
+                      (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+                else { return }
+                loadedWindow = activeWindow
+                hasUnpurgedSleepData = true
                 if let currentSelected = selectedNightDate,
                    analytics.observedNights.contains(where: { $0.nightDate == currentSelected }) {
                     selectedNightDate = currentSelected
@@ -400,7 +425,10 @@ final class SleepAnalyticsState {
             let ms = elapsed.components.seconds * 1_000 + elapsed.components.attoseconds / 1_000_000_000_000_000
             logger.info("load_complete window_days=\(activeWindow.days) observed=\(analytics.observedCount) ms=\(ms)")
         } catch {
-            guard !Task.isCancelled, generation == loadGeneration else { return }
+            guard !Task.isCancelled,
+                  generation == loadGeneration,
+                  (coordinator?.revocationEpoch ?? 0) == capturedRevocationEpoch
+            else { return }
             isRefreshing = false
             logger.error("load_failed window_days=\(activeWindow.days) reason=\(error.localizedDescription)")
             if effectiveRevalidating {

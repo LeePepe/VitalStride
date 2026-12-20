@@ -293,6 +293,12 @@ final class HeartAnalyticsState {
                     reason: "heart_pending_purge_retry"
                 )
                 if !purged {
+                    guard !Task.isCancelled,
+                          capturedWindowGen == windowGeneration,
+                          coordinator.revocationEpoch == revocationEpoch
+                    else {
+                        return
+                    }
                     loadState = .empty
                     isRefreshing = false
                     return
@@ -300,6 +306,9 @@ final class HeartAnalyticsState {
             } else {
                 let purged = await cache.purgeAllReturningSuccess()
                 service?.clearAllAnchors()
+                guard !Task.isCancelled, capturedWindowGen == windowGeneration else {
+                    return
+                }
                 resetForAuthorizationRevoked(persistencePurgeSucceeded: purged)
                 if !purged {
                     return

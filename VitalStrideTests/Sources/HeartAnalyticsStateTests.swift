@@ -673,4 +673,101 @@ struct HeartAnalyticsStateTests {
         #expect(probeResult == .observed)
         #expect(coordinator.revocationEpoch == 0)
     }
+
+    @Test("Legacy 18:00 night-anchored sleep metadata with 00:30 post-midnight sample does not trigger false purge")
+    @MainActor
+    func legacy18hSleepMetadataPostMidnightDoesNotFalsePurge() async {
+        let calendar = Self.makeCalendar()
+        let july14Start = Self.makeDate(year: 2026, month: 7, day: 14, hour: 0, calendar: calendar)
+        let postMidnightSampleStart = Self.makeDate(year: 2026, month: 7, day: 15, hour: 0, calendar: calendar)
+            .addingTimeInterval(30 * 60)
+
+        final class IntervalSleepProbe: SampleExistenceProbing, @unchecked Sendable {
+            let sampleStart: Date
+            init(sampleStart: Date) { self.sampleStart = sampleStart }
+
+            func hasSamples(for sampleType: HealthSampleType, onLocalDay dayStart: Date, calendar: Calendar) async throws -> Bool {
+                let start = calendar.startOfDay(for: dayStart)
+                let end = calendar.date(byAdding: .day, value: 1, to: start) ?? start
+                return sampleStart >= start && sampleStart < end
+            }
+
+            func hasSamples(for sampleType: HealthSampleType, in dateRange: DateInterval) async throws -> Bool {
+                sampleType == .sleepAnalysis && dateRange.contains(sampleStart)
+            }
+        }
+
+        let suiteName = "vitalstride.test.legacy-sleep-probe.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+        let cache = HealthDataCache(
+            dataProvider: RecordingHeartDataProvider(pointsByType: [:]),
+            sampleExistenceProber: IntervalSleepProbe(sampleStart: postMidnightSampleStart),
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "legacy-sleep"
+        )
+        // Simulate legacy 18:00 night-anchor metadata recorded under July 14 while the sample
+        // actually started post-midnight at July 15 00:30.
+        await cache.recordObservedDay(july14Start, for: .sleepAnalysis, calendar: calendar)
+
+        let coordinator = HealthRevocationCoordinator()
+        let probeResult = await coordinator.probeObservedDay(
+            for: .sleepAnalysis,
+            observedDayStart: july14Start,
+            cache: cache,
+            calendar: calendar
+        )
+        #expect(probeResult == .observed)
+        #expect(coordinator.revocationEpoch == 0)
+    }
+
+    @Test("Empty silent-revocation probe does not open unverified persisted L2 cache")
+    @MainActor
+    func emptySilentRevocationProbeDoesNotOpenUnverifiedL2() async {
+        let suiteName = "vitalstride.test.unverified-l2.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        actor SeededL2Persistence: HealthCachePersisting {
+            func loadAll() async throws -> [PersistedCacheEntry] {
+                [
+                    PersistedCacheEntry(
+                        sampleType: HealthSampleType.heartRateVariabilitySDNN.rawValue,
+                        dataPointsData: Data("[]".utf8),
+                        fetchedAt: Date(),
+                        coveredRangeStart: Date(timeIntervalSinceNow: -86_400),
+                        coveredRangeEnd: Date()
+                    )
+                ]
+            }
+            func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+            func upsert(_ entry: PersistedCacheEntry) async throws {}
+            func deleteAll() async throws {}
+            func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+            func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+            func deleteAvailableTypes() async throws {}
+        }
+
+        let mockStore = MockHealthStore()
+        mockStore.authorizationRequestStatus = .unnecessary
+        let service = HealthKitService(
+            healthStore: mockStore,
+            deviceIdentifier: "test-unverified-l2"
+        )
+        let cache = HealthDataCache(
+            dataProvider: service,
+            persistence: SeededL2Persistence(),
+            sampleExistenceProber: service,
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "unverified-l2",
+            requireHydrationVerification: true
+        )
+
+        let coordinator = HealthRevocationCoordinator()
+        let verified = await coordinator.verifyAndHydrateOnLaunch(
+            cache: cache,
+            service: service,
+            hydrateTypes: [.heartRateVariabilitySDNN]
+        )
+        #expect(verified == false)
+        #expect(await cache.isHydrationVerified == false)
+    }
 }

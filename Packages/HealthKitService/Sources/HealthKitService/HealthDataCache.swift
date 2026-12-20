@@ -48,6 +48,19 @@ public protocol SampleExistenceProbing: Sendable {
         onLocalDay dayStart: Date,
         calendar: Calendar
     ) async throws -> Bool
+    func hasSamples(
+        for sampleType: HealthSampleType,
+        in dateRange: DateInterval
+    ) async throws -> Bool
+}
+
+public extension SampleExistenceProbing {
+    func hasSamples(
+        for sampleType: HealthSampleType,
+        in dateRange: DateInterval
+    ) async throws -> Bool {
+        try await hasSamples(for: sampleType, onLocalDay: dateRange.start, calendar: .current)
+    }
 }
 
 extension HealthKitService: SampleExistenceProbing {}
@@ -216,8 +229,28 @@ public actor HealthDataCache {
         hydrationVerified
     }
 
-    public func setHydrationVerified(_ verified: Bool) {
-        hydrationVerified = verified
+    /// Atomically updates `hydrationVerified` inside the cache actor.
+    /// Setting `verified == true` requires an exact match against the current `purgeEpoch`
+    /// and `!isPersistencePurgePending`, eliminating cross-actor TOCTOU windows where an
+    /// intervening revocation could be overwritten by a stale verification result.
+    @discardableResult
+    public func setHydrationVerified(
+        _ verified: Bool,
+        expectedPurgeEpoch: UInt64? = nil
+    ) -> Bool {
+        if !verified {
+            hydrationVerified = false
+            return true
+        }
+        guard !isPersistencePurgePending else {
+            hydrationVerified = false
+            return false
+        }
+        if let expectedPurgeEpoch, expectedPurgeEpoch != purgeEpoch {
+            return false
+        }
+        hydrationVerified = true
+        return true
     }
 
     /// Returns `true` when L2 persistence currently holds any cached entries.
@@ -285,6 +318,26 @@ public actor HealthDataCache {
             for: sampleType,
             onLocalDay: dayStart,
             calendar: calendar
+        )
+        guard purgeEpoch == capturedEpoch else {
+            return false
+        }
+        return exists
+    }
+
+    /// Interval existence probe (`limit = 1`) forwarded to `HealthKitService`, used for
+    /// sleep-night comparable windows spanning past midnight (legacy 18:00 anchor compatibility).
+    public func hasSamples(
+        for sampleType: HealthSampleType,
+        in dateRange: DateInterval
+    ) async throws -> Bool {
+        guard let sampleExistenceProber else {
+            return false
+        }
+        let capturedEpoch = purgeEpoch
+        let exists = try await sampleExistenceProber.hasSamples(
+            for: sampleType,
+            in: dateRange
         )
         guard purgeEpoch == capturedEpoch else {
             return false

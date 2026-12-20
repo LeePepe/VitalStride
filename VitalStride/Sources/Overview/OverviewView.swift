@@ -81,7 +81,11 @@ struct OverviewView: View {
                     forceRefresh: true
                 )
                 if !snapshotState.isAuthorized {
-                    dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    if snapshotState.lastLoadDetectedRevocation {
+                        dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    } else {
+                        dynamicState.resetInMemoryForIndeterminateAccess()
+                    }
                     sleepOverviewState.resetForAuthorizationRevoked()
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
@@ -154,7 +158,11 @@ struct OverviewView: View {
                     forceRefresh: isForegroundRevalidation
                 )
                 if !snapshotState.isAuthorized {
-                    dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    if snapshotState.lastLoadDetectedRevocation {
+                        dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    } else {
+                        dynamicState.resetInMemoryForIndeterminateAccess()
+                    }
                     sleepOverviewState.resetForAuthorizationRevoked()
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
@@ -478,6 +486,7 @@ final class HealthSnapshotState {
     private(set) var hasCompletedInitialLoad = false
     private(set) var loadGeneration: UInt64 = 0
     private(set) var awaitingReadableDataAfterRevocation = false
+    private(set) var lastLoadDetectedRevocation = false
     var isAuthorized = false
     var snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
 
@@ -486,6 +495,7 @@ final class HealthSnapshotState {
     func resetForAuthorizationRevoked() {
         loadGeneration &+= 1
         awaitingReadableDataAfterRevocation = true
+        lastLoadDetectedRevocation = true
         isAuthorized = false
         snapshot = HealthSnapshotData(
             todaySteps: nil,
@@ -508,6 +518,7 @@ final class HealthSnapshotState {
         let generation = loadGeneration
         isLoading = true
         var probeAuthorized = false
+        var detectedRevocation = false
         do {
             let status = try await service.authorizationStatus()
             guard !Task.isCancelled, generation == loadGeneration else { return }
@@ -518,6 +529,7 @@ final class HealthSnapshotState {
                 case .authorized:
                     probeAuthorized = true
                 case .authorizationDenied:
+                    detectedRevocation = true
                     if let coordinator {
                         _ = await coordinator.triggerRevocation(
                             cache: cache,
@@ -534,6 +546,7 @@ final class HealthSnapshotState {
                     break
                 }
             } else {
+                detectedRevocation = true
                 if let coordinator {
                     _ = await coordinator.triggerRevocation(
                         cache: cache,
@@ -553,6 +566,7 @@ final class HealthSnapshotState {
         }
 
         guard probeAuthorized else {
+            lastLoadDetectedRevocation = detectedRevocation
             isAuthorized = false
             snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
             isLoading = false
@@ -568,6 +582,7 @@ final class HealthSnapshotState {
             } else {
                 // After silent read revocation, Apple HealthKit probes still succeed with empty
                 // results. Keep `isAuthorized = false` until at least one readable sample returns.
+                lastLoadDetectedRevocation = true
                 isAuthorized = false
                 snapshot = HealthSnapshotData(todaySteps: nil, averageBPM: nil, restingBPM: nil, lastNightSleep: nil, latestWeight: nil)
                 isLoading = false
@@ -575,6 +590,7 @@ final class HealthSnapshotState {
                 return
             }
         }
+        lastLoadDetectedRevocation = false
         isAuthorized = true
         snapshot = data
         isLoading = false

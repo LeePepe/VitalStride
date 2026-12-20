@@ -2659,4 +2659,29 @@ struct HealthDataCachePurgeEpochTests {
         #expect(firstPurgeSucceeded == true)
         #expect(await cache.isPersistencePurgePending == true)
     }
+
+    @Test("Atomic setHydrationVerified rejects stale purgeEpoch inside cache actor")
+    func atomicSetHydrationVerifiedRejectsStaleEpoch() async {
+        let suiteName = "vitalstride.test.atomic-verify.\(UUID().uuidString)"
+        defer { UserDefaults.standard.removePersistentDomain(forName: suiteName) }
+
+        let cache = HealthDataCache(
+            dataProvider: MockHealthDataProvider(),
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "atomic-verify",
+            requireHydrationVerification: true
+        )
+        let staleEpoch = await cache.currentPurgeEpoch
+        _ = await cache.purgeAllReturningSuccess()
+        let currentEpoch = await cache.currentPurgeEpoch
+        #expect(currentEpoch > staleEpoch)
+
+        let staleAccepted = await cache.setHydrationVerified(true, expectedPurgeEpoch: staleEpoch)
+        #expect(staleAccepted == false)
+        #expect(await cache.isHydrationVerified == false)
+
+        let currentAccepted = await cache.setHydrationVerified(true, expectedPurgeEpoch: currentEpoch)
+        #expect(currentAccepted == true)
+        #expect(await cache.isHydrationVerified == true)
+    }
 }

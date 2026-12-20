@@ -157,6 +157,15 @@ final class OverviewDynamicState {
         }
     }
 
+    /// Resets transient in-memory UI state when HealthKit access cannot be verified due to an
+    /// indeterminate/transient failure, WITHOUT deleting persisted `OverviewInsightCache` on disk.
+    func resetInMemoryForIndeterminateAccess() {
+        loadGeneration &+= 1
+        isRefreshing = false
+        isBackgroundRefreshing = false
+        pendingResponse = nil
+    }
+
     @discardableResult
     func commitFetchedResponse(
         _ response: AIAnalysisResponse,
