@@ -24,8 +24,6 @@ struct OverviewView: View {
     @State private var isShowingHydrationDetail = false
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
-    @State private var hydrationWillPurgeToken: HealthRevocationCoordinator.CleanupToken?
-    @State private var hydrationDidPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.healthDataCache) private var healthDataCache
@@ -439,36 +437,6 @@ struct OverviewView: View {
             ) {
                 hydrationSnackbarContent
             }
-        }
-        .onAppear {
-            registerHydrationRevocationHandlersIfNeeded()
-        }
-        .onDisappear {
-            unregisterHydrationRevocationHandlers()
-        }
-    }
-
-    private func registerHydrationRevocationHandlersIfNeeded() {
-        if hydrationWillPurgeToken == nil {
-            hydrationWillPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
-                hydrationOverviewState.resetForRevocation(newEpoch: newEpoch)
-            }
-        }
-        if hydrationDidPurgeToken == nil {
-            hydrationDidPurgeToken = revocationCoordinator?.registerHandler { _ in
-                hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
-            }
-        }
-    }
-
-    private func unregisterHydrationRevocationHandlers() {
-        if let token = hydrationWillPurgeToken {
-            revocationCoordinator?.unregisterHandler(token)
-            hydrationWillPurgeToken = nil
-        }
-        if let token = hydrationDidPurgeToken {
-            revocationCoordinator?.unregisterHandler(token)
-            hydrationDidPurgeToken = nil
         }
     }
 

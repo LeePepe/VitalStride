@@ -52,6 +52,10 @@ struct ContentView: View {
     @State private var pendingStartSheetSource: WorkoutStartSource?
     @State private var hydrationState = HydrationAnalyticsState()
     @State private var isDrainingQuickLogQueue = false
+    #if !os(macOS)
+    @State private var hydrationWillPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    @State private var hydrationDidPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    #endif
 
     init(
         initialTab: AppTab = .overview,
@@ -213,9 +217,13 @@ struct ContentView: View {
         }
         #if !os(macOS)
         .onAppear {
+            registerHydrationRevocationHandlersIfNeeded()
             Task { @MainActor in
                 await drainPendingHydrationQuickLogsIfNeeded()
             }
+        }
+        .onDisappear {
+            unregisterHydrationRevocationHandlers()
         }
         .onChange(of: revocationCoordinator?.isPurgeInFlight ?? false) { wasPurging, isPurging in
             Task { @MainActor in
@@ -295,6 +303,56 @@ struct ContentView: View {
     }
 
     #if !os(macOS)
+    @MainActor
+    static func registerHydrationRevocationHandlers(
+        for hydrationState: HydrationAnalyticsState,
+        on coordinator: HealthRevocationCoordinator?
+    ) -> (willPurge: HealthRevocationCoordinator.CleanupToken, didPurge: HealthRevocationCoordinator.CleanupToken)? {
+        guard let coordinator else { return nil }
+        let willPurge = coordinator.registerWillPurgeHandler { newEpoch in
+            hydrationState.resetForRevocation(newEpoch: newEpoch)
+        }
+        let didPurge = coordinator.registerHandler { _ in
+            hydrationState.resetForRevocation(newEpoch: coordinator.revocationEpoch)
+        }
+        return (willPurge, didPurge)
+    }
+
+    @MainActor
+    static func unregisterHydrationRevocationHandlers(
+        willPurgeToken: HealthRevocationCoordinator.CleanupToken?,
+        didPurgeToken: HealthRevocationCoordinator.CleanupToken?,
+        from coordinator: HealthRevocationCoordinator?
+    ) {
+        if let token = willPurgeToken {
+            coordinator?.unregisterHandler(token)
+        }
+        if let token = didPurgeToken {
+            coordinator?.unregisterHandler(token)
+        }
+    }
+
+    private func registerHydrationRevocationHandlersIfNeeded() {
+        guard hydrationWillPurgeToken == nil, hydrationDidPurgeToken == nil else { return }
+        if let tokens = Self.registerHydrationRevocationHandlers(
+            for: hydrationState,
+            on: revocationCoordinator
+        ) {
+            hydrationWillPurgeToken = tokens.willPurge
+            hydrationDidPurgeToken = tokens.didPurge
+        }
+    }
+
+    private func unregisterHydrationRevocationHandlers() {
+        Self.unregisterHydrationRevocationHandlers(
+            willPurgeToken: hydrationWillPurgeToken,
+            didPurgeToken: hydrationDidPurgeToken,
+            from: revocationCoordinator
+        )
+        hydrationWillPurgeToken = nil
+        hydrationDidPurgeToken = nil
+    }
+
     @MainActor
     static func handlePurgeInFlightTransition(
         wasPurging: Bool,

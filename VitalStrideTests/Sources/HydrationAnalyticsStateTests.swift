@@ -980,4 +980,84 @@ struct HydrationAnalyticsStateTests {
         }
         #expect(state.summary.todayTotalMilliliters == 450)
     }
+
+    @Test("ContentView root revocation registration clears shared HydrationAnalyticsState even without OverviewView mounted")
+    func contentViewRootRevocationClearsSharedHydrationStateAcrossTabs() async throws {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let noon = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 12, minute: 0))
+        )
+        let waterPoint = HealthDataPoint(
+            id: UUID(),
+            sampleType: .dietaryWater,
+            startDate: noon.addingTimeInterval(-300),
+            endDate: noon.addingTimeInterval(-300),
+            value: 600,
+            unit: "mL",
+            sleepStage: nil,
+            sourceName: "VitalStride",
+            sourceBundleIdentifier: "com.leepepe.vitalstride"
+        )
+        let store = MockHydrationHealthStore(authStatus: .sharingAuthorized, requestStatus: .unnecessary)
+        let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-root-revocation")
+        let cache = HealthDataCache(dataProvider: StubWaterDataProvider(points: [waterPoint]))
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HydrationAnalyticsState(
+            preferencesDefaults: defaults,
+            currentBundleIdentifier: "com.leepepe.vitalstride"
+        )
+
+        let tokens = try #require(
+            ContentView.registerHydrationRevocationHandlers(for: state, on: coordinator)
+        )
+        defer {
+            ContentView.unregisterHydrationRevocationHandlers(
+                willPurgeToken: tokens.willPurge,
+                didPurgeToken: tokens.didPurge,
+                from: coordinator
+            )
+        }
+
+        await state.revalidateOnForeground(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            forceRefresh: true,
+            asOf: noon,
+            calendar: calendar
+        )
+        _ = await state.handleTrustedQuickLog(
+            HydrationQuickLogCommand(milliliters: 250, commandID: UUID()),
+            cache: cache,
+            service: service,
+            coordinator: coordinator
+        )
+        await state.load(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            forceRefresh: true,
+            asOf: noon,
+            calendar: calendar
+        )
+        #expect(state.summary.todayTotalMilliliters == 600)
+        #expect(state.deepLinkFeedback != nil)
+        #expect(state.isDeepLinkFeedbackPresented == true)
+
+        _ = await coordinator.triggerRevocation(
+            cache: cache,
+            service: service,
+            reason: "unit_test_other_tab_revocation"
+        )
+
+        #expect(state.isAccessVerified == false)
+        #expect(state.summary.todayTotalMilliliters == 0)
+        #expect(state.summary.todayEntries.isEmpty)
+        #expect(state.deepLinkFeedback == nil)
+        #expect(state.isDeepLinkFeedbackPresented == false)
+    }
 }
