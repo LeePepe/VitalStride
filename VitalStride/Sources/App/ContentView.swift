@@ -51,10 +51,13 @@ struct ContentView: View {
     @State private var workoutCoordinator: ActiveWorkoutCoordinator
     @State private var pendingStartSheetSource: WorkoutStartSource?
     @State private var hydrationState = HydrationAnalyticsState()
+    @State private var bodyCompositionState = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
     @State private var isDrainingQuickLogQueue = false
     #if !os(macOS)
     @State private var hydrationWillPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var hydrationDidPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    @State private var bodyCompWillPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    @State private var bodyCompDidPurgeToken: HealthRevocationCoordinator.CleanupToken?
     #endif
 
     init(
@@ -185,6 +188,7 @@ struct ContentView: View {
         .environment(navigation)
         .environment(workoutCoordinator)
         .environment(hydrationState)
+        .environment(bodyCompositionState)
         .detectsCrashRecovery(navigation: navigation, workoutCoordinator: workoutCoordinator)
         .task(id: workoutCoordinator.restTimer.restEndDate) {
             await workoutCoordinator.restTimer.handleTimerTask()
@@ -218,12 +222,14 @@ struct ContentView: View {
         #if !os(macOS)
         .onAppear {
             registerHydrationRevocationHandlersIfNeeded()
+            registerBodyCompositionRevocationHandlersIfNeeded()
             Task { @MainActor in
                 await drainPendingHydrationQuickLogsIfNeeded()
             }
         }
         .onDisappear {
             unregisterHydrationRevocationHandlers()
+            unregisterBodyCompositionRevocationHandlers()
         }
         .onChange(of: revocationCoordinator?.isPurgeInFlight ?? false) { wasPurging, isPurging in
             Task { @MainActor in
@@ -351,6 +357,56 @@ struct ContentView: View {
         )
         hydrationWillPurgeToken = nil
         hydrationDidPurgeToken = nil
+    }
+
+    @MainActor
+    static func registerBodyCompositionRevocationHandlers(
+        for bodyCompositionState: BodyCompositionAnalyticsState,
+        on coordinator: HealthRevocationCoordinator?
+    ) -> (willPurge: HealthRevocationCoordinator.CleanupToken, didPurge: HealthRevocationCoordinator.CleanupToken)? {
+        guard let coordinator else { return nil }
+        let willPurge = coordinator.registerWillPurgeHandler { newEpoch in
+            bodyCompositionState.resetForRevocation(newEpoch: newEpoch)
+        }
+        let didPurge = coordinator.registerHandler { _ in
+            bodyCompositionState.resetForRevocation(newEpoch: coordinator.revocationEpoch)
+        }
+        return (willPurge, didPurge)
+    }
+
+    @MainActor
+    static func unregisterBodyCompositionRevocationHandlers(
+        willPurgeToken: HealthRevocationCoordinator.CleanupToken?,
+        didPurgeToken: HealthRevocationCoordinator.CleanupToken?,
+        from coordinator: HealthRevocationCoordinator?
+    ) {
+        if let token = willPurgeToken {
+            coordinator?.unregisterHandler(token)
+        }
+        if let token = didPurgeToken {
+            coordinator?.unregisterHandler(token)
+        }
+    }
+
+    private func registerBodyCompositionRevocationHandlersIfNeeded() {
+        guard bodyCompWillPurgeToken == nil, bodyCompDidPurgeToken == nil else { return }
+        if let tokens = Self.registerBodyCompositionRevocationHandlers(
+            for: bodyCompositionState,
+            on: revocationCoordinator
+        ) {
+            bodyCompWillPurgeToken = tokens.willPurge
+            bodyCompDidPurgeToken = tokens.didPurge
+        }
+    }
+
+    private func unregisterBodyCompositionRevocationHandlers() {
+        Self.unregisterBodyCompositionRevocationHandlers(
+            willPurgeToken: bodyCompWillPurgeToken,
+            didPurgeToken: bodyCompDidPurgeToken,
+            from: revocationCoordinator
+        )
+        bodyCompWillPurgeToken = nil
+        bodyCompDidPurgeToken = nil
     }
 
     @MainActor

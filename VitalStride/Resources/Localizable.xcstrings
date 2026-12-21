@@ -24070,6 +24070,630 @@
           }
         }
       }
+    },
+    "body_comp_window_30d": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30D"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30\u5929"
+          }
+        }
+      }
+    },
+    "body_comp_window_90d": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "90D"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "90\u5929"
+          }
+        }
+      }
+    },
+    "body_comp_window_6m": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6M"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6\u4e2a\u6708"
+          }
+        }
+      }
+    },
+    "body_comp_window_1y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1Y"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1\u5e74"
+          }
+        }
+      }
+    },
+    "body_comp_card_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Body Composition"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u8eab\u4f53\u6210\u5206"
+          }
+        }
+      }
+    },
+    "body_comp_loading_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Syncing weight & body composition trends..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u6b63\u5728\u540c\u6b65\u4f53\u91cd\u4e0e\u8eab\u4f53\u6210\u5206\u8d8b\u52bf\u2026"
+          }
+        }
+      }
+    },
+    "body_comp_overview_empty_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No weigh-ins in the last 30 days. Tap to view full history."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u8fd1 30 \u5929\u6682\u65e0\u79f0\u91cd\u8bb0\u5f55\uff0c\u8f7b\u70b9\u67e5\u770b\u5386\u53f2\u3002"
+          }
+        }
+      }
+    },
+    "body_comp_retry_action": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u91cd\u8bd5"
+          }
+        }
+      }
+    },
+    "body_comp_overview_error_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load body composition data right now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u6682\u65f6\u65e0\u6cd5\u52a0\u8f7d\u8eab\u4f53\u6210\u5206\u6570\u636e\u3002"
+          }
+        }
+      }
+    },
+    "body_comp_overview_recorded_on_format": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recorded %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u8bb0\u5f55\u4e8e %@"
+          }
+        }
+      }
+    },
+    "body_comp_overview_7d_delta_format": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7d %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7\u65e5 %@"
+          }
+        }
+      }
+    },
+    "body_comp_overview_smoothed_format": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7d smooth %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7\u65e5\u5e73\u6ed1 %@"
+          }
+        }
+      }
+    },
+    "body_comp_overview_bodyfat_format": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Body fat %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u4f53\u8102 %@"
+          }
+        }
+      }
+    },
+    "body_comp_weight_chart_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7-Day Smoothed Weight"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7\u65e5\u65e5\u5386\u5e73\u6ed1\u4f53\u91cd"
+          }
+        }
+      }
+    },
+    "body_comp_legend_smoothed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7d calendar smooth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7\u65e5\u65e5\u5386\u5e73\u6ed1"
+          }
+        }
+      }
+    },
+    "body_comp_legend_raw": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily weigh-in"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u539f\u59cb\u79f0\u91cd"
+          }
+        }
+      }
+    },
+    "body_comp_weight_chart_empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No weigh-ins recorded in this window."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u8be5\u65f6\u95f4\u7a97\u53e3\u5185\u6682\u65e0\u79f0\u91cd\u8bb0\u5f55\u3002"
+          }
+        }
+      }
+    },
+    "body_comp_weight_chart_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7-day calendar smoothed weight and daily weigh-in scatter chart"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7\u65e5\u65e5\u5386\u5e73\u6ed1\u4f53\u91cd\u4e0e\u539f\u59cb\u79f0\u91cd\u6563\u70b9\u8d8b\u52bf\u56fe"
+          }
+        }
+      }
+    },
+    "body_comp_bodyfat_chart_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Body Fat Trend"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u4f53\u8102\u7387\u8d8b\u52bf"
+          }
+        }
+      }
+    },
+    "body_comp_bodyfat_empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No body fat measurements in this window. Weight trends remain available."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u8be5\u65f6\u95f4\u7a97\u53e3\u5185\u6682\u65e0\u4f53\u8102\u6d4b\u91cf\u8bb0\u5f55\uff0c\u4f53\u91cd\u8d8b\u52bf\u4ecd\u53ef\u6b63\u5e38\u67e5\u770b\u3002"
+          }
+        }
+      }
+    },
+    "body_comp_bodyfat_meta_format": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest %@ \u00b7 %d readings"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u6700\u65b0 %@ \u00b7 %d \u6b21\u6d4b\u91cf"
+          }
+        }
+      }
+    },
+    "body_comp_bodyfat_chart_a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sparse body fat percentage trend chart"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u4f53\u8102\u7387\u7a00\u758f\u8d8b\u52bf\u56fe"
+          }
+        }
+      }
+    },
+    "body_comp_loading_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading body composition"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u6b63\u5728\u52a0\u8f7d\u8eab\u4f53\u6210\u5206"
+          }
+        }
+      }
+    },
+    "body_comp_loading_message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computing 7-day calendar smoothed weight, body fat, and lean mass."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u6b63\u5728\u8ba1\u7b977\u65e5\u65e5\u5386\u5e73\u6ed1\u4f53\u91cd\u3001\u4f53\u8102\u7387\u4e0e\u7626\u4f53\u91cd\u3002"
+          }
+        }
+      }
+    },
+    "body_comp_empty_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No body composition records in this window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u5f53\u524d\u7a97\u53e3\u6682\u65e0\u8eab\u4f53\u6210\u5206\u8bb0\u5f55"
+          }
+        }
+      }
+    },
+    "body_comp_empty_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try switching to 90D, 6M, or 1Y, or allow Body Measurements access in Apple Health."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u53ef\u5c1d\u8bd5\u5207\u6362\u5230 90\u5929\u30016\u4e2a\u6708\u6216 1\u5e74\uff0c\u6216\u5728 Apple \u5065\u5eb7\u4e2d\u5f00\u542f\u8eab\u4f53\u6d4b\u91cf\u8bfb\u53d6\u6743\u9650\u3002"
+          }
+        }
+      }
+    },
+    "body_comp_error_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load body composition"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u65e0\u6cd5\u52a0\u8f7d\u8eab\u4f53\u6210\u5206\u6570\u636e"
+          }
+        }
+      }
+    },
+    "body_comp_error_message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to read weight and body composition samples right now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u6682\u65f6\u65e0\u6cd5\u8bfb\u53d6\u4f53\u91cd\u4e0e\u8eab\u4f53\u6210\u5206\u6837\u672c\u3002"
+          }
+        }
+      }
+    },
+    "body_comp_apple_health_action": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Body Measurements in Apple Health"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u5728 Apple \u5065\u5eb7\u4e2d\u6253\u5f00\u8eab\u4f53\u6d4b\u91cf"
+          }
+        }
+      }
+    },
+    "body_comp_snapshot_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected Day Snapshot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u9009\u4e2d\u65e5\u8eab\u4f53\u5feb\u7167"
+          }
+        }
+      }
+    },
+    "body_comp_vs_smooth_format": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vs 7d smooth"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u8f837\u65e5\u5e73\u6ed1 %@"
+          }
+        }
+      }
+    },
+    "body_comp_metric_bodyfat": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Body Fat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u4f53\u8102\u7387"
+          }
+        }
+      }
+    },
+    "body_comp_split_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lean vs Fat Mass"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u7626\u4f53\u91cd\u4e0e\u4f53\u8102\u8d28\u91cf\u62c6\u5206"
+          }
+        }
+      }
+    },
+    "body_comp_split_derived_badge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated from Body Fat"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u7531\u4f53\u8102\u7387\u6d3e\u751f\u4f30\u7b97"
+          }
+        }
+      }
+    },
+    "body_comp_split_direct_badge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Direct Lean Mass"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u76f4\u63a5\u7626\u4f53\u91cd\u6d4b\u91cf"
+          }
+        }
+      }
+    },
+    "body_comp_lean_mass_label": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Lean Mass"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u7626\u4f53\u91cd"
+          }
+        }
+      }
+    },
+    "body_comp_fat_mass_label": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fat Mass"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u4f53\u8102\u8d28\u91cf"
+          }
+        }
+      }
+    },
+    "body_comp_split_empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record lean body mass or body fat percentage to see your lean vs fat mass split."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u8bb0\u5f55\u7626\u4f53\u91cd\u6216\u4f53\u8102\u7387\u540e\u5373\u53ef\u67e5\u770b\u7626\u4f53\u91cd\u4e0e\u4f53\u8102\u8d28\u91cf\u62c6\u5206\u3002"
+          }
+        }
+      }
+    },
+    "body_comp_window_failed_format": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Failed to load %@ window. Showing previous data."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u52a0\u8f7d %@ \u7a97\u53e3\u5931\u8d25\uff0c\u5df2\u4fdd\u7559\u4e0a\u4e00\u7a97\u53e3\u6570\u636e\u3002"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

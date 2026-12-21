@@ -53,9 +53,9 @@ struct StepsBodySettingsTests {
         #expect(abs(EnergyUnit.kJ.convert(fromKcal: 340) - 1422.56) < 0.01)
         #expect(abs(EnergyUnit.kcal.convert(fromKcal: 340) - 340) < 0.01)
         let points = [
-            WeightDataPoint(date: Date(timeIntervalSinceReferenceDate: 1), weight: 74),
-            WeightDataPoint(date: Date(timeIntervalSinceReferenceDate: 2), weight: 73.5),
-            WeightDataPoint(date: Date(timeIntervalSinceReferenceDate: 3), weight: 73.4)
+            WeightDataPoint(date: Date(timeIntervalSinceReferenceDate: 0), weight: 74),
+            WeightDataPoint(date: Date(timeIntervalSinceReferenceDate: 86_400), weight: 73.5),
+            WeightDataPoint(date: Date(timeIntervalSinceReferenceDate: 172_800), weight: 73.4)
         ]
         let average = WeightAnalyzer.movingAverage(of: points, windowSize: 7)
         #expect(average.count == 3)

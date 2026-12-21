@@ -109,10 +109,17 @@ final class StepsBodyRecoveryState {
             strengthWorkouts: strengthWorkouts,
             generatedAt: generatedAt
         )
-        let weightWindowStart = Calendar.current.date(byAdding: .day, value: -7, to: generatedAt) ?? generatedAt
-        let pointsForWeight = points.filter { $0.sampleType == .bodyMass && $0.startDate >= weightWindowStart }
+        let calendar = Calendar.current
+        let weightWindowStart = calendar.date(byAdding: .day, value: -7, to: generatedAt) ?? generatedAt
+        let weightDisplayInterval = DateInterval(start: weightWindowStart, end: max(weightWindowStart, generatedAt.addingTimeInterval(1)))
+        let warmupInterval = WeightAnalyzer.warmupInterval(for: weightDisplayInterval, calendar: calendar)
+        let warmupStart = warmupInterval.start
+        let pointsForWeightWarmup = points.filter {
+            $0.sampleType == .bodyMass && $0.startDate >= warmupStart && $0.startDate <= generatedAt
+        }
             .map { WeightDataPoint(date: $0.startDate, weight: $0.value) }
             .sorted { $0.date < $1.date }
+        let pointsForWeight = pointsForWeightWarmup.filter { $0.date >= weightWindowStart }
         let hasEvidence = vitalSnapshot?.neat.isAvailable == true || !pointsForWeight.isEmpty
         guard hasEvidence,
               let vitalSnapshot,
@@ -125,8 +132,14 @@ final class StepsBodyRecoveryState {
             aiSnapshot: aiSnapshot,
             weightPoints: pointsForWeight,
             weightStatistics: WeightAnalyzer.computeStatistics(from: pointsForWeight),
-            weightMovingAverage: WeightAnalyzer.movingAverage(of: pointsForWeight),
-            bodyFatPercentage: latest(points, type: .bodyFatPercentage),
+            weightMovingAverage: WeightAnalyzer.movingAverage(
+                of: pointsForWeightWarmup,
+                displayInterval: weightDisplayInterval,
+                calendar: calendar
+            ),
+            bodyFatPercentage: latest(points, type: .bodyFatPercentage).flatMap {
+                BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: $0)
+            },
             leanBodyMassKg: latest(points, type: .leanBodyMass),
             bmi: latest(points, type: .bodyMassIndex)
         )
@@ -234,7 +247,7 @@ struct StepsBodyRecoveryView: View {
                 CompactMetric(title: StepsBodyCopy.average, value: weightValue(movingAverage.last?.weight))
                 Sparkline(data: movingAverage.map(\.weight), color: theme.chart(0)).frame(width: 72, height: 28)
             }
-            Grid(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) { GridRow { CompactMetric(title: StepsBodyCopy.bodyFat, value: state.bodyFatPercentage.map { "\($0.formatted(.number.precision(.fractionLength(1))))%" } ?? "—"); CompactMetric(title: StepsBodyCopy.leanMass, value: state.leanBodyMassKg.map(weightValue) ?? "—"); CompactMetric(title: "BMI", value: state.bmi.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "—") } }
+            Grid(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) { GridRow { CompactMetric(title: StepsBodyCopy.bodyFat, value: state.bodyFatPercentage.flatMap { BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: $0) }.map { "\($0.formatted(.number.precision(.fractionLength(1))))%" } ?? "—"); CompactMetric(title: StepsBodyCopy.leanMass, value: state.leanBodyMassKg.map(weightValue) ?? "—"); CompactMetric(title: "BMI", value: state.bmi.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "—") } }
             Text(StepsBodyCopy.guardrail).font(.caption2).foregroundStyle(theme.tertiaryForeground).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
     }

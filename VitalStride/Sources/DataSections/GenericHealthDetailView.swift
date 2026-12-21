@@ -74,12 +74,24 @@ enum GenericHealthAggregator {
         in interval: DateInterval,
         calendar: Calendar = .current
     ) -> [DailyData] {
-        let filtered = dataPoints.filter {
-            $0.sampleType == sampleType && $0.startDate >= interval.start && $0.startDate < interval.end
+        let filtered: [(date: Date, value: Double)] = dataPoints.compactMap { point in
+            guard point.sampleType == sampleType,
+                  point.startDate >= interval.start,
+                  point.startDate < interval.end else {
+                return nil
+            }
+            if sampleType == .bodyFatPercentage {
+                guard let normalized = BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: point.value) else {
+                    return nil
+                }
+                return (date: point.startDate, value: normalized)
+            }
+            guard point.value.isFinite else { return nil }
+            return (date: point.startDate, value: point.value)
         }
 
         let grouped = Dictionary(grouping: filtered) {
-            calendar.startOfDay(for: $0.startDate)
+            calendar.startOfDay(for: $0.date)
         }
 
         return grouped.map { (day, points) in
@@ -205,6 +217,7 @@ struct GenericHealthDetailView: View {
     let sampleType: HealthSampleType
 
     @AppStorage("distanceUnit") private var distanceUnit: DistanceUnit = .km
+    @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
     @State private var selectedRange: TimeRange = .week
     @State private var windowAnchor: Date = Date()
     @State private var dailyData: [GenericHealthAggregator.DailyData] = []
@@ -221,14 +234,31 @@ struct GenericHealthDetailView: View {
         sampleType == .distanceWalkingRunning || sampleType == .distanceCycling
     }
 
+    private var isBodyMassSampleType: Bool {
+        sampleType == .bodyMass || sampleType == .leanBodyMass
+    }
+
     private func convertedValue(_ value: Double) -> Double {
-        guard isDistanceSampleType else { return value }
-        return distanceUnit.convert(fromKilometers: value)
+        if isDistanceSampleType {
+            return distanceUnit.convert(fromKilometers: value)
+        }
+        if sampleType == .bodyFatPercentage {
+            return value
+        }
+        if isBodyMassSampleType {
+            return weightUnit == .lb ? value * 2.20462 : value
+        }
+        return value
     }
 
     private var displayUnitLabel: String {
-        guard isDistanceSampleType else { return sampleType.unitLabel }
-        return distanceUnit.abbreviation
+        if isDistanceSampleType {
+            return distanceUnit.abbreviation
+        }
+        if isBodyMassSampleType {
+            return weightUnit.rawValue
+        }
+        return sampleType.unitLabel
     }
 
     var body: some View {

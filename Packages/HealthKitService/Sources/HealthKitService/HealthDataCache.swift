@@ -304,9 +304,13 @@ public actor HealthDataCache {
     public func recordObservedDay(
         _ dayStart: Date,
         for sampleType: HealthSampleType,
+        expectedPurgeEpoch: UInt64? = nil,
         calendar: Calendar = .current
     ) {
         guard !isPersistencePurgePending else { return }
+        if let expectedPurgeEpoch, expectedPurgeEpoch != purgeEpoch {
+            return
+        }
         let normalizedDay = calendar.startOfDay(for: dayStart)
         var map = comparableObservedDaysMap()
         if let existing = map[sampleType], existing >= normalizedDay {
