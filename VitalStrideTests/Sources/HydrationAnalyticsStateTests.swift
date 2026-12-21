@@ -220,7 +220,7 @@ struct HydrationAnalyticsStateTests {
         }
     }
 
-    private final class StubWaterDataProvider: HealthDataProviding, Sendable {
+    private final class StubWaterDataProvider: HealthDataProviding, SampleExistenceProbing, Sendable {
         struct State: Sendable {
             var points: [HealthDataPoint]
             var delayNanoseconds: UInt64 = 0
@@ -248,6 +248,29 @@ struct HydrationAnalyticsStateTests {
             }
             let points = storage.withLock(\.points)
             return HealthFetchResult(dataPoints: points, deletedObjectIDs: [])
+        }
+
+        func hasSamples(
+            for sampleType: HealthSampleType,
+            onLocalDay dayStart: Date,
+            calendar: Calendar
+        ) async throws -> Bool {
+            let points = storage.withLock(\.points)
+            let normalizedDay = calendar.startOfDay(for: dayStart)
+            return points.contains { point in
+                point.sampleType == sampleType
+                    && calendar.startOfDay(for: point.startDate) == normalizedDay
+            }
+        }
+
+        func hasSamples(
+            for sampleType: HealthSampleType,
+            in dateRange: DateInterval
+        ) async throws -> Bool {
+            let points = storage.withLock(\.points)
+            return points.contains { point in
+                point.sampleType == sampleType && dateRange.contains(point.startDate)
+            }
         }
     }
 
@@ -303,6 +326,73 @@ struct HydrationAnalyticsStateTests {
                     return pendingWaiter
                 }
                 waiter?.resume()
+            }
+        }
+    }
+
+    private final class StubSampleExistenceProber: SampleExistenceProbing, Sendable {
+        private let storage: OSAllocatedUnfairLock<Bool>
+
+        init(samplesExist: Bool) {
+            self.storage = OSAllocatedUnfairLock(initialState: samplesExist)
+        }
+
+        func setSamplesExist(_ exists: Bool) {
+            storage.withLock { $0 = exists }
+        }
+
+        func hasSamples(
+            for sampleType: HealthSampleType,
+            onLocalDay dayStart: Date,
+            calendar: Calendar
+        ) async throws -> Bool {
+            storage.withLock { $0 }
+        }
+
+        func hasSamples(
+            for sampleType: HealthSampleType,
+            in dateRange: DateInterval
+        ) async throws -> Bool {
+            storage.withLock { $0 }
+        }
+    }
+
+    private final class RecordingWaterCachePersistence: HealthCachePersisting, Sendable {
+        struct State: Sendable {
+            var entries: [String: PersistedCacheEntry] = [:]
+            var deleteAllCallCount = 0
+        }
+
+        private let storage = OSAllocatedUnfairLock(initialState: State())
+
+        var deleteAllCallCount: Int {
+            storage.withLock(\.deleteAllCallCount)
+        }
+
+        var persistedEntryCount: Int {
+            storage.withLock { $0.entries.count }
+        }
+
+        func loadAll() async throws -> [PersistedCacheEntry] {
+            storage.withLock { Array($0.entries.values) }
+        }
+
+        func load(sampleType: String) async throws -> PersistedCacheEntry? {
+            storage.withLock { $0.entries[sampleType] }
+        }
+
+        func upsert(_ entry: PersistedCacheEntry) async throws {
+            storage.withLock { $0.entries[entry.sampleType] = entry }
+        }
+
+        func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+        func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+        func deleteAvailableTypes() async throws {}
+
+        func deleteAll() async throws {
+            storage.withLock { state in
+                state.deleteAllCallCount += 1
+                state.entries.removeAll()
             }
         }
     }
@@ -1138,5 +1228,100 @@ struct HydrationAnalyticsStateTests {
         #expect(state.summary.todayEntries.isEmpty)
         #expect(state.deepLinkFeedback == nil)
         #expect(state.isDeepLinkFeedbackPresented == false)
+    }
+
+    @Test("Loading water samples records non-numeric observed day so water-only read revocation triggers full L1/L2 purge")
+    func waterOnlyReadRevocationTriggersFullPurgeViaObservedDay() async throws {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let noon = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 12, minute: 0))
+        )
+        let expectedObservedDay = calendar.startOfDay(for: noon)
+        let waterPoint = HealthDataPoint(
+            id: UUID(),
+            sampleType: .dietaryWater,
+            startDate: noon.addingTimeInterval(-300),
+            endDate: noon.addingTimeInterval(-300),
+            value: 500,
+            unit: "mL",
+            sleepStage: nil,
+            sourceName: "Apple Health",
+            sourceBundleIdentifier: "com.apple.health"
+        )
+
+        let store = MockHydrationHealthStore(authStatus: .sharingAuthorized, requestStatus: .unnecessary)
+        let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-water-only-revocation")
+        let provider = StubWaterDataProvider(points: [waterPoint])
+        let prober = StubSampleExistenceProber(samplesExist: true)
+        let persistence = RecordingWaterCachePersistence()
+        let cache = HealthDataCache(
+            dataProvider: provider,
+            persistence: persistence,
+            sampleExistenceProber: prober
+        )
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HydrationAnalyticsState(
+            preferencesDefaults: defaults,
+            currentBundleIdentifier: "com.leepepe.vitalstride"
+        )
+
+        var silentRevocationCount = 0
+        state.onSilentRevocationPurged = {
+            silentRevocationCount += 1
+        }
+        let tokens = try #require(
+            ContentView.registerHydrationRevocationHandlers(for: state, on: coordinator)
+        )
+        defer {
+            ContentView.unregisterHydrationRevocationHandlers(
+                willPurgeToken: tokens.willPurge,
+                didPurgeToken: tokens.didPurge,
+                from: coordinator
+            )
+        }
+
+        await state.revalidateOnForeground(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            forceRefresh: true,
+            asOf: noon,
+            calendar: calendar
+        )
+
+        #expect(state.summary.todayTotalMilliliters == 500)
+        let recordedDay = await cache.lastObservedDay(for: .dietaryWater)
+        #expect(recordedDay == expectedObservedDay)
+
+        let epochBeforeRevocation = coordinator.revocationEpoch
+        provider.setPoints([])
+        prober.setSamplesExist(false)
+
+        await state.revalidateOnForeground(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            forceRefresh: true,
+            asOf: noon,
+            calendar: calendar
+        )
+
+        #expect(coordinator.revocationEpoch == epochBeforeRevocation + 1)
+        #expect(silentRevocationCount == 1)
+        #expect(persistence.deleteAllCallCount >= 1)
+        #expect(persistence.persistedEntryCount == 0)
+        #expect(await cache.lastObservedDay(for: .dietaryWater) == nil)
+        #expect(state.isAccessVerified == false)
+        #expect(state.summary.todayTotalMilliliters == 0)
+        #expect(state.summary.todayEntries.isEmpty)
+        if case .empty = state.loadState {
+            // expected
+        } else {
+            Issue.record("Expected empty loadState after water-only revocation purge")
+        }
     }
 }

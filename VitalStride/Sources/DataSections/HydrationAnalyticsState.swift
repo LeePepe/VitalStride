@@ -434,6 +434,24 @@ final class HydrationAnalyticsState {
                 asOf: asOf,
                 calendar: calendar
             )
+            if let latestObservedSampleStart = points
+                .filter({ $0.sampleType == .dietaryWater && $0.startDate <= asOf })
+                .map(\.startDate)
+                .max() {
+                await cache.recordObservedDay(
+                    latestObservedSampleStart,
+                    for: .dietaryWater,
+                    calendar: calendar
+                )
+                guard isReadContextValid(
+                    capturedReadGeneration: generation,
+                    capturedStateEpoch: epoch,
+                    capturedCoordinatorEpoch: coordinatorEpoch,
+                    coordinator: coordinator
+                ), hasVerifiedAccess(for: coordinator) else {
+                    return
+                }
+            }
             let hasAnyEntry = computed.sevenDaySlots.contains { $0.entryCount > 0 }
             loadState = hasAnyEntry ? .populated(computed) : .empty(computed)
             logger.info("hydration_load status=ok slots=\(computed.sevenDaySlots.count)")
