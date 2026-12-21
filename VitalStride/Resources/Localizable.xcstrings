@@ -3909,6 +3909,1077 @@
         }
       }
     },
+    "heart_all_day_hr_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "All-Day Heart Rate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "全天心率分布"
+          }
+        }
+      }
+    },
+    "heart_apple_health_action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Heart Data in Apple Health"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在 Apple 健康中查看心脏数据"
+          }
+        }
+      }
+    },
+    "heart_autonomic_card_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Autonomic Recovery"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当日自主神经恢复"
+          }
+        }
+      }
+    },
+    "heart_baseline_building_short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baseline %lld/%lldd"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基线 %lld/%lld 天"
+          }
+        }
+      }
+    },
+    "heart_card_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Heart & Recovery"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "心脏与恢复"
+          }
+        }
+      }
+    },
+    "heart_corridor_bar_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60-Day HRV Corridor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60 天个人 HRV 走廊"
+          }
+        }
+      }
+    },
+    "heart_corridor_building_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60-Day Corridor Progress"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60 天基线积累进度"
+          }
+        }
+      }
+    },
+    "heart_corridor_status_above": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Above corridor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高于走廊"
+          }
+        }
+      }
+    },
+    "heart_corridor_status_below": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Below corridor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "低于走廊"
+          }
+        }
+      }
+    },
+    "heart_corridor_status_building": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Building baseline"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基线积累中"
+          }
+        }
+      }
+    },
+    "heart_corridor_status_missing": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No record today"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日暂无记录"
+          }
+        }
+      }
+    },
+    "heart_corridor_status_within": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In corridor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "走廊内"
+          }
+        }
+      }
+    },
+    "heart_day_empty_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Switch to a wider window (30D, 90D, or 1Y) to inspect earlier daily records."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可切换至更长窗口（30天 / 90天 / 1年）查看更早的每日记录。"
+          }
+        }
+      }
+    },
+    "heart_day_empty_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No daily heart snapshot in this window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前窗口暂无当日心脏快照"
+          }
+        }
+      }
+    },
+    "heart_delta_vs_60d": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vs 60D"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "较 60 天均值 %@"
+          }
+        }
+      }
+    },
+    "heart_detail_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Heart & Recovery"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "心脏与恢复"
+          }
+        }
+      }
+    },
+    "heart_empty_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try switching to 30D, 90D, or 1Y, or allow Heart permissions in Apple Health."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可尝试切换至 30天 / 90天 / 1年，或在 Apple 健康中开启心脏数据权限。"
+          }
+        }
+      }
+    },
+    "heart_empty_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No heart & recovery data in this window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前窗口暂无心脏与恢复数据"
+          }
+        }
+      }
+    },
+    "heart_error_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load heart and recovery metrics right now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法加载心脏与恢复指标。"
+          }
+        }
+      }
+    },
+    "heart_error_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load heart data"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载心脏数据"
+          }
+        }
+      }
+    },
+    "heart_hr_avg": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avg"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日均心率"
+          }
+        }
+      }
+    },
+    "heart_hr_max": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Max"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最高心率"
+          }
+        }
+      }
+    },
+    "heart_hr_min": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Min"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最低心率"
+          }
+        }
+      }
+    },
+    "heart_hrv_chart_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No HRV records in this window."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前窗口暂无 HRV 记录。"
+          }
+        }
+      }
+    },
+    "heart_hrv_corridor_asof_caption": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reference band shows your fixed as-of 60-day personal corridor (mean ± 1 SD). Missing days leave intentional gaps."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "参考带为固定截至当前的 60 天个人走廊（均值 ± 1 标准差），缺测日断线留空。"
+          }
+        }
+      }
+    },
+    "heart_hrv_corridor_subtitle_building": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baseline building %lld/%lldd · %lldd observed · %lldd missing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基线积累中 %lld/%lld 天 · 已观测 %lld 天 · 缺测 %lld 天"
+          }
+        }
+      }
+    },
+    "heart_hrv_corridor_subtitle_ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60D corridor %lld–%lld ms · %lldd observed · %lldd missing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60 天走廊 %lld–%lld ms · 已观测 %lld 天 · 缺测 %lld 天"
+          }
+        }
+      }
+    },
+    "heart_hrv_trend_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HRV 60-Day Personal Corridor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HRV 60 天个人走廊"
+          }
+        }
+      }
+    },
+    "heart_loading_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calculating 60-day HRV corridor, resting heart rate, and cardio fitness."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在计算 60 天 HRV 个人走廊、静息心率与有氧适能。"
+          }
+        }
+      }
+    },
+    "heart_loading_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading heart & recovery analytics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载心脏与恢复分析"
+          }
+        }
+      }
+    },
+    "heart_local_baseline_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Collected %lld of %lld observed days in the past 60 completed days. The personal corridor unlocks automatically once %lld days are recorded."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "过去 60 个已完成日内已积累 %lld/%lld 天有效观测，满 %lld 天后自动开启个人走廊。"
+          }
+        }
+      }
+    },
+    "heart_local_baseline_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60-Day Baseline Progress"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60 天基线积累进度"
+          }
+        }
+      }
+    },
+    "heart_local_hrv_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest HRV is %@ (%@) against your 60-day corridor of %@."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近一次 HRV 为 %@（%@），60 天个人走廊为 %@。"
+          }
+        }
+      }
+    },
+    "heart_local_hrv_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HRV Personal Corridor"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HRV 个人走廊"
+          }
+        }
+      }
+    },
+    "heart_local_only_footnote": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Computed on-device from your Apple Health records. No health metrics are sent to external servers."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅在本地基于 Apple 健康记录确定性计算，不向任何远端服务器发送健康数值。"
+          }
+        }
+      }
+    },
+    "heart_local_rhr_elevated_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest resting heart rate (%@) is above your 60-day upper reference (%@)."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近一次静息心率（%@）高于 60 天基准上界（%@）。"
+          }
+        }
+      }
+    },
+    "heart_local_rhr_elevated_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resting Heart Rate Above +1 SD"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静息心率高于 +1SD"
+          }
+        }
+      }
+    },
+    "heart_local_rhr_steady_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest resting heart rate is %@ with %lld observed days in the selected window."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近一次静息心率为 %@，当前窗口共有 %lld 天观测记录。"
+          }
+        }
+      }
+    },
+    "heart_local_rhr_steady_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resting Heart Rate"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静息心率"
+          }
+        }
+      }
+    },
+    "heart_local_vo2_delta_suffix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " (%@ in window)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "（窗口变化 %@）"
+          }
+        }
+      }
+    },
+    "heart_local_vo2_detail": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest VO₂Max is %@ mL/kg·min%@ across %lld recorded samples."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最新 VO₂Max 为 %@ mL/kg·min%@，当前窗口共 %lld 次记录。"
+          }
+        }
+      }
+    },
+    "heart_local_vo2_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cardio Fitness (VO₂Max)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有氧适能（VO₂Max）"
+          }
+        }
+      }
+    },
+    "heart_metric_hrv": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HRV (SDNN)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HRV (SDNN)"
+          }
+        }
+      }
+    },
+    "heart_metric_rhr": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resting HR"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静息心率"
+          }
+        }
+      }
+    },
+    "heart_more_analysis_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "More Analysis"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更多分析"
+          }
+        }
+      }
+    },
+    "heart_next_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Next day"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "下一天"
+          }
+        }
+      }
+    },
+    "heart_overview_card_a11y_hint": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens detailed HRV corridor, resting heart rate, and cardio fitness trends"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 HRV 走廊、静息心率与最大摄氧量详情"
+          }
+        }
+      }
+    },
+    "heart_overview_empty_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No recent HRV or resting heart rate records. Tap to view longer windows."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近期暂无 HRV 或静息心率记录，点击查看更长周期。"
+          }
+        }
+      }
+    },
+    "heart_overview_loading_message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading 60-day HRV corridor..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载 60 天 HRV 走廊…"
+          }
+        }
+      }
+    },
+    "heart_overview_meta_building": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baseline %lld/%lldd"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基线积累 %lld/%lld 天"
+          }
+        }
+      }
+    },
+    "heart_overview_meta_corridor": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60D %lld–%lld ms"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60天走廊 %lld–%lld ms"
+          }
+        }
+      }
+    },
+    "heart_overview_meta_rhr": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "RHR %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静息心率 %@"
+          }
+        }
+      }
+    },
+    "heart_overview_missing_today_badge": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No record today"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日暂无记录"
+          }
+        }
+      }
+    },
+    "heart_overview_no_today_record": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No HRV recorded today"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日暂无 HRV 记录"
+          }
+        }
+      }
+    },
+    "heart_overview_recent_record_date": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近 · %@"
+          }
+        }
+      }
+    },
+    "heart_prev_day": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Previous day"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "上一天"
+          }
+        }
+      }
+    },
+    "heart_retry_action": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试"
+          }
+        }
+      }
+    },
+    "heart_rhr_chart_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No resting heart rate records in this window."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前窗口暂无静息心率记录。"
+          }
+        }
+      }
+    },
+    "heart_rhr_delta_vs_60d": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ vs 60D"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "较 60 天基准 %@"
+          }
+        }
+      }
+    },
+    "heart_rhr_elevated_pill": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Above +1 SD"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高于 +1SD"
+          }
+        }
+      }
+    },
+    "heart_rhr_subtitle_building": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Baseline building %lld/%lldd · %lldd observed · %lldd missing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基线积累中 %lld/%lld 天 · 已观测 %lld 天 · 缺测 %lld 天"
+          }
+        }
+      }
+    },
+    "heart_rhr_subtitle_ready": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60D baseline %@ (+1 SD %@) · %lldd observed · %lldd missing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "60 天基准 %@（+1SD %@）· 已观测 %lld 天 · 缺测 %lld 天"
+          }
+        }
+      }
+    },
+    "heart_rhr_trend_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Resting Heart Rate Trend"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "静息心率趋势"
+          }
+        }
+      }
+    },
     "heart_sleep_14d_debt": {
       "localizations": {
         "en": {
@@ -4849,6 +5920,142 @@
           "stringUnit": {
             "state": "translated",
             "value": "Z%lld"
+          }
+        }
+      }
+    },
+    "heart_vo2_empty": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No VO₂Max estimates in this window. Outdoor walks, runs, or hikes with Apple Watch generate cardio fitness estimates."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前窗口暂无 VO₂Max 记录。佩戴 Apple Watch 进行户外步行、跑步或徒步后会生成有氧适能估算。"
+          }
+        }
+      }
+    },
+    "heart_vo2_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mL/kg·min · %lld recorded samples in window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "mL/kg·min · 窗口内 %lld 次观测"
+          }
+        }
+      }
+    },
+    "heart_vo2_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "VO₂Max Long-Term Trend"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最大摄氧量 VO₂Max 长周期趋势"
+          }
+        }
+      }
+    },
+    "heart_window_1y": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1Y"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1年"
+          }
+        }
+      }
+    },
+    "heart_window_30d": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30D"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30天"
+          }
+        }
+      }
+    },
+    "heart_window_7d": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7D"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7天"
+          }
+        }
+      }
+    },
+    "heart_window_90d": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "90D"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "90天"
+          }
+        }
+      }
+    },
+    "heart_window_switch_failed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load %@ heart data."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载 %@ 心脏数据。"
           }
         }
       }
@@ -7527,6 +8734,22 @@
         }
       }
     },
+    "sleep_axis_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lldh"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld小时"
+          }
+        }
+      }
+    },
     "sleep_bedtime_variability": {
       "extractionState": "manual",
       "localizations": {
@@ -7646,6 +8869,22 @@
         }
       }
     },
+    "sleep_debt_negative_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "-%@h"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "-%@小时"
+          }
+        }
+      }
+    },
     "sleep_debt_title": {
       "extractionState": "manual",
       "localizations": {
@@ -7659,6 +8898,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "睡眠债"
+          }
+        }
+      }
+    },
+    "sleep_debt_zero_hours": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0h"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0小时"
           }
         }
       }
@@ -7952,6 +9207,38 @@
         }
       }
     },
+    "sleep_night_empty_subtitle": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Try switching to 30D or 90D to inspect earlier nights."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "可切换到 30天 或 90天 查看更早的睡眠记录。"
+          }
+        }
+      }
+    },
+    "sleep_night_empty_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sleep in this window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前窗口暂无睡眠记录"
+          }
+        }
+      }
+    },
     "sleep_night_overview_title": {
       "extractionState": "manual",
       "localizations": {
@@ -8033,6 +9320,54 @@
           "stringUnit": {
             "state": "translated",
             "value": "缺测 %lld 晚"
+          }
+        }
+      }
+    },
+    "sleep_overview_missing_last_night_badge": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last night missing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "昨晚缺测"
+          }
+        }
+      }
+    },
+    "sleep_overview_no_last_night": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No sleep recorded last night"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "昨晚暂无睡眠记录"
+          }
+        }
+      }
+    },
+    "sleep_overview_recent_record_date": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Latest · %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "最近记录 · %@"
           }
         }
       }
@@ -8343,6 +9678,70 @@
         }
       }
     },
+    "sleep_unit_bpm": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld bpm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 次/分"
+          }
+        }
+      }
+    },
+    "sleep_unit_min_short": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lldm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld分"
+          }
+        }
+      }
+    },
+    "sleep_unit_ms": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld ms"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 毫秒"
+          }
+        }
+      }
+    },
+    "sleep_unit_plus_minus_min": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "±%lldm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "±%lld分"
+          }
+        }
+      }
+    },
     "sleep_wake_count_meta": {
       "extractionState": "manual",
       "localizations": {
@@ -8407,6 +9806,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "90天"
+          }
+        }
+      }
+    },
+    "sleep_window_switch_failed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load %@ sleep data."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "加载 %@ 睡眠数据失败。"
           }
         }
       }
@@ -9041,6 +10456,823 @@
           "stringUnit": {
             "state": "translated",
             "value": "7日 %@ %@"
+          }
+        }
+      }
+    },
+    "training_acwr_baseline_building": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Building Baseline"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "基线积累中"
+          }
+        }
+      }
+    },
+    "training_acwr_baseline_progress": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Building 42-day baseline (%lld/%lld days). ACWR unlocks after 42 calendar days."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在建立 42 天基线（%lld/%lld 天），满 42 个日历天后解锁 ACWR。"
+          }
+        }
+      }
+    },
+    "training_acwr_high_load": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "High Load"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "高负荷"
+          }
+        }
+      }
+    },
+    "training_acwr_section_label": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACWR Workload Ratio"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ACWR 急慢性负荷比"
+          }
+        }
+      }
+    },
+    "training_acwr_sweet_spot": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sweet Spot"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "甜蜜区"
+          }
+        }
+      }
+    },
+    "training_acwr_sweet_zone_range": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sweet Spot 0.8–1.3"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "甜蜜区 0.8–1.3"
+          }
+        }
+      }
+    },
+    "training_acwr_underloaded": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Deload"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "减量恢复"
+          }
+        }
+      }
+    },
+    "training_axis_volume": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "容量"
+          }
+        }
+      }
+    },
+    "training_axis_week": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Week"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "周"
+          }
+        }
+      }
+    },
+    "training_card_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strength & Performance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "力量与运动"
+          }
+        }
+      }
+    },
+    "training_detail_empty_message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Record a strength workout or switch to a longer window to view your trends."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记录一次力量训练或切换到更长周期查看趋势。"
+          }
+        }
+      }
+    },
+    "training_detail_empty_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No training data in this window"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前窗口暂无训练记录"
+          }
+        }
+      }
+    },
+    "training_detail_error_message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not read local workout records right now."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂时无法读取本地训练记录。"
+          }
+        }
+      }
+    },
+    "training_detail_error_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Unable to load training analytics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法加载运动表现"
+          }
+        }
+      }
+    },
+    "training_detail_loading_message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Calculating weekly volume, muscle balance, ATL/CTL/TSB, and estimated 1RM."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在计算每周容量、肌群分布、ATL/CTL/TSB 与估算 1RM。"
+          }
+        }
+      }
+    },
+    "training_detail_loading_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading training analytics"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载运动表现"
+          }
+        }
+      }
+    },
+    "training_detail_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strength & Performance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "力量与运动表现"
+          }
+        }
+      }
+    },
+    "training_excludes_warmup_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Excludes warmup and incomplete sets."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "仅统计已完成的有效工作组，不含热身组。"
+          }
+        }
+      }
+    },
+    "training_load_balance_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fitness & Fatigue Balance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "体能与疲劳平衡"
+          }
+        }
+      }
+    },
+    "training_load_duration_estimate_note": {
+      "comment": "Footnote disclosing that HealthKit workouts without verified continuous HR coverage use a duration-based estimate rather than Banister TRIMP",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Includes duration-based estimate for workouts without continuous HR."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "含无连续心率覆盖运动的时长估算负荷。"
+          }
+        }
+      }
+    },
+    "training_load_empty_trajectory": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete workouts to build your 7-day ATL and 42-day CTL curves."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成训练后将生成 7 日 ATL 与 42 日 CTL 趋势曲线。"
+          }
+        }
+      }
+    },
+    "training_load_source_blended": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Strength + Apple Health"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "力量 + Apple 健康"
+          }
+        }
+      }
+    },
+    "training_load_source_local": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Local Strength Only"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "纯本地力量"
+          }
+        }
+      }
+    },
+    "training_metric_atl": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ATL (7d)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "ATL (7日)"
+          }
+        }
+      }
+    },
+    "training_metric_atl_sub": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fatigue"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "急性疲劳"
+          }
+        }
+      }
+    },
+    "training_metric_ctl": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CTL (42d)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "CTL (42日)"
+          }
+        }
+      }
+    },
+    "training_metric_ctl_sub": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Fitness"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "慢性体能"
+          }
+        }
+      }
+    },
+    "training_metric_sessions": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sessions"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "训练频次"
+          }
+        }
+      }
+    },
+    "training_metric_tsb": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TSB"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "TSB"
+          }
+        }
+      }
+    },
+    "training_metric_tsb_sub": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Form"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "状态平衡"
+          }
+        }
+      }
+    },
+    "training_metric_volume": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volume"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "总容量"
+          }
+        }
+      }
+    },
+    "training_metric_working_sets": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Working Sets"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "有效组数"
+          }
+        }
+      }
+    },
+    "training_muscle_balance_empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No completed working sets recorded in the selected week."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "所选周暂无已完成的有效工作组。"
+          }
+        }
+      }
+    },
+    "training_muscle_balance_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Muscle Group Balance"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "肌群有效组数分布"
+          }
+        }
+      }
+    },
+    "training_muscle_sets_share": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld sets · %lld%%"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld 组 · %lld%%"
+          }
+        }
+      }
+    },
+    "training_one_rm_empty": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Complete non-warmup, non-assisted working sets in the 1–12 rep range to track estimated 1RM."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "完成 1–12 次范围的非热身、非辅助有效组后即可追踪估算 1RM。"
+          }
+        }
+      }
+    },
+    "training_one_rm_formula_note": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Epley estimate (1–12 reps)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Epley 估算（1–12 次）"
+          }
+        }
+      }
+    },
+    "training_one_rm_peak": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Peak %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "历史峰值 %@"
+          }
+        }
+      }
+    },
+    "training_one_rm_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Estimated 1RM Progression"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "核心动作估算 1RM 进步"
+          }
+        }
+      }
+    },
+    "training_overview_card_a11y_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens detailed weekly volume, muscle balance, ATL/CTL/TSB, and estimated 1RM trends"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开每周训练容量、肌群均衡、ATL/CTL/TSB 与估算 1RM 趋势详情"
+          }
+        }
+      }
+    },
+    "training_overview_empty_message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No strength workouts logged yet. Tap to inspect multi-week training analytics."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂无力量训练记录。点击查看多周期运动表现分析。"
+          }
+        }
+      }
+    },
+    "training_overview_loading_message": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Loading weekly volume and training load..."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "正在加载每周容量与训练负荷..."
+          }
+        }
+      }
+    },
+    "training_overview_meta_sessions_sets": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%lld workouts · %lld sets"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "本周 %lld 练 · %lld 有效组"
+          }
+        }
+      }
+    },
+    "training_retry_action": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Retry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "重试"
+          }
+        }
+      }
+    },
+    "training_selected_week_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Selected Week Summary"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当周训练概览"
+          }
+        }
+      }
+    },
+    "training_volume_chart_hint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap any week bar to inspect its volume and muscle balance."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "点击任意周柱条，联动查看当周概览与肌群分布。"
+          }
+        }
+      }
+    },
+    "training_volume_chart_title": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Weekly Volume Trend"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "周训练容量趋势"
+          }
+        }
+      }
+    },
+    "training_window_12w": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "12W"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "12周"
+          }
+        }
+      }
+    },
+    "training_window_1y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1Y"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1年"
+          }
+        }
+      }
+    },
+    "training_window_4w": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4W"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "4周"
+          }
+        }
+      }
+    },
+    "training_window_6m": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6M"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "6个月"
           }
         }
       }
@@ -21155,2221 +23387,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "骑行距离"
-          }
-        }
-      }
-    },
-    "sleep_debt_zero_hours": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "0h"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "0小时"
-          }
-        }
-      }
-    },
-    "sleep_debt_negative_hours": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "-%@h"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "-%@小时"
-          }
-        }
-      }
-    },
-    "sleep_axis_hours": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lldh"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld小时"
-          }
-        }
-      }
-    },
-    "sleep_unit_bpm": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld bpm"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 次/分"
-          }
-        }
-      }
-    },
-    "sleep_unit_ms": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld ms"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 毫秒"
-          }
-        }
-      }
-    },
-    "sleep_unit_plus_minus_min": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "±%lldm"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "±%lld分"
-          }
-        }
-      }
-    },
-    "sleep_unit_min_short": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lldm"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld分"
-          }
-        }
-      }
-    },
-    "sleep_overview_recent_record_date": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest · %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近记录 · %@"
-          }
-        }
-      }
-    },
-    "sleep_overview_no_last_night": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No sleep recorded last night"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "昨晚暂无睡眠记录"
-          }
-        }
-      }
-    },
-    "sleep_overview_missing_last_night_badge": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Last night missing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "昨晚缺测"
-          }
-        }
-      }
-    },
-    "sleep_window_switch_failed": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load %@ sleep data."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "加载 %@ 睡眠数据失败。"
-          }
-        }
-      }
-    },
-    "sleep_night_empty_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No sleep in this window"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前窗口暂无睡眠记录"
-          }
-        }
-      }
-    },
-    "sleep_night_empty_subtitle": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try switching to 30D or 90D to inspect earlier nights."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可切换到 30天 或 90天 查看更早的睡眠记录。"
-          }
-        }
-      }
-    },
-    "heart_window_7d": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7D"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "7天"
-          }
-        }
-      }
-    },
-    "heart_window_30d": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "30D"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "30天"
-          }
-        }
-      }
-    },
-    "heart_window_90d": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "90D"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "90天"
-          }
-        }
-      }
-    },
-    "heart_window_1y": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1Y"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1年"
-          }
-        }
-      }
-    },
-    "heart_card_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Heart & Recovery"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "心脏与恢复"
-          }
-        }
-      }
-    },
-    "heart_detail_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Heart & Recovery"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "心脏与恢复"
-          }
-        }
-      }
-    },
-    "heart_corridor_status_above": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Above corridor"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "高于走廊"
-          }
-        }
-      }
-    },
-    "heart_corridor_status_within": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "In corridor"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "走廊内"
-          }
-        }
-      }
-    },
-    "heart_corridor_status_below": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Below corridor"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "低于走廊"
-          }
-        }
-      }
-    },
-    "heart_corridor_status_building": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Building baseline"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "基线积累中"
-          }
-        }
-      }
-    },
-    "heart_corridor_status_missing": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No record today"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日暂无记录"
-          }
-        }
-      }
-    },
-    "heart_overview_missing_today_badge": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No record today"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日暂无记录"
-          }
-        }
-      }
-    },
-    "heart_overview_recent_record_date": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest · %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近 · %@"
-          }
-        }
-      }
-    },
-    "heart_overview_no_today_record": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No HRV recorded today"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "今日暂无 HRV 记录"
-          }
-        }
-      }
-    },
-    "heart_overview_meta_rhr": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "RHR %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "静息心率 %@"
-          }
-        }
-      }
-    },
-    "heart_overview_meta_corridor": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60D %lld–%lld ms"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60天走廊 %lld–%lld ms"
-          }
-        }
-      }
-    },
-    "heart_overview_meta_building": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Baseline %lld/%lldd"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "基线积累 %lld/%lld 天"
-          }
-        }
-      }
-    },
-    "heart_overview_card_a11y_hint": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opens detailed HRV corridor, resting heart rate, and cardio fitness trends"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开 HRV 走廊、静息心率与最大摄氧量详情"
-          }
-        }
-      }
-    },
-    "heart_overview_empty_message": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No recent HRV or resting heart rate records. Tap to view longer windows."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "近期暂无 HRV 或静息心率记录，点击查看更长周期。"
-          }
-        }
-      }
-    },
-    "heart_overview_loading_message": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading 60-day HRV corridor..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在加载 60 天 HRV 走廊…"
-          }
-        }
-      }
-    },
-    "heart_loading_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading heart & recovery analytics"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在加载心脏与恢复分析"
-          }
-        }
-      }
-    },
-    "heart_loading_message": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Calculating 60-day HRV corridor, resting heart rate, and cardio fitness."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在计算 60 天 HRV 个人走廊、静息心率与有氧适能。"
-          }
-        }
-      }
-    },
-    "heart_empty_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No heart & recovery data in this window"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前窗口暂无心脏与恢复数据"
-          }
-        }
-      }
-    },
-    "heart_empty_subtitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Try switching to 30D, 90D, or 1Y, or allow Heart permissions in Apple Health."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可尝试切换至 30天 / 90天 / 1年，或在 Apple 健康中开启心脏数据权限。"
-          }
-        }
-      }
-    },
-    "heart_error_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load heart data"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法加载心脏数据"
-          }
-        }
-      }
-    },
-    "heart_error_message": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load heart and recovery metrics right now."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂时无法加载心脏与恢复指标。"
-          }
-        }
-      }
-    },
-    "heart_retry_action": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重试"
-          }
-        }
-      }
-    },
-    "heart_window_switch_failed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load %@ heart data."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法加载 %@ 心脏数据。"
-          }
-        }
-      }
-    },
-    "heart_apple_health_action": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Open Heart Data in Apple Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "在 Apple 健康中查看心脏数据"
-          }
-        }
-      }
-    },
-    "heart_day_empty_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No daily heart snapshot in this window"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前窗口暂无当日心脏快照"
-          }
-        }
-      }
-    },
-    "heart_day_empty_subtitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Switch to a wider window (30D, 90D, or 1Y) to inspect earlier daily records."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "可切换至更长窗口（30天 / 90天 / 1年）查看更早的每日记录。"
-          }
-        }
-      }
-    },
-    "heart_prev_day": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Previous day"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "上一天"
-          }
-        }
-      }
-    },
-    "heart_next_day": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Next day"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "下一天"
-          }
-        }
-      }
-    },
-    "heart_autonomic_card_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Autonomic Recovery"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当日自主神经恢复"
-          }
-        }
-      }
-    },
-    "heart_metric_hrv": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HRV (SDNN)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HRV (SDNN)"
-          }
-        }
-      }
-    },
-    "heart_metric_rhr": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resting HR"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "静息心率"
-          }
-        }
-      }
-    },
-    "heart_delta_vs_60d": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ vs 60D"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "较 60 天均值 %@"
-          }
-        }
-      }
-    },
-    "heart_rhr_delta_vs_60d": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%@ vs 60D"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "较 60 天基准 %@"
-          }
-        }
-      }
-    },
-    "heart_baseline_building_short": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Baseline %lld/%lldd"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "基线 %lld/%lld 天"
-          }
-        }
-      }
-    },
-    "heart_corridor_bar_label": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60-Day HRV Corridor"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60 天个人 HRV 走廊"
-          }
-        }
-      }
-    },
-    "heart_corridor_building_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60-Day Corridor Progress"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60 天基线积累进度"
-          }
-        }
-      }
-    },
-    "heart_all_day_hr_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "All-Day Heart Rate"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "全天心率分布"
-          }
-        }
-      }
-    },
-    "heart_hr_min": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Min"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最低心率"
-          }
-        }
-      }
-    },
-    "heart_hr_avg": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Avg"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "日均心率"
-          }
-        }
-      }
-    },
-    "heart_hr_max": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Max"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最高心率"
-          }
-        }
-      }
-    },
-    "heart_hrv_trend_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HRV 60-Day Personal Corridor"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HRV 60 天个人走廊"
-          }
-        }
-      }
-    },
-    "heart_hrv_chart_empty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No HRV records in this window."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前窗口暂无 HRV 记录。"
-          }
-        }
-      }
-    },
-    "heart_hrv_corridor_asof_caption": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Reference band shows your fixed as-of 60-day personal corridor (mean ± 1 SD). Missing days leave intentional gaps."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "参考带为固定截至当前的 60 天个人走廊（均值 ± 1 标准差），缺测日断线留空。"
-          }
-        }
-      }
-    },
-    "heart_hrv_corridor_subtitle_ready": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60D corridor %lld–%lld ms · %lldd observed · %lldd missing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60 天走廊 %lld–%lld ms · 已观测 %lld 天 · 缺测 %lld 天"
-          }
-        }
-      }
-    },
-    "heart_hrv_corridor_subtitle_building": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Baseline building %lld/%lldd · %lldd observed · %lldd missing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "基线积累中 %lld/%lld 天 · 已观测 %lld 天 · 缺测 %lld 天"
-          }
-        }
-      }
-    },
-    "heart_rhr_trend_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resting Heart Rate Trend"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "静息心率趋势"
-          }
-        }
-      }
-    },
-    "heart_rhr_elevated_pill": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Above +1 SD"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "高于 +1SD"
-          }
-        }
-      }
-    },
-    "heart_rhr_chart_empty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No resting heart rate records in this window."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前窗口暂无静息心率记录。"
-          }
-        }
-      }
-    },
-    "heart_rhr_subtitle_ready": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60D baseline %@ (+1 SD %@) · %lldd observed · %lldd missing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60 天基准 %@（+1SD %@）· 已观测 %lld 天 · 缺测 %lld 天"
-          }
-        }
-      }
-    },
-    "heart_rhr_subtitle_building": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Baseline building %lld/%lldd · %lldd observed · %lldd missing"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "基线积累中 %lld/%lld 天 · 已观测 %lld 天 · 缺测 %lld 天"
-          }
-        }
-      }
-    },
-    "heart_vo2_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "VO₂Max Long-Term Trend"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最大摄氧量 VO₂Max 长周期趋势"
-          }
-        }
-      }
-    },
-    "heart_vo2_subtitle": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "mL/kg·min · %lld recorded samples in window"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "mL/kg·min · 窗口内 %lld 次观测"
-          }
-        }
-      }
-    },
-    "heart_vo2_empty": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No VO₂Max estimates in this window. Outdoor walks, runs, or hikes with Apple Watch generate cardio fitness estimates."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前窗口暂无 VO₂Max 记录。佩戴 Apple Watch 进行户外步行、跑步或徒步后会生成有氧适能估算。"
-          }
-        }
-      }
-    },
-    "heart_more_analysis_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "More Analysis"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "更多分析"
-          }
-        }
-      }
-    },
-    "heart_local_only_footnote": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Computed on-device from your Apple Health records. No health metrics are sent to external servers."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅在本地基于 Apple 健康记录确定性计算，不向任何远端服务器发送健康数值。"
-          }
-        }
-      }
-    },
-    "heart_local_hrv_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HRV Personal Corridor"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "HRV 个人走廊"
-          }
-        }
-      }
-    },
-    "heart_local_hrv_detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest HRV is %@ (%@) against your 60-day corridor of %@."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近一次 HRV 为 %@（%@），60 天个人走廊为 %@。"
-          }
-        }
-      }
-    },
-    "heart_local_baseline_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60-Day Baseline Progress"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "60 天基线积累进度"
-          }
-        }
-      }
-    },
-    "heart_local_baseline_detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Collected %lld of %lld observed days in the past 60 completed days. The personal corridor unlocks automatically once %lld days are recorded."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "过去 60 个已完成日内已积累 %lld/%lld 天有效观测，满 %lld 天后自动开启个人走廊。"
-          }
-        }
-      }
-    },
-    "heart_local_rhr_elevated_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resting Heart Rate Above +1 SD"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "静息心率高于 +1SD"
-          }
-        }
-      }
-    },
-    "heart_local_rhr_elevated_detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest resting heart rate (%@) is above your 60-day upper reference (%@)."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近一次静息心率（%@）高于 60 天基准上界（%@）。"
-          }
-        }
-      }
-    },
-    "heart_local_rhr_steady_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Resting Heart Rate"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "静息心率"
-          }
-        }
-      }
-    },
-    "heart_local_rhr_steady_detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest resting heart rate is %@ with %lld observed days in the selected window."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最近一次静息心率为 %@，当前窗口共有 %lld 天观测记录。"
-          }
-        }
-      }
-    },
-    "heart_local_vo2_delta_suffix": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": " (%@ in window)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "（窗口变化 %@）"
-          }
-        }
-      }
-    },
-    "heart_local_vo2_title": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Cardio Fitness (VO₂Max)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有氧适能（VO₂Max）"
-          }
-        }
-      }
-    },
-    "heart_local_vo2_detail": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Latest VO₂Max is %@ mL/kg·min%@ across %lld recorded samples."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "最新 VO₂Max 为 %@ mL/kg·min%@，当前窗口共 %lld 次记录。"
-          }
-        }
-      }
-    },
-    "training_window_4w": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "4W"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "4周"
-          }
-        }
-      }
-    },
-    "training_window_12w": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "12W"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "12周"
-          }
-        }
-      }
-    },
-    "training_window_6m": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "6M"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "6个月"
-          }
-        }
-      }
-    },
-    "training_window_1y": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1Y"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "1年"
-          }
-        }
-      }
-    },
-    "training_card_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Strength & Performance"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "力量与运动"
-          }
-        }
-      }
-    },
-    "training_detail_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Strength & Performance"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "力量与运动表现"
-          }
-        }
-      }
-    },
-    "training_acwr_sweet_spot": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sweet Spot"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "甜蜜区"
-          }
-        }
-      }
-    },
-    "training_acwr_underloaded": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Deload"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "减量恢复"
-          }
-        }
-      }
-    },
-    "training_acwr_high_load": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "High Load"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "高负荷"
-          }
-        }
-      }
-    },
-    "training_acwr_baseline_building": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Building Baseline"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "基线积累中"
-          }
-        }
-      }
-    },
-    "training_overview_card_a11y_hint": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Opens detailed weekly volume, muscle balance, ATL/CTL/TSB, and estimated 1RM trends"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "打开每周训练容量、肌群均衡、ATL/CTL/TSB 与估算 1RM 趋势详情"
-          }
-        }
-      }
-    },
-    "training_overview_meta_sessions_sets": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld workouts · %lld sets"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "本周 %lld 练 · %lld 有效组"
-          }
-        }
-      }
-    },
-    "training_overview_empty_message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No strength workouts logged yet. Tap to inspect multi-week training analytics."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂无力量训练记录。点击查看多周期运动表现分析。"
-          }
-        }
-      }
-    },
-    "training_overview_loading_message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading weekly volume and training load..."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在加载每周容量与训练负荷..."
-          }
-        }
-      }
-    },
-    "training_retry_action": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Retry"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "重试"
-          }
-        }
-      }
-    },
-    "training_detail_loading_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Loading training analytics"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在加载运动表现"
-          }
-        }
-      }
-    },
-    "training_detail_loading_message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Calculating weekly volume, muscle balance, ATL/CTL/TSB, and estimated 1RM."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在计算每周容量、肌群分布、ATL/CTL/TSB 与估算 1RM。"
-          }
-        }
-      }
-    },
-    "training_detail_empty_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No training data in this window"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当前窗口暂无训练记录"
-          }
-        }
-      }
-    },
-    "training_detail_empty_message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Record a strength workout or switch to a longer window to view your trends."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "记录一次力量训练或切换到更长周期查看趋势。"
-          }
-        }
-      }
-    },
-    "training_detail_error_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Unable to load training analytics"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "无法加载运动表现"
-          }
-        }
-      }
-    },
-    "training_detail_error_message": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Could not read local workout records right now."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "暂时无法读取本地训练记录。"
-          }
-        }
-      }
-    },
-    "training_selected_week_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Selected Week Summary"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "当周训练概览"
-          }
-        }
-      }
-    },
-    "training_metric_volume": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Volume"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "总容量"
-          }
-        }
-      }
-    },
-    "training_metric_working_sets": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Working Sets"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "有效组数"
-          }
-        }
-      }
-    },
-    "training_metric_sessions": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sessions"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "训练频次"
-          }
-        }
-      }
-    },
-    "training_excludes_warmup_note": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Excludes warmup and incomplete sets."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "仅统计已完成的有效工作组，不含热身组。"
-          }
-        }
-      }
-    },
-    "training_acwr_section_label": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ACWR Workload Ratio"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ACWR 急慢性负荷比"
-          }
-        }
-      }
-    },
-    "training_acwr_baseline_progress": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Building 42-day baseline (%lld/%lld days). ACWR unlocks after 42 calendar days."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "正在建立 42 天基线（%lld/%lld 天），满 42 个日历天后解锁 ACWR。"
-          }
-        }
-      }
-    },
-    "training_acwr_sweet_zone_range": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Sweet Spot 0.8–1.3"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "甜蜜区 0.8–1.3"
-          }
-        }
-      }
-    },
-    "training_muscle_balance_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Muscle Group Balance"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "肌群有效组数分布"
-          }
-        }
-      }
-    },
-    "training_muscle_balance_empty": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No completed working sets recorded in the selected week."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "所选周暂无已完成的有效工作组。"
-          }
-        }
-      }
-    },
-    "training_muscle_sets_share": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld sets · %lld%%"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "%lld 组 · %lld%%"
-          }
-        }
-      }
-    },
-    "training_volume_chart_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Weekly Volume Trend"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周训练容量趋势"
-          }
-        }
-      }
-    },
-    "training_axis_week": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Week"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "周"
-          }
-        }
-      }
-    },
-    "training_axis_volume": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Volume"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "容量"
-          }
-        }
-      }
-    },
-    "training_volume_chart_hint": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tap any week bar to inspect its volume and muscle balance."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "点击任意周柱条，联动查看当周概览与肌群分布。"
-          }
-        }
-      }
-    },
-    "training_load_balance_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fitness & Fatigue Balance"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "体能与疲劳平衡"
-          }
-        }
-      }
-    },
-    "training_load_source_blended": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Strength + Apple Health"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "力量 + Apple 健康"
-          }
-        }
-      }
-    },
-    "training_load_source_local": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Local Strength Only"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "纯本地力量"
-          }
-        }
-      }
-    },
-    "training_metric_atl": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ATL (7d)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "ATL (7日)"
-          }
-        }
-      }
-    },
-    "training_metric_atl_sub": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fatigue"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "急性疲劳"
-          }
-        }
-      }
-    },
-    "training_metric_ctl": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CTL (42d)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "CTL (42日)"
-          }
-        }
-      }
-    },
-    "training_metric_ctl_sub": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Fitness"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "慢性体能"
-          }
-        }
-      }
-    },
-    "training_metric_tsb": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "TSB"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "TSB"
-          }
-        }
-      }
-    },
-    "training_metric_tsb_sub": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Form"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "状态平衡"
-          }
-        }
-      }
-    },
-    "training_load_empty_trajectory": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Complete workouts to build your 7-day ATL and 42-day CTL curves."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完成训练后将生成 7 日 ATL 与 42 日 CTL 趋势曲线。"
-          }
-        }
-      }
-    },
-    "training_one_rm_title": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Estimated 1RM Progression"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "核心动作估算 1RM 进步"
-          }
-        }
-      }
-    },
-    "training_one_rm_empty": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Complete non-warmup, non-assisted working sets in the 1–12 rep range to track estimated 1RM."
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "完成 1–12 次范围的非热身、非辅助有效组后即可追踪估算 1RM。"
-          }
-        }
-      }
-    },
-    "training_one_rm_peak": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Peak %@"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "历史峰值 %@"
-          }
-        }
-      }
-    },
-    "training_one_rm_formula_note": {
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Epley estimate (1–12 reps)"
-          }
-        },
-        "zh-Hans": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Epley 估算（1–12 次）"
           }
         }
       }

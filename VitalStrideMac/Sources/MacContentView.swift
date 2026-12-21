@@ -90,6 +90,7 @@ private struct MacHolisticOverview: View {
     @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var trainingOverviewState = TrainingAnalyticsState(selectedWindow: .fourWeeks, isOverviewMode: true)
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
+    @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
     @Query private var recentWorkouts: [Workout]
 
@@ -122,6 +123,17 @@ private struct MacHolisticOverview: View {
             }
             .navigationTitle(String(localized: "概览", comment: "macOS overview title"))
             .task(id: recentWorkouts.count) {
+                if willPurgeToken == nil {
+                    willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
+                        sleepOverviewState.resetForAuthorizationRevoked(persistencePurgeSucceeded: true)
+                        heartOverviewState.resetForAuthorizationRevoked(
+                            newEpoch: newEpoch,
+                            persistencePurgeSucceeded: true
+                        )
+                        trainingOverviewState.handleHealthKitRevocation(newEpoch: newEpoch)
+                        holisticState.markEmpty()
+                    }
+                }
                 if revocationToken == nil {
                     revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
                         sleepOverviewState.resetForAuthorizationRevoked(
@@ -191,6 +203,10 @@ private struct MacHolisticOverview: View {
                 authCheckRevision &+= 1
             }
             .onDisappear {
+                if let token = willPurgeToken {
+                    revocationCoordinator?.unregisterHandler(token)
+                    willPurgeToken = nil
+                }
                 if let token = revocationToken {
                     revocationCoordinator?.unregisterHandler(token)
                     revocationToken = nil

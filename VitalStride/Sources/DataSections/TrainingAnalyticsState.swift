@@ -150,7 +150,6 @@ enum TrainingAnalyticsFormatter {
 final class TrainingAnalyticsState {
     typealias LocalWorkoutFetcher = @Sendable (_ startDate: Date, _ endDate: Date) async throws -> [StrengthWorkoutAnalyticsInput]
     typealias HealthWorkoutFetcher = @Sendable (_ range: DateInterval) async throws -> [HealthKitWorkoutLoadInput]
-    typealias HealthAccessVerifier = @Sendable () async -> Bool
 
     let isOverviewMode: Bool
 
@@ -161,6 +160,7 @@ final class TrainingAnalyticsState {
     private(set) var globalRevocationEpoch: UInt64 = 0
     private(set) var loadedWindow: TrainingAnalyticsWindow?
     private(set) var isHealthKitBlended = false
+    private(set) var lastObservedHealthWorkoutDayStart: Date?
 
     var revocationEpoch: UInt64 { max(localRevocationEpoch, globalRevocationEpoch) }
 
@@ -249,19 +249,9 @@ final class TrainingAnalyticsState {
         } else {
             healthFetcher = nil
         }
-        let accessVerifier: HealthAccessVerifier = {
-            guard let hkService = service else { return false }
-            do {
-                let status = try await hkService.authorizationStatus()
-                return status == .unnecessary
-            } catch {
-                return false
-            }
-        }
         await loadWithFetchers(
             localFetcher: localFetcher,
             healthFetcher: healthFetcher,
-            accessVerifier: accessVerifier,
             coordinatorEpoch: { coordinator?.revocationEpoch ?? 0 },
             isPurgeInFlight: { coordinator?.isPurgeInFlight ?? false },
             window: window,
@@ -273,9 +263,9 @@ final class TrainingAnalyticsState {
     func loadWithFetchers(
         localFetcher: LocalWorkoutFetcher,
         healthFetcher: HealthWorkoutFetcher?,
-        accessVerifier: HealthAccessVerifier,
         coordinatorEpoch: () -> UInt64 = { 0 },
         isPurgeInFlight: () -> Bool = { false },
+        onComparableWorkoutDisappearance: (@MainActor () -> Void)? = nil,
         window: TrainingAnalyticsWindow? = nil,
         asOf: Date = Date(),
         calendar: Calendar = .current
@@ -347,24 +337,6 @@ final class TrainingAnalyticsState {
             return
         }
 
-        let hasAccess = await accessVerifier()
-        guard !Task.isCancelled,
-              generation == windowGeneration,
-              capturedLocalEpoch == localRevocationEpoch,
-              capturedGlobalEpoch == coordinatorEpoch(),
-              !isPurgeInFlight() else {
-            if generation == windowGeneration {
-                isRefreshing = false
-            }
-            return
-        }
-
-        guard hasAccess else {
-            // Local-only result is already active; never drop local strength data.
-            isRefreshing = false
-            return
-        }
-
         let healthWorkouts: [HealthKitWorkoutLoadInput]
         do {
             healthWorkouts = try await healthFetcher(fetchInterval)
@@ -392,24 +364,42 @@ final class TrainingAnalyticsState {
             return
         }
 
-        // Re-verify fresh authorization immediately before committing HealthKit-blended output
-        // so a concurrent revocation or purge starting during the workout fetch cannot leak.
-        let stillHasAccess = await accessVerifier()
-        guard stillHasAccess,
-              !Task.isCancelled,
-              generation == windowGeneration,
-              capturedLocalEpoch == localRevocationEpoch,
-              capturedGlobalEpoch == coordinatorEpoch(),
-              !isPurgeInFlight() else {
-            if generation == windowGeneration {
-                isRefreshing = false
+        // Never rely on `getRequestStatusForAuthorization == .unnecessary` as workout read proof
+        // (Apple HealthKit returns `.unnecessary` even after silent revocation). Instead, judge
+        // workout read presence directly from the fresh bounded query result:
+        // - Non-empty result: record non-numeric comparable observation day and blend.
+        // - Empty result: stay on local-only SwiftData analytics and detect comparable
+        //   disappearance when a previously observed workout day fell inside this range.
+        let validHealthWorkouts = healthWorkouts.filter { workout in
+            workout.endDate > workout.startDate && workout.endDate <= asOf
+        }
+        guard !validHealthWorkouts.isEmpty else {
+            if let previouslyObservedDay = lastObservedHealthWorkoutDayStart {
+                let observedStart = calendar.startOfDay(for: previouslyObservedDay)
+                let observedEnd = calendar.date(byAdding: .day, value: 1, to: observedStart) ?? observedStart
+                let requiredEnd = min(observedEnd, asOf)
+                if fetchInterval.start <= observedStart && fetchInterval.end >= requiredEnd {
+                    lastObservedHealthWorkoutDayStart = nil
+                    logger.info("training_hk_comparable_workout_disappearance")
+                    onComparableWorkoutDisappearance?()
+                }
             }
+            isRefreshing = false
             return
+        }
+
+        if let latestObservedStart = validHealthWorkouts.map(\.startDate).max() {
+            let latestDayStart = calendar.startOfDay(for: latestObservedStart)
+            if let existing = lastObservedHealthWorkoutDayStart {
+                lastObservedHealthWorkoutDayStart = max(existing, latestDayStart)
+            } else {
+                lastObservedHealthWorkoutDayStart = latestDayStart
+            }
         }
 
         let blendedSnapshot = calculator.analyze(
             strengthWorkouts: localWorkouts,
-            healthWorkouts: healthWorkouts,
+            healthWorkouts: validHealthWorkouts,
             window: targetWindow,
             asOf: asOf,
             calendar: calendar
@@ -430,6 +420,7 @@ final class TrainingAnalyticsState {
         windowGeneration &+= 1
         isRefreshing = false
         isHealthKitBlended = false
+        lastObservedHealthWorkoutDayStart = nil
 
         let targetWindow = loadedWindow ?? selectedWindow
         applyLocalOnlySnapshot(

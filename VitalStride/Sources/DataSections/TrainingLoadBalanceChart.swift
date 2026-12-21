@@ -128,6 +128,18 @@ struct TrainingLoadBalanceChart: View {
                 }
                 .font(TypeScale.meta)
                 .foregroundStyle(theme.neutrals.text2)
+
+                if summary.totalDurationEstimateLoad > 0 {
+                    Text(
+                        String(
+                            localized: "training_load_duration_estimate_note",
+                            defaultValue: "Includes duration-based estimate for workouts without continuous HR.",
+                            comment: "Footnote disclosing that HealthKit workouts without verified continuous HR coverage use a duration-based estimate rather than Banister TRIMP"
+                        )
+                    )
+                    .font(TypeScale.meta)
+                    .foregroundStyle(theme.neutrals.text3)
+                }
             } else {
                 Text(
                     String(

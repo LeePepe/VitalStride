@@ -205,7 +205,6 @@ struct TrainingAnalyticsStateTests {
         await state.loadWithFetchers(
             localFetcher: { _, _ in [workout] },
             healthFetcher: { _ in throw URLError(.notConnectedToInternet) },
-            accessVerifier: { false },
             window: .fourWeeks,
             asOf: asOf,
             calendar: calendar
@@ -246,7 +245,6 @@ struct TrainingAnalyticsStateTests {
         await state.loadWithFetchers(
             localFetcher: { _, _ in [localWorkout] },
             healthFetcher: { _ in [cardioRun] },
-            accessVerifier: { true },
             coordinatorEpoch: { epoch },
             window: .fourWeeks,
             asOf: asOf,
@@ -263,7 +261,6 @@ struct TrainingAnalyticsStateTests {
                     try await Task.sleep(for: .milliseconds(100))
                     return [cardioRun]
                 },
-                accessVerifier: { true },
                 coordinatorEpoch: { epoch },
                 window: .fourWeeks,
                 asOf: asOf,
@@ -317,7 +314,6 @@ struct TrainingAnalyticsStateTests {
         await state.loadWithFetchers(
             localFetcher: { _, _ in [week1Workout, week2Workout] },
             healthFetcher: nil,
-            accessVerifier: { false },
             window: .twelveWeeks,
             asOf: asOf,
             calendar: calendar
@@ -377,7 +373,6 @@ struct TrainingAnalyticsStateTests {
         await state.loadWithFetchers(
             localFetcher: { _, _ in [localWorkout] },
             healthFetcher: { _ in [hkRun] },
-            accessVerifier: { true },
             coordinatorEpoch: { globalEpoch },
             isPurgeInFlight: { false },
             window: .fourWeeks,
@@ -389,8 +384,8 @@ struct TrainingAnalyticsStateTests {
         #expect(state.snapshot?.hasHealthKitContribution == true)
     }
 
-    @Test("Pre-commit access check and purge-in-flight gate block HealthKit blend when access is revoked mid-fetch")
-    func preCommitAccessAndPurgeInFlightBlockStaleBlend() async throws {
+    @Test("Silent revocation returning empty HealthKit workouts strips blended state, triggers comparable disappearance, and keeps local strength data")
+    func silentRevocationEmptyWorkoutResultStripsBlendAndPreservesLocal() async throws {
         let calendar = makeCalendar()
         let asOf = makeDate(year: 2026, month: 6, day: 18, hour: 18, calendar: calendar)
         let localWorkout = makeStrengthInput(
@@ -409,37 +404,46 @@ struct TrainingAnalyticsStateTests {
             hasVerifiedHeartRateCoverage: false
         )
 
-        actor AccessFlipper {
-            private var callCount = 0
-            func check() -> Bool {
-                callCount += 1
-                return callCount == 1
-            }
-        }
-        let flipper = AccessFlipper()
         let state = TrainingAnalyticsState(selectedWindow: .fourWeeks)
+        var disappearanceTriggered = false
 
+        // Initial load observes HealthKit workout and blends
         await state.loadWithFetchers(
             localFetcher: { _, _ in [localWorkout] },
             healthFetcher: { _ in [hkRun] },
-            accessVerifier: { await flipper.check() },
             coordinatorEpoch: { 0 },
             isPurgeInFlight: { false },
             window: .fourWeeks,
             asOf: asOf,
             calendar: calendar
         )
+        #expect(state.isHealthKitBlended == true)
+        #expect(state.snapshot?.hasHealthKitContribution == true)
+        #expect(state.lastObservedHealthWorkoutDayStart != nil)
 
-        // Second (pre-commit) check returned false -> must stay local-only
+        // Silent revocation: prompt status would still be `.unnecessary`, but fresh HK query returns []
+        await state.loadWithFetchers(
+            localFetcher: { _, _ in [localWorkout] },
+            healthFetcher: { _ in [] },
+            coordinatorEpoch: { 0 },
+            isPurgeInFlight: { false },
+            onComparableWorkoutDisappearance: { disappearanceTriggered = true },
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        // Must immediately revert to local-only, report comparable disappearance, and retain local strength metrics
         #expect(state.isHealthKitBlended == false)
         #expect(state.snapshot?.hasHealthKitContribution == false)
         #expect(state.snapshot?.currentWeekVolumeKg == 1800.0)
+        #expect(disappearanceTriggered == true)
+        #expect(state.lastObservedHealthWorkoutDayStart == nil)
 
         // Also blocked whenever purge is in flight
         await state.loadWithFetchers(
             localFetcher: { _, _ in [localWorkout] },
             healthFetcher: { _ in [hkRun] },
-            accessVerifier: { true },
             coordinatorEpoch: { 0 },
             isPurgeInFlight: { true },
             window: .fourWeeks,
@@ -479,7 +483,6 @@ struct TrainingAnalyticsStateTests {
         await state.loadWithFetchers(
             localFetcher: { _, _ in [historicalWorkout, currentWorkout] },
             healthFetcher: nil,
-            accessVerifier: { false },
             window: .twelveWeeks,
             asOf: asOf,
             calendar: calendar
@@ -613,7 +616,15 @@ struct TrainingAnalyticsStateTests {
 
         let tokenBefore = OverviewView.workoutRevisionToken(for: [workout])
         set.weight = 85
-        let tokenAfterEdit = OverviewView.workoutRevisionToken(for: [workout])
-        #expect(tokenBefore != tokenAfterEdit)
+        let tokenAfterWeightEdit = OverviewView.workoutRevisionToken(for: [workout])
+        #expect(tokenBefore != tokenAfterWeightEdit)
+
+        set.setType = .warmup
+        let tokenAfterSetTypeEdit = OverviewView.workoutRevisionToken(for: [workout])
+        #expect(tokenAfterWeightEdit != tokenAfterSetTypeEdit)
+
+        set.rpe = 8
+        let tokenAfterRPEEdit = OverviewView.workoutRevisionToken(for: [workout])
+        #expect(tokenAfterSetTypeEdit != tokenAfterRPEEdit)
     }
 }
