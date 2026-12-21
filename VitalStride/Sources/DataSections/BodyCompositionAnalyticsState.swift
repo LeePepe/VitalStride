@@ -244,30 +244,14 @@ final class BodyCompositionAnalyticsState {
         case .revoked:
             isAccessVerified = false
             verifiedCoordinatorEpoch = nil
+            selectedWindow = previousWindow
             if let coordinator {
-                let confirmedDisappearance = await hasConfirmedComparableDisappearance(
+                _ = await coordinator.triggerRevocation(
                     cache: cache,
-                    coordinator: coordinator,
-                    calendar: calendar
+                    service: service,
+                    reason: "body_composition_foreground_revocation"
                 )
-                guard !Task.isCancelled,
-                      verifyGen == verificationGeneration,
-                      capturedEpoch == coordinator.revocationEpoch,
-                      !coordinator.isPurgeInFlight else {
-                    return false
-                }
-                if confirmedDisappearance {
-                    _ = await coordinator.triggerRevocation(
-                        cache: cache,
-                        service: service,
-                        reason: "body_composition_comparable_disappearance"
-                    )
-                } else {
-                    selectedWindow = previousWindow
-                    hideStaleDataForIndeterminate()
-                }
             } else {
-                selectedWindow = previousWindow
                 resetForRevocation(newEpoch: revocationEpoch &+ 1)
             }
             return false
@@ -344,10 +328,15 @@ final class BodyCompositionAnalyticsState {
                 return false
             }
             // Never trigger a global purge solely from an authorization-status error branch;
-            // only a confirmed comparable full-day empty query for a previously observed type
-            // may trigger global revocation.
+            // hide stale health values and transition to .error with a retry target so the
+            // detail view never stalls in .loading.
             selectedWindow = rollbackWindow
+            if let priorAnalytics {
+                loadedWindow = priorAnalytics.window
+            }
             hideStaleDataForIndeterminate()
+            failedWindow = targetWindow
+            loadState = .error
             return false
         } catch {
             guard isReadStillCurrentAndVerified(
@@ -493,27 +482,6 @@ final class BodyCompositionAnalyticsState {
             loadState = .populated(computed)
         }
         return true
-    }
-
-    private func hasConfirmedComparableDisappearance(
-        cache: HealthDataCache,
-        coordinator: HealthRevocationCoordinator,
-        calendar: Calendar
-    ) async -> Bool {
-        let observedDays = await cache.allObservedDays()
-        for sampleType in HealthKitService.bodyCompositionSampleTypes {
-            guard let observedDayStart = observedDays[sampleType] else { continue }
-            let probe = await coordinator.probeObservedDay(
-                for: sampleType,
-                observedDayStart: observedDayStart,
-                cache: cache,
-                calendar: calendar
-            )
-            if probe == .comparableEmpty {
-                return true
-            }
-        }
-        return false
     }
 
     private func isReadStillCurrent(

@@ -613,8 +613,8 @@ public struct BodyCompositionAnalyticsCalculator: Sendable {
             $0.day >= comparableRangeStart && $0.day <= comparableRangeEnd
         }
         guard let baselineCandidate = comparableCandidates.min(by: { lhs, rhs in
-            let lhsDistance = abs(lhs.day.timeIntervalSince(targetComparisonDay))
-            let rhsDistance = abs(rhs.day.timeIntervalSince(targetComparisonDay))
+            let lhsDistance = abs(calendar.dateComponents([.day], from: targetComparisonDay, to: lhs.day).day ?? Int.max)
+            let rhsDistance = abs(calendar.dateComponents([.day], from: targetComparisonDay, to: rhs.day).day ?? Int.max)
             if lhsDistance != rhsDistance {
                 return lhsDistance < rhsDistance
             }

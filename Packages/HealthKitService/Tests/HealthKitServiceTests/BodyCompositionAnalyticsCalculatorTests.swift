@@ -495,6 +495,99 @@ struct BodyCompositionAnalyticsCalculatorTests {
         // Anchors remain untouched
         #expect(anchorStore.anchor(for: .bodyMass, deviceIdentifier: "test-device") == nil)
     }
+
+    @Test("sevenDayTrendDeltaKg breaks DST ±1 calendar day ties toward the later day and honors -10d/-5d endpoints")
+    func sevenDayTrendDeltaHonorsCalendarDayDistanceAcrossDSTAndEndpoints() {
+        let calculator = BodyCompositionAnalyticsCalculator()
+        var pacific = Calendar(identifier: .gregorian)
+        pacific.timeZone = TimeZone(identifier: "America/Los_Angeles") ?? .gmt
+
+        // 2026-03-08 is US spring-forward (23h day).
+        // Latest = Mar 16 -> targetComparisonDay = Mar 9 (latest - 7d).
+        // Candidates: Mar 8 (-1 calendar day, 23h before Mar 9) vs Mar 10 (+1 calendar day, 24h after Mar 9).
+        // Calendar-day distance is 1 for both; tie-breaker MUST pick the later day (Mar 10).
+        let mar8 = Self.date(year: 2026, month: 3, day: 8, hour: 9, calendar: pacific)
+        let mar10 = Self.date(year: 2026, month: 3, day: 10, hour: 9, calendar: pacific)
+        let mar16 = Self.date(year: 2026, month: 3, day: 16, hour: 9, calendar: pacific)
+
+        let springAnalytics = calculator.analyze(
+            bodyMassPoints: [
+                Self.makePoint(sampleType: .bodyMass, date: mar8, value: 80.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: mar10, value: 76.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: mar16, value: 75.0, unit: "kg")
+            ],
+            window: .thirtyDays,
+            asOf: mar16,
+            calendar: pacific
+        )
+        // Mar 10 smoothed = (80 + 76) / 2 = 78.0; Mar 16 smoothed = (76 + 75) / 2 = 75.5.
+        // If Mar 8 were wrongly chosen via 23h seconds distance, baseline would be 80.0 (delta -4.5).
+        // With calendar-day tie-breaker choosing Mar 10, delta = 75.5 - 78.0 = -2.5.
+        #expect(abs((springAnalytics.sevenDayTrendDeltaKg ?? 0) - (-2.5)) < 0.001)
+
+        // 2026-11-01 is US fall-back (25h day).
+        // Latest = Nov 9 -> targetComparisonDay = Nov 2.
+        // Candidates: Nov 1 (-1 calendar day, 25h before Nov 2) vs Nov 3 (+1 calendar day, 24h after Nov 2).
+        // Tie-breaker MUST pick Nov 3.
+        let nov1 = Self.date(year: 2026, month: 11, day: 1, hour: 9, calendar: pacific)
+        let nov3 = Self.date(year: 2026, month: 11, day: 3, hour: 9, calendar: pacific)
+        let nov9 = Self.date(year: 2026, month: 11, day: 9, hour: 9, calendar: pacific)
+
+        let fallAnalytics = calculator.analyze(
+            bodyMassPoints: [
+                Self.makePoint(sampleType: .bodyMass, date: nov1, value: 80.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: nov3, value: 76.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: nov9, value: 75.0, unit: "kg")
+            ],
+            window: .thirtyDays,
+            asOf: nov9,
+            calendar: pacific
+        )
+        #expect(abs((fallAnalytics.sevenDayTrendDeltaKg ?? 0) - (-2.5)) < 0.001)
+
+        // Exact inclusive endpoints: -10d and -5d are accepted; -11d and -4d are excluded.
+        let utc = Self.utcCalendar()
+        let may20 = Self.date(year: 2026, month: 5, day: 20, hour: 9, calendar: utc)
+        let may10 = Self.date(year: 2026, month: 5, day: 10, hour: 9, calendar: utc) // -10d
+        let may15 = Self.date(year: 2026, month: 5, day: 15, hour: 9, calendar: utc) // -5d
+        let may9 = Self.date(year: 2026, month: 5, day: 9, hour: 9, calendar: utc) // -11d
+        let may16 = Self.date(year: 2026, month: 5, day: 16, hour: 9, calendar: utc) // -4d
+
+        let atMinus10 = calculator.analyze(
+            bodyMassPoints: [
+                Self.makePoint(sampleType: .bodyMass, date: may10, value: 74.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: may20, value: 73.0, unit: "kg")
+            ],
+            window: .thirtyDays,
+            asOf: may20,
+            calendar: utc
+        )
+        #expect(abs((atMinus10.sevenDayTrendDeltaKg ?? 0) - (-1.0)) < 0.001)
+
+        let atMinus5 = calculator.analyze(
+            bodyMassPoints: [
+                Self.makePoint(sampleType: .bodyMass, date: may15, value: 74.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: may20, value: 73.0, unit: "kg")
+            ],
+            window: .thirtyDays,
+            asOf: may20,
+            calendar: utc
+        )
+        // May 20 smoothed = (74 + 73)/2 = 73.5; May 15 smoothed = 74.0 -> delta = -0.5
+        #expect(abs((atMinus5.sevenDayTrendDeltaKg ?? 0) - (-0.5)) < 0.001)
+
+        let outsideBounds = calculator.analyze(
+            bodyMassPoints: [
+                Self.makePoint(sampleType: .bodyMass, date: may9, value: 75.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: may16, value: 74.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: may20, value: 73.0, unit: "kg")
+            ],
+            window: .thirtyDays,
+            asOf: may20,
+            calendar: utc
+        )
+        #expect(outsideBounds.sevenDayTrendDeltaKg == nil)
+    }
 }
 
 private struct BodyCompositionMockHealthStore: HealthStoreProviding {

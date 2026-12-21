@@ -15,6 +15,8 @@ struct BodyCompositionAnalyticsStateTests {
         private var authStatus: HKAuthorizationRequestStatus
         private var queryError: (any Error)?
         private var authError: (any Error)?
+        private var throwQueryErrorAfterCount: Int?
+        private var queryCount = 0
         private var suspendNextQuery = false
         private var queryContinuation: CheckedContinuation<Void, Never>?
         private var querySuspendedWaiter: CheckedContinuation<Void, Never>?
@@ -40,6 +42,13 @@ struct BodyCompositionAnalyticsStateTests {
 
         func setQueryError(_ error: (any Error)?) {
             queryError = error
+            throwQueryErrorAfterCount = nil
+        }
+
+        func setQueryError(_ error: (any Error)?, afterSuccessfulQueries count: Int) {
+            queryError = error
+            throwQueryErrorAfterCount = count
+            queryCount = 0
         }
 
         func setAuthError(_ error: (any Error)?) {
@@ -132,7 +141,14 @@ struct BodyCompositionAnalyticsStateTests {
                     querySuspendedWaiter = nil
                 }
             }
-            if let queryError { throw queryError }
+            if let threshold = throwQueryErrorAfterCount {
+                queryCount += 1
+                if queryCount > threshold, let queryError {
+                    throw queryError
+                }
+            } else if let queryError {
+                throw queryError
+            }
             return samplesByType[type] ?? []
         }
     }
@@ -539,8 +555,8 @@ struct BodyCompositionAnalyticsStateTests {
         #expect(abs(daily[0].value - 15.8) < 0.0001)
     }
 
-    @Test("authorizationNotDetermined or auth-status-only branch without comparable disappearance never triggers global purge")
-    func authStatusBranchNeverTriggersGlobalPurgeWithoutComparableEmpty() async {
+    @Test("authorizationNotDetermined during loadFresh hides stale data and transitions to retryable error without global purge")
+    func authorizationNotDeterminedTransitionsToRetryableErrorWithoutPurge() async {
         let calendar = Self.utcCalendar()
         let may18 = Self.makeDate(year: 2026, month: 5, day: 18, calendar: calendar)
         let asOf = Self.makeDate(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
@@ -564,32 +580,7 @@ struct BodyCompositionAnalyticsStateTests {
         )
         #expect(coordinator.revocationEpoch == 0)
 
-        // 1. Auth status flips to .shouldRequest while observed sample still exists -> no global purge
         await store.setAuthStatus(.shouldRequest)
-        let verifyResult = await state.verifyAndLoad(
-            window: .ninetyDays,
-            cache: cache,
-            service: service,
-            coordinator: coordinator,
-            asOf: asOf,
-            calendar: calendar
-        )
-        #expect(verifyResult == false)
-        #expect(coordinator.revocationEpoch == 0)
-        #expect(state.selectedWindow == .thirtyDays)
-        #expect((await cache.allObservedDays())[.bodyMass] == calendar.startOfDay(for: may18))
-
-        // 2. Re-verify then simulate authorizationNotDetermined during loadFresh -> no global purge
-        await store.setAuthStatus(.unnecessary)
-        _ = await state.verifyAndLoad(
-            window: .thirtyDays,
-            cache: cache,
-            service: service,
-            coordinator: coordinator,
-            asOf: asOf,
-            calendar: calendar
-        )
-        await store.setQueryError(HealthKitServiceError.authorizationNotDetermined)
         state.selectedWindow = .ninetyDays
         let loadResult = await state.loadFresh(
             window: .ninetyDays,
@@ -602,6 +593,67 @@ struct BodyCompositionAnalyticsStateTests {
         #expect(loadResult == false)
         #expect(coordinator.revocationEpoch == 0)
         #expect(state.selectedWindow == .thirtyDays)
+        #expect(state.loadedWindow == .thirtyDays)
+        #expect(state.failedWindow == .ninetyDays)
+        #expect(state.analytics == nil)
+        #expect(state.loadState == .error)
+        #expect((await cache.allObservedDays())[.bodyMass] == calendar.startOfDay(for: may18))
+    }
+
+    @Test("coordinator .revoked outcome triggers global purge directly without a second re-probe")
+    func coordinatorRevokedTriggersGlobalPurgeWithoutSecondProbe() async {
+        struct TransientProbeError: Error {}
+
+        let calendar = Self.utcCalendar()
+        let may18 = Self.makeDate(year: 2026, month: 5, day: 18, calendar: calendar)
+        let asOf = Self.makeDate(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+
+        let store = MockBodyCompHealthStore(samplesByType: [
+            HKQuantityType(.bodyMass): [
+                HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 73.3), start: may18, end: may18)
+            ]
+        ])
+        let (cache, service, coordinator, defaults, suiteName) = Self.makeTestEnvironment(store: store)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
+        let tokens = ContentView.registerBodyCompositionRevocationHandlers(for: state, on: coordinator)
+        defer {
+            ContentView.unregisterBodyCompositionRevocationHandlers(
+                willPurgeToken: tokens?.willPurge,
+                didPurgeToken: tokens?.didPurge,
+                from: coordinator
+            )
+        }
+
+        _ = await state.verifyAndLoad(
+            window: .thirtyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.analytics != nil)
+        #expect(coordinator.revocationEpoch == 0)
+
+        // Simulate comparable disappearance on the first probe (returns empty -> coordinator returns .revoked),
+        // while any hypothetical second probe would throw a transient error.
+        await store.setSamples([], for: HKQuantityType(.bodyMass))
+        await store.setQueryError(TransientProbeError(), afterSuccessfulQueries: 1)
+
+        let result = await state.verifyAndLoad(
+            window: .thirtyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(result == false)
+        #expect(coordinator.revocationEpoch == 1)
+        #expect(state.analytics == nil)
+        #expect((await cache.allObservedDays()).isEmpty)
     }
 
     @Test("stale in-flight read is blocked from committing UI once a newer verification starts")
