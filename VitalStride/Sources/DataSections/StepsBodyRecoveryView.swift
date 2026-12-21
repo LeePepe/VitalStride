@@ -112,7 +112,8 @@ final class StepsBodyRecoveryState {
         let calendar = Calendar.current
         let weightWindowStart = calendar.date(byAdding: .day, value: -7, to: generatedAt) ?? generatedAt
         let weightDisplayInterval = DateInterval(start: weightWindowStart, end: max(weightWindowStart, generatedAt.addingTimeInterval(1)))
-        let warmupStart = calendar.date(byAdding: .day, value: -6, to: weightWindowStart) ?? weightWindowStart
+        let warmupInterval = WeightAnalyzer.warmupInterval(for: weightDisplayInterval, calendar: calendar)
+        let warmupStart = warmupInterval.start
         let pointsForWeightWarmup = points.filter {
             $0.sampleType == .bodyMass && $0.startDate >= warmupStart && $0.startDate <= generatedAt
         }

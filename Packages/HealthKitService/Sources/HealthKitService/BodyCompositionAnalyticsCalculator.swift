@@ -604,21 +604,27 @@ public struct BodyCompositionAnalyticsCalculator: Sendable {
             by: -5,
             calendar: calendar
         )
-        let hasComparableObservation = sortedAllWeightPairs.contains {
-            $0.day >= comparableRangeStart && $0.day <= comparableRangeEnd
-        }
-        guard hasComparableObservation else {
-            return nil
-        }
-
         let targetComparisonDay = offsetDay(
             from: latestPoint.dayDate,
             by: -defaultSmoothingWindowDays,
             calendar: calendar
         )
+        let comparableCandidates = sortedAllWeightPairs.filter {
+            $0.day >= comparableRangeStart && $0.day <= comparableRangeEnd
+        }
+        guard let baselineCandidate = comparableCandidates.min(by: { lhs, rhs in
+            let lhsDistance = abs(lhs.day.timeIntervalSince(targetComparisonDay))
+            let rhsDistance = abs(rhs.day.timeIntervalSince(targetComparisonDay))
+            if lhsDistance != rhsDistance {
+                return lhsDistance < rhsDistance
+            }
+            return lhs.day > rhs.day
+        }) else {
+            return nil
+        }
 
         if let comparableSmoothed = calendarSmoothedWeight(
-            on: targetComparisonDay,
+            on: baselineCandidate.day,
             sortedDailyWeights: sortedAllWeightPairs,
             windowDays: defaultSmoothingWindowDays,
             calendar: calendar

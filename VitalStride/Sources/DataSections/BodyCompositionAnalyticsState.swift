@@ -135,8 +135,12 @@ final class BodyCompositionAnalyticsState {
 
     var selectedDayPoint: BodyCompositionDayPoint? {
         guard let analytics else { return nil }
-        return Self.nearestDayPoint(to: selectedDayDate, in: analytics.weightPoints)
-            ?? analytics.latestWeightPoint
+        if !analytics.weightPoints.isEmpty {
+            return Self.nearestDayPoint(to: selectedDayDate, in: analytics.weightPoints)
+                ?? analytics.latestWeightPoint
+        }
+        return Self.nearestDayPoint(to: selectedDayDate, in: analytics.bodyFatPoints)
+            ?? analytics.bodyFatPoints.last
     }
 
     /// Synchronously clears all in-memory HealthKit-derived body composition state
@@ -241,17 +245,39 @@ final class BodyCompositionAnalyticsState {
             isAccessVerified = false
             verifiedCoordinatorEpoch = nil
             if let coordinator {
-                _ = await coordinator.triggerRevocation(
+                let confirmedDisappearance = await hasConfirmedComparableDisappearance(
                     cache: cache,
-                    service: service,
-                    reason: "body_composition_comparable_disappearance"
+                    coordinator: coordinator,
+                    calendar: calendar
                 )
+                guard !Task.isCancelled,
+                      verifyGen == verificationGeneration,
+                      capturedEpoch == coordinator.revocationEpoch,
+                      !coordinator.isPurgeInFlight else {
+                    return false
+                }
+                if confirmedDisappearance {
+                    _ = await coordinator.triggerRevocation(
+                        cache: cache,
+                        service: service,
+                        reason: "body_composition_comparable_disappearance"
+                    )
+                } else {
+                    selectedWindow = previousWindow
+                    hideStaleDataForIndeterminate()
+                }
             } else {
+                selectedWindow = previousWindow
                 resetForRevocation(newEpoch: revocationEpoch &+ 1)
             }
             return false
         case .indeterminate:
+            selectedWindow = previousWindow
+            if let previousAnalytics {
+                loadedWindow = previousAnalytics.window
+            }
             hideStaleDataForIndeterminate()
+            failedWindow = targetWindow
             return false
         }
     }
@@ -275,6 +301,7 @@ final class BodyCompositionAnalyticsState {
 
         let capturedEpoch = coordinator?.revocationEpoch ?? revocationEpoch
         let capturedCacheEpoch = await cache.currentPurgeEpoch
+        let capturedVerificationGen = verificationGeneration
         guard isAccessVerified,
               verifiedCoordinatorEpoch == capturedEpoch,
               coordinator?.isPurgeInFlight != true,
@@ -310,24 +337,22 @@ final class BodyCompositionAnalyticsState {
         } catch HealthKitServiceError.authorizationNotDetermined {
             guard isReadStillCurrent(
                 readGen: readGen,
+                capturedVerificationGen: capturedVerificationGen,
                 capturedEpoch: capturedEpoch,
                 coordinator: coordinator
             ) else {
                 return false
             }
-            if let coordinator {
-                _ = await coordinator.triggerRevocation(
-                    cache: cache,
-                    service: service,
-                    reason: "body_composition_auth_not_determined"
-                )
-            } else {
-                resetForRevocation(newEpoch: revocationEpoch &+ 1)
-            }
+            // Never trigger a global purge solely from an authorization-status error branch;
+            // only a confirmed comparable full-day empty query for a previously observed type
+            // may trigger global revocation.
+            selectedWindow = rollbackWindow
+            hideStaleDataForIndeterminate()
             return false
         } catch {
             guard isReadStillCurrentAndVerified(
                 readGen: readGen,
+                capturedVerificationGen: capturedVerificationGen,
                 capturedEpoch: capturedEpoch,
                 coordinator: coordinator
             ) else {
@@ -349,6 +374,7 @@ final class BodyCompositionAnalyticsState {
 
         guard isReadStillCurrentAndVerified(
             readGen: readGen,
+            capturedVerificationGen: capturedVerificationGen,
             capturedEpoch: capturedEpoch,
             coordinator: coordinator
         ) else {
@@ -362,6 +388,7 @@ final class BodyCompositionAnalyticsState {
         let previouslyObservedDays = await cache.allObservedDays()
         guard isReadStillCurrentAndVerified(
             readGen: readGen,
+            capturedVerificationGen: capturedVerificationGen,
             capturedEpoch: capturedEpoch,
             coordinator: coordinator
         ) else {
@@ -371,6 +398,7 @@ final class BodyCompositionAnalyticsState {
         guard currentCacheEpochBeforePurgeCheck == capturedCacheEpoch,
               isReadStillCurrentAndVerified(
                   readGen: readGen,
+                  capturedVerificationGen: capturedVerificationGen,
                   capturedEpoch: capturedEpoch,
                   coordinator: coordinator
               ) else {
@@ -389,8 +417,9 @@ final class BodyCompositionAnalyticsState {
             }
             let fetchedForType = bundle[sampleType] ?? []
             if fetchedForType.isEmpty {
-                guard isReadStillCurrent(
+                guard isReadStillCurrentAndVerified(
                     readGen: readGen,
+                    capturedVerificationGen: capturedVerificationGen,
                     capturedEpoch: capturedEpoch,
                     coordinator: coordinator
                 ) else {
@@ -416,6 +445,7 @@ final class BodyCompositionAnalyticsState {
             if let latestObserved = typePoints.filter({ $0.startDate <= asOf }).max(by: { $0.startDate < $1.startDate }) {
                 guard isReadStillCurrentAndVerified(
                     readGen: readGen,
+                    capturedVerificationGen: capturedVerificationGen,
                     capturedEpoch: capturedEpoch,
                     coordinator: coordinator
                 ) else {
@@ -434,6 +464,7 @@ final class BodyCompositionAnalyticsState {
         guard finalCacheEpoch == capturedCacheEpoch,
               isReadStillCurrentAndVerified(
                   readGen: readGen,
+                  capturedVerificationGen: capturedVerificationGen,
                   capturedEpoch: capturedEpoch,
                   coordinator: coordinator
               ) else {
@@ -458,29 +489,59 @@ final class BodyCompositionAnalyticsState {
             selectedDayDate = nil
             loadState = .empty
         } else {
-            selectedDayDate = computed.latestWeightPoint?.dayDate
+            selectedDayDate = computed.latestWeightPoint?.dayDate ?? computed.bodyFatPoints.last?.dayDate
             loadState = .populated(computed)
         }
         return true
     }
 
+    private func hasConfirmedComparableDisappearance(
+        cache: HealthDataCache,
+        coordinator: HealthRevocationCoordinator,
+        calendar: Calendar
+    ) async -> Bool {
+        let observedDays = await cache.allObservedDays()
+        for sampleType in HealthKitService.bodyCompositionSampleTypes {
+            guard let observedDayStart = observedDays[sampleType] else { continue }
+            let probe = await coordinator.probeObservedDay(
+                for: sampleType,
+                observedDayStart: observedDayStart,
+                cache: cache,
+                calendar: calendar
+            )
+            if probe == .comparableEmpty {
+                return true
+            }
+        }
+        return false
+    }
+
     private func isReadStillCurrent(
         readGen: UInt64,
+        capturedVerificationGen: UInt64,
         capturedEpoch: UInt64,
         coordinator: HealthRevocationCoordinator?
     ) -> Bool {
         !Task.isCancelled
             && readGen == readGeneration
+            && capturedVerificationGen == verificationGeneration
+            && activeVerificationGeneration == nil
             && capturedEpoch == (coordinator?.revocationEpoch ?? revocationEpoch)
             && coordinator?.isPurgeInFlight != true
     }
 
     private func isReadStillCurrentAndVerified(
         readGen: UInt64,
+        capturedVerificationGen: UInt64,
         capturedEpoch: UInt64,
         coordinator: HealthRevocationCoordinator?
     ) -> Bool {
-        isReadStillCurrent(readGen: readGen, capturedEpoch: capturedEpoch, coordinator: coordinator)
+        isReadStillCurrent(
+            readGen: readGen,
+            capturedVerificationGen: capturedVerificationGen,
+            capturedEpoch: capturedEpoch,
+            coordinator: coordinator
+        )
             && isAccessVerified
             && verifiedCoordinatorEpoch == capturedEpoch
     }

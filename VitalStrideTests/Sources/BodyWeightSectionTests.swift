@@ -239,6 +239,21 @@ struct NearestWeightTests {
         #expect(trend[0].date == date(2026, 6, 10))
         #expect(abs(trend[0].weight - 78.0) < 0.001)
     }
+
+    @Test("warmupInterval aligns start to startOfDay of the first warmup day")
+    func warmupIntervalAlignsToStartOfDay() throws {
+        var components = DateComponents()
+        components.year = 2026
+        components.month = 6
+        components.day = 10
+        components.hour = 18
+        components.minute = 30
+        let afternoonStart = try #require(testCalendar.date(from: components))
+        let interval = DateInterval(start: afternoonStart, end: date(2026, 6, 17))
+        let warmup = WeightAnalyzer.warmupInterval(for: interval, windowSize: 7, calendar: testCalendar)
+        #expect(warmup.start == date(2026, 6, 4))
+        #expect(warmup.end == interval.end)
+    }
 }
 
 // MARK: - Model Tests

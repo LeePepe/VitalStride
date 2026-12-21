@@ -77,8 +77,9 @@ enum WeightAnalyzer {
         calendar: Calendar = .current
     ) -> DateInterval {
         let warmupDays = max(0, windowSize - 1)
-        let warmupStart = calendar.date(byAdding: .day, value: -warmupDays, to: interval.start)
-            ?? interval.start.addingTimeInterval(TimeInterval(-warmupDays * 86_400))
+        let intervalStartDay = calendar.startOfDay(for: interval.start)
+        let warmupStart = calendar.date(byAdding: .day, value: -warmupDays, to: intervalStartDay)
+            ?? intervalStartDay.addingTimeInterval(TimeInterval(-warmupDays * 86_400))
         return DateInterval(start: warmupStart, end: interval.end)
     }
 
@@ -579,11 +580,13 @@ struct BodyWeightDetailView: View {
         let interval = selectedRange.dateInterval()
 
         do {
-            let rawPoints = try await cache.data(for: .bodyMass, in: interval)
+            let queryInterval = WeightAnalyzer.warmupInterval(for: interval)
+            let rawPoints = try await cache.data(for: .bodyMass, in: queryInterval)
             guard !Task.isCancelled else { return }
 
             let points = WeightAnalyzer.extractWeightPoints(from: rawPoints, in: interval)
-            let trend = WeightAnalyzer.movingAverage(of: points)
+            let warmupPoints = WeightAnalyzer.extractWeightPoints(from: rawPoints, in: queryInterval)
+            let trend = WeightAnalyzer.movingAverage(of: warmupPoints, displayInterval: interval)
             let stats = WeightAnalyzer.computeStatistics(from: points)
 
             dataPoints = points

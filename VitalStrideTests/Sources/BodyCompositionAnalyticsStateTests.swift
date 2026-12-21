@@ -15,6 +15,12 @@ struct BodyCompositionAnalyticsStateTests {
         private var authStatus: HKAuthorizationRequestStatus
         private var queryError: (any Error)?
         private var authError: (any Error)?
+        private var suspendNextQuery = false
+        private var queryContinuation: CheckedContinuation<Void, Never>?
+        private var querySuspendedWaiter: CheckedContinuation<Void, Never>?
+        private var suspendNextAuthCheck = false
+        private var authContinuation: CheckedContinuation<Void, Never>?
+        private var authSuspendedWaiter: CheckedContinuation<Void, Never>?
 
         init(
             samplesByType: [HKSampleType: [HKSample]] = [:],
@@ -40,12 +46,52 @@ struct BodyCompositionAnalyticsStateTests {
             authError = error
         }
 
+        func setSuspendNextQuery(_ value: Bool) {
+            suspendNextQuery = value
+        }
+
+        func waitUntilQuerySuspended() async {
+            if queryContinuation != nil { return }
+            await withCheckedContinuation { continuation in
+                querySuspendedWaiter = continuation
+            }
+        }
+
+        func resumeSuspendedQuery() {
+            queryContinuation?.resume()
+            queryContinuation = nil
+        }
+
+        func setSuspendNextAuthCheck(_ value: Bool) {
+            suspendNextAuthCheck = value
+        }
+
+        func waitUntilAuthCheckSuspended() async {
+            if authContinuation != nil { return }
+            await withCheckedContinuation { continuation in
+                authSuspendedWaiter = continuation
+            }
+        }
+
+        func resumeSuspendedAuthCheck() {
+            authContinuation?.resume()
+            authContinuation = nil
+        }
+
         func requestAuthorization(toShare typesToShare: Set<HKSampleType>, read typesToRead: Set<HKObjectType>) async throws {}
 
         func statusForAuthorizationRequest(
             toShare typesToShare: Set<HKSampleType>,
             read typesToRead: Set<HKObjectType>
         ) async throws -> HKAuthorizationRequestStatus {
+            if suspendNextAuthCheck {
+                suspendNextAuthCheck = false
+                await withCheckedContinuation { continuation in
+                    authContinuation = continuation
+                    authSuspendedWaiter?.resume()
+                    authSuspendedWaiter = nil
+                }
+            }
             if let authError { throw authError }
             return authStatus
         }
@@ -77,7 +123,15 @@ struct BodyCompositionAnalyticsStateTests {
 
         func delete(_ objects: [HKObject]) async throws {}
 
-        private func fetchSamples(type: HKSampleType) throws -> [HKSample] {
+        private func fetchSamples(type: HKSampleType) async throws -> [HKSample] {
+            if suspendNextQuery && type == HKQuantityType(.bodyMass) {
+                suspendNextQuery = false
+                await withCheckedContinuation { continuation in
+                    queryContinuation = continuation
+                    querySuspendedWaiter?.resume()
+                    querySuspendedWaiter = nil
+                }
+            }
             if let queryError { throw queryError }
             return samplesByType[type] ?? []
         }
@@ -483,5 +537,211 @@ struct BodyCompositionAnalyticsStateTests {
         #expect(daily.count == 1)
         #expect(daily[0].date == calendar.startOfDay(for: may10))
         #expect(abs(daily[0].value - 15.8) < 0.0001)
+    }
+
+    @Test("authorizationNotDetermined or auth-status-only branch without comparable disappearance never triggers global purge")
+    func authStatusBranchNeverTriggersGlobalPurgeWithoutComparableEmpty() async {
+        let calendar = Self.utcCalendar()
+        let may18 = Self.makeDate(year: 2026, month: 5, day: 18, calendar: calendar)
+        let asOf = Self.makeDate(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+
+        let store = MockBodyCompHealthStore(samplesByType: [
+            HKQuantityType(.bodyMass): [
+                HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 73.3), start: may18, end: may18)
+            ]
+        ])
+        let (cache, service, coordinator, defaults, suiteName) = Self.makeTestEnvironment(store: store)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
+        _ = await state.verifyAndLoad(
+            window: .thirtyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(coordinator.revocationEpoch == 0)
+
+        // 1. Auth status flips to .shouldRequest while observed sample still exists -> no global purge
+        await store.setAuthStatus(.shouldRequest)
+        let verifyResult = await state.verifyAndLoad(
+            window: .ninetyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(verifyResult == false)
+        #expect(coordinator.revocationEpoch == 0)
+        #expect(state.selectedWindow == .thirtyDays)
+        #expect((await cache.allObservedDays())[.bodyMass] == calendar.startOfDay(for: may18))
+
+        // 2. Re-verify then simulate authorizationNotDetermined during loadFresh -> no global purge
+        await store.setAuthStatus(.unnecessary)
+        _ = await state.verifyAndLoad(
+            window: .thirtyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        await store.setQueryError(HealthKitServiceError.authorizationNotDetermined)
+        state.selectedWindow = .ninetyDays
+        let loadResult = await state.loadFresh(
+            window: .ninetyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(loadResult == false)
+        #expect(coordinator.revocationEpoch == 0)
+        #expect(state.selectedWindow == .thirtyDays)
+    }
+
+    @Test("stale in-flight read is blocked from committing UI once a newer verification starts")
+    func staleReadBlockedWhileNewVerificationInFlight() async {
+        let calendar = Self.utcCalendar()
+        let may18 = Self.makeDate(year: 2026, month: 5, day: 18, calendar: calendar)
+        let asOf = Self.makeDate(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+
+        let store = MockBodyCompHealthStore(samplesByType: [
+            HKQuantityType(.bodyMass): [
+                HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 73.3), start: may18, end: may18)
+            ]
+        ])
+        let (cache, service, coordinator, defaults, suiteName) = Self.makeTestEnvironment(store: store)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
+        _ = await state.verifyAndLoad(
+            window: .thirtyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.analytics?.latestWeightPoint?.rawWeightKg == 73.3)
+
+        // Start a 90D loadFresh that suspends inside the HealthKit query with a different weight (70.0)
+        await store.setSamples(
+            [HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 70.0), start: may18, end: may18)],
+            for: HKQuantityType(.bodyMass)
+        )
+        await store.setSuspendNextQuery(true)
+        let staleReadTask = Task {
+            await state.loadFresh(
+                window: .ninetyDays,
+                cache: cache,
+                service: service,
+                coordinator: coordinator,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+        await store.waitUntilQuerySuspended()
+
+        // Start a new foreground verification that stays in flight
+        await store.setSuspendNextAuthCheck(true)
+        let newVerifyTask = Task {
+            await state.verifyAndLoad(
+                window: .thirtyDays,
+                cache: cache,
+                service: service,
+                coordinator: coordinator,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+        await store.waitUntilAuthCheckSuspended()
+
+        // Resume the stale read while new verification is still in flight -> must be rejected!
+        await store.resumeSuspendedQuery()
+        let staleCommitted = await staleReadTask.value
+        #expect(staleCommitted == false)
+        #expect(state.selectedWindow == .thirtyDays)
+        #expect(state.analytics?.latestWeightPoint?.rawWeightKg == 73.3)
+
+        // Clean up the suspended verification
+        await store.resumeSuspendedAuthCheck()
+        _ = await newVerifyTask.value
+    }
+
+    @Test("first-stage indeterminate verification rolls back selectedWindow to loadedWindow")
+    func firstStageIndeterminateRollsBackSelectedWindow() async {
+        let calendar = Self.utcCalendar()
+        let may18 = Self.makeDate(year: 2026, month: 5, day: 18, calendar: calendar)
+        let asOf = Self.makeDate(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+
+        let store = MockBodyCompHealthStore(samplesByType: [
+            HKQuantityType(.bodyMass): [
+                HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 73.3), start: may18, end: may18)
+            ]
+        ])
+        let (cache, service, coordinator, defaults, suiteName) = Self.makeTestEnvironment(store: store)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
+        _ = await state.verifyAndLoad(
+            window: .thirtyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.loadedWindow == .thirtyDays)
+
+        struct AuthCheckError: Error {}
+        await store.setAuthError(AuthCheckError())
+        state.selectedWindow = .oneYear
+        let result = await state.verifyAndLoad(
+            window: .oneYear,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(result == false)
+        #expect(state.selectedWindow == .thirtyDays)
+        #expect(state.loadedWindow == .thirtyDays)
+        #expect(state.failedWindow == .oneYear)
+    }
+
+    @Test("body-fat-only records populate analytics and expose selectedDayPoint without weight samples")
+    func bodyFatOnlyPopulatesSelectedDayPoint() async {
+        let calendar = Self.utcCalendar()
+        let may18 = Self.makeDate(year: 2026, month: 5, day: 18, calendar: calendar)
+        let asOf = Self.makeDate(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+
+        let store = MockBodyCompHealthStore(samplesByType: [
+            HKQuantityType(.bodyFatPercentage): [
+                HKQuantitySample(type: HKQuantityType(.bodyFatPercentage), quantity: HKQuantity(unit: .percent(), doubleValue: 0.164), start: may18, end: may18)
+            ]
+        ])
+        let (cache, service, coordinator, defaults, suiteName) = Self.makeTestEnvironment(store: store)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
+        let loaded = await state.verifyAndLoad(
+            window: .thirtyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(loaded == true)
+        #expect(state.analytics?.weightPoints.isEmpty == true)
+        #expect(state.analytics?.bodyFatPoints.count == 1)
+        #expect(state.selectedDayPoint?.dayDate == calendar.startOfDay(for: may18))
+        #expect(abs((state.selectedDayPoint?.bodyFatPercent ?? 0) - 16.4) < 0.0001)
     }
 }

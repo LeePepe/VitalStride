@@ -421,6 +421,33 @@ struct BodyCompositionAnalyticsCalculatorTests {
 
     // MARK: - HealthKitService Fresh Bounded Seam
 
+    @Test("sevenDayTrendDeltaKg picks baseline day closest to latestDay - 7d within [latestDay - 10d, latestDay - 5d]")
+    func sevenDayTrendDeltaPicksNearestComparableBaseline() {
+        let calendar = Self.utcCalendar()
+        let may10 = Self.date(year: 2026, month: 5, day: 10, hour: 8, calendar: calendar) // latest - 10d
+        let may14 = Self.date(year: 2026, month: 5, day: 14, hour: 8, calendar: calendar) // latest - 6d (closest to -7d)
+        let may20 = Self.date(year: 2026, month: 5, day: 20, hour: 8, calendar: calendar) // latest
+        let asOf = Self.date(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+
+        let analytics = BodyCompositionAnalyticsCalculator.analyze(
+            bodyMassPoints: [
+                Self.makePoint(sampleType: .bodyMass, date: may10, value: 80.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: may14, value: 76.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: may20, value: 74.0, unit: "kg")
+            ],
+            window: .thirtyDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        // Latest smoothed on May 20 covers [May 14, May 20] => (76 + 74) / 2 = 75.0
+        // Baseline candidate closest to May 13 is May 14 (distance 1d vs May 10 distance 3d).
+        // Smoothed on May 14 covers [May 8, May 14] => (80 + 76) / 2 = 78.0.
+        // Delta = 75.0 - 78.0 = -3.0 (not 75.0 - 80.0 = -5.0).
+        #expect(abs((analytics.latestSmoothedWeightKg ?? 0) - 75.0) < 0.0001)
+        #expect(abs((analytics.sevenDayTrendDeltaKg ?? 0) - (-3.0)) < 0.0001)
+    }
+
     @Test("HealthKitService body composition queries return ordered bounded samples and latest sample without touching anchors")
     func freshBoundedAndLatestSeam() async throws {
         let calendar = Self.utcCalendar()

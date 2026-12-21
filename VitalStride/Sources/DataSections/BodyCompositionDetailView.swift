@@ -172,7 +172,7 @@ struct BodyCompositionDetailView: View {
     // MARK: - Card 1: Selected Day Snapshot
 
     private func selectedDaySnapshotCard(analytics: BodyCompositionAnalytics) -> some View {
-        let point = localState.selectedDayPoint ?? analytics.latestWeightPoint
+        let point = localState.selectedDayPoint ?? analytics.latestWeightPoint ?? analytics.bodyFatPoints.last
         let deltaVsSmooth: Double? = if let raw = point?.rawWeightKg, let smoothed = point?.smoothedWeightKg {
             raw - smoothed
         } else {
