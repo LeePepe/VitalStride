@@ -1,0 +1,374 @@
+import Foundation
+import Testing
+@testable import HealthKitService
+
+@Suite("BodyCompositionAnalyticsCalculator")
+struct BodyCompositionAnalyticsCalculatorTests {
+    private static func utcCalendar() -> Calendar {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
+        return calendar
+    }
+
+    private static func date(
+        year: Int,
+        month: Int,
+        day: Int,
+        hour: Int = 8,
+        minute: Int = 0,
+        calendar: Calendar
+    ) -> Date {
+        let components = DateComponents(
+            calendar: calendar,
+            timeZone: calendar.timeZone,
+            year: year,
+            month: month,
+            day: day,
+            hour: hour,
+            minute: minute
+        )
+        return calendar.date(from: components) ?? Date(timeIntervalSince1970: 0)
+    }
+
+    private static func makePoint(
+        sampleType: HealthSampleType,
+        date: Date,
+        value: Double,
+        unit: String
+    ) -> HealthDataPoint {
+        HealthDataPoint(
+            id: UUID(),
+            sampleType: sampleType,
+            startDate: date,
+            endDate: date,
+            value: value,
+            unit: unit,
+            sleepStage: nil,
+            sourceName: "TestScale"
+        )
+    }
+
+    // MARK: - Body Fat Normalization & Filtering
+
+    @Test("normalizedBodyFatPercent converts HealthKit 0...1 ratios and prevents double scaling")
+    func bodyFatNormalizationAndAntiDoubleScaling() {
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: 0.158) == 15.8)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: 15.8) == 15.8)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: 0.02) == 2.0)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: 0.75) == 75.0)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: 75.0) == 75.0)
+
+        // Filtering invalid, non-finite, and out-of-physiological-range values
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: 0.0) == nil)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: -0.15) == nil)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: 0.01) == nil)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: 0.80) == nil)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: 75.1) == nil)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: 158.0) == nil)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: .nan) == nil)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: .infinity) == nil)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: -.infinity) == nil)
+    }
+
+    @Test("filters future samples, non-finite values, and out-of-range physiological outliers")
+    func filtersFutureAndOutOfRangeSamples() {
+        let calendar = Self.utcCalendar()
+        let asOf = Self.date(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+        let validDay = Self.date(year: 2026, month: 5, day: 18, hour: 8, calendar: calendar)
+        let futureDay = Self.date(year: 2026, month: 5, day: 21, hour: 8, calendar: calendar)
+
+        let weightPoints = [
+            Self.makePoint(sampleType: .bodyMass, date: validDay, value: 72.4, unit: "kg"),
+            Self.makePoint(sampleType: .bodyMass, date: validDay, value: 15.0, unit: "kg"),
+            Self.makePoint(sampleType: .bodyMass, date: validDay, value: 400.0, unit: "kg"),
+            Self.makePoint(sampleType: .bodyMass, date: validDay, value: .nan, unit: "kg"),
+            Self.makePoint(sampleType: .bodyMass, date: futureDay, value: 70.0, unit: "kg")
+        ]
+        let bodyFatPoints = [
+            Self.makePoint(sampleType: .bodyFatPercentage, date: validDay, value: 0.158, unit: "%"),
+            Self.makePoint(sampleType: .bodyFatPercentage, date: validDay, value: 0.90, unit: "%"),
+            Self.makePoint(sampleType: .bodyFatPercentage, date: validDay, value: 0.0, unit: "%"),
+            Self.makePoint(sampleType: .bodyFatPercentage, date: validDay, value: .infinity, unit: "%"),
+            Self.makePoint(sampleType: .bodyFatPercentage, date: futureDay, value: 0.14, unit: "%")
+        ]
+        let leanPoints = [
+            Self.makePoint(sampleType: .leanBodyMass, date: validDay, value: 60.5, unit: "kg"),
+            Self.makePoint(sampleType: .leanBodyMass, date: validDay, value: 5.0, unit: "kg"),
+            Self.makePoint(sampleType: .leanBodyMass, date: validDay, value: 300.0, unit: "kg"),
+            Self.makePoint(sampleType: .leanBodyMass, date: futureDay, value: 61.0, unit: "kg")
+        ]
+        let bmiPoints = [
+            Self.makePoint(sampleType: .bodyMassIndex, date: validDay, value: 22.8, unit: "count"),
+            Self.makePoint(sampleType: .bodyMassIndex, date: validDay, value: 8.5, unit: "count"),
+            Self.makePoint(sampleType: .bodyMassIndex, date: validDay, value: 90.0, unit: "count"),
+            Self.makePoint(sampleType: .bodyMassIndex, date: futureDay, value: 22.0, unit: "count")
+        ]
+
+        let result = BodyCompositionAnalyticsCalculator.analyze(
+            bodyMassPoints: weightPoints,
+            bodyFatPoints: bodyFatPoints,
+            leanBodyMassPoints: leanPoints,
+            bmiPoints: bmiPoints,
+            window: .thirtyDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        #expect(result.observedWeightDays == 1)
+        #expect(result.observedBodyFatDays == 1)
+        #expect(result.latestWeightPoint?.rawWeightKg == 72.4)
+        #expect(result.latestBodyFatPercent == 15.8)
+        #expect(result.latestBMI == 22.8)
+        #expect(result.massSplit?.leanMassKg == 60.5)
+        #expect(result.massSplit?.isDerivedFromBodyFat == false)
+    }
+
+    // MARK: - True 7-Day Calendar Smoothing vs Sample-Index Moving Average
+
+    @Test("7-day calendar smoothing only includes weigh-ins inside [day - 6d, day] and excludes 15-day-old samples")
+    func trueCalendarSmoothingVsIndexMovingAverage() {
+        let calendar = Self.utcCalendar()
+        let day1 = Self.date(year: 2026, month: 4, day: 1, hour: 8, calendar: calendar)
+        let day6 = Self.date(year: 2026, month: 4, day: 6, hour: 8, calendar: calendar)
+        let day11 = Self.date(year: 2026, month: 4, day: 11, hour: 8, calendar: calendar)
+        let day16 = Self.date(year: 2026, month: 4, day: 16, hour: 8, calendar: calendar)
+
+        let series = BodyCompositionAnalyticsCalculator.calendarSmoothedWeightSeries(
+            dailyWeights: [
+                (day: day1, weightKg: 80.0),
+                (day: day6, weightKg: 76.0),
+                (day: day11, weightKg: 72.0),
+                (day: day16, weightKg: 70.0)
+            ],
+            windowDays: 7,
+            calendar: calendar
+        )
+
+        #expect(series.count == 4)
+        // Day 1: [Mar 26, Apr 1] -> {80}
+        #expect(abs(series[0].smoothedWeightKg - 80.0) < 0.0001)
+        // Day 6: [Mar 31, Apr 6] -> {80, 76} = 78
+        #expect(abs(series[1].smoothedWeightKg - 78.0) < 0.0001)
+        // Day 11: [Apr 5, Apr 11] -> {76, 72} = 74 (excludes Day 1!)
+        #expect(abs(series[2].smoothedWeightKg - 74.0) < 0.0001)
+        // Day 16: [Apr 10, Apr 16] -> {72, 70} = 71 (excludes Day 1 and Day 6; index-based MA would be 74.5!)
+        #expect(abs(series[3].smoothedWeightKg - 71.0) < 0.0001)
+    }
+
+    @Test("pre-window 6-day warmup history participates in smoothing the first day inside the window")
+    func preWindowWarmupParticipatesInFirstWindowDaySmoothing() {
+        let calendar = Self.utcCalendar()
+        // 30-day window ending May 30 starts on May 1 (30 days inclusive: May 1...May 30)
+        let asOf = Self.date(year: 2026, month: 5, day: 30, hour: 18, calendar: calendar)
+        let apr27 = Self.date(year: 2026, month: 4, day: 27, hour: 8, calendar: calendar)
+        let apr29 = Self.date(year: 2026, month: 4, day: 29, hour: 8, calendar: calendar)
+        let may1 = Self.date(year: 2026, month: 5, day: 1, hour: 8, calendar: calendar)
+        let may15 = Self.date(year: 2026, month: 5, day: 15, hour: 8, calendar: calendar)
+
+        let points = [
+            Self.makePoint(sampleType: .bodyMass, date: apr27, value: 76.0, unit: "kg"),
+            Self.makePoint(sampleType: .bodyMass, date: apr29, value: 74.0, unit: "kg"),
+            Self.makePoint(sampleType: .bodyMass, date: may1, value: 72.0, unit: "kg"),
+            Self.makePoint(sampleType: .bodyMass, date: may15, value: 70.0, unit: "kg")
+        ]
+
+        let result = BodyCompositionAnalyticsCalculator.analyze(
+            bodyMassPoints: points,
+            window: .thirtyDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        #expect(result.observedWeightDays == 2)
+        #expect(result.weightPoints.first?.dayDate == calendar.startOfDay(for: may1))
+        #expect(result.weightPoints.first?.rawWeightKg == 72.0)
+        // [Apr 25, May 1] includes Apr 27 (76), Apr 29 (74), May 1 (72) -> average = 74.0
+        #expect(abs((result.weightPoints.first?.smoothedWeightKg ?? 0) - 74.0) < 0.0001)
+        // Window delta: May 15 smoothed (70.0) - May 1 smoothed (74.0) = -4.0
+        #expect(abs((result.windowWeightDeltaKg ?? 0) - (-4.0)) < 0.0001)
+    }
+
+    // MARK: - DST Spring-Forward (23h) & Fall-Back (25h) Transitions
+
+    @Test("DST spring-forward 23h and fall-back 25h days bucket accurately by local calendar day")
+    func dstSpringAndFallCalendarDayBucketing() throws {
+        var calendar = Calendar(identifier: .gregorian)
+        let newYork = try #require(TimeZone(identifier: "America/New_York"))
+        calendar.timeZone = newYork
+
+        // 2026-03-08 is US Spring Forward (23h day)
+        let springBefore = Self.date(year: 2026, month: 3, day: 7, hour: 23, minute: 30, calendar: calendar)
+        let springMorning = Self.date(year: 2026, month: 3, day: 8, hour: 7, minute: 0, calendar: calendar)
+        let springEvening = Self.date(year: 2026, month: 3, day: 8, hour: 22, minute: 0, calendar: calendar)
+        let springAfter = Self.date(year: 2026, month: 3, day: 9, hour: 7, minute: 0, calendar: calendar)
+
+        let springSeries = BodyCompositionAnalyticsCalculator.calendarSmoothedWeightSeries(
+            dailyWeights: [
+                (day: springBefore, weightKg: 75.0),
+                (day: springMorning, weightKg: 74.0),
+                (day: springEvening, weightKg: 76.0),
+                (day: springAfter, weightKg: 72.0)
+            ],
+            windowDays: 7,
+            calendar: calendar
+        )
+
+        #expect(springSeries.count == 3)
+        #expect(springSeries[0].day == calendar.startOfDay(for: springBefore))
+        #expect(springSeries[1].day == calendar.startOfDay(for: springMorning))
+        #expect(springSeries[2].day == calendar.startOfDay(for: springAfter))
+        #expect(abs(springSeries[1].smoothedWeightKg - 75.0) < 0.0001)
+        #expect(abs(springSeries[2].smoothedWeightKg - 74.0) < 0.0001)
+
+        // 2026-11-01 is US Fall Back (25h day)
+        let fallDayStart = Self.date(year: 2026, month: 11, day: 1, hour: 0, minute: 30, calendar: calendar)
+        let fallDayLate = Self.date(year: 2026, month: 11, day: 1, hour: 23, minute: 30, calendar: calendar)
+        let fallSevenDaysLater = Self.date(year: 2026, month: 11, day: 8, hour: 8, minute: 0, calendar: calendar)
+
+        let fallSeries = BodyCompositionAnalyticsCalculator.calendarSmoothedWeightSeries(
+            dailyWeights: [
+                (day: fallDayStart, weightKg: 80.0),
+                (day: fallDayLate, weightKg: 78.0),
+                (day: fallSevenDaysLater, weightKg: 75.0)
+            ],
+            windowDays: 7,
+            calendar: calendar
+        )
+
+        #expect(fallSeries.count == 2)
+        #expect(abs(fallSeries[0].smoothedWeightKg - 79.0) < 0.0001)
+        #expect(abs(fallSeries[1].smoothedWeightKg - 75.0) < 0.0001)
+    }
+
+    // MARK: - Lean Mass vs Fat Mass Split
+
+    @Test("massSplit prefers direct leanBodyMass, falls back to bodyFatPercent derivation, and returns nil without either")
+    func massSplitPrecedenceAndFallback() {
+        let calendar = Self.utcCalendar()
+        let day = Self.date(year: 2026, month: 5, day: 10, hour: 8, calendar: calendar)
+
+        // a) Prefer direct leanBodyMass when valid and <= totalWeightKg
+        let direct = BodyCompositionAnalyticsCalculator.massSplit(
+            totalWeightKg: 80.0,
+            leanBodyMassKg: 66.0,
+            bodyFatPercent: 20.0,
+            observedDate: day
+        )
+        #expect(direct != nil)
+        #expect(direct?.isDerivedFromBodyFat == false)
+        #expect(direct?.leanMassKg == 66.0)
+        #expect(direct?.fatMassKg == 14.0)
+        #expect(abs((direct?.leanMassShare ?? 0) - 0.825) < 0.0001)
+        #expect(abs((direct?.fatMassShare ?? 0) - 0.175) < 0.0001)
+
+        // b) No direct leanBodyMass (or invalid direct > total) -> derive from bodyFatPercent
+        let derived = BodyCompositionAnalyticsCalculator.massSplit(
+            totalWeightKg: 80.0,
+            leanBodyMassKg: nil,
+            bodyFatPercent: 20.0,
+            observedDate: day
+        )
+        #expect(derived != nil)
+        #expect(derived?.isDerivedFromBodyFat == true)
+        #expect(abs((derived?.leanMassKg ?? 0) - 64.0) < 0.0001)
+        #expect(abs((derived?.fatMassKg ?? 0) - 16.0) < 0.0001)
+        #expect(abs((derived?.leanMassShare ?? 0) - 0.80) < 0.0001)
+        #expect(abs((derived?.fatMassShare ?? 0) - 0.20) < 0.0001)
+
+        let derivedWhenDirectExceedsTotal = BodyCompositionAnalyticsCalculator.massSplit(
+            totalWeightKg: 70.0,
+            leanBodyMassKg: 75.0,
+            bodyFatPercent: 15.0,
+            observedDate: day
+        )
+        #expect(derivedWhenDirectExceedsTotal?.isDerivedFromBodyFat == true)
+        #expect(abs((derivedWhenDirectExceedsTotal?.leanMassKg ?? 0) - 59.5) < 0.0001)
+
+        // c) Weight only -> nil
+        let weightOnly = BodyCompositionAnalyticsCalculator.massSplit(
+            totalWeightKg: 80.0,
+            leanBodyMassKg: nil,
+            bodyFatPercent: nil,
+            observedDate: day
+        )
+        #expect(weightOnly == nil)
+    }
+
+    // MARK: - Sparse Body Fat, Honest Latest Date, and Empty Input
+
+    @Test("sparse body fat does not zero-fill and latestWeightPoint preserves honest observed date")
+    func sparseBodyFatAndHonestLatestWeightDate() {
+        let calendar = Self.utcCalendar()
+        let asOf = Self.date(year: 2026, month: 5, day: 20, hour: 18, calendar: calendar)
+        let may10 = Self.date(year: 2026, month: 5, day: 10, hour: 7, calendar: calendar)
+        let may14 = Self.date(year: 2026, month: 5, day: 14, hour: 7, calendar: calendar)
+        let may17 = Self.date(year: 2026, month: 5, day: 17, hour: 7, calendar: calendar)
+
+        let weightPoints = [
+            Self.makePoint(sampleType: .bodyMass, date: may10, value: 75.0, unit: "kg"),
+            Self.makePoint(sampleType: .bodyMass, date: may14, value: 74.5, unit: "kg"),
+            Self.makePoint(sampleType: .bodyMass, date: may17, value: 74.0, unit: "kg")
+        ]
+        // Only weighed body fat on May 10 and May 17 (not on May 14 or May 20)
+        let bodyFatPoints = [
+            Self.makePoint(sampleType: .bodyFatPercentage, date: may10, value: 0.170, unit: "%"),
+            Self.makePoint(sampleType: .bodyFatPercentage, date: may17, value: 0.162, unit: "%")
+        ]
+
+        let result = BodyCompositionAnalyticsCalculator().analyze(
+            bodyMassPoints: weightPoints,
+            bodyFatPoints: bodyFatPoints,
+            window: .thirtyDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        #expect(result.observedWeightDays == 3)
+        #expect(result.observedBodyFatDays == 2)
+        #expect(result.bodyFatPoints.count == 2)
+        #expect(result.bodyFatPoints.allSatisfy { ($0.bodyFatPercent ?? 0) > 0 })
+        #expect(result.weightPoints[1].bodyFatPercent == nil)
+        #expect(result.latestWeightPoint?.dayDate == calendar.startOfDay(for: may17))
+        #expect(result.latestWeightPoint?.rawWeightKg == 74.0)
+        #expect(result.latestBodyFatDate == calendar.startOfDay(for: may17))
+        #expect(abs((result.latestBodyFatPercent ?? 0) - 16.2) < 0.0001)
+        #expect(abs((result.windowBodyFatDeltaPercent ?? 0) - (-0.8)) < 0.0001)
+        // 7-day trend delta: latest smoothed on May 17 ([May 11, May 17] -> avg(74.5, 74.0) = 74.25)
+        // minus comparable smoothed on May 10 ([May 4, May 10] -> 75.0) = -0.75
+        #expect(abs((result.sevenDayTrendDeltaKg ?? 0) - (-0.75)) < 0.0001)
+        #expect(result.massSplit?.isDerivedFromBodyFat == true)
+        #expect(result.massSplit?.observedDate == calendar.startOfDay(for: may17))
+    }
+
+    @Test("empty input returns safe empty analytics without NaN or fabricated zeros")
+    func emptyInputReturnsSafeEmptyAnalytics() {
+        let calendar = Self.utcCalendar()
+        let asOf = Self.date(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+
+        let result = BodyCompositionAnalyticsCalculator.analyze(
+            bodyMassPoints: [],
+            bodyFatPoints: [],
+            leanBodyMassPoints: [],
+            bmiPoints: [],
+            window: .ninetyDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        #expect(result.window == .ninetyDays)
+        #expect(result.asOf == asOf)
+        #expect(result.weightPoints.isEmpty)
+        #expect(result.bodyFatPoints.isEmpty)
+        #expect(result.latestWeightPoint == nil)
+        #expect(result.latestSmoothedWeightKg == nil)
+        #expect(result.sevenDayTrendDeltaKg == nil)
+        #expect(result.windowWeightDeltaKg == nil)
+        #expect(result.latestBodyFatPercent == nil)
+        #expect(result.latestBodyFatDate == nil)
+        #expect(result.windowBodyFatDeltaPercent == nil)
+        #expect(result.latestBMI == nil)
+        #expect(result.massSplit == nil)
+        #expect(result.observedWeightDays == 0)
+        #expect(result.observedBodyFatDays == 0)
+    }
+}
