@@ -132,10 +132,7 @@ final class WatchHydrationViewModel: ObservableObject {
         defer { isBusy = false }
 
         do {
-            let deleted = try await service.deleteOwnedWaterSample(
-                id: lastOwned.id,
-                currentBundleIdentifier: currentBundleIdentifier
-            )
+            let deleted = try await service.deleteOwnedWaterSample(id: lastOwned.id)
             if deleted {
                 playClickHaptic()
                 await refresh()

@@ -2,7 +2,7 @@ import Foundation
 
 enum HydrationDeepLinkAction: Equatable, Sendable {
     case openDetail
-    case logWater(milliliters: Double)
+    case logWater(milliliters: Double, commandID: UUID?)
 }
 
 /// Non-health user preferences for hydration tracking (`stepMilliliters` and `goalMilliliters`).
@@ -78,7 +78,7 @@ enum HydrationPreferences {
         return min(maxGoalMilliliters, max(minGoalMilliliters, snapped))
     }
 
-    static func logDeepLinkURL(milliliters: Double) -> URL? {
+    static func logDeepLinkURL(milliliters: Double, commandID: UUID = UUID()) -> URL? {
         let clamped = Int(clampStep(milliliters).rounded())
         var components = URLComponents()
         components.scheme = "vitalstride"
@@ -86,6 +86,7 @@ enum HydrationPreferences {
         components.path = "/log"
         components.queryItems = [
             URLQueryItem(name: "ml", value: String(clamped)),
+            URLQueryItem(name: "cmd", value: commandID.uuidString.lowercased()),
         ]
         return components.url
     }
@@ -97,9 +98,12 @@ enum HydrationPreferences {
         return components.url
     }
 
-    /// Parses `vitalstride://hydration` and `vitalstride://hydration/log?ml=<50...1000>`.
-    /// Rejects unknown schemes, unknown hosts, missing/non-numeric `ml`, and out-of-range
-    /// amounts outside `50...1000 mL`.
+    /// Parses `vitalstride://hydration` and `vitalstride://hydration/log?ml=<50...1000>[&cmd=<UUID>]`.
+    /// Strictly enforces exact parameter contracts:
+    /// - `openDetail` accepts no query items;
+    /// - `log` requires exactly one integer `ml` parameter within `50...1000`, allows at most one
+    ///   optional valid UUID `cmd` parameter, and rejects duplicate, unknown, non-integer, or
+    ///   out-of-range query parameters.
     static func parseDeepLink(_ url: URL) -> HydrationDeepLinkAction? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
               components.scheme?.lowercased() == "vitalstride",
@@ -110,19 +114,54 @@ enum HydrationPreferences {
 
         let normalizedPath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
         if normalizedPath.isEmpty {
+            guard (components.queryItems ?? []).isEmpty else {
+                return nil
+            }
             return .openDetail
         }
         guard normalizedPath == "log" else {
             return nil
         }
-        guard let mlText = components.queryItems?.first(where: { $0.name.lowercased() == "ml" })?.value,
-              let rawAmount = Double(mlText),
-              rawAmount.isFinite,
-              rawAmount >= minStepMilliliters,
-              rawAmount <= maxStepMilliliters
+        guard let queryItems = components.queryItems, !queryItems.isEmpty else {
+            return nil
+        }
+
+        var mlValues: [String] = []
+        var cmdValues: [String] = []
+        for item in queryItems {
+            switch item.name.lowercased() {
+            case "ml":
+                guard let value = item.value, !value.isEmpty else { return nil }
+                mlValues.append(value)
+            case "cmd":
+                guard let value = item.value, !value.isEmpty else { return nil }
+                cmdValues.append(value)
+            default:
+                return nil
+            }
+        }
+
+        guard mlValues.count == 1, cmdValues.count <= 1 else {
+            return nil
+        }
+        let mlText = mlValues[0]
+        guard mlText.allSatisfy(\.isASCII),
+              mlText.allSatisfy(\.isNumber),
+              let intAmount = Int(mlText),
+              intAmount >= Int(minStepMilliliters),
+              intAmount <= Int(maxStepMilliliters)
         else {
             return nil
         }
-        return .logWater(milliliters: rawAmount)
+
+        var commandID: UUID?
+        if let cmdText = cmdValues.first {
+            guard let parsedUUID = UUID(uuidString: cmdText) else {
+                return nil
+            }
+            commandID = parsedUUID
+        }
+
+        return .logWater(milliliters: Double(intAmount), commandID: commandID)
     }
 }

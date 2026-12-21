@@ -41,6 +41,19 @@ struct HydrationWidgetEntry: TimelineEntry {
     let date: Date
     let stepMilliliters: Double
     let goalMilliliters: Double
+    let commandID: UUID
+
+    init(
+        date: Date,
+        stepMilliliters: Double,
+        goalMilliliters: Double,
+        commandID: UUID = UUID()
+    ) {
+        self.date = date
+        self.stepMilliliters = stepMilliliters
+        self.goalMilliliters = goalMilliliters
+        self.commandID = commandID
+    }
 
     var previewFillRatio: Double {
         guard goalMilliliters > 0 else { return 0.15 }
@@ -53,7 +66,8 @@ struct HydrationWidgetProvider: TimelineProvider {
         HydrationWidgetEntry(
             date: Date(),
             stepMilliliters: HydrationPreferences.defaultStepMilliliters,
-            goalMilliliters: HydrationPreferences.defaultGoalMilliliters
+            goalMilliliters: HydrationPreferences.defaultGoalMilliliters,
+            commandID: UUID()
         )
     }
 
@@ -70,7 +84,8 @@ struct HydrationWidgetProvider: TimelineProvider {
         HydrationWidgetEntry(
             date: Date(),
             stepMilliliters: HydrationPreferences.stepMilliliters(),
-            goalMilliliters: HydrationPreferences.goalMilliliters()
+            goalMilliliters: HydrationPreferences.goalMilliliters(),
+            commandID: UUID()
         )
     }
 }
@@ -107,7 +122,10 @@ private struct HydrationWidgetEntryView: View {
     }
 
     private var logURL: URL? {
-        HydrationPreferences.logDeepLinkURL(milliliters: entry.stepMilliliters)
+        HydrationPreferences.logDeepLinkURL(
+            milliliters: entry.stepMilliliters,
+            commandID: entry.commandID
+        )
     }
 
     private var detailURL: URL? {

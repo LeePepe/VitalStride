@@ -18,6 +18,8 @@ struct HydrationAnalyticsStateTests {
             var deletedCount = 0
             var querySamples: [HKSample] = []
             var authRequestCount = 0
+            var statusCheckError: (any Error)?
+            var saveDelayNanoseconds: UInt64 = 0
         }
 
         private let storage = OSAllocatedUnfairLock(initialState: State())
@@ -54,6 +56,14 @@ struct HydrationAnalyticsStateTests {
             storage.withLock { $0.requestStatus = status }
         }
 
+        func setStatusCheckError(_ error: (any Error)?) {
+            storage.withLock { $0.statusCheckError = error }
+        }
+
+        func setSaveDelayNanoseconds(_ delay: UInt64) {
+            storage.withLock { $0.saveDelayNanoseconds = delay }
+        }
+
         func requestAuthorization(
             toShare typesToShare: Set<HKSampleType>,
             read typesToRead: Set<HKObjectType>
@@ -70,7 +80,10 @@ struct HydrationAnalyticsStateTests {
             toShare typesToShare: Set<HKSampleType>,
             read typesToRead: Set<HKObjectType>
         ) async throws -> HKAuthorizationRequestStatus {
-            storage.withLock(\.requestStatus)
+            if let error = storage.withLock(\.statusCheckError) {
+                throw error
+            }
+            return storage.withLock(\.requestStatus)
         }
 
         func executeAnchoredQuery(
@@ -103,6 +116,10 @@ struct HydrationAnalyticsStateTests {
         }
 
         func save(_ object: HKObject) async throws {
+            let delay = storage.withLock(\.saveDelayNanoseconds)
+            if delay > 0 {
+                try await Task.sleep(nanoseconds: delay)
+            }
             if let quantitySample = object as? HKQuantitySample {
                 storage.withLock { state in
                     state.savedSamples.append(quantitySample)
@@ -122,24 +139,37 @@ struct HydrationAnalyticsStateTests {
     }
 
     private final class StubWaterDataProvider: HealthDataProviding, Sendable {
-        private let storage: OSAllocatedUnfairLock<[HealthDataPoint]>
+        struct State: Sendable {
+            var points: [HealthDataPoint]
+            var delayNanoseconds: UInt64 = 0
+        }
 
-        init(points: [HealthDataPoint]) {
-            self.storage = OSAllocatedUnfairLock(initialState: points)
+        private let storage: OSAllocatedUnfairLock<State>
+
+        init(points: [HealthDataPoint], delayNanoseconds: UInt64 = 0) {
+            self.storage = OSAllocatedUnfairLock(
+                initialState: State(points: points, delayNanoseconds: delayNanoseconds)
+            )
         }
 
         func setPoints(_ points: [HealthDataPoint]) {
-            storage.withLock { $0 = points }
+            storage.withLock { $0.points = points }
         }
 
         func fetchData(
             for sampleType: HealthSampleType,
             dateRange: DateInterval?
         ) async throws -> HealthFetchResult {
-            let points = storage.withLock { $0 }
+            let snapshot = storage.withLock { $0 }
+            if snapshot.delayNanoseconds > 0 {
+                try await Task.sleep(nanoseconds: snapshot.delayNanoseconds)
+            }
+            let points = storage.withLock(\.points)
             return HealthFetchResult(dataPoints: points, deletedObjectIDs: [])
         }
     }
+
+    private struct TransientStatusError: Error {}
 
     private func makeIsolatedDefaults() -> (UserDefaults, String) {
         let suiteName = "com.vitalstride.tests.hydration.\(UUID().uuidString)"
@@ -179,29 +209,80 @@ struct HydrationAnalyticsStateTests {
         #expect(HydrationPreferences.parseDeepLink(openURL) == .openDetail)
 
         let logURL = try #require(URL(string: "vitalstride://hydration/log?ml=350"))
-        #expect(HydrationPreferences.parseDeepLink(logURL) == .logWater(milliliters: 350))
+        #expect(HydrationPreferences.parseDeepLink(logURL) == .logWater(milliliters: 350, commandID: nil))
+
+        let cmdID = UUID()
+        let cmdURL = try #require(URL(string: "vitalstride://hydration/log?ml=350&cmd=\(cmdID.uuidString)"))
+        #expect(HydrationPreferences.parseDeepLink(cmdURL) == .logWater(milliliters: 350, commandID: cmdID))
+
+        let generatedURL = try #require(HydrationPreferences.logDeepLinkURL(milliliters: 300, commandID: cmdID))
+        #expect(HydrationPreferences.parseDeepLink(generatedURL) == .logWater(milliliters: 300, commandID: cmdID))
 
         let minURL = try #require(URL(string: "vitalstride://hydration/log?ml=50"))
-        #expect(HydrationPreferences.parseDeepLink(minURL) == .logWater(milliliters: 50))
+        #expect(HydrationPreferences.parseDeepLink(minURL) == .logWater(milliliters: 50, commandID: nil))
 
         let maxURL = try #require(URL(string: "vitalstride://hydration/log?ml=1000"))
-        #expect(HydrationPreferences.parseDeepLink(maxURL) == .logWater(milliliters: 1_000))
+        #expect(HydrationPreferences.parseDeepLink(maxURL) == .logWater(milliliters: 1_000, commandID: nil))
 
         let invalidURLs = [
             "https://vitalstride.app/hydration/log?ml=250",
             "vitalstride://workout/log?ml=250",
+            "vitalstride://hydration?foo=bar",
             "vitalstride://hydration/unknown",
             "vitalstride://hydration/log",
             "vitalstride://hydration/log?ml=abc",
+            "vitalstride://hydration/log?ml=250.5",
+            "vitalstride://hydration/log?ml=+250",
             "vitalstride://hydration/log?ml=0",
             "vitalstride://hydration/log?ml=49",
             "vitalstride://hydration/log?ml=1001",
             "vitalstride://hydration/log?ml=-250",
+            "vitalstride://hydration/log?ml=250&ml=500",
+            "vitalstride://hydration/log?ml=250&extra=1",
+            "vitalstride://hydration/log?ml=250&cmd=not-a-uuid",
+            "vitalstride://hydration/log?ml=250&cmd=\(cmdID.uuidString)&cmd=\(UUID().uuidString)",
         ]
         for raw in invalidURLs {
             let url = try #require(URL(string: raw))
             #expect(HydrationPreferences.parseDeepLink(url) == nil)
         }
+    }
+
+    @Test("Replaying deep link with the same cmd UUID is idempotent and never double-saves")
+    func deepLinkCommandIDIdempotency() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = MockHydrationHealthStore(authStatus: .sharingAuthorized)
+        let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-deeplink-idemp")
+        let cache = HealthDataCache(dataProvider: StubWaterDataProvider(points: []))
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HydrationAnalyticsState(
+            preferencesDefaults: defaults,
+            currentBundleIdentifier: "com.leepepe.vitalstride"
+        )
+
+        let cmdID = UUID()
+        let first = await state.handleDeepLinkLog(
+            milliliters: 300,
+            commandID: cmdID,
+            cache: cache,
+            service: service,
+            coordinator: coordinator
+        )
+        let second = await state.handleDeepLinkLog(
+            milliliters: 300,
+            commandID: cmdID,
+            cache: cache,
+            service: service,
+            coordinator: coordinator
+        )
+
+        #expect(first == .logged(milliliters: 300))
+        #expect(second == .logged(milliliters: 300))
+        #expect(store.savedSamples.count == 1)
+        let syncID = store.savedSamples.first?.metadata?[HKMetadataKeySyncIdentifier] as? String
+        #expect(syncID == "com.vitalstride.hydration.\(cmdID.uuidString.lowercased())")
     }
 
     @Test("logWater saves idempotent HKQuantitySample with sync metadata and requests feature-scoped auth when notDetermined")
@@ -257,7 +338,7 @@ struct HydrationAnalyticsStateTests {
         #expect(store.deletedCount == 0)
     }
 
-    @Test("HealthRevocationCoordinator willPurge and didPurge immediately clear in-memory hydration data")
+    @Test("HealthRevocationCoordinator willPurge and didPurge immediately clear in-memory hydration data and snackbar feedback")
     func revocationClearsInMemoryHydration() async {
         let (defaults, suiteName) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -286,6 +367,17 @@ struct HydrationAnalyticsStateTests {
         await state.load(cache: cache, service: service, forceRefresh: false, asOf: now)
         #expect(state.summary.todayTotalMilliliters == 600)
 
+        let feedback = await state.handleDeepLinkLog(
+            milliliters: 250,
+            commandID: UUID(),
+            cache: cache,
+            service: service,
+            coordinator: coordinator
+        )
+        #expect(feedback == .logged(milliliters: 250))
+        #expect(state.deepLinkFeedback == .logged(milliliters: 250))
+        #expect(state.isDeepLinkFeedbackPresented == true)
+
         let willToken = coordinator.registerWillPurgeHandler { newEpoch in
             state.resetForRevocation(newEpoch: newEpoch)
         }
@@ -304,6 +396,95 @@ struct HydrationAnalyticsStateTests {
         )
         #expect(state.summary.todayTotalMilliliters == 0)
         #expect(state.summary.todayEntries.isEmpty)
+        #expect(state.deepLinkFeedback == nil)
+        #expect(state.isDeepLinkFeedbackPresented == false)
         #expect(state.revocationEpoch == coordinator.revocationEpoch)
+    }
+
+    @Test("Foreground revalidation stops fail-closed when verification is indeterminate")
+    func foregroundRevalidationStopsOnIndeterminate() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let now = Date()
+        let point = HealthDataPoint(
+            id: UUID(),
+            sampleType: .dietaryWater,
+            startDate: now,
+            endDate: now,
+            value: 750,
+            unit: "mL",
+            sleepStage: nil,
+            sourceName: "VitalStride",
+            sourceBundleIdentifier: "com.leepepe.vitalstride"
+        )
+        let store = MockHydrationHealthStore(authStatus: .sharingAuthorized)
+        store.setStatusCheckError(TransientStatusError())
+        let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-indeterminate")
+        let cache = HealthDataCache(dataProvider: StubWaterDataProvider(points: [point]))
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HydrationAnalyticsState(
+            preferencesDefaults: defaults,
+            currentBundleIdentifier: "com.leepepe.vitalstride"
+        )
+
+        await state.revalidateOnForeground(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: now
+        )
+
+        #expect(state.loadState == .loading)
+        #expect(state.summary.todayTotalMilliliters == 0)
+    }
+
+    @Test("In-flight load drops stale hydration data if revocation occurs mid-await")
+    func inFlightLoadDropsStaleDataAfterRevocation() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let now = Date()
+        let stalePoint = HealthDataPoint(
+            id: UUID(),
+            sampleType: .dietaryWater,
+            startDate: now,
+            endDate: now,
+            value: 900,
+            unit: "mL",
+            sleepStage: nil,
+            sourceName: "VitalStride",
+            sourceBundleIdentifier: "com.leepepe.vitalstride"
+        )
+        let store = MockHydrationHealthStore(authStatus: .sharingAuthorized)
+        let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-race")
+        let provider = StubWaterDataProvider(points: [stalePoint], delayNanoseconds: 120_000_000)
+        let cache = HealthDataCache(dataProvider: provider)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HydrationAnalyticsState(
+            preferencesDefaults: defaults,
+            currentBundleIdentifier: "com.leepepe.vitalstride"
+        )
+
+        let loadTask = Task {
+            await state.load(
+                cache: cache,
+                service: service,
+                coordinator: coordinator,
+                forceRefresh: true,
+                asOf: now
+            )
+        }
+        try? await Task.sleep(nanoseconds: 25_000_000)
+        _ = await coordinator.triggerRevocation(
+            cache: cache,
+            service: service,
+            reason: "mid_load_revocation"
+        )
+        state.resetForRevocation(newEpoch: coordinator.revocationEpoch)
+        await loadTask.value
+
+        #expect(state.summary.todayTotalMilliliters == 0)
+        #expect(state.summary.todayEntries.isEmpty)
     }
 }

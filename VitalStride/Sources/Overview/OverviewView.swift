@@ -22,10 +22,10 @@ struct OverviewView: View {
     @State private var trainingOverviewState = TrainingAnalyticsState(selectedWindow: .fourWeeks, isOverviewMode: true)
     @State private var hydrationOverviewState = HydrationAnalyticsState()
     @State private var isShowingHydrationDetail = false
-    @State private var hydrationDeepLinkFeedback: HydrationDeepLinkFeedback?
-    @State private var showHydrationSnackbar = false
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    @State private var hydrationWillPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    @State private var hydrationDidPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.healthDataCache) private var healthDataCache
@@ -73,7 +73,8 @@ struct OverviewView: View {
                                 Task {
                                     await hydrationOverviewState.logWater(
                                         cache: healthDataCache,
-                                        service: healthKitService
+                                        service: healthKitService,
+                                        coordinator: revocationCoordinator
                                     )
                                 }
                             }
@@ -157,6 +158,7 @@ struct OverviewView: View {
                             await hydrationOverviewState.load(
                                 cache: healthDataCache,
                                 service: healthKitService,
+                                coordinator: revocationCoordinator,
                                 forceRefresh: true
                             )
                         },
@@ -334,6 +336,7 @@ struct OverviewView: View {
                                 await hydrationOverviewState.load(
                                     cache: healthDataCache,
                                     service: healthKitService,
+                                    coordinator: revocationCoordinator,
                                     forceRefresh: false
                                 )
                             }
@@ -422,9 +425,39 @@ struct OverviewView: View {
                     .font(.subheadline)
                 }
             }
-            .snackbar(isPresented: $showHydrationSnackbar, edge: .top) {
+            .snackbar(isPresented: $hydrationOverviewState.isDeepLinkFeedbackPresented, edge: .top) {
                 hydrationSnackbarContent
             }
+        }
+        .onAppear {
+            registerHydrationRevocationHandlersIfNeeded()
+        }
+        .onDisappear {
+            unregisterHydrationRevocationHandlers()
+        }
+    }
+
+    private func registerHydrationRevocationHandlersIfNeeded() {
+        if hydrationWillPurgeToken == nil {
+            hydrationWillPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
+                hydrationOverviewState.resetForRevocation(newEpoch: newEpoch)
+            }
+        }
+        if hydrationDidPurgeToken == nil {
+            hydrationDidPurgeToken = revocationCoordinator?.registerHandler { _ in
+                hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+            }
+        }
+    }
+
+    private func unregisterHydrationRevocationHandlers() {
+        if let token = hydrationWillPurgeToken {
+            revocationCoordinator?.unregisterHandler(token)
+            hydrationWillPurgeToken = nil
+        }
+        if let token = hydrationDidPurgeToken {
+            revocationCoordinator?.unregisterHandler(token)
+            hydrationDidPurgeToken = nil
         }
     }
 
@@ -432,20 +465,20 @@ struct OverviewView: View {
         switch action {
         case .openDetail:
             isShowingHydrationDetail = true
-        case .logWater(let milliliters):
-            let feedback = await hydrationOverviewState.handleDeepLinkLog(
+        case .logWater(let milliliters, let commandID):
+            _ = await hydrationOverviewState.handleDeepLinkLog(
                 milliliters: milliliters,
+                commandID: commandID,
                 cache: healthDataCache,
-                service: healthKitService
+                service: healthKitService,
+                coordinator: revocationCoordinator
             )
-            hydrationDeepLinkFeedback = feedback
-            showHydrationSnackbar = true
         }
     }
 
     @ViewBuilder
     private var hydrationSnackbarContent: some View {
-        switch hydrationDeepLinkFeedback {
+        switch hydrationOverviewState.deepLinkFeedback {
         case .logged(let milliliters):
             Label(
                 String(

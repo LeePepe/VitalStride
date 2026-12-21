@@ -715,14 +715,24 @@ public final class HealthKitService: Sendable {
 
     @discardableResult
     public func deleteOwnedWaterSample(
+        id: UUID
+    ) async throws -> Bool {
+        try await deleteOwnedWaterSample(
+            id: id,
+            expectedBundleIdentifier: Bundle.main.bundleIdentifier
+        )
+    }
+
+    @discardableResult
+    internal func deleteOwnedWaterSample(
         id: UUID,
-        currentBundleIdentifier: String? = Bundle.main.bundleIdentifier
+        expectedBundleIdentifier: String?
     ) async throws -> Bool {
         #if os(iOS) || os(watchOS)
         guard type(of: healthStore).isHealthDataAvailable else {
             throw HealthKitServiceError.healthDataNotAvailable
         }
-        guard let expectedBundleID = currentBundleIdentifier, !expectedBundleID.isEmpty else {
+        guard let expectedBundleID = expectedBundleIdentifier, !expectedBundleID.isEmpty else {
             logger.info("hk_hydration_delete status=missing_bundle_id")
             return false
         }
@@ -760,7 +770,7 @@ public final class HealthKitService: Sendable {
             throw HealthKitServiceError.deleteFailed(underlying: error)
         }
         #else
-        _ = (id, currentBundleIdentifier)
+        _ = (id, expectedBundleIdentifier)
         logger.info("hk_hydration_delete status=unavailable_platform")
         return false
         #endif

@@ -2236,8 +2236,8 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LokiKitBlobEndpoint = "$(LOKIKIT_BLOB_ENDPOINT)";
 				INFOPLIST_KEY_LokiKitBlobSAS = "$(LOKIKIT_BLOB_SAS)";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "VitalStride reads your health and activity data (heart rate, steps, sleep, workout history) to display training history, calculate activity summaries, and provide AI-powered training analysis and recommendations.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "VitalStride writes workout summaries to Apple Health to save Recorded Workouts you complete within the app, keeping your health data complete and consistent across apps.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "VitalStride reads your health and activity data (heart rate, steps, sleep, water intake, workout history) to display hydration and training history, calculate activity summaries, and provide AI-powered training analysis and recommendations.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "VitalStride writes workout summaries and dietary water intake to Apple Health to save workouts and hydration logs you record within the app, keeping your health data complete and consistent across apps.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
@@ -2271,8 +2271,8 @@
 				INFOPLIST_GENERATION_MODE = GeneratedByBuildSystem;
 				INFOPLIST_KEY_AptabaseAppKey = "$(APTABASE_APP_KEY)";
 				INFOPLIST_KEY_AptabaseHost = "$(APTABASE_HOST)";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "VitalStride reads your health and activity data (heart rate, steps, sleep, workout history) to display training history, calculate activity summaries, and provide AI-powered training analysis and recommendations.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "VitalStride writes workout summaries to Apple Health to save Recorded Workouts you complete within the app, keeping your health data complete and consistent across apps.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "VitalStride reads your health and activity data (heart rate, steps, sleep, water intake, workout history) to display hydration and training history, calculate activity summaries, and provide AI-powered training analysis and recommendations.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "VitalStride writes workout summaries and dietary water intake to Apple Health to save workouts and hydration logs you record within the app, keeping your health data complete and consistent across apps.";
 				INFOPLIST_KEY_UIBackgroundModes = "workout-processing";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.leepepe.vitalstride;
@@ -2420,8 +2420,8 @@
 				INFOPLIST_KEY_ITSAppUsesNonExemptEncryption = NO;
 				INFOPLIST_KEY_LokiKitBlobEndpoint = "$(LOKIKIT_BLOB_ENDPOINT)";
 				INFOPLIST_KEY_LokiKitBlobSAS = "$(LOKIKIT_BLOB_SAS)";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "VitalStride reads your health and activity data (heart rate, steps, sleep, workout history) to display training history, calculate activity summaries, and provide AI-powered training analysis and recommendations.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "VitalStride writes workout summaries to Apple Health to save Recorded Workouts you complete within the app, keeping your health data complete and consistent across apps.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "VitalStride reads your health and activity data (heart rate, steps, sleep, water intake, workout history) to display hydration and training history, calculate activity summaries, and provide AI-powered training analysis and recommendations.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "VitalStride writes workout summaries and dietary water intake to Apple Health to save workouts and hydration logs you record within the app, keeping your health data complete and consistent across apps.";
 				INFOPLIST_KEY_NSSupportsLiveActivities = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_UIRequiresFullScreen = YES;
@@ -2457,8 +2457,8 @@
 				INFOPLIST_GENERATION_MODE = GeneratedByBuildSystem;
 				INFOPLIST_KEY_AptabaseAppKey = "$(APTABASE_APP_KEY)";
 				INFOPLIST_KEY_AptabaseHost = "$(APTABASE_HOST)";
-				INFOPLIST_KEY_NSHealthShareUsageDescription = "VitalStride reads your health and activity data (heart rate, steps, sleep, workout history) to display training history, calculate activity summaries, and provide AI-powered training analysis and recommendations.";
-				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "VitalStride writes workout summaries to Apple Health to save Recorded Workouts you complete within the app, keeping your health data complete and consistent across apps.";
+				INFOPLIST_KEY_NSHealthShareUsageDescription = "VitalStride reads your health and activity data (heart rate, steps, sleep, water intake, workout history) to display hydration and training history, calculate activity summaries, and provide AI-powered training analysis and recommendations.";
+				INFOPLIST_KEY_NSHealthUpdateUsageDescription = "VitalStride writes workout summaries and dietary water intake to Apple Health to save workouts and hydration logs you record within the app, keeping your health data complete and consistent across apps.";
 				INFOPLIST_KEY_UIBackgroundModes = "workout-processing";
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
 				INFOPLIST_KEY_WKCompanionAppBundleIdentifier = com.leepepe.vitalstride;
@@ -2592,6 +2592,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = VitalStrideWidgets/VitalStrideWidgets.entitlements;
 				CODE_SIGN_IDENTITY = "Apple Distribution";
 				CODE_SIGN_STYLE = Manual;
 				INFOPLIST_FILE = VitalStrideWidgets/Info.plist;
@@ -2628,6 +2629,7 @@
 			isa = XCBuildConfiguration;
 			buildSettings = {
 				APPLICATION_EXTENSION_API_ONLY = YES;
+				CODE_SIGN_ENTITLEMENTS = VitalStrideWidgets/VitalStrideWidgets.entitlements;
 				INFOPLIST_FILE = VitalStrideWidgets/Info.plist;
 				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/../../Frameworks";
 				MARKETING_VERSION = 1.1;

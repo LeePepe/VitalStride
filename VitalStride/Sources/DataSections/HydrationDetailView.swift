@@ -7,6 +7,7 @@ struct HydrationDetailView: View {
     @Environment(\.theme) private var theme
     @Environment(\.healthDataCache) private var healthDataCache
     @Environment(\.healthKitService) private var healthKitService
+    @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
 
     @State private var state: HydrationAnalyticsState
     @State private var isShowingGoalSheet = false
@@ -54,10 +55,20 @@ struct HydrationDetailView: View {
             }
         }
         .refreshable {
-            await state.load(cache: healthDataCache, service: healthKitService, forceRefresh: true)
+            await state.load(
+                cache: healthDataCache,
+                service: healthKitService,
+                coordinator: revocationCoordinator,
+                forceRefresh: true
+            )
         }
         .task {
-            await state.load(cache: healthDataCache, service: healthKitService, forceRefresh: false)
+            await state.load(
+                cache: healthDataCache,
+                service: healthKitService,
+                coordinator: revocationCoordinator,
+                forceRefresh: false
+            )
         }
         .sheet(isPresented: $isShowingGoalSheet) {
             HydrationGoalSheet(
@@ -67,7 +78,8 @@ struct HydrationDetailView: View {
                         await state.updateGoalMilliliters(
                             newGoal,
                             cache: healthDataCache,
-                            service: healthKitService
+                            service: healthKitService,
+                            coordinator: revocationCoordinator
                         )
                     }
                 }
@@ -176,7 +188,11 @@ struct HydrationDetailView: View {
 
             Button {
                 Task {
-                    await state.logWater(cache: healthDataCache, service: healthKitService)
+                    await state.logWater(
+                        cache: healthDataCache,
+                        service: healthKitService,
+                        coordinator: revocationCoordinator
+                    )
                 }
             } label: {
                 HStack(spacing: Space.xs) {
@@ -369,7 +385,8 @@ struct HydrationDetailView: View {
                             await state.deleteOwnedEntry(
                                 lastOwned,
                                 cache: healthDataCache,
-                                service: healthKitService
+                                service: healthKitService,
+                                coordinator: revocationCoordinator
                             )
                         }
                     } label: {
@@ -441,7 +458,8 @@ struct HydrationDetailView: View {
                         await state.deleteOwnedEntry(
                             entry,
                             cache: healthDataCache,
-                            service: healthKitService
+                            service: healthKitService,
+                            coordinator: revocationCoordinator
                         )
                     }
                 } label: {

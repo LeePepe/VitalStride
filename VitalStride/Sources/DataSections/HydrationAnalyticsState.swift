@@ -47,14 +47,19 @@ final class HydrationAnalyticsState {
     private(set) var stepMilliliters: Double
     private(set) var goalMilliliters: Double
     private(set) var revocationEpoch: UInt64 = 0
+    private(set) var deepLinkFeedback: HydrationDeepLinkFeedback?
+    var isDeepLinkFeedbackPresented = false
     var onSilentRevocationPurged: (@MainActor () async -> Void)?
 
     private var loadGeneration: UInt64 = 0
+    private var processedDeepLinkCommandIDs: Set<UUID> = []
+    private var lastAnonymousDeepLink: (milliliters: Int, timestamp: Date, commandID: UUID)?
 
     private let calculator = HydrationAnalyticsCalculator()
     private let preferencesDefaults: UserDefaults
     private let currentBundleIdentifier: String?
     private let logger = Logger(subsystem: "com.vitalstride", category: "HydrationAnalytics")
+    private static let anonymousDeepLinkDedupWindow: TimeInterval = 5.0
 
     init(
         preferencesDefaults: UserDefaults = HydrationPreferences.sharedDefaults,
@@ -115,11 +120,17 @@ final class HydrationAnalyticsState {
     func updateGoalMilliliters(
         _ newGoal: Double,
         cache: HealthDataCache,
-        service: HealthKitService
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator? = nil
     ) async {
         goalMilliliters = HydrationPreferences.setGoalMilliliters(newGoal, in: preferencesDefaults)
         reloadWidgets()
-        await load(cache: cache, service: service, forceRefresh: false)
+        await load(cache: cache, service: service, coordinator: coordinator, forceRefresh: false)
+    }
+
+    func clearDeepLinkFeedback() {
+        deepLinkFeedback = nil
+        isDeepLinkFeedbackPresented = false
     }
 
     func resetForRevocation(newEpoch: UInt64? = nil) {
@@ -131,12 +142,33 @@ final class HydrationAnalyticsState {
         loadGeneration &+= 1
         isRefreshing = false
         mutationStatus = .idle
+        clearDeepLinkFeedback()
+        processedDeepLinkCommandIDs.removeAll()
+        lastAnonymousDeepLink = nil
         let emptySummary = calculator.summarize(
             from: [],
             goalMilliliters: goalMilliliters,
             currentBundleIdentifier: currentBundleIdentifier
         )
         loadState = .empty(emptySummary)
+    }
+
+    private func isContextValid(
+        capturedGeneration: UInt64,
+        capturedStateEpoch: UInt64,
+        capturedCoordinatorEpoch: UInt64?,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        guard !Task.isCancelled else { return false }
+        guard loadGeneration == capturedGeneration else { return false }
+        guard revocationEpoch == capturedStateEpoch else { return false }
+        if let coordinator {
+            guard !coordinator.isPurgeInFlight else { return false }
+            if let capturedCoordinatorEpoch, coordinator.revocationEpoch != capturedCoordinatorEpoch {
+                return false
+            }
+        }
+        return true
     }
 
     func revalidateOnForeground(
@@ -146,6 +178,14 @@ final class HydrationAnalyticsState {
         asOf: Date = Date(),
         calendar: Calendar = .current
     ) async {
+        if let coordinator, coordinator.isPurgeInFlight {
+            return
+        }
+        loadGeneration &+= 1
+        let capturedGeneration = loadGeneration
+        let capturedStateEpoch = revocationEpoch
+        let capturedCoordinatorEpoch = coordinator?.revocationEpoch
+
         if let coordinator {
             let outcome = await coordinator.verifyComparableAccess(
                 cache: cache,
@@ -153,7 +193,16 @@ final class HydrationAnalyticsState {
                 types: [.dietaryWater],
                 calendar: calendar
             )
-            if outcome == .revoked {
+            guard isContextValid(
+                capturedGeneration: capturedGeneration,
+                capturedStateEpoch: capturedStateEpoch,
+                capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+                coordinator: coordinator
+            ) else {
+                return
+            }
+            switch outcome {
+            case .revoked:
                 _ = await coordinator.triggerRevocation(
                     cache: cache,
                     service: service,
@@ -162,11 +211,25 @@ final class HydrationAnalyticsState {
                 resetForRevocation(newEpoch: coordinator.revocationEpoch)
                 await onSilentRevocationPurged?()
                 return
+            case .indeterminate:
+                logger.info("hydration_revalidate status=indeterminate")
+                return
+            case .verified:
+                break
             }
+        }
+        guard isContextValid(
+            capturedGeneration: capturedGeneration,
+            capturedStateEpoch: capturedStateEpoch,
+            capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+            coordinator: coordinator
+        ) else {
+            return
         }
         await load(
             cache: cache,
             service: service,
+            coordinator: coordinator,
             forceRefresh: true,
             asOf: asOf,
             calendar: calendar
@@ -176,16 +239,22 @@ final class HydrationAnalyticsState {
     func load(
         cache: HealthDataCache,
         service: HealthKitService,
+        coordinator: HealthRevocationCoordinator? = nil,
         forceRefresh: Bool = false,
         asOf: Date = Date(),
         calendar: Calendar = .current
     ) async {
+        guard !Task.isCancelled else { return }
+        if let coordinator, coordinator.isPurgeInFlight {
+            return
+        }
         syncPreferencesFromDefaults()
         writeAuthorizationState = service.hydrationWriteAuthorizationStatus()
 
         loadGeneration &+= 1
         let generation = loadGeneration
         let epoch = revocationEpoch
+        let coordinatorEpoch = coordinator?.revocationEpoch
 
         if loadState.summary == nil {
             loadState = .loading
@@ -207,7 +276,14 @@ final class HydrationAnalyticsState {
                 points = try await cache.data(for: .dietaryWater, in: range)
             }
 
-            guard loadGeneration == generation, revocationEpoch == epoch else { return }
+            guard isContextValid(
+                capturedGeneration: generation,
+                capturedStateEpoch: epoch,
+                capturedCoordinatorEpoch: coordinatorEpoch,
+                coordinator: coordinator
+            ) else {
+                return
+            }
             let computed = calculator.summarize(
                 from: points,
                 goalMilliliters: goalMilliliters,
@@ -219,7 +295,14 @@ final class HydrationAnalyticsState {
             loadState = hasAnyEntry ? .populated(computed) : .empty(computed)
             logger.info("hydration_load status=ok slots=\(computed.sevenDaySlots.count)")
         } catch {
-            guard loadGeneration == generation, revocationEpoch == epoch else { return }
+            guard isContextValid(
+                capturedGeneration: generation,
+                capturedStateEpoch: epoch,
+                capturedCoordinatorEpoch: coordinatorEpoch,
+                coordinator: coordinator
+            ) else {
+                return
+            }
             logger.error("hydration_load status=failed")
             if loadState.summary == nil {
                 loadState = .error
@@ -231,15 +314,24 @@ final class HydrationAnalyticsState {
     func logWater(
         milliliters: Double? = nil,
         date: Date = Date(),
+        clientCommandID: UUID = UUID(),
         cache: HealthDataCache,
-        service: HealthKitService
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator? = nil
     ) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if let coordinator, coordinator.isPurgeInFlight {
+            return false
+        }
         let amount = milliliters ?? stepMilliliters
         guard HealthKitService.isValidHydrationAmount(amount) else {
             mutationStatus = .actionFailed
             return false
         }
 
+        let capturedGeneration = loadGeneration
+        let capturedStateEpoch = revocationEpoch
+        let capturedCoordinatorEpoch = coordinator?.revocationEpoch
         mutationStatus = .saving
         var authStatus = service.hydrationWriteAuthorizationStatus()
         writeAuthorizationState = authStatus
@@ -248,8 +340,24 @@ final class HydrationAnalyticsState {
             do {
                 try await service.requestHydrationAuthorization()
             } catch {
+                guard isContextValid(
+                    capturedGeneration: capturedGeneration,
+                    capturedStateEpoch: capturedStateEpoch,
+                    capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+                    coordinator: coordinator
+                ) else {
+                    return false
+                }
                 logger.error("hydration_auth status=failed")
                 mutationStatus = .actionFailed
+                return false
+            }
+            guard isContextValid(
+                capturedGeneration: capturedGeneration,
+                capturedStateEpoch: capturedStateEpoch,
+                capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+                coordinator: coordinator
+            ) else {
                 return false
             }
             authStatus = service.hydrationWriteAuthorizationStatus()
@@ -271,13 +379,29 @@ final class HydrationAnalyticsState {
             _ = try await service.saveWaterIntake(
                 milliliters: amount,
                 date: date,
-                clientCommandID: UUID()
+                clientCommandID: clientCommandID
             )
+            guard isContextValid(
+                capturedGeneration: capturedGeneration,
+                capturedStateEpoch: capturedStateEpoch,
+                capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+                coordinator: coordinator
+            ) else {
+                return false
+            }
             mutationStatus = .idle
             reloadWidgets()
-            await load(cache: cache, service: service, forceRefresh: true)
+            await load(cache: cache, service: service, coordinator: coordinator, forceRefresh: true)
             return true
         } catch {
+            guard isContextValid(
+                capturedGeneration: capturedGeneration,
+                capturedStateEpoch: capturedStateEpoch,
+                capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+                coordinator: coordinator
+            ) else {
+                return false
+            }
             logger.error("hydration_log status=failed")
             mutationStatus = .actionFailed
             return false
@@ -286,45 +410,123 @@ final class HydrationAnalyticsState {
 
     func handleDeepLinkLog(
         milliliters: Double,
+        commandID: UUID? = nil,
         date: Date = Date(),
         cache: HealthDataCache,
-        service: HealthKitService
-    ) async -> HydrationDeepLinkFeedback {
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator? = nil
+    ) async -> HydrationDeepLinkFeedback? {
+        guard !Task.isCancelled else { return nil }
+        if let coordinator, coordinator.isPurgeInFlight {
+            return nil
+        }
+        let capturedStateEpoch = revocationEpoch
+        let capturedCoordinatorEpoch = coordinator?.revocationEpoch
+
+        let resolvedCommandID: UUID
+        if let commandID {
+            if processedDeepLinkCommandIDs.contains(commandID) {
+                let feedback = HydrationDeepLinkFeedback.logged(milliliters: milliliters)
+                deepLinkFeedback = feedback
+                isDeepLinkFeedbackPresented = true
+                return feedback
+            }
+            resolvedCommandID = commandID
+        } else {
+            let intAmount = Int(milliliters.rounded())
+            if let last = lastAnonymousDeepLink,
+               last.milliliters == intAmount,
+               abs(date.timeIntervalSince(last.timestamp)) <= Self.anonymousDeepLinkDedupWindow
+            {
+                let feedback = HydrationDeepLinkFeedback.logged(milliliters: milliliters)
+                deepLinkFeedback = feedback
+                isDeepLinkFeedbackPresented = true
+                return feedback
+            }
+            let generated = UUID()
+            resolvedCommandID = generated
+        }
+
         let succeeded = await logWater(
             milliliters: milliliters,
             date: date,
+            clientCommandID: resolvedCommandID,
             cache: cache,
-            service: service
+            service: service,
+            coordinator: coordinator
         )
+        guard !Task.isCancelled,
+              revocationEpoch == capturedStateEpoch,
+              coordinator?.isPurgeInFlight != true,
+              capturedCoordinatorEpoch == nil || coordinator?.revocationEpoch == capturedCoordinatorEpoch
+        else {
+            clearDeepLinkFeedback()
+            return nil
+        }
+
+        let feedback: HydrationDeepLinkFeedback
         if succeeded {
-            return .logged(milliliters: milliliters)
+            if let commandID {
+                processedDeepLinkCommandIDs.insert(commandID)
+            } else {
+                lastAnonymousDeepLink = (
+                    milliliters: Int(milliliters.rounded()),
+                    timestamp: date,
+                    commandID: resolvedCommandID
+                )
+            }
+            feedback = .logged(milliliters: milliliters)
+        } else if mutationStatus == .writeDenied || mutationStatus == .writeUnavailable {
+            feedback = .authorizationRequired
+        } else {
+            feedback = .failed
         }
-        if mutationStatus == .writeDenied || mutationStatus == .writeUnavailable {
-            return .authorizationRequired
-        }
-        return .failed
+        deepLinkFeedback = feedback
+        isDeepLinkFeedbackPresented = true
+        return feedback
     }
 
     @discardableResult
     func deleteOwnedEntry(
         _ entry: HydrationEntry,
         cache: HealthDataCache,
-        service: HealthKitService
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator? = nil
     ) async -> Bool {
+        guard !Task.isCancelled else { return false }
+        if let coordinator, coordinator.isPurgeInFlight {
+            return false
+        }
         guard entry.isOwnedByCurrentApp else { return false }
+        let capturedGeneration = loadGeneration
+        let capturedStateEpoch = revocationEpoch
+        let capturedCoordinatorEpoch = coordinator?.revocationEpoch
         mutationStatus = .deleting(entry.id)
         do {
-            let deleted = try await service.deleteOwnedWaterSample(
-                id: entry.id,
-                currentBundleIdentifier: currentBundleIdentifier
-            )
+            let deleted = try await service.deleteOwnedWaterSample(id: entry.id)
+            guard isContextValid(
+                capturedGeneration: capturedGeneration,
+                capturedStateEpoch: capturedStateEpoch,
+                capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+                coordinator: coordinator
+            ) else {
+                return false
+            }
             mutationStatus = .idle
             if deleted {
                 reloadWidgets()
-                await load(cache: cache, service: service, forceRefresh: true)
+                await load(cache: cache, service: service, coordinator: coordinator, forceRefresh: true)
             }
             return deleted
         } catch {
+            guard isContextValid(
+                capturedGeneration: capturedGeneration,
+                capturedStateEpoch: capturedStateEpoch,
+                capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+                coordinator: coordinator
+            ) else {
+                return false
+            }
             logger.error("hydration_delete status=failed")
             mutationStatus = .actionFailed
             return false
@@ -340,10 +542,11 @@ final class HydrationAnalyticsState {
     @discardableResult
     func undoLastOwnedTodayEntry(
         cache: HealthDataCache,
-        service: HealthKitService
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator? = nil
     ) async -> Bool {
         guard let entry = summary.lastOwnedTodayEntry else { return false }
-        return await deleteOwnedEntry(entry, cache: cache, service: service)
+        return await deleteOwnedEntry(entry, cache: cache, service: service, coordinator: coordinator)
     }
 
     static func sevenDayDateInterval(asOf: Date, calendar: Calendar = .current) -> DateInterval {
