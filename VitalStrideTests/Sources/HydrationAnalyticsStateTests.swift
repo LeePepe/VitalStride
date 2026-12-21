@@ -20,8 +20,10 @@ struct HydrationAnalyticsStateTests {
             var authRequestCount = 0
             var statusCheckError: (any Error)?
             var statusCheckDelayNanoseconds: UInt64 = 0
-            var statusCheckDelayQueue: [UInt64] = []
-            var statusCheckErrorQueue: [(any Error)?] = []
+            var suspendNextStatusCheck = false
+            var enteredSuspendedStatusCheck = false
+            var suspendedStatusCheckEntryWaiter: CheckedContinuation<Void, Never>?
+            var suspendedStatusCheckRelease: CheckedContinuation<Result<HKAuthorizationRequestStatus, any Error>, Never>?
             var saveDelayNanoseconds: UInt64 = 0
             var saveError: (any Error)?
             var saveCallCount = 0
@@ -73,11 +75,39 @@ struct HydrationAnalyticsStateTests {
             storage.withLock { $0.statusCheckDelayNanoseconds = delay }
         }
 
-        func enqueueStatusCheckStep(delayNanoseconds: UInt64, error: (any Error)? = nil) {
+        var isStatusCheckSuspended: Bool {
+            storage.withLock { $0.suspendedStatusCheckRelease != nil }
+        }
+
+        func armSuspendedStatusCheck() {
             storage.withLock { state in
-                state.statusCheckDelayQueue.append(delayNanoseconds)
-                state.statusCheckErrorQueue.append(error)
+                state.suspendNextStatusCheck = true
+                state.enteredSuspendedStatusCheck = false
             }
+        }
+
+        func waitForSuspendedStatusCheckEntry() async {
+            await withCheckedContinuation { continuation in
+                let alreadyEntered = storage.withLock { state -> Bool in
+                    if state.enteredSuspendedStatusCheck {
+                        return true
+                    }
+                    state.suspendedStatusCheckEntryWaiter = continuation
+                    return false
+                }
+                if alreadyEntered {
+                    continuation.resume()
+                }
+            }
+        }
+
+        func resumeSuspendedStatusCheck(with result: Result<HKAuthorizationRequestStatus, any Error>) {
+            let continuation = storage.withLock { state -> CheckedContinuation<Result<HKAuthorizationRequestStatus, any Error>, Never>? in
+                let pending = state.suspendedStatusCheckRelease
+                state.suspendedStatusCheckRelease = nil
+                return pending
+            }
+            continuation?.resume(returning: result)
         }
 
         func setSaveDelayNanoseconds(_ delay: UInt64) {
@@ -104,19 +134,29 @@ struct HydrationAnalyticsStateTests {
             toShare typesToShare: Set<HKSampleType>,
             read typesToRead: Set<HKObjectType>
         ) async throws -> HKAuthorizationRequestStatus {
-            let (delay, queuedError) = storage.withLock { state -> (UInt64, (any Error)?) in
-                let nextDelay = state.statusCheckDelayQueue.isEmpty
-                    ? state.statusCheckDelayNanoseconds
-                    : state.statusCheckDelayQueue.removeFirst()
-                let nextError = state.statusCheckErrorQueue.isEmpty
-                    ? state.statusCheckError
-                    : state.statusCheckErrorQueue.removeFirst()
-                return (nextDelay, nextError)
+            let shouldSuspend = storage.withLock { state -> Bool in
+                guard state.suspendNextStatusCheck else { return false }
+                state.suspendNextStatusCheck = false
+                return true
             }
+            if shouldSuspend {
+                let result = await withCheckedContinuation { continuation in
+                    let entryWaiter = storage.withLock { state -> CheckedContinuation<Void, Never>? in
+                        state.suspendedStatusCheckRelease = continuation
+                        state.enteredSuspendedStatusCheck = true
+                        let waiter = state.suspendedStatusCheckEntryWaiter
+                        state.suspendedStatusCheckEntryWaiter = nil
+                        return waiter
+                    }
+                    entryWaiter?.resume()
+                }
+                return try result.get()
+            }
+            let delay = storage.withLock(\.statusCheckDelayNanoseconds)
             if delay > 0 {
                 try await Task.sleep(nanoseconds: delay)
             }
-            if let error = queuedError {
+            if let error = storage.withLock(\.statusCheckError) {
                 throw error
             }
             return storage.withLock(\.requestStatus)
@@ -867,16 +907,20 @@ struct HydrationAnalyticsStateTests {
     }
 
     @Test("Newer verification finishing while an older verification is still suspended immediately loads populated data and ignores the stale completion")
-    func newerVerificationLoadsWhileOlderVerificationIsSuspended() async {
+    func newerVerificationLoadsWhileOlderVerificationIsSuspended() async throws {
         let (defaults, suiteName) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        let now = Date()
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = try #require(TimeZone(secondsFromGMT: 0))
+        let noon = try #require(
+            calendar.date(from: DateComponents(year: 2026, month: 6, day: 15, hour: 12, minute: 0))
+        )
         let waterPoint = HealthDataPoint(
             id: UUID(),
             sampleType: .dietaryWater,
-            startDate: now.addingTimeInterval(-300),
-            endDate: now.addingTimeInterval(-300),
+            startDate: noon.addingTimeInterval(-300),
+            endDate: noon.addingTimeInterval(-300),
             value: 450,
             unit: "mL",
             sleepStage: nil,
@@ -884,8 +928,7 @@ struct HydrationAnalyticsStateTests {
             sourceBundleIdentifier: "com.leepepe.vitalstride"
         )
         let store = MockHydrationHealthStore(authStatus: .sharingAuthorized, requestStatus: .unnecessary)
-        store.enqueueStatusCheckStep(delayNanoseconds: 140_000_000, error: TransientStatusError())
-        store.enqueueStatusCheckStep(delayNanoseconds: 10_000_000, error: nil)
+        store.armSuspendedStatusCheck()
 
         let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-concurrent-verify")
         let cache = HealthDataCache(dataProvider: StubWaterDataProvider(points: [waterPoint]))
@@ -901,19 +944,22 @@ struct HydrationAnalyticsStateTests {
                 service: service,
                 coordinator: coordinator,
                 forceRefresh: true,
-                asOf: now
+                asOf: noon,
+                calendar: calendar
             )
         }
-        try? await Task.sleep(nanoseconds: 25_000_000)
+        await store.waitForSuspendedStatusCheckEntry()
 
         await state.revalidateOnForeground(
             cache: cache,
             service: service,
             coordinator: coordinator,
             forceRefresh: true,
-            asOf: now
+            asOf: noon,
+            calendar: calendar
         )
 
+        #expect(store.isStatusCheckSuspended == true)
         #expect(state.isAccessVerified == true)
         if case .populated = state.loadState {
             // expected
@@ -922,8 +968,10 @@ struct HydrationAnalyticsStateTests {
         }
         #expect(state.summary.todayTotalMilliliters == 450)
 
+        store.resumeSuspendedStatusCheck(with: .failure(TransientStatusError()))
         await olderVerification.value
 
+        #expect(store.isStatusCheckSuspended == false)
         #expect(state.isAccessVerified == true)
         if case .populated = state.loadState {
             // expected
