@@ -192,7 +192,6 @@ struct OverviewView: View {
                 if willPurgeToken == nil {
                     willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
                         trainingOverviewState.handleHealthKitRevocation(newEpoch: newEpoch)
-                        hydrationOverviewState.resetForRevocation(newEpoch: newEpoch)
                     }
                 }
                 if revocationToken == nil {
@@ -210,9 +209,6 @@ struct OverviewView: View {
                             persistencePurgeSucceeded: persistencePurgeSucceeded
                         )
                         trainingOverviewState.handleHealthKitRevocation(
-                            newEpoch: revocationCoordinator?.revocationEpoch
-                        )
-                        hydrationOverviewState.resetForRevocation(
                             newEpoch: revocationCoordinator?.revocationEpoch
                         )
                         holisticState.markEmpty()

@@ -253,6 +253,60 @@ struct HydrationAnalyticsStateTests {
 
     private struct TransientStatusError: Error {}
 
+    private final class SuspendingPurgePersistence: HealthCachePersisting, Sendable {
+        struct State: Sendable {
+            var enteredDeleteAll = false
+            var entryWaiter: CheckedContinuation<Void, Never>?
+            var releaseContinuation: CheckedContinuation<Void, Never>?
+        }
+
+        private let storage = OSAllocatedUnfairLock(initialState: State())
+
+        func waitForDeleteAllEntry() async {
+            await withCheckedContinuation { continuation in
+                let alreadyEntered = storage.withLock { state -> Bool in
+                    if state.enteredDeleteAll {
+                        return true
+                    }
+                    state.entryWaiter = continuation
+                    return false
+                }
+                if alreadyEntered {
+                    continuation.resume()
+                }
+            }
+        }
+
+        func resumeDeleteAll() {
+            let continuation = storage.withLock { state -> CheckedContinuation<Void, Never>? in
+                let pending = state.releaseContinuation
+                state.releaseContinuation = nil
+                return pending
+            }
+            continuation?.resume()
+        }
+
+        func loadAll() async throws -> [PersistedCacheEntry] { [] }
+        func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+        func upsert(_ entry: PersistedCacheEntry) async throws {}
+        func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+        func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+        func deleteAvailableTypes() async throws {}
+
+        func deleteAll() async throws {
+            await withCheckedContinuation { continuation in
+                let waiter = storage.withLock { state -> CheckedContinuation<Void, Never>? in
+                    state.releaseContinuation = continuation
+                    state.enteredDeleteAll = true
+                    let pendingWaiter = state.entryWaiter
+                    state.entryWaiter = nil
+                    return pendingWaiter
+                }
+                waiter?.resume()
+            }
+        }
+    }
+
     private func makeIsolatedDefaults() -> (UserDefaults, String) {
         let suiteName = "com.vitalstride.tests.hydration.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName) ?? .standard
@@ -981,7 +1035,7 @@ struct HydrationAnalyticsStateTests {
         #expect(state.summary.todayTotalMilliliters == 450)
     }
 
-    @Test("ContentView root revocation registration clears shared HydrationAnalyticsState even without OverviewView mounted")
+    @Test("ContentView root revocation registration clears shared HydrationAnalyticsState synchronously in willPurge before didPurge runs")
     func contentViewRootRevocationClearsSharedHydrationStateAcrossTabs() async throws {
         let (defaults, suiteName) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
@@ -1004,17 +1058,26 @@ struct HydrationAnalyticsStateTests {
         )
         let store = MockHydrationHealthStore(authStatus: .sharingAuthorized, requestStatus: .unnecessary)
         let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-root-revocation")
-        let cache = HealthDataCache(dataProvider: StubWaterDataProvider(points: [waterPoint]))
+        let persistence = SuspendingPurgePersistence()
+        let cache = HealthDataCache(
+            dataProvider: StubWaterDataProvider(points: [waterPoint]),
+            persistence: persistence
+        )
         let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
         let state = HydrationAnalyticsState(
             preferencesDefaults: defaults,
             currentBundleIdentifier: "com.leepepe.vitalstride"
         )
 
+        var didPurgeCalled = false
         let tokens = try #require(
             ContentView.registerHydrationRevocationHandlers(for: state, on: coordinator)
         )
+        let sentinelDidPurgeToken = coordinator.registerHandler { _ in
+            didPurgeCalled = true
+        }
         defer {
+            coordinator.unregisterHandler(sentinelDidPurgeToken)
             ContentView.unregisterHydrationRevocationHandlers(
                 willPurgeToken: tokens.willPurge,
                 didPurgeToken: tokens.didPurge,
@@ -1048,12 +1111,28 @@ struct HydrationAnalyticsStateTests {
         #expect(state.deepLinkFeedback != nil)
         #expect(state.isDeepLinkFeedbackPresented == true)
 
-        _ = await coordinator.triggerRevocation(
-            cache: cache,
-            service: service,
-            reason: "unit_test_other_tab_revocation"
-        )
+        let revocationTask = Task { @MainActor in
+            await coordinator.triggerRevocation(
+                cache: cache,
+                service: service,
+                reason: "unit_test_other_tab_revocation"
+            )
+        }
+        await persistence.waitForDeleteAllEntry()
 
+        #expect(coordinator.isPurgeInFlight == true)
+        #expect(didPurgeCalled == false)
+        #expect(state.isAccessVerified == false)
+        #expect(state.summary.todayTotalMilliliters == 0)
+        #expect(state.summary.todayEntries.isEmpty)
+        #expect(state.deepLinkFeedback == nil)
+        #expect(state.isDeepLinkFeedbackPresented == false)
+
+        persistence.resumeDeleteAll()
+        _ = await revocationTask.value
+
+        #expect(didPurgeCalled == true)
+        #expect(coordinator.isPurgeInFlight == false)
         #expect(state.isAccessVerified == false)
         #expect(state.summary.todayTotalMilliliters == 0)
         #expect(state.summary.todayEntries.isEmpty)
