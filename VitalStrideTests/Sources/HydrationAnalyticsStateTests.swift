@@ -361,6 +361,7 @@ struct HydrationAnalyticsStateTests {
         struct State: Sendable {
             var entries: [String: PersistedCacheEntry] = [:]
             var deleteAllCallCount = 0
+            var upsertWaiters: [String: [CheckedContinuation<Void, Never>]] = [:]
         }
 
         private let storage = OSAllocatedUnfairLock(initialState: State())
@@ -373,6 +374,21 @@ struct HydrationAnalyticsStateTests {
             storage.withLock { $0.entries.count }
         }
 
+        func waitForUpsert(sampleType: String) async {
+            await withCheckedContinuation { continuation in
+                let alreadyPresent = storage.withLock { state -> Bool in
+                    if state.entries[sampleType] != nil {
+                        return true
+                    }
+                    state.upsertWaiters[sampleType, default: []].append(continuation)
+                    return false
+                }
+                if alreadyPresent {
+                    continuation.resume()
+                }
+            }
+        }
+
         func loadAll() async throws -> [PersistedCacheEntry] {
             storage.withLock { Array($0.entries.values) }
         }
@@ -382,7 +398,13 @@ struct HydrationAnalyticsStateTests {
         }
 
         func upsert(_ entry: PersistedCacheEntry) async throws {
-            storage.withLock { $0.entries[entry.sampleType] = entry }
+            let waiters = storage.withLock { state -> [CheckedContinuation<Void, Never>] in
+                state.entries[entry.sampleType] = entry
+                return state.upsertWaiters.removeValue(forKey: entry.sampleType) ?? []
+            }
+            for waiter in waiters {
+                waiter.resume()
+            }
         }
 
         func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
@@ -1296,6 +1318,9 @@ struct HydrationAnalyticsStateTests {
         #expect(state.summary.todayTotalMilliliters == 500)
         let recordedDay = await cache.lastObservedDay(for: .dietaryWater)
         #expect(recordedDay == expectedObservedDay)
+        await persistence.waitForUpsert(sampleType: HealthSampleType.dietaryWater.rawValue)
+        #expect(await cache.cachedTypes().contains(.dietaryWater))
+        #expect(persistence.persistedEntryCount == 1)
 
         let epochBeforeRevocation = coordinator.revocationEpoch
         provider.setPoints([])
@@ -1312,6 +1337,7 @@ struct HydrationAnalyticsStateTests {
 
         #expect(coordinator.revocationEpoch == epochBeforeRevocation + 1)
         #expect(silentRevocationCount == 1)
+        #expect(await cache.cachedTypes().isEmpty)
         #expect(persistence.deleteAllCallCount >= 1)
         #expect(persistence.persistedEntryCount == 0)
         #expect(await cache.lastObservedDay(for: .dietaryWater) == nil)
