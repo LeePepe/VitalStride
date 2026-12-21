@@ -797,9 +797,6 @@ struct HydrationAnalyticsStateTests {
         }
         let didToken = coordinator.registerHandler { _ in
             sawPurgeInFlightDuringDidPurge = coordinator.isPurgeInFlight
-            if !coordinator.isPurgeInFlight {
-                _ = HydrationQuickLogBridge.shared.dequeueNextCommand()
-            }
             queueCountDuringPurge = HydrationQuickLogBridge.shared.pendingCommands.count
         }
         defer {
@@ -818,17 +815,37 @@ struct HydrationAnalyticsStateTests {
         #expect(coordinator.isPurgeInFlight == false)
         #expect(HydrationQuickLogBridge.shared.pendingCommands == [queuedCommand])
 
-        let dequeued = HydrationQuickLogBridge.shared.dequeueNextCommand()
-        #expect(dequeued == queuedCommand)
-        if let dequeued {
-            let feedback = await state.handleTrustedQuickLog(
-                dequeued,
+        await ContentView.handlePurgeInFlightTransition(wasPurging: false, isPurging: true) {
+            await ContentView.drainPendingHydrationQuickLogs(
+                hydrationState: state,
                 cache: cache,
                 service: service,
                 coordinator: coordinator
             )
-            #expect(feedback == .logged(milliliters: 300))
-            #expect(store.savedSamples.count == 1)
         }
+        #expect(HydrationQuickLogBridge.shared.pendingCommands == [queuedCommand])
+        #expect(store.savedSamples.isEmpty)
+
+        await ContentView.handlePurgeInFlightTransition(wasPurging: true, isPurging: true) {
+            await ContentView.drainPendingHydrationQuickLogs(
+                hydrationState: state,
+                cache: cache,
+                service: service,
+                coordinator: coordinator
+            )
+        }
+        #expect(HydrationQuickLogBridge.shared.pendingCommands == [queuedCommand])
+        #expect(store.savedSamples.isEmpty)
+
+        await ContentView.handlePurgeInFlightTransition(wasPurging: true, isPurging: false) {
+            await ContentView.drainPendingHydrationQuickLogs(
+                hydrationState: state,
+                cache: cache,
+                service: service,
+                coordinator: coordinator
+            )
+        }
+        #expect(HydrationQuickLogBridge.shared.pendingCommands.isEmpty)
+        #expect(store.savedSamples.count == 1)
     }
 }

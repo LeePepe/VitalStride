@@ -213,15 +213,21 @@ struct ContentView: View {
         }
         #if !os(macOS)
         .onAppear {
-            drainPendingHydrationQuickLogsIfNeeded()
+            Task { @MainActor in
+                await drainPendingHydrationQuickLogsIfNeeded()
+            }
         }
         .onChange(of: revocationCoordinator?.isPurgeInFlight ?? false) { wasPurging, isPurging in
-            if wasPurging && !isPurging {
-                drainPendingHydrationQuickLogsIfNeeded()
+            Task { @MainActor in
+                await Self.handlePurgeInFlightTransition(wasPurging: wasPurging, isPurging: isPurging) {
+                    await drainPendingHydrationQuickLogsIfNeeded()
+                }
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .vitalStrideQuickLogHydrationRequested)) { _ in
-            drainPendingHydrationQuickLogsIfNeeded()
+            Task { @MainActor in
+                await drainPendingHydrationQuickLogsIfNeeded()
+            }
         }
         #endif
         .sheet(isPresented: $coordinator.showingStartOptions, onDismiss: {
@@ -289,25 +295,49 @@ struct ContentView: View {
     }
 
     #if !os(macOS)
-    private func drainPendingHydrationQuickLogsIfNeeded() {
+    @MainActor
+    static func handlePurgeInFlightTransition(
+        wasPurging: Bool,
+        isPurging: Bool,
+        drain: @MainActor () async -> Void
+    ) async {
+        guard wasPurging && !isPurging else { return }
+        await drain()
+    }
+
+    @MainActor
+    static func drainPendingHydrationQuickLogs(
+        hydrationState: HydrationAnalyticsState,
+        cache: HealthDataCache,
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator?,
+        bridge: HydrationQuickLogBridge = .shared
+    ) async {
+        while coordinator?.isPurgeInFlight != true,
+              let command = bridge.dequeueNextCommand()
+        {
+            _ = await hydrationState.handleTrustedQuickLog(
+                command,
+                cache: cache,
+                service: service,
+                coordinator: coordinator
+            )
+        }
+    }
+
+    private func drainPendingHydrationQuickLogsIfNeeded() async {
         guard !isDrainingQuickLogQueue else { return }
         guard revocationCoordinator?.isPurgeInFlight != true else { return }
         guard !HydrationQuickLogBridge.shared.pendingCommands.isEmpty else { return }
         isDrainingQuickLogQueue = true
+        defer { isDrainingQuickLogQueue = false }
         navigation.selectedTab = .overview
-        Task { @MainActor in
-            defer { isDrainingQuickLogQueue = false }
-            while revocationCoordinator?.isPurgeInFlight != true,
-                  let command = HydrationQuickLogBridge.shared.dequeueNextCommand()
-            {
-                _ = await hydrationState.handleTrustedQuickLog(
-                    command,
-                    cache: healthDataCache,
-                    service: healthKitService,
-                    coordinator: revocationCoordinator
-                )
-            }
-        }
+        await Self.drainPendingHydrationQuickLogs(
+            hydrationState: hydrationState,
+            cache: healthDataCache,
+            service: healthKitService,
+            coordinator: revocationCoordinator
+        )
     }
     #endif
 }
