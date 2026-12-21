@@ -93,10 +93,21 @@ targets:
           - iCloud.com.leepepe.VitalStride
         com.apple.developer.icloud-services:
           - CloudKit
+    info:
+      path: VitalStride/Resources/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.leepepe.vitalstride
+            CFBundleURLSchemes:
+              - vitalstride
     sources:
       - path: VitalStride
         excludes:
           - "*.entitlements"
+          - "Resources/Info.plist"
           - "Resources/ExerciseMedia"
       - path: VitalStride/Resources/ExerciseMedia
         type: folder
@@ -175,6 +186,7 @@ targets:
           - "*.entitlements"
       - path: VitalStride/Resources
         excludes:
+          - "Info.plist"
           - "ExerciseMedia"
       - path: VitalStride/Resources/ExerciseMedia
         type: folder
@@ -210,6 +222,7 @@ targets:
       - path: VitalStride/Sources/Overview/SleepOverviewCard.swift
       - path: VitalStride/Sources/Overview/HeartOverviewCard.swift
       - path: VitalStride/Sources/Overview/TrainingOverviewCard.swift
+      - path: VitalStride/Sources/Overview/HydrationOverviewCard.swift
       - path: VitalStride/Sources/App/OnboardingView.swift
       - path: VitalStride/Sources/WorkoutHistory/WorkoutHeartRateStats.swift
     dependencies:
@@ -304,6 +317,7 @@ targets:
           - "*.entitlements"
       - path: VitalStride/Resources
         excludes:
+          - "Info.plist"
           # watch 自带 Resources/*.lproj/InfoPlist.strings（内容相同），
           # 避免与共享份 copy 到同一产物路径冲突（Multiple commands produce）
           - "**/InfoPlist.strings"
@@ -354,6 +368,7 @@ targets:
         excludes:
           - Info.plist
       - path: VitalStride/Sources/ActiveWorkout/RestTimerAttributes.swift
+      - path: VitalStride/Sources/DataSections/HydrationPreferences.swift
       - path: VitalStride/Resources/Localizable.xcstrings
     info:
       path: VitalStrideWidgets/Info.plist

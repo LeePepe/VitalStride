@@ -20,6 +20,10 @@ struct OverviewView: View {
     @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var trainingOverviewState = TrainingAnalyticsState(selectedWindow: .fourWeeks, isOverviewMode: true)
+    @State private var hydrationOverviewState = HydrationAnalyticsState()
+    @State private var isShowingHydrationDetail = false
+    @State private var hydrationDeepLinkFeedback: HydrationDeepLinkFeedback?
+    @State private var showHydrationSnackbar = false
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
@@ -28,6 +32,7 @@ struct OverviewView: View {
     @Environment(\.healthKitService) private var healthKitService
     @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @Environment(\.modelContext) private var modelContext
+    @Environment(AppNavigation.self) private var appNavigation
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.routingSignalStore) private var signalStore
     @Environment(\.instinctLedgerStore) private var instinctLedgerStore
@@ -64,6 +69,14 @@ struct OverviewView: View {
                         if snapshotState.isAuthorized {
                             SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepOverview)
                             HeartOverviewCard(state: heartOverviewState, onRetry: retryHeartOverview)
+                            HydrationOverviewCard(state: hydrationOverviewState) {
+                                Task {
+                                    await hydrationOverviewState.logWater(
+                                        cache: healthDataCache,
+                                        service: healthKitService
+                                    )
+                                }
+                            }
                         }
                         dynamicContent
                     }
@@ -76,6 +89,9 @@ struct OverviewView: View {
                 .padding()
             }
             .navigationTitle(String(localized: "overview_title", defaultValue: "概览"))
+            .navigationDestination(isPresented: $isShowingHydrationDetail) {
+                HydrationDetailView(state: hydrationOverviewState)
+            }
             .refreshable {
                 let startEpoch = revocationCoordinator?.revocationEpoch
                 await snapshotState.load(
@@ -96,6 +112,7 @@ struct OverviewView: View {
                     sleepOverviewState.resetForAuthorizationRevoked()
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+                    hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     await trainingOverviewState.load(
                         container: modelContext.container,
                         service: nil,
@@ -137,6 +154,11 @@ struct OverviewView: View {
                                 coordinator: revocationCoordinator,
                                 window: .fourWeeks
                             )
+                            await hydrationOverviewState.load(
+                                cache: healthDataCache,
+                                service: healthKitService,
+                                forceRefresh: true
+                            )
                         },
                         loadInstinctSnapshot: {
                             await instinctLedgerStore?.loadSnapshot()
@@ -165,6 +187,7 @@ struct OverviewView: View {
                 if willPurgeToken == nil {
                     willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
                         trainingOverviewState.handleHealthKitRevocation(newEpoch: newEpoch)
+                        hydrationOverviewState.resetForRevocation(newEpoch: newEpoch)
                     }
                 }
                 if revocationToken == nil {
@@ -184,6 +207,9 @@ struct OverviewView: View {
                         trainingOverviewState.handleHealthKitRevocation(
                             newEpoch: revocationCoordinator?.revocationEpoch
                         )
+                        hydrationOverviewState.resetForRevocation(
+                            newEpoch: revocationCoordinator?.revocationEpoch
+                        )
                         holisticState.markEmpty()
                     }
                 }
@@ -195,6 +221,7 @@ struct OverviewView: View {
                     }
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+                    hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                 }
                 heartOverviewState.onSilentRevocationPurged = {
@@ -204,6 +231,18 @@ struct OverviewView: View {
                         dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                     }
                     sleepOverviewState.resetForAuthorizationRevoked()
+                    trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+                    hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+                    holisticState.markEmpty()
+                }
+                hydrationOverviewState.onSilentRevocationPurged = {
+                    snapshotState.resetForAuthorizationRevoked()
+                    dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
+                    if hasWorkoutData {
+                        dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
+                    }
+                    sleepOverviewState.resetForAuthorizationRevoked()
+                    heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                 }
@@ -233,6 +272,7 @@ struct OverviewView: View {
                     sleepOverviewState.resetForAuthorizationRevoked()
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+                    hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                     return
                 } else {
@@ -266,6 +306,11 @@ struct OverviewView: View {
                                     coordinator: revocationCoordinator,
                                     window: .fourWeeks
                                 )
+                                await hydrationOverviewState.revalidateOnForeground(
+                                    cache: healthDataCache,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator
+                                )
                             } else {
                                 await sleepOverviewState.load(
                                     cache: healthDataCache,
@@ -285,6 +330,11 @@ struct OverviewView: View {
                                     cache: healthDataCache,
                                     coordinator: revocationCoordinator,
                                     window: .fourWeeks
+                                )
+                                await hydrationOverviewState.load(
+                                    cache: healthDataCache,
+                                    service: healthKitService,
+                                    forceRefresh: false
                                 )
                             }
                         },
@@ -311,7 +361,23 @@ struct OverviewView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
                 trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+                hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                 authCheckRevision &+= 1
+            }
+            .onChange(of: appNavigation.pendingHydrationDeepLink) { _, action in
+                guard let action else { return }
+                appNavigation.pendingHydrationDeepLink = nil
+                Task {
+                    await handleHydrationDeepLink(action)
+                }
+            }
+            .onAppear {
+                if let action = appNavigation.pendingHydrationDeepLink {
+                    appNavigation.pendingHydrationDeepLink = nil
+                    Task {
+                        await handleHydrationDeepLink(action)
+                    }
+                }
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
@@ -356,6 +422,60 @@ struct OverviewView: View {
                     .font(.subheadline)
                 }
             }
+            .snackbar(isPresented: $showHydrationSnackbar, edge: .top) {
+                hydrationSnackbarContent
+            }
+        }
+    }
+
+    private func handleHydrationDeepLink(_ action: HydrationDeepLinkAction) async {
+        switch action {
+        case .openDetail:
+            isShowingHydrationDetail = true
+        case .logWater(let milliliters):
+            let feedback = await hydrationOverviewState.handleDeepLinkLog(
+                milliliters: milliliters,
+                cache: healthDataCache,
+                service: healthKitService
+            )
+            hydrationDeepLinkFeedback = feedback
+            showHydrationSnackbar = true
+        }
+    }
+
+    @ViewBuilder
+    private var hydrationSnackbarContent: some View {
+        switch hydrationDeepLinkFeedback {
+        case .logged(let milliliters):
+            Label(
+                String(
+                    localized: "hydration_deeplink_logged_snackbar",
+                    defaultValue: "Logged +\(HydrationFormatting.millilitersText(milliliters))",
+                    comment: "Snackbar shown when water is logged via widget deep link"
+                ),
+                systemImage: "drop.fill"
+            )
+            .font(.subheadline)
+        case .authorizationRequired:
+            Label(
+                String(
+                    localized: "hydration_deeplink_auth_required_snackbar",
+                    defaultValue: "Allow Water write access in Apple Health to log drinks.",
+                    comment: "Snackbar shown when widget deep link requires HealthKit water write access"
+                ),
+                systemImage: "hand.raised.fill"
+            )
+            .font(.subheadline)
+        case .failed, .none:
+            Label(
+                String(
+                    localized: "hydration_deeplink_failed_snackbar",
+                    defaultValue: "Could not save water intake to Apple Health.",
+                    comment: "Snackbar shown when widget deep link water log fails"
+                ),
+                systemImage: "exclamationmark.triangle"
+            )
+            .font(.subheadline)
         }
     }
 

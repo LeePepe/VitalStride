@@ -24,9 +24,16 @@ final class AppNavigation {
     var crashRecoveryResume: Workout?
     var showWorkoutLoadProgression = false
     var showStepsBodySettings = false
+    var pendingHydrationDeepLink: HydrationDeepLinkAction?
 
     init(selectedTab: AppTab = .overview) {
         self.selectedTab = selectedTab
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard let action = HydrationPreferences.parseDeepLink(url) else { return }
+        selectedTab = .overview
+        pendingHydrationDeepLink = action
     }
 }
 
@@ -195,6 +202,9 @@ struct ContentView: View {
             TelemetryService.shared.trackNonisolated(
                 .tabSwitched(tab: TelemetryHelpers.tabIdentifier(newTab))
             )
+        }
+        .onOpenURL { url in
+            navigation.handleIncomingURL(url)
         }
         .sheet(isPresented: $coordinator.showingStartOptions, onDismiss: {
             guard let source = pendingStartSheetSource else { return }

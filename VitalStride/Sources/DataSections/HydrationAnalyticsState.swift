@@ -2,6 +2,9 @@ import Foundation
 import HealthKitService
 import Observation
 import OSLog
+#if canImport(WidgetKit)
+import WidgetKit
+#endif
 
 enum HydrationLoadState: Equatable, Sendable {
     case loading
@@ -28,6 +31,12 @@ enum HydrationMutationStatus: Equatable, Sendable {
     case actionFailed
 }
 
+enum HydrationDeepLinkFeedback: Equatable, Sendable {
+    case logged(milliliters: Double)
+    case authorizationRequired
+    case failed
+}
+
 @MainActor
 @Observable
 final class HydrationAnalyticsState {
@@ -37,9 +46,10 @@ final class HydrationAnalyticsState {
     private(set) var writeAuthorizationState: HydrationWriteAuthorizationState = .notDetermined
     private(set) var stepMilliliters: Double
     private(set) var goalMilliliters: Double
+    private(set) var revocationEpoch: UInt64 = 0
+    var onSilentRevocationPurged: (@MainActor () async -> Void)?
 
     private var loadGeneration: UInt64 = 0
-    private var revocationEpoch: UInt64 = 0
 
     private let calculator = HydrationAnalyticsCalculator()
     private let preferencesDefaults: UserDefaults
@@ -91,6 +101,7 @@ final class HydrationAnalyticsState {
             by: HydrationPreferences.stepIncrementMilliliters,
             in: preferencesDefaults
         )
+        reloadWidgets()
     }
 
     func decrementStep() {
@@ -98,6 +109,7 @@ final class HydrationAnalyticsState {
             by: -HydrationPreferences.stepIncrementMilliliters,
             in: preferencesDefaults
         )
+        reloadWidgets()
     }
 
     func updateGoalMilliliters(
@@ -106,11 +118,16 @@ final class HydrationAnalyticsState {
         service: HealthKitService
     ) async {
         goalMilliliters = HydrationPreferences.setGoalMilliliters(newGoal, in: preferencesDefaults)
+        reloadWidgets()
         await load(cache: cache, service: service, forceRefresh: false)
     }
 
-    func resetForRevocation() {
-        revocationEpoch &+= 1
+    func resetForRevocation(newEpoch: UInt64? = nil) {
+        if let newEpoch {
+            revocationEpoch = max(revocationEpoch, newEpoch)
+        } else {
+            revocationEpoch &+= 1
+        }
         loadGeneration &+= 1
         isRefreshing = false
         mutationStatus = .idle
@@ -120,6 +137,40 @@ final class HydrationAnalyticsState {
             currentBundleIdentifier: currentBundleIdentifier
         )
         loadState = .empty(emptySummary)
+    }
+
+    func revalidateOnForeground(
+        cache: HealthDataCache,
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator?,
+        asOf: Date = Date(),
+        calendar: Calendar = .current
+    ) async {
+        if let coordinator {
+            let outcome = await coordinator.verifyComparableAccess(
+                cache: cache,
+                service: service,
+                types: [.dietaryWater],
+                calendar: calendar
+            )
+            if outcome == .revoked {
+                _ = await coordinator.triggerRevocation(
+                    cache: cache,
+                    service: service,
+                    reason: "hydration_foreground_revocation"
+                )
+                resetForRevocation(newEpoch: coordinator.revocationEpoch)
+                await onSilentRevocationPurged?()
+                return
+            }
+        }
+        await load(
+            cache: cache,
+            service: service,
+            forceRefresh: true,
+            asOf: asOf,
+            calendar: calendar
+        )
     }
 
     func load(
@@ -151,9 +202,9 @@ final class HydrationAnalyticsState {
         do {
             let points: [HealthDataPoint]
             if forceRefresh {
-                points = try await cache.refresh(for: .dietaryWater, dateRange: range)
+                points = try await cache.refresh(.dietaryWater, in: range)
             } else {
-                points = try await cache.data(for: .dietaryWater, dateRange: range)
+                points = try await cache.data(for: .dietaryWater, in: range)
             }
 
             guard loadGeneration == generation, revocationEpoch == epoch else { return }
@@ -223,6 +274,7 @@ final class HydrationAnalyticsState {
                 clientCommandID: UUID()
             )
             mutationStatus = .idle
+            reloadWidgets()
             await load(cache: cache, service: service, forceRefresh: true)
             return true
         } catch {
@@ -230,6 +282,27 @@ final class HydrationAnalyticsState {
             mutationStatus = .actionFailed
             return false
         }
+    }
+
+    func handleDeepLinkLog(
+        milliliters: Double,
+        date: Date = Date(),
+        cache: HealthDataCache,
+        service: HealthKitService
+    ) async -> HydrationDeepLinkFeedback {
+        let succeeded = await logWater(
+            milliliters: milliliters,
+            date: date,
+            cache: cache,
+            service: service
+        )
+        if succeeded {
+            return .logged(milliliters: milliliters)
+        }
+        if mutationStatus == .writeDenied || mutationStatus == .writeUnavailable {
+            return .authorizationRequired
+        }
+        return .failed
     }
 
     @discardableResult
@@ -247,6 +320,7 @@ final class HydrationAnalyticsState {
             )
             mutationStatus = .idle
             if deleted {
+                reloadWidgets()
                 await load(cache: cache, service: service, forceRefresh: true)
             }
             return deleted
@@ -255,6 +329,12 @@ final class HydrationAnalyticsState {
             mutationStatus = .actionFailed
             return false
         }
+    }
+
+    private func reloadWidgets() {
+        #if canImport(WidgetKit) && !os(watchOS)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
     }
 
     @discardableResult

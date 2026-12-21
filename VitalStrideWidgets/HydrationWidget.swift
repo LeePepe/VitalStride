@@ -9,71 +9,6 @@ import WidgetKit
 // or archives actual water intake amounts, daily totals, percentages, or sample
 // histories in App Group UserDefaults or WidgetKit timeline snapshots.
 
-private enum HydrationWidgetPreferences {
-    static let appGroupIdentifier = "group.com.leepepe.vitalstride"
-    static let stepStorageKey = "hydration_step_milliliters"
-    static let goalStorageKey = "hydration_goal_milliliters"
-
-    static let defaultStepMilliliters: Double = 250
-    static let minStepMilliliters: Double = 50
-    static let maxStepMilliliters: Double = 1_000
-    static let stepIncrementMilliliters: Double = 50
-
-    static let defaultGoalMilliliters: Double = 2_000
-
-    private static var sharedDefaults: UserDefaults {
-        UserDefaults(suiteName: appGroupIdentifier) ?? .standard
-    }
-
-    static func stepMilliliters() -> Double {
-        guard sharedDefaults.object(forKey: stepStorageKey) != nil else {
-            return defaultStepMilliliters
-        }
-        return clampStep(sharedDefaults.double(forKey: stepStorageKey))
-    }
-
-    @discardableResult
-    static func adjustStep(by deltaMilliliters: Double) -> Double {
-        let next = clampStep(stepMilliliters() + deltaMilliliters)
-        sharedDefaults.set(next, forKey: stepStorageKey)
-        return next
-    }
-
-    static func goalMilliliters() -> Double {
-        guard sharedDefaults.object(forKey: goalStorageKey) != nil else {
-            return defaultGoalMilliliters
-        }
-        let raw = sharedDefaults.double(forKey: goalStorageKey)
-        guard raw.isFinite, raw >= 500, raw <= 6_000 else { return defaultGoalMilliliters }
-        return raw
-    }
-
-    static func clampStep(_ value: Double) -> Double {
-        guard value.isFinite else { return defaultStepMilliliters }
-        let snapped = (value / stepIncrementMilliliters).rounded() * stepIncrementMilliliters
-        return min(maxStepMilliliters, max(minStepMilliliters, snapped))
-    }
-
-    static func logDeepLinkURL(stepMilliliters: Double) -> URL? {
-        let clamped = Int(clampStep(stepMilliliters).rounded())
-        var components = URLComponents()
-        components.scheme = "vitalstride"
-        components.host = "hydration"
-        components.path = "/log"
-        components.queryItems = [
-            URLQueryItem(name: "ml", value: String(clamped)),
-        ]
-        return components.url
-    }
-
-    static func detailDeepLinkURL() -> URL? {
-        var components = URLComponents()
-        components.scheme = "vitalstride"
-        components.host = "hydration"
-        return components.url
-    }
-}
-
 // MARK: - AppIntents (Step Adjustment Only — Zero Health Data Written Here)
 
 struct AdjustHydrationStepIntent: AppIntent {
@@ -94,7 +29,7 @@ struct AdjustHydrationStepIntent: AppIntent {
     }
 
     func perform() async throws -> some IntentResult {
-        _ = HydrationWidgetPreferences.adjustStep(by: Double(deltaMilliliters))
+        _ = HydrationPreferences.adjustStep(by: Double(deltaMilliliters))
         WidgetCenter.shared.reloadTimelines(ofKind: HydrationWidget.kind)
         return .result()
     }
@@ -117,8 +52,8 @@ struct HydrationWidgetProvider: TimelineProvider {
     func placeholder(in context: Context) -> HydrationWidgetEntry {
         HydrationWidgetEntry(
             date: Date(),
-            stepMilliliters: HydrationWidgetPreferences.defaultStepMilliliters,
-            goalMilliliters: HydrationWidgetPreferences.defaultGoalMilliliters
+            stepMilliliters: HydrationPreferences.defaultStepMilliliters,
+            goalMilliliters: HydrationPreferences.defaultGoalMilliliters
         )
     }
 
@@ -134,8 +69,8 @@ struct HydrationWidgetProvider: TimelineProvider {
     private func currentEntry() -> HydrationWidgetEntry {
         HydrationWidgetEntry(
             date: Date(),
-            stepMilliliters: HydrationWidgetPreferences.stepMilliliters(),
-            goalMilliliters: HydrationWidgetPreferences.goalMilliliters()
+            stepMilliliters: HydrationPreferences.stepMilliliters(),
+            goalMilliliters: HydrationPreferences.goalMilliliters()
         )
     }
 }
@@ -172,11 +107,11 @@ private struct HydrationWidgetEntryView: View {
     }
 
     private var logURL: URL? {
-        HydrationWidgetPreferences.logDeepLinkURL(stepMilliliters: entry.stepMilliliters)
+        HydrationPreferences.logDeepLinkURL(milliliters: entry.stepMilliliters)
     }
 
     private var detailURL: URL? {
-        HydrationWidgetPreferences.detailDeepLinkURL()
+        HydrationPreferences.detailDeepLinkURL()
     }
 
     private var mediumView: some View {
@@ -396,7 +331,7 @@ private struct HydrationWidgetVesselBackground: View {
 // MARK: - Widget Definition
 
 struct HydrationWidget: Widget {
-    static let kind = "HydrationWidget"
+    nonisolated static let kind = "HydrationWidget"
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: HydrationWidgetProvider()) { entry in

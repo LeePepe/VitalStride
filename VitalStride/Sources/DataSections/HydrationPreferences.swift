@@ -1,5 +1,10 @@
 import Foundation
 
+enum HydrationDeepLinkAction: Equatable, Sendable {
+    case openDetail
+    case logWater(milliliters: Double)
+}
+
 /// Non-health user preferences for hydration tracking (`stepMilliliters` and `goalMilliliters`).
 ///
 /// Privacy (Constitution §I): This store holds ONLY user-configured UI step and daily goal
@@ -90,5 +95,34 @@ enum HydrationPreferences {
         components.scheme = "vitalstride"
         components.host = "hydration"
         return components.url
+    }
+
+    /// Parses `vitalstride://hydration` and `vitalstride://hydration/log?ml=<50...1000>`.
+    /// Rejects unknown schemes, unknown hosts, missing/non-numeric `ml`, and out-of-range
+    /// amounts outside `50...1000 mL`.
+    static func parseDeepLink(_ url: URL) -> HydrationDeepLinkAction? {
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              components.scheme?.lowercased() == "vitalstride",
+              components.host?.lowercased() == "hydration"
+        else {
+            return nil
+        }
+
+        let normalizedPath = components.path.trimmingCharacters(in: CharacterSet(charactersIn: "/")).lowercased()
+        if normalizedPath.isEmpty {
+            return .openDetail
+        }
+        guard normalizedPath == "log" else {
+            return nil
+        }
+        guard let mlText = components.queryItems?.first(where: { $0.name.lowercased() == "ml" })?.value,
+              let rawAmount = Double(mlText),
+              rawAmount.isFinite,
+              rawAmount >= minStepMilliliters,
+              rawAmount <= maxStepMilliliters
+        else {
+            return nil
+        }
+        return .logWater(milliliters: rawAmount)
     }
 }
