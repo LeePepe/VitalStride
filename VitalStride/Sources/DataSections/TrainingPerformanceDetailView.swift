@@ -8,6 +8,7 @@ struct TrainingPerformanceDetailView: View {
     @State private var state: TrainingAnalyticsState
     @State private var loadTrigger: UInt64 = 0
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
+    @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
 
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
     @Environment(\.modelContext) private var modelContext
@@ -133,6 +134,10 @@ struct TrainingPerformanceDetailView: View {
             if let token = revocationToken {
                 revocationCoordinator?.unregisterHandler(token)
                 revocationToken = nil
+            }
+            if let token = willPurgeToken {
+                revocationCoordinator?.unregisterHandler(token)
+                willPurgeToken = nil
             }
         }
     }
@@ -388,6 +393,11 @@ struct TrainingPerformanceDetailView: View {
     }
 
     private func registerRevocationHandlerIfNeeded() {
+        if willPurgeToken == nil {
+            willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
+                state.handleHealthKitRevocation(newEpoch: newEpoch)
+            }
+        }
         guard revocationToken == nil else { return }
         revocationToken = revocationCoordinator?.registerHandler { _ in
             state.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)

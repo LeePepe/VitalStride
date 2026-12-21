@@ -157,9 +157,12 @@ final class TrainingAnalyticsState {
     private(set) var loadState: TrainingAnalyticsLoadState = .loading
     private(set) var isRefreshing = false
     private(set) var windowGeneration: UInt64 = 0
-    private(set) var revocationEpoch: UInt64 = 0
+    private(set) var localRevocationEpoch: UInt64 = 0
+    private(set) var globalRevocationEpoch: UInt64 = 0
     private(set) var loadedWindow: TrainingAnalyticsWindow?
     private(set) var isHealthKitBlended = false
+
+    var revocationEpoch: UInt64 { max(localRevocationEpoch, globalRevocationEpoch) }
 
     var selectedWindow: TrainingAnalyticsWindow
     var selectedWeekStart: Date?
@@ -204,28 +207,13 @@ final class TrainingAnalyticsState {
         return snapshot.exerciseOneRMProgressions.first
     }
 
-    /// Computes muscle group working-set balance scoped to the currently selected week
-    /// (falling back to the latest week). Uses the exact same non-warmup completed set rules.
+    /// Returns the precomputed muscle group working-set balance for the currently selected
+    /// week (falling back to the latest week). Works across all historical weeks in 12W/6M/1Y.
     var selectedWeekMuscleGroupBalance: [MuscleGroupBalanceItem] {
         guard let bucket = selectedWeekBucket else {
             return snapshot?.muscleGroupBalance ?? []
         }
-        let weekEndBoundary = lastCalendar.date(byAdding: .day, value: 1, to: bucket.weekEndDate) ?? bucket.weekEndDate
-        let effectiveEnd = min(weekEndBoundary, lastLoadAsOf)
-        let weekWorkouts = cachedLocalWorkouts.filter { workout in
-            guard workout.endDate > workout.startDate, workout.endDate <= effectiveEnd else { return false }
-            let sessionDay = lastCalendar.startOfDay(for: workout.startDate)
-            return sessionDay >= bucket.weekStartDate && sessionDay <= bucket.weekEndDate
-        }
-        guard !weekWorkouts.isEmpty else { return [] }
-        let weekSnapshot = calculator.analyze(
-            strengthWorkouts: weekWorkouts,
-            healthWorkouts: [],
-            window: .fourWeeks,
-            asOf: lastLoadAsOf,
-            calendar: lastCalendar
-        )
-        return weekSnapshot.muscleGroupBalance
+        return bucket.muscleGroupBalance
     }
 
     // MARK: - Loading
@@ -238,9 +226,11 @@ final class TrainingAnalyticsState {
         asOf: Date = Date(),
         calendar: Calendar = .current
     ) async {
-        let reader = TrainingAnalyticsWorkoutReader(modelContainer: container)
-        let localFetcher: LocalWorkoutFetcher = { startDate, endDate in
-            try await reader.fetchStrengthWorkouts(from: startDate, through: endDate)
+        let localFetcher: LocalWorkoutFetcher = { @Sendable startDate, endDate in
+            try await Task.detached(priority: .userInitiated) {
+                let reader = TrainingAnalyticsWorkoutReader(modelContainer: container)
+                return try await reader.fetchStrengthWorkouts(from: startDate, through: endDate)
+            }.value
         }
         let healthFetcher: HealthWorkoutFetcher?
         if let hkService = service {
@@ -249,7 +239,10 @@ final class TrainingAnalyticsState {
                 return result.workouts.map { record in
                     HealthKitWorkoutLoadInput(
                         record: record,
-                        hasVerifiedHeartRateCoverage: record.averageHeartRate != nil
+                        // HealthWorkoutRecord carries only a summary average heart rate without
+                        // continuous sample coverage proof; never fabricate Banister TRIMP from
+                        // an unverified summary average. Route through explicit `.durationEstimate`.
+                        hasVerifiedHeartRateCoverage: false
                     )
                 }
             }
@@ -270,6 +263,7 @@ final class TrainingAnalyticsState {
             healthFetcher: healthFetcher,
             accessVerifier: accessVerifier,
             coordinatorEpoch: { coordinator?.revocationEpoch ?? 0 },
+            isPurgeInFlight: { coordinator?.isPurgeInFlight ?? false },
             window: window,
             asOf: asOf,
             calendar: calendar
@@ -281,6 +275,7 @@ final class TrainingAnalyticsState {
         healthFetcher: HealthWorkoutFetcher?,
         accessVerifier: HealthAccessVerifier,
         coordinatorEpoch: () -> UInt64 = { 0 },
+        isPurgeInFlight: () -> Bool = { false },
         window: TrainingAnalyticsWindow? = nil,
         asOf: Date = Date(),
         calendar: Calendar = .current
@@ -289,8 +284,11 @@ final class TrainingAnalyticsState {
         selectedWindow = targetWindow
         windowGeneration &+= 1
         let generation = windowGeneration
-        let capturedEpoch = max(revocationEpoch, coordinatorEpoch())
-        revocationEpoch = capturedEpoch
+        let capturedLocalEpoch = localRevocationEpoch
+        let capturedGlobalEpoch = coordinatorEpoch()
+        if capturedGlobalEpoch > globalRevocationEpoch {
+            globalRevocationEpoch = capturedGlobalEpoch
+        }
         lastLoadAsOf = asOf
         lastCalendar = calendar
         isRefreshing = true
@@ -338,8 +336,13 @@ final class TrainingAnalyticsState {
         loadedWindow = targetWindow
 
         // Attempt fresh, bounded HealthKit workout blend only if verifier confirms access
-        // and both windowGeneration + revocationEpoch remain unchanged.
+        // and windowGeneration + local/global revocation epochs + purge state remain clean.
         guard let healthFetcher else {
+            isRefreshing = false
+            return
+        }
+
+        guard !isPurgeInFlight() else {
             isRefreshing = false
             return
         }
@@ -347,8 +350,9 @@ final class TrainingAnalyticsState {
         let hasAccess = await accessVerifier()
         guard !Task.isCancelled,
               generation == windowGeneration,
-              capturedEpoch == revocationEpoch,
-              capturedEpoch == coordinatorEpoch() else {
+              capturedLocalEpoch == localRevocationEpoch,
+              capturedGlobalEpoch == coordinatorEpoch(),
+              !isPurgeInFlight() else {
             if generation == windowGeneration {
                 isRefreshing = false
             }
@@ -379,8 +383,24 @@ final class TrainingAnalyticsState {
 
         guard !Task.isCancelled,
               generation == windowGeneration,
-              capturedEpoch == revocationEpoch,
-              capturedEpoch == coordinatorEpoch() else {
+              capturedLocalEpoch == localRevocationEpoch,
+              capturedGlobalEpoch == coordinatorEpoch(),
+              !isPurgeInFlight() else {
+            if generation == windowGeneration {
+                isRefreshing = false
+            }
+            return
+        }
+
+        // Re-verify fresh authorization immediately before committing HealthKit-blended output
+        // so a concurrent revocation or purge starting during the workout fetch cannot leak.
+        let stillHasAccess = await accessVerifier()
+        guard stillHasAccess,
+              !Task.isCancelled,
+              generation == windowGeneration,
+              capturedLocalEpoch == localRevocationEpoch,
+              capturedGlobalEpoch == coordinatorEpoch(),
+              !isPurgeInFlight() else {
             if generation == windowGeneration {
                 isRefreshing = false
             }
@@ -400,13 +420,13 @@ final class TrainingAnalyticsState {
 
     /// Immediately strips any HealthKit contribution and falls back to local-only SwiftData
     /// strength analytics. Local strength volume, frequency, muscle balance, and 1RM are
-    /// preserved intact. Any in-flight HealthKit blend is invalidated via epoch + generation.
+    /// preserved intact. Any in-flight HealthKit blend is invalidated via separated local and
+    /// global epochs + generation, without ever locking out future re-authorization recovery.
     func handleHealthKitRevocation(newEpoch: UInt64? = nil) {
-        if let newEpoch, newEpoch > revocationEpoch {
-            revocationEpoch = newEpoch
-        } else {
-            revocationEpoch &+= 1
+        if let newEpoch, newEpoch > globalRevocationEpoch {
+            globalRevocationEpoch = newEpoch
         }
+        localRevocationEpoch &+= 1
         windowGeneration &+= 1
         isRefreshing = false
         isHealthKitBlended = false

@@ -109,8 +109,22 @@ struct TrainingLoadBalanceChart: View {
                 .frame(height: 170)
 
                 HStack(spacing: Space.md) {
-                    legendDot(color: theme.primary.primary, label: "CTL (42d)")
-                    legendDot(color: theme.warning, label: "ATL (7d)")
+                    legendDot(
+                        color: theme.primary.primary,
+                        label: String(
+                            localized: "training_metric_ctl",
+                            defaultValue: "CTL (42d)",
+                            comment: "Chronic training load metric title"
+                        )
+                    )
+                    legendDot(
+                        color: theme.warning,
+                        label: String(
+                            localized: "training_metric_atl",
+                            defaultValue: "ATL (7d)",
+                            comment: "Acute training load metric title"
+                        )
+                    )
                 }
                 .font(TypeScale.meta)
                 .foregroundStyle(theme.neutrals.text2)

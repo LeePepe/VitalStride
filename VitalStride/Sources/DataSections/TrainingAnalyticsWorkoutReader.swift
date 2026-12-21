@@ -48,16 +48,21 @@ actor TrainingAnalyticsWorkoutReader {
 
             let sortedSets = (workoutExercise.sets ?? []).sorted { $0.order < $1.order }
             let setInputs = sortedSets.map { exerciseSet in
-                StrengthSetAnalyticsInput(
+                let primaryWeightKg = exerciseSet.weight.isFinite ? exerciseSet.weight : nil
+                let explicitRightWeightKg = exerciseSet.weightRight.flatMap { $0.isFinite ? $0 : nil }
+                let secondaryWeightKg: Double? = if exerciseSet.isUnilateral {
+                    explicitRightWeightKg ?? (exerciseSet.reps > 0 ? primaryWeightKg : nil)
+                } else {
+                    nil
+                }
+                return StrengthSetAnalyticsInput(
                     setKind: mapSetKind(exerciseSet.setType),
                     isCompleted: exerciseSet.isCompleted,
                     isAssisted: isAssisted,
                     isUnilateral: exerciseSet.isUnilateral,
-                    weightKg: exerciseSet.weight.isFinite ? exerciseSet.weight : nil,
+                    weightKg: primaryWeightKg,
                     reps: exerciseSet.reps,
-                    secondaryWeightKg: exerciseSet.isUnilateral
-                        ? (exerciseSet.weightRight.flatMap { $0.isFinite ? $0 : nil })
-                        : nil,
+                    secondaryWeightKg: secondaryWeightKg,
                     secondaryReps: exerciseSet.isUnilateral ? exerciseSet.reps : nil,
                     rpe: exerciseSet.rpe.map { Double($0) }
                 )

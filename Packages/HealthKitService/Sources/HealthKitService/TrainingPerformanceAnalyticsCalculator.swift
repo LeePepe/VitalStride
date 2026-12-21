@@ -196,6 +196,7 @@ public struct TrainingWeekBucket: Identifiable, Sendable, Equatable {
     public let endOfWeekCTL: Double
     public let endOfWeekTSB: Double
     public let endOfWeekACWR: Double?
+    public let muscleGroupBalance: [MuscleGroupBalanceItem]
 
     public init(
         weekStartDate: Date,
@@ -213,7 +214,8 @@ public struct TrainingWeekBucket: Identifiable, Sendable, Equatable {
         endOfWeekATL: Double,
         endOfWeekCTL: Double,
         endOfWeekTSB: Double,
-        endOfWeekACWR: Double?
+        endOfWeekACWR: Double?,
+        muscleGroupBalance: [MuscleGroupBalanceItem] = []
     ) {
         self.weekStartDate = weekStartDate
         self.weekEndDate = weekEndDate
@@ -231,6 +233,7 @@ public struct TrainingWeekBucket: Identifiable, Sendable, Equatable {
         self.endOfWeekCTL = endOfWeekCTL
         self.endOfWeekTSB = endOfWeekTSB
         self.endOfWeekACWR = endOfWeekACWR
+        self.muscleGroupBalance = muscleGroupBalance
     }
 }
 
@@ -1054,6 +1057,7 @@ public struct TrainingPerformanceAnalyticsCalculator: Sendable {
             }
             let totalLoad = banisterTRIMPLoad + strengthSessionRPELoad + durationEstimateLoad
             let endPoint = dailyPointByDay[effectiveEndDay]
+            let weekMuscleBalance = buildMuscleGroupBalance(strengthWorkouts: weekWorkouts)
 
             return TrainingWeekBucket(
                 weekStartDate: weekStart,
@@ -1071,7 +1075,8 @@ public struct TrainingPerformanceAnalyticsCalculator: Sendable {
                 endOfWeekATL: endPoint?.acuteTrainingLoad ?? 0,
                 endOfWeekCTL: endPoint?.chronicTrainingLoad ?? 0,
                 endOfWeekTSB: endPoint?.trainingStressBalance ?? 0,
-                endOfWeekACWR: endPoint?.acuteChronicWorkloadRatio
+                endOfWeekACWR: endPoint?.acuteChronicWorkloadRatio,
+                muscleGroupBalance: weekMuscleBalance
             )
         }
     }

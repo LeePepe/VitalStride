@@ -342,4 +342,278 @@ struct TrainingAnalyticsStateTests {
         #expect(TrainingAnalyticsFormatter.oneRepMax(100, unit: .kg) == "100.0 kg")
         #expect(TrainingAnalyticsFormatter.oneRepMax(100, unit: .lb) == "220.5 lb")
     }
+
+    // MARK: - Review Finding Regression Tests
+
+    @Test("Same-epoch authorization change notification does not permanently lock out HealthKit blend recovery")
+    func sameEpochRevocationAllowsSubsequentReauthorizationRecovery() async throws {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 6, day: 18, hour: 18, calendar: calendar)
+        let localWorkout = makeStrengthInput(
+            startDate: makeDate(year: 2026, month: 6, day: 16, hour: 9, calendar: calendar),
+            weightKg: 80,
+            reps: 8,
+            setCount: 3
+        )
+        let hkRun = HealthKitWorkoutLoadInput(
+            id: UUID(),
+            activityType: .running,
+            startDate: makeDate(year: 2026, month: 6, day: 17, hour: 7, calendar: calendar),
+            endDate: makeDate(year: 2026, month: 6, day: 17, hour: 7, calendar: calendar).addingTimeInterval(2400),
+            duration: 2400,
+            averageHeartRate: nil,
+            hasVerifiedHeartRateCoverage: false
+        )
+
+        let state = TrainingAnalyticsState(selectedWindow: .fourWeeks)
+        let globalEpoch: UInt64 = 0
+
+        // Receive `.healthKitAuthorizationChanged` with unchanged global epoch (0)
+        state.handleHealthKitRevocation(newEpoch: globalEpoch)
+        #expect(state.localRevocationEpoch == 1)
+        #expect(state.globalRevocationEpoch == 0)
+
+        // Re-authorized load with the same global epoch (0) must succeed and blend HealthKit!
+        await state.loadWithFetchers(
+            localFetcher: { _, _ in [localWorkout] },
+            healthFetcher: { _ in [hkRun] },
+            accessVerifier: { true },
+            coordinatorEpoch: { globalEpoch },
+            isPurgeInFlight: { false },
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        #expect(state.isHealthKitBlended == true)
+        #expect(state.snapshot?.hasHealthKitContribution == true)
+    }
+
+    @Test("Pre-commit access check and purge-in-flight gate block HealthKit blend when access is revoked mid-fetch")
+    func preCommitAccessAndPurgeInFlightBlockStaleBlend() async throws {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 6, day: 18, hour: 18, calendar: calendar)
+        let localWorkout = makeStrengthInput(
+            startDate: makeDate(year: 2026, month: 6, day: 16, hour: 9, calendar: calendar),
+            weightKg: 90,
+            reps: 5,
+            setCount: 4
+        )
+        let hkRun = HealthKitWorkoutLoadInput(
+            id: UUID(),
+            activityType: .running,
+            startDate: makeDate(year: 2026, month: 6, day: 17, hour: 7, calendar: calendar),
+            endDate: makeDate(year: 2026, month: 6, day: 17, hour: 7, calendar: calendar).addingTimeInterval(2400),
+            duration: 2400,
+            averageHeartRate: nil,
+            hasVerifiedHeartRateCoverage: false
+        )
+
+        actor AccessFlipper {
+            private var callCount = 0
+            func check() -> Bool {
+                callCount += 1
+                return callCount == 1
+            }
+        }
+        let flipper = AccessFlipper()
+        let state = TrainingAnalyticsState(selectedWindow: .fourWeeks)
+
+        await state.loadWithFetchers(
+            localFetcher: { _, _ in [localWorkout] },
+            healthFetcher: { _ in [hkRun] },
+            accessVerifier: { await flipper.check() },
+            coordinatorEpoch: { 0 },
+            isPurgeInFlight: { false },
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        // Second (pre-commit) check returned false -> must stay local-only
+        #expect(state.isHealthKitBlended == false)
+        #expect(state.snapshot?.hasHealthKitContribution == false)
+        #expect(state.snapshot?.currentWeekVolumeKg == 1800.0)
+
+        // Also blocked whenever purge is in flight
+        await state.loadWithFetchers(
+            localFetcher: { _, _ in [localWorkout] },
+            healthFetcher: { _ in [hkRun] },
+            accessVerifier: { true },
+            coordinatorEpoch: { 0 },
+            isPurgeInFlight: { true },
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.isHealthKitBlended == false)
+        #expect(state.snapshot?.hasHealthKitContribution == false)
+    }
+
+    @Test("Selecting an 8-week-old historical week in 12W window preserves exact weekly muscle group balance")
+    func historicalWeekOlderThanFourWeeksRetainsMuscleGroupBalance() async throws {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 6, day: 18, hour: 18, calendar: calendar)
+        // 8 weeks before June 18, 2026 -> April 23, 2026
+        let eightWeeksAgo = try #require(calendar.date(byAdding: .weekOfYear, value: -8, to: asOf))
+        let historicalWorkout = makeStrengthInput(
+            startDate: eightWeeksAgo,
+            exerciseID: "barbell_row",
+            displayName: "Barbell Row",
+            muscleGroup: MuscleGroup.back.rawValue,
+            weightKg: 70,
+            reps: 10,
+            setCount: 5
+        )
+        let currentWorkout = makeStrengthInput(
+            startDate: makeDate(year: 2026, month: 6, day: 16, hour: 9, calendar: calendar),
+            exerciseID: "bench",
+            displayName: "Bench Press",
+            muscleGroup: MuscleGroup.chest.rawValue,
+            weightKg: 80,
+            reps: 8,
+            setCount: 4
+        )
+
+        let state = TrainingAnalyticsState(selectedWindow: .twelveWeeks)
+        await state.loadWithFetchers(
+            localFetcher: { _, _ in [historicalWorkout, currentWorkout] },
+            healthFetcher: nil,
+            accessVerifier: { false },
+            window: .twelveWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        let snapshot = try #require(state.snapshot)
+        let historicalBucket = try #require(
+            snapshot.weeklyBuckets.first(where: { $0.workingSetCount == 5 })
+        )
+        state.selectWeek(historicalBucket.weekStartDate)
+
+        #expect(state.selectedWeekMuscleGroupBalance.count == 1)
+        #expect(state.selectedWeekMuscleGroupBalance.first?.muscleGroupRawValue == MuscleGroup.back.rawValue)
+        #expect(state.selectedWeekMuscleGroupBalance.first?.workingSetCount == 5)
+    }
+
+    @Test("Unilateral set with nil weightRight inherits primary left weight when reps > 0")
+    func unilateralSetWithNilRightWeightInheritsPrimaryWeight() throws {
+        let container = try makeInMemoryContainer()
+        let context = ModelContext(container)
+        let exercise = Exercise(
+            nameEn: "Single-Arm Dumbbell Curl",
+            nameZh: "单臂哑铃弯举",
+            muscleGroup: .arms,
+            equipment: .dumbbell,
+            presetId: "preset_db_curl"
+        )
+        context.insert(exercise)
+
+        let start = Date(timeIntervalSince1970: 1_750_000_000)
+        let workout = Workout(
+            type: .strength,
+            startDate: start,
+            endDate: start.addingTimeInterval(1800),
+            source: .recorded
+        )
+        let we = WorkoutExercise(
+            order: 0,
+            exercise: exercise,
+            sets: [
+                ExerciseSet(
+                    order: 0,
+                    weight: 15,
+                    reps: 10,
+                    setType: .working,
+                    isCompleted: true,
+                    isUnilateral: true,
+                    weightRight: nil
+                ),
+                ExerciseSet(
+                    order: 1,
+                    weight: 15,
+                    reps: 10,
+                    setType: .working,
+                    isCompleted: true,
+                    isUnilateral: true,
+                    weightRight: 12.5
+                )
+            ]
+        )
+        workout.exercises = [we]
+        context.insert(workout)
+        try context.save()
+
+        let converted = try #require(TrainingAnalyticsWorkoutReader.convert(workout: workout))
+        let sets = converted.exercises[0].sets
+        #expect(sets[0].secondaryWeightKg == 15)
+        #expect(sets[0].secondaryReps == 10)
+        #expect(sets[1].secondaryWeightKg == 12.5)
+        #expect(sets[1].secondaryReps == 10)
+    }
+
+    @Test("TrainingVolumeChart.matchingBucket routes Saturday and Sunday taps to the containing week")
+    func volumeChartTapMatchesContainingCalendarWeek() throws {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 6, day: 21, hour: 18, calendar: calendar)
+        let snapshot = TrainingPerformanceAnalyticsCalculator().analyze(
+            strengthWorkouts: [],
+            healthWorkouts: [],
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(snapshot.weeklyBuckets.count == 4)
+
+        let secondWeek = snapshot.weeklyBuckets[1]
+        // Saturday (day + 5) and Sunday (day + 6) of secondWeek must map to secondWeek, not thirdWeek!
+        let saturday = try #require(calendar.date(byAdding: .day, value: 5, to: secondWeek.weekStartDate))
+        let sundayLate = try #require(calendar.date(byAdding: .day, value: 6, to: secondWeek.weekStartDate))
+            .addingTimeInterval(23 * 3600)
+
+        let satMatch = TrainingVolumeChart.matchingBucket(
+            for: saturday,
+            in: snapshot.weeklyBuckets,
+            calendar: calendar
+        )
+        let sunMatch = TrainingVolumeChart.matchingBucket(
+            for: sundayLate,
+            in: snapshot.weeklyBuckets,
+            calendar: calendar
+        )
+
+        #expect(satMatch?.weekStartDate == secondWeek.weekStartDate)
+        #expect(sunMatch?.weekStartDate == secondWeek.weekStartDate)
+    }
+
+    @Test("OverviewView.workoutRevisionToken changes when set weight/completion is edited with unchanged workout count")
+    func overviewWorkoutRevisionTokenDetectsInPlaceEdits() throws {
+        let container = try makeInMemoryContainer()
+        let context = ModelContext(container)
+        let exercise = Exercise(
+            nameEn: "Bench Press",
+            nameZh: "卧推",
+            muscleGroup: .chest,
+            equipment: .barbell,
+            presetId: "preset_bench"
+        )
+        context.insert(exercise)
+
+        let start = Date(timeIntervalSince1970: 1_750_000_000)
+        let set = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working, isCompleted: true)
+        let workout = Workout(
+            type: .strength,
+            startDate: start,
+            endDate: start.addingTimeInterval(3600),
+            source: .recorded
+        )
+        workout.exercises = [WorkoutExercise(order: 0, exercise: exercise, sets: [set])]
+        context.insert(workout)
+        try context.save()
+
+        let tokenBefore = OverviewView.workoutRevisionToken(for: [workout])
+        set.weight = 85
+        let tokenAfterEdit = OverviewView.workoutRevisionToken(for: [workout])
+        #expect(tokenBefore != tokenAfterEdit)
+    }
 }

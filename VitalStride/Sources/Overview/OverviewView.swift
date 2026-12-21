@@ -21,6 +21,7 @@ struct OverviewView: View {
     @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var trainingOverviewState = TrainingAnalyticsState(selectedWindow: .fourWeeks, isOverviewMode: true)
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
+    @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
     @Environment(\.scenePhase) private var scenePhase
     @Environment(\.healthDataCache) private var healthDataCache
@@ -52,14 +53,14 @@ struct OverviewView: View {
         NavigationStack {
             ScrollView {
                 VStack(spacing: 16) {
+                    TrainingOverviewCard(state: trainingOverviewState, onRetry: retryTrainingOverview)
+
                     if isAnyLoading {
                         ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 60)
                     } else if !snapshotState.isAuthorized, !hasWorkoutData {
-                        TrainingOverviewCard(state: trainingOverviewState, onRetry: retryTrainingOverview)
                         OverviewEmptyState()
                     } else {
-                        TrainingOverviewCard(state: trainingOverviewState, onRetry: retryTrainingOverview)
                         if snapshotState.isAuthorized {
                             SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepOverview)
                             HeartOverviewCard(state: heartOverviewState, onRetry: retryHeartOverview)
@@ -159,6 +160,11 @@ struct OverviewView: View {
             .task(id: authCheckRevision) {
                 let startEpoch = revocationCoordinator?.revocationEpoch
                 dynamicState.signalStore = signalStore
+                if willPurgeToken == nil {
+                    willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
+                        trainingOverviewState.handleHealthKitRevocation(newEpoch: newEpoch)
+                    }
+                }
                 if revocationToken == nil {
                     revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
                         snapshotState.resetForAuthorizationRevoked()
@@ -307,7 +313,7 @@ struct OverviewView: View {
                     authCheckRevision &+= 1
                 }
             }
-            .onChange(of: recentWorkouts.count) { _, _ in
+            .onChange(of: recentWorkoutsRevisionToken) { _, _ in
                 Task {
                     await trainingOverviewState.load(
                         container: modelContext.container,
@@ -321,6 +327,10 @@ struct OverviewView: View {
                 if let token = revocationToken {
                     revocationCoordinator?.unregisterHandler(token)
                     revocationToken = nil
+                }
+                if let token = willPurgeToken {
+                    revocationCoordinator?.unregisterHandler(token)
+                    willPurgeToken = nil
                 }
             }
             .snackbar(isPresented: $dynamicState.showRefreshError, edge: .top) {
@@ -344,6 +354,41 @@ struct OverviewView: View {
     }
 
     private var hasWorkoutData: Bool { !recentWorkouts.isEmpty }
+
+    private var recentWorkoutsRevisionToken: Int {
+        Self.workoutRevisionToken(for: recentWorkouts)
+    }
+
+    /// Lightweight fingerprint across recent workouts so in-place edits (set completion,
+    /// weight/reps/endDate changes with unchanged workout count) trigger an overview refresh.
+    static func workoutRevisionToken(for workouts: [Workout]) -> Int {
+        var hasher = Hasher()
+        hasher.combine(workouts.count)
+        for workout in workouts {
+            hasher.combine(workout.persistentModelID)
+            hasher.combine(workout.startDate.timeIntervalSince1970)
+            hasher.combine(workout.endDate?.timeIntervalSince1970 ?? -1)
+            let exercises = workout.exercises ?? []
+            hasher.combine(exercises.count)
+            for workoutExercise in exercises {
+                let sets = workoutExercise.sets ?? []
+                var completedSetCount = 0
+                var totalVolumeBits: UInt64 = 0
+                for exerciseSet in sets where exerciseSet.isCompleted {
+                    completedSetCount += 1
+                    let primary = exerciseSet.weight.isFinite ? exerciseSet.weight * Double(max(0, exerciseSet.reps)) : 0
+                    let rightWeight = exerciseSet.weightRight ?? exerciseSet.weight
+                    let secondary = (exerciseSet.isUnilateral && rightWeight.isFinite)
+                        ? rightWeight * Double(max(0, exerciseSet.reps))
+                        : 0
+                    totalVolumeBits &+= (primary + secondary).bitPattern
+                }
+                hasher.combine(completedSetCount)
+                hasher.combine(totalVolumeBits)
+            }
+        }
+        return hasher.finalize()
+    }
 
     private func retryHolisticDashboard() {
         guard !holisticState.isRefreshing else { return }

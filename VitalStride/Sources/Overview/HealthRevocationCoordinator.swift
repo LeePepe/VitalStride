@@ -11,6 +11,7 @@ import SwiftUI
 final class HealthRevocationCoordinator {
     typealias CleanupToken = UUID
     typealias CleanupHandler = @MainActor (_ persistencePurgeSucceeded: Bool) async -> Void
+    typealias WillPurgeHandler = @MainActor (_ newEpoch: UInt64) -> Void
 
     /// Three-state verification result distinguishing confirmed access, confirmed revocation,
     /// and indeterminate outcomes (transient errors, cancellation, or incomplete verification).
@@ -35,7 +36,11 @@ final class HealthRevocationCoordinator {
     private(set) var isRevocationInFlight = false
     private(set) var lastPurgeSucceeded = true
 
+    /// True while a revocation persistence purge is actively running.
+    var isPurgeInFlight: Bool { isRevocationInFlight }
+
     private var handlers: [CleanupToken: CleanupHandler] = [:]
+    private var willPurgeHandlers: [CleanupToken: WillPurgeHandler] = [:]
     private var activeRevocationTask: Task<Bool, Never>?
     private var isColdStartVerificationInFlight = false
     private let logger = Logger(subsystem: "com.vitalstride", category: "HealthRevocation")
@@ -53,8 +58,19 @@ final class HealthRevocationCoordinator {
         return token
     }
 
+    /// Registers a synchronous pre-purge callback invoked immediately when a revocation
+    /// epoch starts (before `await`ing L1/L2 persistence purge), so views can mask or
+    /// strip HealthKit-derived state without leaving stale blended data on screen.
+    @discardableResult
+    func registerWillPurgeHandler(_ handler: @escaping WillPurgeHandler) -> CleanupToken {
+        let token = UUID()
+        willPurgeHandlers[token] = handler
+        return token
+    }
+
     func unregisterHandler(_ token: CleanupToken) {
         handlers.removeValue(forKey: token)
+        willPurgeHandlers.removeValue(forKey: token)
     }
 
     /// Executes a serial global revocation epoch:
@@ -79,6 +95,13 @@ final class HealthRevocationCoordinator {
             self.isRevocationInFlight = true
             self.revocationEpoch &+= 1
             let currentEpoch = self.revocationEpoch
+
+            // Synchronously notify views before awaiting persistence purge so no
+            // HealthKit-blended UI remains visible while the purge is in flight.
+            let prePurgeHandlers = Array(self.willPurgeHandlers.values)
+            for willPurge in prePurgeHandlers {
+                willPurge(currentEpoch)
+            }
 
             let purgeSucceeded = await cache.purgeAllReturningSuccess()
             service?.clearAllAnchors()

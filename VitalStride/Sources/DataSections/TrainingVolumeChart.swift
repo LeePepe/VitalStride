@@ -9,6 +9,7 @@ struct TrainingVolumeChart: View {
     let onSelectWeek: (Date) -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.calendar) private var calendar
 
     private var maxVolumeKg: Double {
         max(buckets.map(\.volumeKg).max() ?? 0, 100)
@@ -85,8 +86,12 @@ struct TrainingVolumeChart: View {
                             let plotOrigin = geometry[plotFrame].origin
                             let relativeX = location.x - plotOrigin.x
                             guard let tappedDate: Date = proxy.value(atX: relativeX) else { return }
-                            if let nearest = nearestBucket(to: tappedDate) {
-                                onSelectWeek(nearest.weekStartDate)
+                            if let matched = Self.matchingBucket(
+                                for: tappedDate,
+                                in: buckets,
+                                calendar: calendar
+                            ) {
+                                onSelectWeek(matched.weekStartDate)
                             }
                         }
                 }
@@ -105,8 +110,36 @@ struct TrainingVolumeChart: View {
         }
     }
 
-    private func nearestBucket(to date: Date) -> TrainingWeekBucket? {
-        buckets.min { lhs, rhs in
+    /// Resolves a tapped chart date to the containing natural calendar week bucket
+    /// (`weekStart <= date < nextWeekStart`) so taps on Thursday–Sunday never snap
+    /// to the following week. Falls back to clamping / nearest bucket only if the tap
+    /// lands outside the plotted range.
+    static func matchingBucket(
+        for date: Date,
+        in buckets: [TrainingWeekBucket],
+        calendar: Calendar = .current
+    ) -> TrainingWeekBucket? {
+        guard !buckets.isEmpty else { return nil }
+        if let containing = buckets.first(where: { bucket in
+            let nextWeekStart = calendar.date(byAdding: .weekOfYear, value: 1, to: bucket.weekStartDate)
+                ?? bucket.weekStartDate.addingTimeInterval(7 * 86_400)
+            return date >= bucket.weekStartDate && date < nextWeekStart
+        }) {
+            return containing
+        }
+        if let interval = calendar.dateInterval(of: .weekOfYear, for: date) {
+            let tappedWeekStart = calendar.startOfDay(for: interval.start)
+            if let exactWeek = buckets.first(where: { $0.weekStartDate == tappedWeekStart }) {
+                return exactWeek
+            }
+        }
+        if let first = buckets.first, date < first.weekStartDate {
+            return first
+        }
+        if let last = buckets.last, date >= last.weekStartDate {
+            return last
+        }
+        return buckets.min { lhs, rhs in
             abs(lhs.weekStartDate.timeIntervalSince(date)) < abs(rhs.weekStartDate.timeIntervalSince(date))
         }
     }
