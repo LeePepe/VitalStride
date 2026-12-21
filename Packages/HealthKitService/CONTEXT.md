@@ -16,7 +16,7 @@ red_lines:
 roles:
   Types:   [HealthDataPoint, HealthSampleType, HealthWorkoutRecord]
   Repo:    [HealthKitAnchorStore, SwiftDataCachePersistence, HealthCachePersisting]
-  Service: [HealthDataCache, HealthKitService, WorkoutSessionManager, HealthMetricsCalculator, TrainingLoadCalculator, SleepArchitectureAnalyzer, SleepAnalyticsCalculator, HeartRecoveryAnalyticsCalculator, AerobicEfficiencyCalculator]
+  Service: [HealthDataCache, HealthKitService, WorkoutSessionManager, HealthMetricsCalculator, TrainingLoadCalculator, TrainingPerformanceAnalyticsCalculator, SleepArchitectureAnalyzer, SleepAnalyticsCalculator, HeartRecoveryAnalyticsCalculator, AerobicEfficiencyCalculator]
 test: swift test --package-path Packages/HealthKitService
 owns: [HealthKitService, HealthDataCache, HealthKitAnchorStore, HealthSampleType]
 ---
@@ -114,6 +114,11 @@ L2 miss → HealthKit fetch → L1+L2 回填 → 返回
 - **`TrainingLoadCalculator`**:
   - 将有氧 Banister TRIMP 与力量训练 Session-RPE / 密度归一化负荷 (`strengthLoad`，约 `25–120` 负荷/小时) 统一到可比量纲，消除原始吨位 (`kg`) 直乘导致的量级失真。
   - 排除 `> asOf` 未来或未完成训练；通过 `StrengthWorkoutSummaryInput.healthKitUUID`（缺失 UUID 时回退到同类力量训练时间窗口重叠度）对 SwiftData 与 HealthKit 镜像力量训练去重；按日历天（含休息日 0 负荷）推进 7 日 `ATL` 与 42 日 `CTL` 指数加权衰减，并输出 `atlDelta7d`、`ctlDelta7d`、`ctlDelta14d`、`tsbDelta7d` 与最近 14 日 `recentTrajectory`。
+- **`TrainingPerformanceAnalyticsCalculator`**:
+  - 力量训练与运动表现纯值 `Sendable` 分析引擎（零 SwiftData 依赖），统一输出 `4W(4) / 12W(12) / 6M(26) / 1Y(52)` 精确自然周槽位（含当前部分周、保留空周）、7 天日容量槽位、肌群均衡分布、Epley 1RM 进步曲线与多周 ATL/CTL/TSB/ACWR 负荷轨迹。
+  - 严格时间过滤 `endDate > startDate && endDate <= asOf` 并剔除非有限值；合格工作组排除 `.warmup` 与 `!isCompleted`；辅助重量 (`isAssisted`) 计组与肌群分布但容量为 `0` 且不参与 1RM；单侧动作 (`isUnilateral`) 双侧计容量但只计 `1` 个有效工作组且 1RM 取单侧最大值。
+  - Epley 1RM 仅接纳 `1...12 reps`（`1 rep` 返回精确重量），同动作同日取最大估算值，并按拥有合格 1RM 观测的不同训练会话数降序排列。
+  - 与 `TrainingLoadCalculator` 共享去重（保留带 `healthKitUUID` 的本地力量记录，仅去除镜像 HealthKit 运动）及按日 7/42 EWMA 逻辑；窗口起点前自动预热 `126` 天；HealthKit 运动仅在 `hasVerifiedHeartRateCoverage == true` 且有限均值心率时计 Banister TRIMP（采用 `60 / 190` 默认估算，绝不读取个人 RHR），否则显式归入 `.durationEstimate`；ACWR 严格要求自首笔合格正负荷起满 `42` 个日历天且 `ctl > 0.001`，`0.8...1.3`（inclusive）为 `.sweetSpot`。
 
 ## 平台
 
