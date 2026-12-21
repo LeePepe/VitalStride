@@ -45,6 +45,8 @@ public protocol HealthStoreProviding: Sendable {
         limit: Int
     ) async throws -> [HKSample]
 
+    func save(_ object: HKObject) async throws
+
     func delete(_ objects: [HKObject]) async throws
 
     /// Execute a statistics query with `discreteAverage`. Returns `nil` when no
@@ -107,6 +109,8 @@ extension HealthStoreProviding {
     public func saveStrengthWorkout(startDate: Date, endDate: Date) async throws -> String? {
         nil
     }
+
+    public func save(_ object: HKObject) async throws {}
 
     public func startWatchApp(with workoutConfiguration: HKWorkoutConfiguration) async throws {}
 
@@ -220,6 +224,18 @@ extension HKHealthStore: HealthStoreProviding {
         }
     }
 
+    public func save(_ object: HKObject) async throws {
+        try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+            self.save(object) { _, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                } else {
+                    continuation.resume()
+                }
+            }
+        }
+    }
+
     public func delete(_ objects: [HKObject]) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             self.delete(objects) { success, error in
@@ -272,6 +288,15 @@ extension HKHealthStore: HealthStoreProviding {
     }
 }
 
+// MARK: - Hydration Authorization State
+
+public enum HydrationWriteAuthorizationState: String, Sendable, Equatable {
+    case authorized
+    case denied
+    case notDetermined
+    case unavailable
+}
+
 // MARK: - HealthKitService
 
 public final class HealthKitService: Sendable {
@@ -285,6 +310,47 @@ public final class HealthKitService: Sendable {
     public static let writeTypes: Set<HKSampleType> = [
         HKWorkoutType.workoutType(),
     ]
+
+    public static let hydrationReadTypes: Set<HKObjectType> = [
+        HKQuantityType(.dietaryWater),
+    ]
+
+    public static let hydrationWriteTypes: Set<HKSampleType> = [
+        HKQuantityType(.dietaryWater),
+    ]
+
+    public static let maximumSingleHydrationMilliliters: Double = 5_000
+
+    public static func hydrationSyncIdentifier(for clientCommandID: UUID) -> String {
+        "com.vitalstride.hydration.\(clientCommandID.uuidString.lowercased())"
+    }
+
+    public static func isValidHydrationAmount(_ milliliters: Double) -> Bool {
+        milliliters.isFinite && milliliters > 0 && milliliters <= maximumSingleHydrationMilliliters
+    }
+
+    public static func makeWaterIntakeSample(
+        milliliters: Double,
+        date: Date = Date(),
+        clientCommandID: UUID = UUID(),
+        syncVersion: Int = 1
+    ) throws -> HKQuantitySample {
+        guard isValidHydrationAmount(milliliters) else {
+            throw HealthKitServiceError.invalidHydrationAmount
+        }
+        let quantity = HKQuantity(unit: .literUnit(with: .milli), doubleValue: milliliters)
+        let metadata: [String: Any] = [
+            HKMetadataKeySyncIdentifier: hydrationSyncIdentifier(for: clientCommandID),
+            HKMetadataKeySyncVersion: max(1, syncVersion),
+        ]
+        return HKQuantitySample(
+            type: HKQuantityType(.dietaryWater),
+            quantity: quantity,
+            start: date,
+            end: date,
+            metadata: metadata
+        )
+    }
 
     public static let readTypes: Set<HKObjectType> = {
         var types: Set<HKObjectType> = [
@@ -579,6 +645,127 @@ public final class HealthKitService: Sendable {
         return try await healthStore.statusForAuthorizationRequest(toShare: Self.writeTypes, read: Self.readTypes)
     }
 
+    // MARK: - Feature-Scoped Hydration Authorization, Idempotent Write & Owned Delete
+
+    public func requestHydrationAuthorization() async throws {
+        #if os(iOS) || os(watchOS)
+        guard type(of: healthStore).isHealthDataAvailable else {
+            throw HealthKitServiceError.healthDataNotAvailable
+        }
+        try await healthStore.requestAuthorization(
+            toShare: Self.hydrationWriteTypes,
+            read: Self.hydrationReadTypes
+        )
+        #else
+        return
+        #endif
+    }
+
+    public func hydrationWriteAuthorizationStatus() -> HydrationWriteAuthorizationState {
+        #if os(iOS) || os(watchOS)
+        guard type(of: healthStore).isHealthDataAvailable else {
+            return .unavailable
+        }
+        switch healthStore.authorizationStatus(for: HKQuantityType(.dietaryWater)) {
+        case .sharingAuthorized:
+            return .authorized
+        case .sharingDenied:
+            return .denied
+        case .notDetermined:
+            return .notDetermined
+        @unknown default:
+            return .unavailable
+        }
+        #else
+        return .unavailable
+        #endif
+    }
+
+    @discardableResult
+    public func saveWaterIntake(
+        milliliters: Double,
+        date: Date = Date(),
+        clientCommandID: UUID = UUID(),
+        syncVersion: Int = 1
+    ) async throws -> UUID {
+        let sample = try Self.makeWaterIntakeSample(
+            milliliters: milliliters,
+            date: date,
+            clientCommandID: clientCommandID,
+            syncVersion: syncVersion
+        )
+        #if os(iOS) || os(watchOS)
+        guard type(of: healthStore).isHealthDataAvailable else {
+            throw HealthKitServiceError.healthDataNotAvailable
+        }
+        do {
+            try await healthStore.save(sample)
+            logger.info("hk_hydration_save status=success")
+            return sample.uuid
+        } catch {
+            logger.error("hk_hydration_save status=failed")
+            throw HealthKitServiceError.saveFailed(underlying: error)
+        }
+        #else
+        _ = sample
+        logger.info("hk_hydration_save status=unavailable_platform")
+        throw HealthKitServiceError.hydrationWriteUnavailable
+        #endif
+    }
+
+    @discardableResult
+    public func deleteOwnedWaterSample(
+        id: UUID,
+        currentBundleIdentifier: String? = Bundle.main.bundleIdentifier
+    ) async throws -> Bool {
+        #if os(iOS) || os(watchOS)
+        guard type(of: healthStore).isHealthDataAvailable else {
+            throw HealthKitServiceError.healthDataNotAvailable
+        }
+        guard let expectedBundleID = currentBundleIdentifier, !expectedBundleID.isEmpty else {
+            logger.info("hk_hydration_delete status=missing_bundle_id")
+            return false
+        }
+
+        let predicate = HKQuery.predicateForObject(with: id)
+        let samples: [HKSample]
+        do {
+            samples = try await healthStore.executeSampleQuery(
+                type: HKQuantityType(.dietaryWater),
+                predicate: predicate,
+                limit: 1
+            )
+        } catch {
+            logger.error("hk_hydration_delete status=query_failed")
+            throw HealthKitServiceError.deleteFailed(underlying: error)
+        }
+
+        guard let sample = samples.first as? HKQuantitySample else {
+            logger.info("hk_hydration_delete status=not_found")
+            return false
+        }
+
+        let sampleBundleID = sample.sourceRevision.source.bundleIdentifier
+        guard sampleBundleID == expectedBundleID else {
+            logger.info("hk_hydration_delete status=source_mismatch")
+            return false
+        }
+
+        do {
+            try await healthStore.delete([sample])
+            logger.info("hk_hydration_delete status=success")
+            return true
+        } catch {
+            logger.error("hk_hydration_delete status=failed")
+            throw HealthKitServiceError.deleteFailed(underlying: error)
+        }
+        #else
+        _ = (id, currentBundleIdentifier)
+        logger.info("hk_hydration_delete status=unavailable_platform")
+        return false
+        #endif
+    }
+
     public static let defaultFirstSyncWindow: TimeInterval = 30 * 24 * 3600
 
     private static let distanceQuantityTypes: [HKQuantityType] = [
@@ -745,7 +932,8 @@ public final class HealthKitService: Sendable {
                             value: value,
                             unit: unitString,
                             sleepStage: nil,
-                            sourceName: quantitySample.sourceRevision.source.name
+                            sourceName: quantitySample.sourceRevision.source.name,
+                            sourceBundleIdentifier: quantitySample.sourceRevision.source.bundleIdentifier
                         )
                     }
 
@@ -1015,7 +1203,8 @@ public final class HealthKitService: Sendable {
             value: value,
             unit: sampleType.unitString,
             sleepStage: nil,
-            sourceName: quantitySample.sourceRevision.source.name
+            sourceName: quantitySample.sourceRevision.source.name,
+            sourceBundleIdentifier: quantitySample.sourceRevision.source.bundleIdentifier
         )
     }
 
@@ -1032,7 +1221,8 @@ public final class HealthKitService: Sendable {
             value: Double(categorySample.value),
             unit: "category",
             sleepStage: stage,
-            sourceName: categorySample.sourceRevision.source.name
+            sourceName: categorySample.sourceRevision.source.name,
+            sourceBundleIdentifier: categorySample.sourceRevision.source.bundleIdentifier
         )
     }
 

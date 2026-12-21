@@ -9,6 +9,7 @@ public struct HealthDataPoint: Sendable, Identifiable, Codable {
     public let unit: String
     public let sleepStage: SleepStage?
     public let sourceName: String?
+    public let sourceBundleIdentifier: String?
 
     public init(
         id: UUID,
@@ -18,7 +19,8 @@ public struct HealthDataPoint: Sendable, Identifiable, Codable {
         value: Double,
         unit: String,
         sleepStage: SleepStage?,
-        sourceName: String?
+        sourceName: String?,
+        sourceBundleIdentifier: String? = nil
     ) {
         self.id = id
         self.sampleType = sampleType
@@ -28,6 +30,7 @@ public struct HealthDataPoint: Sendable, Identifiable, Codable {
         self.unit = unit
         self.sleepStage = sleepStage
         self.sourceName = sourceName
+        self.sourceBundleIdentifier = sourceBundleIdentifier
     }
 }
 
@@ -53,6 +56,10 @@ public struct HealthFetchResult: Sendable {
 public enum HealthKitServiceError: Error, Sendable {
     case healthDataNotAvailable
     case authorizationNotDetermined
+    case invalidHydrationAmount
+    case hydrationWriteUnavailable
+    case hydrationSampleNotOwned
+    case saveFailed(underlying: any Error)
     case queryFailed(underlying: any Error)
     case deleteFailed(underlying: any Error)
 }

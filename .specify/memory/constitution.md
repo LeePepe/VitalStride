@@ -86,9 +86,10 @@ AI provider chain：**Apple Intelligence Foundation Models 优先**（On-device,
 - iOS 全功能；macOS 复用 iOS 视图（SwiftUI 自适应）；watchOS 仅展示训练 + 健康概览。
 - 不为 watchOS 写独立 complication / 独立训练流程；不为 macOS 写 menubar / shortcut intent 等。
 - **例外（ADR-0010）**：watchOS 实时心率训练流程（Watch `HKWorkoutSession` + `WatchConnectivity` 把实时心率推给 iOS active-workout）已被显式 promote，属 ADR-0002 的 narrow 例外，可立项。此例外仅限该实时心率路径；其余 watchOS/macOS 专属 feature 仍冻结。
+- **例外（ADR-0025）**：watchOS 喝水秒记（Watch App 内单手液面水位杯 + 数码表冠滚轮秒记喝水与同端撤销，直接读写 Watch 本地 HealthKit `dietaryWater`，不引入跨设备 App Group/自建回传、不宣称即时同步或跨 bundle 删除）已被显式 promote，属 ADR-0002 的第二个 narrow 例外。Watch Complication 作为后续单独条件批准项，待第 4 个 Apple Developer Portal App ID / Provisioning Profile 就绪后再增设 watchOS WidgetKit extension。
 - 重启其它 watchOS/macOS 专属 feature 需新 ADR（推翻或再开 ADR-0002 例外）。
 
-参考：ADR-0002 (deferred watchOS / macOS feature work)、ADR-0010 (promote watchOS live heart-rate)。
+参考：ADR-0002 (deferred watchOS / macOS feature work)、ADR-0010 (promote watchOS live heart-rate)、ADR-0025 (promote watchOS hydration quick-log)。
 
 ---
 
@@ -304,7 +305,9 @@ TL 每次 pipeline 起手前必须检查：
   - MAJOR — 删除/反转原则；MINOR — 新增原则/新 Quality Bar；PATCH — 文字澄清不改语义
 - 与本宪法相关：AGENTS.md（agent 操作手册）、CONTEXT.md（数据架构细节）、`docs/adr/`（决策档案）、`scripts/hooks/`（强制规则机器实现）。
 
-**Version**: 3.2.0 | **Ratified**: 2026-06-25 | **Last Amended**: 2026-12-19
+**Version**: 3.3.0 | **Ratified**: 2026-06-25 | **Last Amended**: 2026-12-21
+
+> 3.3.0（MINOR，放松 §VII 约束）：watchOS 喝水秒记（单手液面水位杯 + 数码表冠滚轮秒记喝水与同端撤销，直接读写 Watch 本地 HealthKit `dietaryWater`，不引入跨设备 App Group 或自建回传）被显式 promote 为 ADR-0002 的第二个 narrow 例外；Watch Complication 列为后续单独条件批准项（待第 4 个 Portal App ID / Provisioning Profile 就绪后推进）。companion-first 与「promote 须 ADR」的门槛不变，§I 隐私红线全额适用（[ADR-0025](../../docs/adr/0025-promote-watchos-hydration-quick-log.md)）。
 
 > 3.2.0（MINOR，public-repo AI review trigger policy）：因 GitHub 默认限制公开仓 `pull_request_target` 且 Owner 决定不放宽公开仓 Actions policy，修订 [ADR-0020](../../docs/adr/0020-codex-required-kimi-advisory.md)，将 `codex-review-target.yml` 与 `kimi-review.yml` 切换为 `pull_request` 触发器，同时保留同仓 fork guard（`head.repo.full_name == github.repository`）、`base.sha` checkout 及 `.github/workflows/**` 审查约束。
 
