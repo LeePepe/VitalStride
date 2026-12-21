@@ -71,7 +71,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .overview: MacHolisticOverview()
         case .sleep: NavigationStack { SleepDetailView() }
         case .heart: NavigationStack { HeartDetailView() }
-        case .workout: MacWorkoutPlaceholder()
+        case .workout: NavigationStack { TrainingPerformanceDetailView() }
         case .data: DataView()
         case .ai: AIView()
         case .settings: MacSettingsPlaceholder()
@@ -83,10 +83,12 @@ private struct MacHolisticOverview: View {
     @Environment(\.healthDataCache) private var healthDataCache
     @Environment(\.healthKitService) private var healthKitService
     @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
     @State private var holisticState = HolisticDashboardState()
     @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+    @State private var trainingOverviewState = TrainingAnalyticsState(selectedWindow: .fourWeeks, isOverviewMode: true)
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
     @Query private var recentWorkouts: [Workout]
@@ -110,6 +112,7 @@ private struct MacHolisticOverview: View {
         NavigationStack {
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.md) {
+                    TrainingOverviewCard(state: trainingOverviewState, onRetry: retryTrainingLoad)
                     SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepLoad)
                     HeartOverviewCard(state: heartOverviewState, onRetry: retryHeartLoad)
                     HolisticDashboardSection(state: holisticState, onRetry: retryLoad)
@@ -128,9 +131,18 @@ private struct MacHolisticOverview: View {
                             newEpoch: revocationCoordinator?.revocationEpoch,
                             persistencePurgeSucceeded: persistencePurgeSucceeded
                         )
+                        trainingOverviewState.handleHealthKitRevocation(
+                            newEpoch: revocationCoordinator?.revocationEpoch
+                        )
                         holisticState.markEmpty()
                     }
                 }
+                await trainingOverviewState.load(
+                    container: modelContext.container,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator,
+                    window: .fourWeeks
+                )
                 await sleepOverviewState.load(
                     cache: healthDataCache,
                     service: healthKitService,
@@ -147,6 +159,12 @@ private struct MacHolisticOverview: View {
             }
             .task(id: authCheckRevision) {
                 guard authCheckRevision > 0 else { return }
+                await trainingOverviewState.load(
+                    container: modelContext.container,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator,
+                    window: .fourWeeks
+                )
                 await sleepOverviewState.revalidateOnForeground(
                     cache: healthDataCache,
                     service: healthKitService,
@@ -169,6 +187,7 @@ private struct MacHolisticOverview: View {
             .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
                 sleepOverviewState.resetForAuthorizationRevoked()
                 heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                 authCheckRevision &+= 1
             }
             .onDisappear {
@@ -206,6 +225,17 @@ private struct MacHolisticOverview: View {
                 coordinator: revocationCoordinator,
                 window: .sevenDays,
                 forceRefresh: true
+            )
+        }
+    }
+
+    private func retryTrainingLoad() {
+        Task {
+            await trainingOverviewState.load(
+                container: modelContext.container,
+                service: healthKitService,
+                coordinator: revocationCoordinator,
+                window: .fourWeeks
             )
         }
     }

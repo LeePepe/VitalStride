@@ -19,6 +19,7 @@ struct OverviewView: View {
     @State private var holisticState = HolisticDashboardState()
     @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+    @State private var trainingOverviewState = TrainingAnalyticsState(selectedWindow: .fourWeeks, isOverviewMode: true)
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
     @Environment(\.scenePhase) private var scenePhase
@@ -55,9 +56,10 @@ struct OverviewView: View {
                         ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 60)
                     } else if !snapshotState.isAuthorized, !hasWorkoutData {
+                        TrainingOverviewCard(state: trainingOverviewState, onRetry: retryTrainingOverview)
                         OverviewEmptyState()
-                        MuscleGroupFrequencyCard(counts: dynamicState.recentMuscleGroupCounts)
                     } else {
+                        TrainingOverviewCard(state: trainingOverviewState, onRetry: retryTrainingOverview)
                         if snapshotState.isAuthorized {
                             SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepOverview)
                             HeartOverviewCard(state: heartOverviewState, onRetry: retryHeartOverview)
@@ -92,6 +94,13 @@ struct OverviewView: View {
                     }
                     sleepOverviewState.resetForAuthorizationRevoked()
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                    trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+                    await trainingOverviewState.load(
+                        container: modelContext.container,
+                        service: nil,
+                        coordinator: revocationCoordinator,
+                        window: .fourWeeks
+                    )
                     holisticState.markEmpty()
                     return
                 } else {
@@ -118,6 +127,12 @@ struct OverviewView: View {
                                 coordinator: revocationCoordinator,
                                 window: .sevenDays,
                                 forceRefresh: true
+                            )
+                            await trainingOverviewState.load(
+                                container: modelContext.container,
+                                service: healthKitService,
+                                coordinator: revocationCoordinator,
+                                window: .fourWeeks
                             )
                         },
                         loadInstinctSnapshot: {
@@ -158,6 +173,9 @@ struct OverviewView: View {
                             newEpoch: revocationCoordinator?.revocationEpoch,
                             persistencePurgeSucceeded: persistencePurgeSucceeded
                         )
+                        trainingOverviewState.handleHealthKitRevocation(
+                            newEpoch: revocationCoordinator?.revocationEpoch
+                        )
                         holisticState.markEmpty()
                     }
                 }
@@ -168,6 +186,7 @@ struct OverviewView: View {
                         dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                     }
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                    trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                 }
                 heartOverviewState.onSilentRevocationPurged = {
@@ -177,9 +196,16 @@ struct OverviewView: View {
                         dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                     }
                     sleepOverviewState.resetForAuthorizationRevoked()
+                    trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                 }
                 let isForegroundRevalidation = authCheckRevision > 0
+                await trainingOverviewState.load(
+                    container: modelContext.container,
+                    service: nil,
+                    coordinator: revocationCoordinator,
+                    window: .fourWeeks
+                )
                 await snapshotState.load(
                     cache: healthDataCache,
                     service: healthKitService,
@@ -197,6 +223,7 @@ struct OverviewView: View {
                     }
                     sleepOverviewState.resetForAuthorizationRevoked()
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                    trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                     return
                 } else {
@@ -223,6 +250,12 @@ struct OverviewView: View {
                                     coordinator: revocationCoordinator,
                                     window: .sevenDays
                                 )
+                                await trainingOverviewState.load(
+                                    container: modelContext.container,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator,
+                                    window: .fourWeeks
+                                )
                             } else {
                                 await sleepOverviewState.load(
                                     cache: healthDataCache,
@@ -235,6 +268,12 @@ struct OverviewView: View {
                                     service: healthKitService,
                                     coordinator: revocationCoordinator,
                                     window: .sevenDays
+                                )
+                                await trainingOverviewState.load(
+                                    container: modelContext.container,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator,
+                                    window: .fourWeeks
                                 )
                             }
                         },
@@ -260,11 +299,22 @@ struct OverviewView: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
+                trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                 authCheckRevision &+= 1
             }
             .onChange(of: scenePhase) { _, newPhase in
                 if newPhase == .active {
                     authCheckRevision &+= 1
+                }
+            }
+            .onChange(of: recentWorkouts.count) { _, _ in
+                Task {
+                    await trainingOverviewState.load(
+                        container: modelContext.container,
+                        service: snapshotState.isAuthorized ? healthKitService : nil,
+                        coordinator: revocationCoordinator,
+                        window: .fourWeeks
+                    )
                 }
             }
             .onDisappear {
@@ -330,6 +380,18 @@ struct OverviewView: View {
                 coordinator: revocationCoordinator,
                 window: .sevenDays,
                 forceRefresh: true
+            )
+        }
+    }
+
+    private func retryTrainingOverview() {
+        guard !trainingOverviewState.isRefreshing else { return }
+        Task {
+            await trainingOverviewState.load(
+                container: modelContext.container,
+                service: snapshotState.isAuthorized ? healthKitService : nil,
+                coordinator: revocationCoordinator,
+                window: .fourWeeks
             )
         }
     }
@@ -467,7 +529,6 @@ struct OverviewView: View {
                 )
             }
             AdaptiveCardGrid(insights: insights)
-            MuscleGroupFrequencyCard(counts: dynamicState.recentMuscleGroupCounts)
             if let lastUpdated {
                 LastUpdatedLabel(date: lastUpdated)
             }
@@ -482,7 +543,6 @@ struct OverviewView: View {
                 hasWorkoutData: hasWorkoutData,
                 workouts: recentWorkouts
             )
-            MuscleGroupFrequencyCard(counts: dynamicState.recentMuscleGroupCounts)
         }
     }
 }
