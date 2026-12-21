@@ -89,48 +89,32 @@ public struct TrainingLoadCalculator: Sendable {
             )
         }
 
-        // Group daily load by startOfDay for O(N + D) iteration including rest days (load = 0).
-        var dailyTRIMPByDay: [Date: Double] = [:]
-        var dailyTSSByDay: [Date: Double] = [:]
-        for event in events {
-            let bucket = calendar.startOfDay(for: event.date)
-            switch event.kind {
-            case .trimp:
-                dailyTRIMPByDay[bucket, default: 0] += event.load
-            case .tss:
-                dailyTSSByDay[bucket, default: 0] += event.load
-            }
-        }
-
-        var atl = 0.0
-        var ctl = 0.0
         var totalTRIMP = 0.0
         var totalTSS = 0.0
-        var trajectory: [TrainingLoadDailyPoint] = []
-
-        var day = firstDay
-        while day <= lastDay {
-            let dayTRIMP = dailyTRIMPByDay[day, default: 0]
-            let dayTSS = dailyTSSByDay[day, default: 0]
-            let dailyLoad = dayTRIMP + dayTSS
-            atl = ewma(previous: atl, load: dailyLoad, period: 7)
-            ctl = ewma(previous: ctl, load: dailyLoad, period: 42)
-            totalTRIMP += dayTRIMP
-            totalTSS += dayTSS
-            trajectory.append(
-                TrainingLoadDailyPoint(
-                    date: day,
-                    dailyLoad: dailyLoad,
-                    acuteTrainingLoad: atl,
-                    chronicTrainingLoad: ctl,
-                    trainingStressBalance: ctl - atl
-                )
-            )
-            guard let nextDay = calendar.date(byAdding: .day, value: 1, to: day), nextDay > day else { break }
-            day = nextDay
+        var dailyLoadInputs: [DailyLoadInput] = []
+        dailyLoadInputs.reserveCapacity(events.count)
+        for event in events {
+            let bucket = calendar.startOfDay(for: event.date)
+            guard bucket >= firstDay && bucket <= lastDay else { continue }
+            switch event.kind {
+            case .trimp:
+                totalTRIMP += event.load
+            case .tss:
+                totalTSS += event.load
+            }
+            dailyLoadInputs.append(DailyLoadInput(date: event.date, load: event.load))
         }
 
-        let tsb = ctl - atl
+        let trajectory = buildDailyLoadTrajectory(
+            events: dailyLoadInputs,
+            from: firstDay,
+            through: lastDay,
+            calendar: calendar
+        )
+        let latestPoint = trajectory.last
+        let atl = latestPoint?.acuteTrainingLoad ?? 0
+        let ctl = latestPoint?.chronicTrainingLoad ?? 0
+        let tsb = latestPoint?.trainingStressBalance ?? (ctl - atl)
         let acwr: Double? = ctl > 0.001 ? atl / ctl : nil
 
         let point7dAgo = point(in: trajectory, daysBefore: 7, referenceDay: lastDay, calendar: calendar)
@@ -200,57 +184,164 @@ public struct TrainingLoadCalculator: Sendable {
         return min(baseSessionTSS * densityMultiplier, 200.0)
     }
 
-    // MARK: - Private Helpers
+    // MARK: - Internal Shared Helpers
 
-    private func deduplicate(
+    struct DeduplicationWorkoutWindow: Sendable {
+        let id: UUID
+        let activityType: WorkoutActivityType
+        let startDate: Date
+        let endDate: Date
+    }
+
+    struct DeduplicationStrengthWindow: Sendable {
+        let startDate: Date
+        let endDate: Date
+        let healthKitUUID: String?
+    }
+
+    struct DailyLoadInput: Sendable {
+        let date: Date
+        let load: Double
+    }
+
+    func deduplicate(
         healthWorkouts: [HealthWorkoutRecord],
         againstStrengthWorkouts strengthWorkouts: [StrengthWorkoutSummaryInput]
     ) -> (kept: [HealthWorkoutRecord], deduplicatedCount: Int) {
         guard !strengthWorkouts.isEmpty else { return (healthWorkouts, 0) }
+        let hkWindows = healthWorkouts.map { record in
+            let resolvedEnd = record.endDate > record.startDate
+                ? record.endDate
+                : record.startDate.addingTimeInterval(max(0, record.duration))
+            return DeduplicationWorkoutWindow(
+                id: record.id,
+                activityType: record.activityType,
+                startDate: record.startDate,
+                endDate: resolvedEnd
+            )
+        }
+        let strengthWindows = strengthWorkouts.map {
+            DeduplicationStrengthWindow(
+                startDate: $0.startDate,
+                endDate: $0.endDate,
+                healthKitUUID: $0.healthKitUUID
+            )
+        }
+        let result = deduplicateIndices(
+            healthWorkouts: hkWindows,
+            againstStrengthWorkouts: strengthWindows
+        )
+        let kept = result.keptIndices.map { healthWorkouts[$0] }
+        return (kept, result.deduplicatedCount)
+    }
+
+    func deduplicateIndices(
+        healthWorkouts: [DeduplicationWorkoutWindow],
+        againstStrengthWorkouts strengthWorkouts: [DeduplicationStrengthWindow]
+    ) -> (keptIndices: [Int], deduplicatedCount: Int) {
+        guard !strengthWorkouts.isEmpty else {
+            return (Array(healthWorkouts.indices), 0)
+        }
 
         let mirroredUUIDs = Set(
-            strengthWorkouts.compactMap { $0.healthKitUUID?.lowercased() }
+            strengthWorkouts.compactMap { $0.healthKitUUID?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+                .filter { !$0.isEmpty }
         )
-        let unlinkedStrength = strengthWorkouts.filter { $0.healthKitUUID == nil }
+        let unlinkedStrength = strengthWorkouts.filter {
+            let trimmed = $0.healthKitUUID?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty
+        }
         let strengthCompatibleTypes: Set<WorkoutActivityType> = [
             .traditionalStrengthTraining,
             .functionalStrengthTraining,
             .other
         ]
 
-        var kept: [HealthWorkoutRecord] = []
+        var keptIndices: [Int] = []
         var deduplicatedCount = 0
 
-        for hk in healthWorkouts {
-            if mirroredUUIDs.contains(hk.id.uuidString.lowercased()) {
+        for (index, healthWorkout) in healthWorkouts.enumerated() {
+            if mirroredUUIDs.contains(healthWorkout.id.uuidString.lowercased()) {
                 deduplicatedCount += 1
                 continue
             }
 
-            if strengthCompatibleTypes.contains(hk.activityType),
-               unlinkedStrength.contains(where: { isMirroredWindowOverlap(hk: hk, strength: $0) }) {
+            if strengthCompatibleTypes.contains(healthWorkout.activityType),
+               unlinkedStrength.contains(where: {
+                   isWindowOverlap(
+                       hkStart: healthWorkout.startDate,
+                       hkEnd: healthWorkout.endDate,
+                       strengthStart: $0.startDate,
+                       strengthEnd: $0.endDate
+                   )
+               }) {
                 deduplicatedCount += 1
                 continue
             }
 
-            kept.append(hk)
+            keptIndices.append(index)
         }
 
-        return (kept, deduplicatedCount)
+        return (keptIndices, deduplicatedCount)
     }
 
-    private func isMirroredWindowOverlap(hk: HealthWorkoutRecord, strength: StrengthWorkoutSummaryInput) -> Bool {
-        let hkEnd = hk.endDate > hk.startDate ? hk.endDate : hk.startDate.addingTimeInterval(max(0, hk.duration))
-        let overlapStart = max(hk.startDate, strength.startDate)
-        let overlapEnd = min(hkEnd, strength.endDate)
+    func buildDailyLoadTrajectory(
+        events: [DailyLoadInput],
+        from firstDay: Date,
+        through lastDay: Date,
+        calendar: Calendar
+    ) -> [TrainingLoadDailyPoint] {
+        guard firstDay <= lastDay else { return [] }
+
+        var dailyLoadByDay: [Date: Double] = [:]
+        for event in events where event.load.isFinite && event.load > 0 {
+            let bucket = calendar.startOfDay(for: event.date)
+            dailyLoadByDay[bucket, default: 0] += event.load
+        }
+
+        var atl = 0.0
+        var ctl = 0.0
+        var trajectory: [TrainingLoadDailyPoint] = []
+
+        var day = firstDay
+        while day <= lastDay {
+            let dailyLoad = dailyLoadByDay[day, default: 0]
+            atl = ewma(previous: atl, load: dailyLoad, period: 7)
+            ctl = ewma(previous: ctl, load: dailyLoad, period: 42)
+            trajectory.append(
+                TrainingLoadDailyPoint(
+                    date: day,
+                    dailyLoad: dailyLoad,
+                    acuteTrainingLoad: atl,
+                    chronicTrainingLoad: ctl,
+                    trainingStressBalance: ctl - atl
+                )
+            )
+            guard let nextDay = calendar.date(byAdding: .day, value: 1, to: day), nextDay > day else { break }
+            day = nextDay
+        }
+
+        return trajectory
+    }
+
+    // MARK: - Private Helpers
+
+    private func isWindowOverlap(
+        hkStart: Date,
+        hkEnd: Date,
+        strengthStart: Date,
+        strengthEnd: Date
+    ) -> Bool {
+        let overlapStart = max(hkStart, strengthStart)
+        let overlapEnd = min(hkEnd, strengthEnd)
         let overlap = overlapEnd.timeIntervalSince(overlapStart)
         guard overlap > 0 else { return false }
 
-        let hkDuration = max(1, hkEnd.timeIntervalSince(hk.startDate))
-        let strengthDuration = max(1, strength.endDate.timeIntervalSince(strength.startDate))
+        let hkDuration = max(1, hkEnd.timeIntervalSince(hkStart))
+        let strengthDuration = max(1, strengthEnd.timeIntervalSince(strengthStart))
         let minDuration = min(hkDuration, strengthDuration)
         let overlapRatio = overlap / minDuration
-        let startDelta = abs(hk.startDate.timeIntervalSince(strength.startDate))
+        let startDelta = abs(hkStart.timeIntervalSince(strengthStart))
         return overlapRatio >= 0.5 || (startDelta <= 300 && overlapRatio >= 0.25)
     }
 
