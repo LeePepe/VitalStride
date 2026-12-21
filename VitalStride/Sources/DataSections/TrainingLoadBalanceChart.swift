@@ -129,7 +129,7 @@ struct TrainingLoadBalanceChart: View {
                 .font(TypeScale.meta)
                 .foregroundStyle(theme.neutrals.text2)
 
-                if summary.totalDurationEstimateLoad > 0 {
+                if summary.hasDurationEstimatedHealthKitLoad || summary.totalDurationEstimateLoad > 0 {
                     Text(
                         String(
                             localized: "training_load_duration_estimate_note",

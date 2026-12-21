@@ -540,10 +540,46 @@ struct TrainingPerformanceAnalyticsCalculatorTests {
         #expect(snapshot.hasHealthKitContribution == false)
         #expect(snapshot.loadSummary.totalBanisterTRIMP == 0)
         #expect(snapshot.loadSummary.totalDurationEstimateLoad == 0)
+        #expect(snapshot.loadSummary.hasDurationEstimatedHealthKitLoad == false)
         #expect(snapshot.loadSummary.totalStrengthSessionRPE > 0)
         #expect(snapshot.totalWindowWorkouts == 2)
         #expect(snapshot.totalWindowWorkingSets == 8)
         #expect(snapshot.currentWeekVolumeKg == 95.0 * 6.0 * 4.0)
         #expect(snapshot.previousWeekVolumeKg == 90.0 * 6.0 * 4.0)
+    }
+
+    @Test("Duration-estimated HealthKit workout occurring only in the 126-day EWMA warmup still sets hasDurationEstimatedHealthKitLoad")
+    func warmupOnlyDurationEstimateSetsDisclosureFlag() throws {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 6, day: 15, hour: 18, calendar: calendar)
+        // 4W window covers ~28 days; place a duration-estimated HK workout 60 days prior (inside 126d warmup, outside 4W display window).
+        let warmupWorkoutStart = try addDays(-60, to: makeDate(year: 2026, month: 6, day: 15, hour: 8, calendar: calendar), calendar: calendar)
+        let warmupRun = HealthKitWorkoutLoadInput(
+            id: UUID(),
+            activityType: .running,
+            startDate: warmupWorkoutStart,
+            endDate: warmupWorkoutStart.addingTimeInterval(3600),
+            duration: 3600,
+            averageHeartRate: nil,
+            hasVerifiedHeartRateCoverage: false
+        )
+        let recentStrength = makeSimpleStrengthWorkout(
+            startDate: makeDate(year: 2026, month: 6, day: 14, hour: 9, calendar: calendar),
+            weightKg: 80,
+            reps: 8,
+            setCount: 3
+        )
+
+        let snapshot = calculator.analyze(
+            strengthWorkouts: [recentStrength],
+            healthWorkouts: [warmupRun],
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        #expect(snapshot.hasHealthKitContribution == true)
+        #expect(snapshot.loadSummary.totalDurationEstimateLoad == 0)
+        #expect(snapshot.loadSummary.hasDurationEstimatedHealthKitLoad == true)
     }
 }

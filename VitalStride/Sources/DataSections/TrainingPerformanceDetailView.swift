@@ -12,6 +12,7 @@ struct TrainingPerformanceDetailView: View {
 
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
     @Environment(\.modelContext) private var modelContext
+    @Environment(\.healthDataCache) private var healthDataCache
     @Environment(\.healthKitService) private var healthKitService
     @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @Environment(\.scenePhase) private var scenePhase
@@ -387,6 +388,7 @@ struct TrainingPerformanceDetailView: View {
         await state.load(
             container: modelContext.container,
             service: healthKitService,
+            cache: healthDataCache,
             coordinator: revocationCoordinator,
             window: state.selectedWindow
         )

@@ -1,4 +1,5 @@
 import Foundation
+import HealthKit
 import HealthKitService
 import SwiftData
 import Testing
@@ -626,5 +627,120 @@ struct TrainingAnalyticsStateTests {
         set.rpe = 8
         let tokenAfterRPEEdit = OverviewView.workoutRevisionToken(for: [workout])
         #expect(tokenAfterSetTypeEdit != tokenAfterRPEEdit)
+    }
+
+    @Test("Production load triggers HealthRevocationCoordinator global purge and notifies external handlers on comparable HealthKit workout disappearance")
+    func productionLoadTriggersGlobalPurgeOnComparableWorkoutDisappearance() async throws {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 6, day: 18, hour: 18, calendar: calendar)
+        let container = try makeInMemoryContainer()
+        let context = ModelContext(container)
+
+        let exercise = Exercise(
+            nameEn: "Bench Press",
+            nameZh: "卧推",
+            muscleGroup: .chest,
+            equipment: .barbell,
+            presetId: "preset_bench_prod"
+        )
+        context.insert(exercise)
+        let localStart = makeDate(year: 2026, month: 6, day: 16, hour: 9, calendar: calendar)
+        let localWorkout = Workout(
+            type: .strength,
+            startDate: localStart,
+            endDate: localStart.addingTimeInterval(3600),
+            source: .recorded
+        )
+        localWorkout.exercises = [
+            WorkoutExercise(
+                order: 0,
+                exercise: exercise,
+                sets: [
+                    ExerciseSet(order: 0, weight: 80, reps: 10, setType: .working, isCompleted: true)
+                ]
+            )
+        ]
+        context.insert(localWorkout)
+        try context.save()
+
+        let hkRunStart = makeDate(year: 2026, month: 6, day: 17, hour: 7, calendar: calendar)
+        let hkRun = HKWorkout(
+            activityType: .running,
+            start: hkRunStart,
+            end: hkRunStart.addingTimeInterval(2400)
+        )
+        let mockStore = MockHealthStore()
+        mockStore.queryResults[HKWorkoutType.workoutType()] = AnchoredQueryResult(
+            samples: [hkRun],
+            deletedObjectUUIDs: [],
+            newAnchor: nil
+        )
+        let service = HealthKitService(
+            healthStore: mockStore,
+            deviceIdentifier: "test-training-comparable-\(UUID().uuidString)"
+        )
+        let suiteName = "TrainingComparablePurgeTests.\(UUID().uuidString)"
+        let cache = HealthDataCache(
+            dataProvider: service,
+            workoutProvider: service,
+            stateDefaults: UserDefaults(suiteName: suiteName),
+            stateKeyPrefix: "training-comparable"
+        )
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = TrainingAnalyticsState(selectedWindow: .fourWeeks)
+
+        var externalWillPurgeEpochs: [UInt64] = []
+        var externalDidPurgeCount = 0
+        let willToken = coordinator.registerWillPurgeHandler { epoch in
+            externalWillPurgeEpochs.append(epoch)
+            state.handleHealthKitRevocation(newEpoch: epoch)
+        }
+        let didToken = coordinator.registerHandler { _ in
+            externalDidPurgeCount += 1
+        }
+        defer {
+            coordinator.unregisterHandler(willToken)
+            coordinator.unregisterHandler(didToken)
+        }
+
+        // 1. Initial production load observes HK workout and blends
+        await state.load(
+            container: container,
+            service: service,
+            cache: cache,
+            coordinator: coordinator,
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.isHealthKitBlended == true)
+        #expect(state.snapshot?.hasHealthKitContribution == true)
+        #expect(state.lastObservedHealthWorkoutDayStart != nil)
+        #expect(coordinator.revocationEpoch == 0)
+
+        // 2. Silent revocation: HK workout query now returns empty on the comparable window
+        mockStore.queryResults[HKWorkoutType.workoutType()] = AnchoredQueryResult(
+            samples: [],
+            deletedObjectUUIDs: [],
+            newAnchor: nil
+        )
+        await state.load(
+            container: container,
+            service: service,
+            cache: cache,
+            coordinator: coordinator,
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        // Global revocation purge must have fired, notifying external handlers (e.g., macOS HolisticDashboard)
+        // while TrainingAnalyticsState stays on intact local strength metrics.
+        #expect(coordinator.revocationEpoch == 1)
+        #expect(externalWillPurgeEpochs == [1])
+        #expect(externalDidPurgeCount == 1)
+        #expect(state.isHealthKitBlended == false)
+        #expect(state.snapshot?.hasHealthKitContribution == false)
+        #expect(state.snapshot?.currentWeekVolumeKg == 800.0)
     }
 }

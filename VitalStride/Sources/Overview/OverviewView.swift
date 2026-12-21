@@ -99,6 +99,7 @@ struct OverviewView: View {
                     await trainingOverviewState.load(
                         container: modelContext.container,
                         service: nil,
+                        cache: healthDataCache,
                         coordinator: revocationCoordinator,
                         window: .fourWeeks
                     )
@@ -132,6 +133,7 @@ struct OverviewView: View {
                             await trainingOverviewState.load(
                                 container: modelContext.container,
                                 service: healthKitService,
+                                cache: healthDataCache,
                                 coordinator: revocationCoordinator,
                                 window: .fourWeeks
                             )
@@ -209,6 +211,7 @@ struct OverviewView: View {
                 await trainingOverviewState.load(
                     container: modelContext.container,
                     service: nil,
+                    cache: healthDataCache,
                     coordinator: revocationCoordinator,
                     window: .fourWeeks
                 )
@@ -259,6 +262,7 @@ struct OverviewView: View {
                                 await trainingOverviewState.load(
                                     container: modelContext.container,
                                     service: healthKitService,
+                                    cache: healthDataCache,
                                     coordinator: revocationCoordinator,
                                     window: .fourWeeks
                                 )
@@ -278,6 +282,7 @@ struct OverviewView: View {
                                 await trainingOverviewState.load(
                                     container: modelContext.container,
                                     service: healthKitService,
+                                    cache: healthDataCache,
                                     coordinator: revocationCoordinator,
                                     window: .fourWeeks
                                 )
@@ -318,6 +323,7 @@ struct OverviewView: View {
                     await trainingOverviewState.load(
                         container: modelContext.container,
                         service: snapshotState.isAuthorized ? healthKitService : nil,
+                        cache: healthDataCache,
                         coordinator: revocationCoordinator,
                         window: .fourWeeks
                     )
@@ -447,6 +453,7 @@ struct OverviewView: View {
             await trainingOverviewState.load(
                 container: modelContext.container,
                 service: snapshotState.isAuthorized ? healthKitService : nil,
+                cache: healthDataCache,
                 coordinator: revocationCoordinator,
                 window: .fourWeeks
             )

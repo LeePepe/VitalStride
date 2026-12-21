@@ -221,6 +221,7 @@ final class TrainingAnalyticsState {
     func load(
         container: ModelContainer,
         service: HealthKitService?,
+        cache: HealthDataCache? = nil,
         coordinator: HealthRevocationCoordinator?,
         window: TrainingAnalyticsWindow? = nil,
         asOf: Date = Date(),
@@ -249,11 +250,24 @@ final class TrainingAnalyticsState {
         } else {
             healthFetcher = nil
         }
+        let onDisappearance: (@MainActor () async -> Void)?
+        if let coordinator, let cache {
+            onDisappearance = {
+                _ = await coordinator.triggerRevocation(
+                    cache: cache,
+                    service: service,
+                    reason: "training_comparable_workout_disappearance"
+                )
+            }
+        } else {
+            onDisappearance = nil
+        }
         await loadWithFetchers(
             localFetcher: localFetcher,
             healthFetcher: healthFetcher,
             coordinatorEpoch: { coordinator?.revocationEpoch ?? 0 },
             isPurgeInFlight: { coordinator?.isPurgeInFlight ?? false },
+            onComparableWorkoutDisappearance: onDisappearance,
             window: window,
             asOf: asOf,
             calendar: calendar
@@ -265,7 +279,7 @@ final class TrainingAnalyticsState {
         healthFetcher: HealthWorkoutFetcher?,
         coordinatorEpoch: () -> UInt64 = { 0 },
         isPurgeInFlight: () -> Bool = { false },
-        onComparableWorkoutDisappearance: (@MainActor () -> Void)? = nil,
+        onComparableWorkoutDisappearance: (@MainActor () async -> Void)? = nil,
         window: TrainingAnalyticsWindow? = nil,
         asOf: Date = Date(),
         calendar: Calendar = .current
@@ -381,7 +395,7 @@ final class TrainingAnalyticsState {
                 if fetchInterval.start <= observedStart && fetchInterval.end >= requiredEnd {
                     lastObservedHealthWorkoutDayStart = nil
                     logger.info("training_hk_comparable_workout_disappearance")
-                    onComparableWorkoutDisappearance?()
+                    await onComparableWorkoutDisappearance?()
                 }
             }
             isRefreshing = false

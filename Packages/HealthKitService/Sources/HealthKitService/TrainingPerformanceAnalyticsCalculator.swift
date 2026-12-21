@@ -358,6 +358,7 @@ public struct TrainingLoadAnalyticsSummary: Sendable, Equatable {
     public let totalBanisterTRIMP: Double
     public let totalStrengthSessionRPE: Double
     public let totalDurationEstimateLoad: Double
+    public let hasDurationEstimatedHealthKitLoad: Bool
     public let deduplicatedHealthWorkoutCount: Int
     public let dailyTrajectory: [TrainingLoadDailyAnalyticsPoint]
 
@@ -375,6 +376,7 @@ public struct TrainingLoadAnalyticsSummary: Sendable, Equatable {
         totalBanisterTRIMP: Double,
         totalStrengthSessionRPE: Double,
         totalDurationEstimateLoad: Double,
+        hasDurationEstimatedHealthKitLoad: Bool = false,
         deduplicatedHealthWorkoutCount: Int,
         dailyTrajectory: [TrainingLoadDailyAnalyticsPoint]
     ) {
@@ -391,6 +393,7 @@ public struct TrainingLoadAnalyticsSummary: Sendable, Equatable {
         self.totalBanisterTRIMP = totalBanisterTRIMP
         self.totalStrengthSessionRPE = totalStrengthSessionRPE
         self.totalDurationEstimateLoad = totalDurationEstimateLoad
+        self.hasDurationEstimatedHealthKitLoad = hasDurationEstimatedHealthKitLoad
         self.deduplicatedHealthWorkoutCount = deduplicatedHealthWorkoutCount
         self.dailyTrajectory = dailyTrajectory
     }
@@ -880,6 +883,7 @@ public struct TrainingPerformanceAnalyticsCalculator: Sendable {
                 totalBanisterTRIMP: 0,
                 totalStrengthSessionRPE: 0,
                 totalDurationEstimateLoad: 0,
+                hasDurationEstimatedHealthKitLoad: false,
                 deduplicatedHealthWorkoutCount: deduplicatedHealthWorkoutCount,
                 dailyTrajectory: []
             )
@@ -964,6 +968,9 @@ public struct TrainingPerformanceAnalyticsCalculator: Sendable {
         let totalBanisterTRIMP = windowTrajectory.reduce(0) { $0 + $1.banisterTRIMPLoad }
         let totalStrengthSessionRPE = windowTrajectory.reduce(0) { $0 + $1.strengthSessionRPELoad }
         let totalDurationEstimateLoad = windowTrajectory.reduce(0) { $0 + $1.durationEstimateLoad }
+        let hasDurationEstimatedHealthKitLoad = simulationEvents.contains { event in
+            event.fromHealthKit && event.sourceKind == .durationEstimate
+        }
 
         let summary = TrainingLoadAnalyticsSummary(
             acuteTrainingLoad: atl,
@@ -978,6 +985,7 @@ public struct TrainingPerformanceAnalyticsCalculator: Sendable {
             totalBanisterTRIMP: totalBanisterTRIMP,
             totalStrengthSessionRPE: totalStrengthSessionRPE,
             totalDurationEstimateLoad: totalDurationEstimateLoad,
+            hasDurationEstimatedHealthKitLoad: hasDurationEstimatedHealthKitLoad,
             deduplicatedHealthWorkoutCount: deduplicatedHealthWorkoutCount,
             dailyTrajectory: windowTrajectory
         )

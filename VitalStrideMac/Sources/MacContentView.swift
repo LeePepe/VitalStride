@@ -152,6 +152,7 @@ private struct MacHolisticOverview: View {
                 await trainingOverviewState.load(
                     container: modelContext.container,
                     service: healthKitService,
+                    cache: healthDataCache,
                     coordinator: revocationCoordinator,
                     window: .fourWeeks
                 )
@@ -174,6 +175,7 @@ private struct MacHolisticOverview: View {
                 await trainingOverviewState.load(
                     container: modelContext.container,
                     service: healthKitService,
+                    cache: healthDataCache,
                     coordinator: revocationCoordinator,
                     window: .fourWeeks
                 )
@@ -250,6 +252,7 @@ private struct MacHolisticOverview: View {
             await trainingOverviewState.load(
                 container: modelContext.container,
                 service: healthKitService,
+                cache: healthDataCache,
                 coordinator: revocationCoordinator,
                 window: .fourWeeks
             )
