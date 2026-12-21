@@ -770,4 +770,65 @@ struct HydrationAnalyticsStateTests {
         #expect(state.summary.todayTotalMilliliters == 0)
         #expect(state.summary.todayEntries.isEmpty)
     }
+
+    @Test("Widget FIFO queue preserves commands while purge is in flight and drains once isPurgeInFlight becomes false")
+    func widgetQueuePreservedDuringPurgeAndDrainsAfterFallingEdge() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        HydrationQuickLogBridge.shared.clearPendingCommands()
+        defer { HydrationQuickLogBridge.shared.clearPendingCommands() }
+
+        let store = MockHydrationHealthStore(authStatus: .sharingAuthorized)
+        let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-purge-queue")
+        let cache = HealthDataCache(dataProvider: StubWaterDataProvider(points: []))
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HydrationAnalyticsState(
+            preferencesDefaults: defaults,
+            currentBundleIdentifier: "com.leepepe.vitalstride"
+        )
+
+        let queuedCommand = HydrationQuickLogCommand(milliliters: 300, commandID: UUID())
+        var sawPurgeInFlightDuringDidPurge = false
+        var queueCountDuringPurge = 0
+
+        let willToken = coordinator.registerWillPurgeHandler { _ in
+            HydrationQuickLogBridge.shared.enqueue(queuedCommand)
+        }
+        let didToken = coordinator.registerHandler { _ in
+            sawPurgeInFlightDuringDidPurge = coordinator.isPurgeInFlight
+            if !coordinator.isPurgeInFlight {
+                _ = HydrationQuickLogBridge.shared.dequeueNextCommand()
+            }
+            queueCountDuringPurge = HydrationQuickLogBridge.shared.pendingCommands.count
+        }
+        defer {
+            coordinator.unregisterHandler(willToken)
+            coordinator.unregisterHandler(didToken)
+        }
+
+        _ = await coordinator.triggerRevocation(
+            cache: cache,
+            service: service,
+            reason: "unit_test_purge_queue_preservation"
+        )
+
+        #expect(sawPurgeInFlightDuringDidPurge == true)
+        #expect(queueCountDuringPurge == 1)
+        #expect(coordinator.isPurgeInFlight == false)
+        #expect(HydrationQuickLogBridge.shared.pendingCommands == [queuedCommand])
+
+        let dequeued = HydrationQuickLogBridge.shared.dequeueNextCommand()
+        #expect(dequeued == queuedCommand)
+        if let dequeued {
+            let feedback = await state.handleTrustedQuickLog(
+                dequeued,
+                cache: cache,
+                service: service,
+                coordinator: coordinator
+            )
+            #expect(feedback == .logged(milliliters: 300))
+            #expect(store.savedSamples.count == 1)
+        }
+    }
 }

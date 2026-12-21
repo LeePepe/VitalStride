@@ -52,9 +52,6 @@ struct ContentView: View {
     @State private var pendingStartSheetSource: WorkoutStartSource?
     @State private var hydrationState = HydrationAnalyticsState()
     @State private var isDrainingQuickLogQueue = false
-    #if !os(macOS)
-    @State private var hydrationDidPurgeToken: HealthRevocationCoordinator.CleanupToken?
-    #endif
 
     init(
         initialTab: AppTab = .overview,
@@ -216,17 +213,11 @@ struct ContentView: View {
         }
         #if !os(macOS)
         .onAppear {
-            if hydrationDidPurgeToken == nil {
-                hydrationDidPurgeToken = revocationCoordinator?.registerHandler { _ in
-                    drainPendingHydrationQuickLogsIfNeeded()
-                }
-            }
             drainPendingHydrationQuickLogsIfNeeded()
         }
-        .onDisappear {
-            if let token = hydrationDidPurgeToken {
-                revocationCoordinator?.unregisterHandler(token)
-                hydrationDidPurgeToken = nil
+        .onChange(of: revocationCoordinator?.isPurgeInFlight ?? false) { wasPurging, isPurging in
+            if wasPurging && !isPurging {
+                drainPendingHydrationQuickLogsIfNeeded()
             }
         }
         .onReceive(NotificationCenter.default.publisher(for: .vitalStrideQuickLogHydrationRequested)) { _ in
