@@ -5,5 +5,6 @@ import WidgetKit
 struct VitalStrideWidgetsBundle: WidgetBundle {
     var body: some Widget {
         RestTimerLiveActivity()
+        HydrationWidget()
     }
 }

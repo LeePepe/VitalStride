@@ -374,6 +374,14 @@ struct WatchContentView: View {
         )
     }
 
+    private static var hydrationTitle: String {
+        String(
+            localized: "watch.hydration.title",
+            defaultValue: "Hydration",
+            comment: "Watch home hydration quick-log navigation link"
+        )
+    }
+
     var body: some View {
         NavigationStack {
             List {
@@ -384,6 +392,14 @@ struct WatchContentView: View {
                         .tint(theme.watchAccent)
                 }
                 .accessibilityLabel(Self.startWorkoutTitle)
+
+                NavigationLink {
+                    WatchHydrationView()
+                } label: {
+                    Label(Self.hydrationTitle, systemImage: "drop.fill")
+                        .tint(theme.watchAccent)
+                }
+                .accessibilityLabel(Self.hydrationTitle)
             }
             .navigationTitle("VitalStride")
             .navigationDestination(isPresented: $isShowingStrengthWorkout) {
