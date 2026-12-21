@@ -23390,6 +23390,686 @@
           }
         }
       }
+    },
+    "hydration_title": {
+      "comment": "Hydration detail navigation title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hydration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "喝水"
+          }
+        }
+      }
+    },
+    "hydration_card_title": {
+      "comment": "Hydration overview card title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hydration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "喝水"
+          }
+        }
+      }
+    },
+    "hydration_goal_button": {
+      "comment": "Hydration daily goal settings button",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目标"
+          }
+        }
+      }
+    },
+    "hydration_today_label": {
+      "comment": "Hydration today header label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日"
+          }
+        }
+      }
+    },
+    "hydration_readonly_platform_hint": {
+      "comment": "Hint shown on platforms where HealthKit write is unavailable",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Read-only on this device. Log water on iPhone or Apple Watch."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前设备仅支持只读查看，请在 iPhone 或 Apple Watch 上记录喝水。"
+          }
+        }
+      }
+    },
+    "hydration_step_decrease_a11y": {
+      "comment": "Decrease hydration step amount accessibility label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decrease water amount"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "减少单次水量"
+          }
+        }
+      }
+    },
+    "hydration_step_increase_a11y": {
+      "comment": "Increase hydration step amount accessibility label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Increase water amount"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "增加单次水量"
+          }
+        }
+      }
+    },
+    "hydration_log_water_a11y": {
+      "comment": "Primary add water button accessibility label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log water intake"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记录喝水"
+          }
+        }
+      }
+    },
+    "hydration_write_denied_banner": {
+      "comment": "Banner when HealthKit water write access is denied",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Enable Water write access in Apple Health to log drinks."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请在 Apple 健康中开启“饮水”写入权限以记录喝水。"
+          }
+        }
+      }
+    },
+    "hydration_action_failed_banner": {
+      "comment": "Banner when saving or deleting water sample fails",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not update Apple Health. Please try again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "更新 Apple 健康失败，请稍后重试。"
+          }
+        }
+      }
+    },
+    "hydration_seven_day_trend_title": {
+      "comment": "Hydration 7-day trend section title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7-Day Trend"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近 7 天趋势"
+          }
+        }
+      }
+    },
+    "hydration_seven_day_avg_label": {
+      "comment": "7-day hydration average label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avg %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "日均 %@"
+          }
+        }
+      }
+    },
+    "hydration_goal_met_days_label": {
+      "comment": "Number of days hydration goal was met in last 7 days",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goal met %lld/7 days"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近 7 天达标 %lld/7 天"
+          }
+        }
+      }
+    },
+    "hydration_today_entries_title": {
+      "comment": "Today's water entries list header",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today's Entries"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日记录"
+          }
+        }
+      }
+    },
+    "hydration_undo_last_button": {
+      "comment": "Undo last owned hydration entry button",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销上一笔"
+          }
+        }
+      }
+    },
+    "hydration_today_entries_empty": {
+      "comment": "Empty state for today's hydration entries",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No water logged yet today."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日暂未记录喝水。"
+          }
+        }
+      }
+    },
+    "hydration_delete_entry_a11y": {
+      "comment": "Delete owned hydration entry accessibility label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delete water entry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "删除这条喝水记录"
+          }
+        }
+      }
+    },
+    "hydration_external_source_badge": {
+      "comment": "Read-only badge for water entries created by external apps",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple Health"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Apple 健康"
+          }
+        }
+      }
+    },
+    "hydration_goal_reached_subtitle": {
+      "comment": "Subtitle shown when daily hydration goal is reached",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goal %@ reached"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已达成今日目标 %@"
+          }
+        }
+      }
+    },
+    "hydration_remaining_subtitle": {
+      "comment": "Subtitle showing daily hydration goal and remaining milliliters",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goal %@ · %@ left"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目标 %@ · 还差 %@"
+          }
+        }
+      }
+    },
+    "hydration_goal_stepper_label": {
+      "comment": "Stepper label for adjusting daily hydration goal",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily Goal (%@)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日目标（%@）"
+          }
+        }
+      }
+    },
+    "hydration_goal_sheet_title": {
+      "comment": "Daily water goal sheet title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Daily Water Goal"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "每日喝水目标"
+          }
+        }
+      }
+    },
+    "hydration_goal_cancel": {
+      "comment": "Cancel hydration goal edit",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cancel"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "取消"
+          }
+        }
+      }
+    },
+    "hydration_goal_save": {
+      "comment": "Save hydration goal edit",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Save"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "保存"
+          }
+        }
+      }
+    },
+    "hydration_overview_goal_meta": {
+      "comment": "Hydration overview card goal subtitle",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goal %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目标 %@"
+          }
+        }
+      }
+    },
+    "hydration_overview_quick_add_a11y": {
+      "comment": "Overview card quick add water accessibility label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick add water"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷记录喝水"
+          }
+        }
+      }
+    },
+    "hydration_deeplink_logged_snackbar": {
+      "comment": "Snackbar shown when water is logged via widget deep link",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Logged +%@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "已记录 +%@"
+          }
+        }
+      }
+    },
+    "hydration_deeplink_auth_required_snackbar": {
+      "comment": "Snackbar shown when widget deep link requires HealthKit water write access",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Water write access in Apple Health to log drinks."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请先在 Apple 健康中开启“饮水”写入权限。"
+          }
+        }
+      }
+    },
+    "hydration_deeplink_failed_snackbar": {
+      "comment": "Snackbar shown when widget deep link water log fails",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Could not save water intake to Apple Health."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "写入 Apple 健康失败，请稍后重试。"
+          }
+        }
+      }
+    },
+    "watch.hydration.title": {
+      "comment": "Watch hydration screen header title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hydration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "喝水"
+          }
+        }
+      }
+    },
+    "watch.hydration.log_a11y": {
+      "comment": "Watch hydration primary log button accessibility label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Log water intake"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "记录喝水"
+          }
+        }
+      }
+    },
+    "watch.hydration.undo_a11y": {
+      "comment": "Watch hydration same-device undo button accessibility label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Undo last water entry"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "撤销上一笔喝水"
+          }
+        }
+      }
+    },
+    "widget.hydration.title": {
+      "comment": "Hydration widget title",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hydration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "喝水"
+          }
+        }
+      }
+    },
+    "widget.hydration.goal_label": {
+      "comment": "Hydration widget configured daily goal label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Goal %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "目标 %@"
+          }
+        }
+      }
+    },
+    "widget.hydration.decrease_step_a11y": {
+      "comment": "Decrease widget hydration step button",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Decrease water step"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "减少单次杯量"
+          }
+        }
+      }
+    },
+    "widget.hydration.increase_step_a11y": {
+      "comment": "Increase widget hydration step button",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Increase water step"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "增加单次杯量"
+          }
+        }
+      }
+    },
+    "widget.hydration.quick_log_a11y": {
+      "comment": "Widget quick log button accessibility label",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open VitalStride and log water"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 VitalStride 并记录喝水"
+          }
+        }
+      }
+    },
+    "widget.hydration.lockscreen_prompt": {
+      "comment": "Lock screen hydration widget action prompt",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Tap to log +%lld mL"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点记录 +%lld mL"
+          }
+        }
+      }
+    },
+    "widget.hydration.display_name": {
+      "comment": "Hydration widget gallery display name",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Hydration"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "喝水"
+          }
+        }
+      }
+    },
+    "widget.hydration.description": {
+      "comment": "Hydration widget gallery description",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quickly adjust your cup size and open VitalStride to log water."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快速调节杯量并一键打开 VitalStride 记录喝水。"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

@@ -93,10 +93,23 @@ targets:
           - iCloud.com.leepepe.VitalStride
         com.apple.developer.icloud-services:
           - CloudKit
+        com.apple.security.application-groups:
+          - group.com.leepepe.vitalstride
+    info:
+      path: VitalStride/Resources/Info.plist
+      properties:
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleURLTypes:
+          - CFBundleTypeRole: Editor
+            CFBundleURLName: com.leepepe.vitalstride
+            CFBundleURLSchemes:
+              - vitalstride
     sources:
       - path: VitalStride
         excludes:
           - "*.entitlements"
+          - "Resources/Info.plist"
           - "Resources/ExerciseMedia"
       - path: VitalStride/Resources/ExerciseMedia
         type: folder
@@ -145,8 +158,8 @@ targets:
         # （否则 App Store 校验：All interface orientations must be supported
         # unless the app requires full screen）。健身 app 全屏使用，可逆设置。
         INFOPLIST_KEY_UIRequiresFullScreen: true
-        INFOPLIST_KEY_NSHealthShareUsageDescription: "VitalStride reads your health and activity data (heart rate, steps, sleep, workout history) to display training history, calculate activity summaries, and provide AI-powered training analysis and recommendations."
-        INFOPLIST_KEY_NSHealthUpdateUsageDescription: "VitalStride writes workout summaries to Apple Health to save Recorded Workouts you complete within the app, keeping your health data complete and consistent across apps."
+        INFOPLIST_KEY_NSHealthShareUsageDescription: "VitalStride reads your health and activity data (heart rate, steps, sleep, water intake, workout history) to display hydration and training history, calculate activity summaries, and provide AI-powered training analysis and recommendations."
+        INFOPLIST_KEY_NSHealthUpdateUsageDescription: "VitalStride writes workout summaries and dietary water intake to Apple Health to save workouts and hydration logs you record within the app, keeping your health data complete and consistent across apps."
         INFOPLIST_KEY_UILaunchScreen_Generation: true
         INFOPLIST_KEY_NSSupportsLiveActivities: true
         # TestFlight/App Store: declares the app uses no non-exempt encryption,
@@ -175,6 +188,7 @@ targets:
           - "*.entitlements"
       - path: VitalStride/Resources
         excludes:
+          - "Info.plist"
           - "ExerciseMedia"
       - path: VitalStride/Resources/ExerciseMedia
         type: folder
@@ -210,6 +224,7 @@ targets:
       - path: VitalStride/Sources/Overview/SleepOverviewCard.swift
       - path: VitalStride/Sources/Overview/HeartOverviewCard.swift
       - path: VitalStride/Sources/Overview/TrainingOverviewCard.swift
+      - path: VitalStride/Sources/Overview/HydrationOverviewCard.swift
       - path: VitalStride/Sources/App/OnboardingView.swift
       - path: VitalStride/Sources/WorkoutHistory/WorkoutHeartRateStats.swift
     dependencies:
@@ -304,6 +319,7 @@ targets:
           - "*.entitlements"
       - path: VitalStride/Resources
         excludes:
+          - "Info.plist"
           # watch 自带 Resources/*.lproj/InfoPlist.strings（内容相同），
           # 避免与共享份 copy 到同一产物路径冲突（Multiple commands produce）
           - "**/InfoPlist.strings"
@@ -340,8 +356,8 @@ targets:
         SKIP_INSTALL: true
         INFOPLIST_KEY_WKCompanionAppBundleIdentifier: com.leepepe.vitalstride
         INFOPLIST_KEY_UIBackgroundModes: workout-processing
-        INFOPLIST_KEY_NSHealthShareUsageDescription: "VitalStride reads your health and activity data (heart rate, steps, sleep, workout history) to display training history, calculate activity summaries, and provide AI-powered training analysis and recommendations."
-        INFOPLIST_KEY_NSHealthUpdateUsageDescription: "VitalStride writes workout summaries to Apple Health to save Recorded Workouts you complete within the app, keeping your health data complete and consistent across apps."
+        INFOPLIST_KEY_NSHealthShareUsageDescription: "VitalStride reads your health and activity data (heart rate, steps, sleep, water intake, workout history) to display hydration and training history, calculate activity summaries, and provide AI-powered training analysis and recommendations."
+        INFOPLIST_KEY_NSHealthUpdateUsageDescription: "VitalStride writes workout summaries and dietary water intake to Apple Health to save workouts and hydration logs you record within the app, keeping your health data complete and consistent across apps."
         INFOPLIST_KEY_UILaunchScreen_Generation: true
         INFOPLIST_KEY_AptabaseAppKey: "$(APTABASE_APP_KEY)"
         INFOPLIST_KEY_AptabaseHost: "$(APTABASE_HOST)"
@@ -349,11 +365,18 @@ targets:
   VitalStrideWidgets:
     type: app-extension
     platform: iOS
+    entitlements:
+      path: VitalStrideWidgets/VitalStrideWidgets.entitlements
+      properties:
+        com.apple.security.application-groups:
+          - group.com.leepepe.vitalstride
     sources:
       - path: VitalStrideWidgets
         excludes:
           - Info.plist
+          - "*.entitlements"
       - path: VitalStride/Sources/ActiveWorkout/RestTimerAttributes.swift
+      - path: VitalStride/Sources/DataSections/HydrationPreferences.swift
       - path: VitalStride/Resources/Localizable.xcstrings
     info:
       path: VitalStrideWidgets/Info.plist

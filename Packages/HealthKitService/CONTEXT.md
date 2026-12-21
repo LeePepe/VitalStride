@@ -16,7 +16,7 @@ red_lines:
 roles:
   Types:   [HealthDataPoint, HealthSampleType, HealthWorkoutRecord]
   Repo:    [HealthKitAnchorStore, SwiftDataCachePersistence, HealthCachePersisting]
-  Service: [HealthDataCache, HealthKitService, WorkoutSessionManager, HealthMetricsCalculator, TrainingLoadCalculator, TrainingPerformanceAnalyticsCalculator, SleepArchitectureAnalyzer, SleepAnalyticsCalculator, HeartRecoveryAnalyticsCalculator, AerobicEfficiencyCalculator]
+  Service: [HealthDataCache, HealthKitService, WorkoutSessionManager, HealthMetricsCalculator, TrainingLoadCalculator, TrainingPerformanceAnalyticsCalculator, SleepArchitectureAnalyzer, SleepAnalyticsCalculator, HeartRecoveryAnalyticsCalculator, AerobicEfficiencyCalculator, HydrationAnalyticsCalculator]
 test: swift test --package-path Packages/HealthKitService
 owns: [HealthKitService, HealthDataCache, HealthKitAnchorStore, HealthSampleType]
 ---
@@ -119,6 +119,9 @@ L2 miss → HealthKit fetch → L1+L2 回填 → 返回
   - 严格时间过滤 `endDate > startDate && endDate <= asOf` 并剔除非有限值；合格工作组排除 `.warmup` 与 `!isCompleted`；辅助重量 (`isAssisted`) 计组与肌群分布但容量为 `0` 且不参与 1RM；单侧动作 (`isUnilateral`) 双侧计容量但只计 `1` 个有效工作组且 1RM 取单侧最大值。
   - Epley 1RM 仅接纳 `1...12 reps`（`1 rep` 返回精确重量），同动作同日取最大估算值，并按拥有合格 1RM 观测的不同训练会话数降序排列。
   - 与 `TrainingLoadCalculator` 共享去重（保留带 `healthKitUUID` 的本地力量记录，仅去除镜像 HealthKit 运动）及按日 7/42 EWMA 逻辑；窗口起点前自动预热 `126` 天；HealthKit 运动仅在 `hasVerifiedHeartRateCoverage == true` 且有限均值心率时计 Banister TRIMP（采用 `60 / 190` 默认估算，绝不读取个人 RHR），否则显式归入 `.durationEstimate`；ACWR 严格要求自首笔合格正负荷起满 `42` 个日历天且 `ctl > 0.001`，`0.8...1.3`（inclusive）为 `.sweetSpot`。
+- **`HydrationAnalyticsCalculator`**:
+  - 纯值 `Sendable` 饮水聚合计算引擎：过滤非 `.dietaryWater`、`> asOf` 未来样本、非有限值（NaN/Inf）及 `<= 0` 无效值；支持注入 `Calendar` 与 `asOf`。
+  - 基于 `HealthDataPoint.sourceBundleIdentifier` 区分本 App 来源（`isOwnedByCurrentApp`）与外部 Apple Health 来源，`lastOwnedTodayEntry` 严格限定为今日最新一条本 App 写入记录；输出精确 7 个连续本地日历日槽位（DST 23h/25h 安全，无记录日为 `0 mL`）、7 日均值与达标天数。
 
 ## 平台
 

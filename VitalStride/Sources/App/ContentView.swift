@@ -24,9 +24,16 @@ final class AppNavigation {
     var crashRecoveryResume: Workout?
     var showWorkoutLoadProgression = false
     var showStepsBodySettings = false
+    var pendingHydrationDeepLink: HydrationDeepLinkAction?
 
     init(selectedTab: AppTab = .overview) {
         self.selectedTab = selectedTab
+    }
+
+    func handleIncomingURL(_ url: URL) {
+        guard let action = HydrationPreferences.parseDeepLink(url) else { return }
+        selectedTab = .overview
+        pendingHydrationDeepLink = action
     }
 }
 
@@ -36,11 +43,19 @@ struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if !os(macOS)
+    @Environment(\.healthDataCache) private var healthDataCache
     @Environment(\.healthKitService) private var healthKitService
+    @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     #endif
     @State private var navigation: AppNavigation
     @State private var workoutCoordinator: ActiveWorkoutCoordinator
     @State private var pendingStartSheetSource: WorkoutStartSource?
+    @State private var hydrationState = HydrationAnalyticsState()
+    @State private var isDrainingQuickLogQueue = false
+    #if !os(macOS)
+    @State private var hydrationWillPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    @State private var hydrationDidPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    #endif
 
     init(
         initialTab: AppTab = .overview,
@@ -169,6 +184,7 @@ struct ContentView: View {
         }
         .environment(navigation)
         .environment(workoutCoordinator)
+        .environment(hydrationState)
         .detectsCrashRecovery(navigation: navigation, workoutCoordinator: workoutCoordinator)
         .task(id: workoutCoordinator.restTimer.restEndDate) {
             await workoutCoordinator.restTimer.handleTimerTask()
@@ -196,6 +212,32 @@ struct ContentView: View {
                 .tabSwitched(tab: TelemetryHelpers.tabIdentifier(newTab))
             )
         }
+        .onOpenURL { url in
+            navigation.handleIncomingURL(url)
+        }
+        #if !os(macOS)
+        .onAppear {
+            registerHydrationRevocationHandlersIfNeeded()
+            Task { @MainActor in
+                await drainPendingHydrationQuickLogsIfNeeded()
+            }
+        }
+        .onDisappear {
+            unregisterHydrationRevocationHandlers()
+        }
+        .onChange(of: revocationCoordinator?.isPurgeInFlight ?? false) { wasPurging, isPurging in
+            Task { @MainActor in
+                await Self.handlePurgeInFlightTransition(wasPurging: wasPurging, isPurging: isPurging) {
+                    await drainPendingHydrationQuickLogsIfNeeded()
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .vitalStrideQuickLogHydrationRequested)) { _ in
+            Task { @MainActor in
+                await drainPendingHydrationQuickLogsIfNeeded()
+            }
+        }
+        #endif
         .sheet(isPresented: $coordinator.showingStartOptions, onDismiss: {
             guard let source = pendingStartSheetSource else { return }
             pendingStartSheetSource = nil
@@ -259,6 +301,103 @@ struct ContentView: View {
         }
         #endif
     }
+
+    #if !os(macOS)
+    @MainActor
+    static func registerHydrationRevocationHandlers(
+        for hydrationState: HydrationAnalyticsState,
+        on coordinator: HealthRevocationCoordinator?
+    ) -> (willPurge: HealthRevocationCoordinator.CleanupToken, didPurge: HealthRevocationCoordinator.CleanupToken)? {
+        guard let coordinator else { return nil }
+        let willPurge = coordinator.registerWillPurgeHandler { newEpoch in
+            hydrationState.resetForRevocation(newEpoch: newEpoch)
+        }
+        let didPurge = coordinator.registerHandler { _ in
+            hydrationState.resetForRevocation(newEpoch: coordinator.revocationEpoch)
+        }
+        return (willPurge, didPurge)
+    }
+
+    @MainActor
+    static func unregisterHydrationRevocationHandlers(
+        willPurgeToken: HealthRevocationCoordinator.CleanupToken?,
+        didPurgeToken: HealthRevocationCoordinator.CleanupToken?,
+        from coordinator: HealthRevocationCoordinator?
+    ) {
+        if let token = willPurgeToken {
+            coordinator?.unregisterHandler(token)
+        }
+        if let token = didPurgeToken {
+            coordinator?.unregisterHandler(token)
+        }
+    }
+
+    private func registerHydrationRevocationHandlersIfNeeded() {
+        guard hydrationWillPurgeToken == nil, hydrationDidPurgeToken == nil else { return }
+        if let tokens = Self.registerHydrationRevocationHandlers(
+            for: hydrationState,
+            on: revocationCoordinator
+        ) {
+            hydrationWillPurgeToken = tokens.willPurge
+            hydrationDidPurgeToken = tokens.didPurge
+        }
+    }
+
+    private func unregisterHydrationRevocationHandlers() {
+        Self.unregisterHydrationRevocationHandlers(
+            willPurgeToken: hydrationWillPurgeToken,
+            didPurgeToken: hydrationDidPurgeToken,
+            from: revocationCoordinator
+        )
+        hydrationWillPurgeToken = nil
+        hydrationDidPurgeToken = nil
+    }
+
+    @MainActor
+    static func handlePurgeInFlightTransition(
+        wasPurging: Bool,
+        isPurging: Bool,
+        drain: @MainActor () async -> Void
+    ) async {
+        guard wasPurging && !isPurging else { return }
+        await drain()
+    }
+
+    @MainActor
+    static func drainPendingHydrationQuickLogs(
+        hydrationState: HydrationAnalyticsState,
+        cache: HealthDataCache,
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator?,
+        bridge: HydrationQuickLogBridge = .shared
+    ) async {
+        while coordinator?.isPurgeInFlight != true,
+              let command = bridge.dequeueNextCommand()
+        {
+            _ = await hydrationState.handleTrustedQuickLog(
+                command,
+                cache: cache,
+                service: service,
+                coordinator: coordinator
+            )
+        }
+    }
+
+    private func drainPendingHydrationQuickLogsIfNeeded() async {
+        guard !isDrainingQuickLogQueue else { return }
+        guard revocationCoordinator?.isPurgeInFlight != true else { return }
+        guard !HydrationQuickLogBridge.shared.pendingCommands.isEmpty else { return }
+        isDrainingQuickLogQueue = true
+        defer { isDrainingQuickLogQueue = false }
+        navigation.selectedTab = .overview
+        await Self.drainPendingHydrationQuickLogs(
+            hydrationState: hydrationState,
+            cache: healthDataCache,
+            service: healthKitService,
+            coordinator: revocationCoordinator
+        )
+    }
+    #endif
 }
 
 #Preview("VitalStride · 三 Tab 完整体验") {
