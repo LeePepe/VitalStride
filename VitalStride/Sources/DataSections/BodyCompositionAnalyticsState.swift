@@ -159,14 +159,14 @@ final class BodyCompositionAnalyticsState {
     }
 
     /// Hides stale in-memory state on `.indeterminate` verification without deleting disk caches.
-    func hideStaleDataForIndeterminate() {
+    func hideStaleDataForIndeterminate(targetLoadState: BodyCompositionLoadState = .error) {
         readGeneration &+= 1
         isAccessVerified = false
         verifiedCoordinatorEpoch = nil
         isRefreshing = false
         failedWindow = nil
         selectedDayDate = nil
-        loadState = .loading
+        loadState = targetLoadState
     }
 
     /// Verifies HealthKit authorization and per-type comparable observation evidence before
@@ -195,7 +195,7 @@ final class BodyCompositionAnalyticsState {
 
         let capturedEpoch = coordinator?.revocationEpoch ?? revocationEpoch
         if coordinator?.isPurgeInFlight == true {
-            hideStaleDataForIndeterminate()
+            hideStaleDataForIndeterminate(targetLoadState: .loading)
             return false
         }
 
@@ -260,7 +260,7 @@ final class BodyCompositionAnalyticsState {
             if let previousAnalytics {
                 loadedWindow = previousAnalytics.window
             }
-            hideStaleDataForIndeterminate()
+            hideStaleDataForIndeterminate(targetLoadState: .error)
             failedWindow = targetWindow
             return false
         }
@@ -334,9 +334,8 @@ final class BodyCompositionAnalyticsState {
             if let priorAnalytics {
                 loadedWindow = priorAnalytics.window
             }
-            hideStaleDataForIndeterminate()
+            hideStaleDataForIndeterminate(targetLoadState: .error)
             failedWindow = targetWindow
-            loadState = .error
             return false
         } catch {
             guard isReadStillCurrentAndVerified(

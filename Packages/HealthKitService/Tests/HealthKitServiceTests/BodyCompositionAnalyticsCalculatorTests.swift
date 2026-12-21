@@ -451,18 +451,24 @@ struct BodyCompositionAnalyticsCalculatorTests {
     @Test("HealthKitService body composition queries return ordered bounded samples and latest sample without touching anchors")
     func freshBoundedAndLatestSeam() async throws {
         let calendar = Self.utcCalendar()
+        let tooEarlyDay = Self.date(year: 2026, month: 4, day: 20, hour: 8, calendar: calendar)
         let day1 = Self.date(year: 2026, month: 5, day: 1, hour: 8, calendar: calendar)
         let day10 = Self.date(year: 2026, month: 5, day: 10, hour: 8, calendar: calendar)
         let day15 = Self.date(year: 2026, month: 5, day: 15, hour: 8, calendar: calendar)
         let asOf = Self.date(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+        let futureDay = Self.date(year: 2026, month: 5, day: 25, hour: 8, calendar: calendar)
 
         let weightSamples: [HKSample] = [
+            HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 79.0), start: tooEarlyDay, end: tooEarlyDay),
             HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 75.0), start: day1, end: day1),
             HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 73.5), start: day15, end: day15),
             HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 74.2), start: day10, end: day10),
+            HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 71.0), start: futureDay, end: futureDay),
         ]
         let bodyFatSamples: [HKSample] = [
+            HKQuantitySample(type: HKQuantityType(.bodyFatPercentage), quantity: HKQuantity(unit: .percent(), doubleValue: 0.210), start: tooEarlyDay, end: tooEarlyDay),
             HKQuantitySample(type: HKQuantityType(.bodyFatPercentage), quantity: HKQuantity(unit: .percent(), doubleValue: 0.158), start: day15, end: day15),
+            HKQuantitySample(type: HKQuantityType(.bodyFatPercentage), quantity: HKQuantity(unit: .percent(), doubleValue: 0.120), start: futureDay, end: futureDay),
         ]
 
         let store = BodyCompositionMockHealthStore(samplesByType: [
@@ -487,10 +493,28 @@ struct BodyCompositionAnalyticsCalculatorTests {
         #expect(abs((fetchedFat.first?.value ?? 0) - 0.158) < 0.0001)
         #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: fetchedFat[0].value) == 15.8)
 
+        let bundleQueries = await store.recordedSortedQueries()
+        let weightBundleQuery = try #require(bundleQueries.first { $0.type == HKQuantityType(.bodyMass) })
+        #expect(weightBundleQuery.ascending == true)
+        #expect(weightBundleQuery.limit == HKObjectQueryNoLimit)
+        #expect(weightBundleQuery.hasPredicate == true)
+        #expect(weightBundleQuery.matchedTooEarly == false)
+        #expect(weightBundleQuery.matchedInWindow == true)
+        #expect(weightBundleQuery.matchedFuture == false)
+
         // Latest sample uses descending order and returns day15 (73.5 kg), not arbitrary first sample
         let latest = try await service.fetchLatestBodyCompositionSample(for: .bodyMass, upTo: asOf)
         #expect(latest?.startDate == day15)
         #expect(latest?.value == 73.5)
+
+        let allQueries = await store.recordedSortedQueries()
+        let latestQuery = try #require(allQueries.last)
+        #expect(latestQuery.type == HKQuantityType(.bodyMass))
+        #expect(latestQuery.ascending == false)
+        #expect(latestQuery.limit == 1)
+        #expect(latestQuery.hasPredicate == true)
+        #expect(latestQuery.matchedInWindow == true)
+        #expect(latestQuery.matchedFuture == false)
 
         // Anchors remain untouched
         #expect(anchorStore.anchor(for: .bodyMass, deviceIdentifier: "test-device") == nil)
@@ -590,13 +614,28 @@ struct BodyCompositionAnalyticsCalculatorTests {
     }
 }
 
-private struct BodyCompositionMockHealthStore: HealthStoreProviding {
-    static var isHealthDataAvailable: Bool { true }
+private actor BodyCompositionMockHealthStore: HealthStoreProviding {
+    struct RecordedSortedQuery: Sendable {
+        let type: HKSampleType
+        let limit: Int
+        let ascending: Bool
+        let hasPredicate: Bool
+        let matchedTooEarly: Bool
+        let matchedInWindow: Bool
+        let matchedFuture: Bool
+    }
 
-    let samplesByType: [HKSampleType: [HKSample]]
+    nonisolated static var isHealthDataAvailable: Bool { true }
+
+    private nonisolated let samplesByType: [HKSampleType: [HKSample]]
+    private var sortedQueries: [RecordedSortedQuery] = []
 
     init(samplesByType: [HKSampleType: [HKSample]]) {
         self.samplesByType = samplesByType
+    }
+
+    func recordedSortedQueries() -> [RecordedSortedQuery] {
+        sortedQueries
     }
 
     func requestAuthorization(toShare typesToShare: Set<HKSampleType>, read typesToRead: Set<HKObjectType>) async throws {}
@@ -608,16 +647,17 @@ private struct BodyCompositionMockHealthStore: HealthStoreProviding {
         .unnecessary
     }
 
-    func executeAnchoredQuery(
+    nonisolated func executeAnchoredQuery(
         type: HKSampleType,
         predicate: NSPredicate?,
         anchor: HKQueryAnchor?,
         limit: Int
     ) async throws -> AnchoredQueryResult {
-        AnchoredQueryResult(samples: samplesByType[type] ?? [], deletedObjectUUIDs: [], newAnchor: nil)
+        let samples = filteredSamples(type: type, predicate: predicate)
+        return AnchoredQueryResult(samples: samples, deletedObjectUUIDs: [], newAnchor: nil)
     }
 
-    func executeObserverAnchoredQuery(
+    nonisolated func executeObserverAnchoredQuery(
         type: HKSampleType,
         predicate: NSPredicate?,
         anchor: HKQueryAnchor?,
@@ -626,11 +666,98 @@ private struct BodyCompositionMockHealthStore: HealthStoreProviding {
         AsyncStream { $0.finish() }
     }
 
-    func stopQuery(_ query: HKQuery) {}
+    nonisolated func stopQuery(_ query: HKQuery) {}
 
-    func executeSampleQuery(type: HKSampleType, predicate: NSPredicate?, limit: Int) async throws -> [HKSample] {
-        samplesByType[type] ?? []
+    nonisolated func executeSampleQuery(type: HKSampleType, predicate: NSPredicate?, limit: Int) async throws -> [HKSample] {
+        filteredSamples(type: type, predicate: predicate)
+    }
+
+    nonisolated func executeSortedSampleQuery(
+        type: HKSampleType,
+        predicate: NSPredicate?,
+        limit: Int,
+        ascending: Bool
+    ) async throws -> [HKSample] {
+        let rawSamples = samplesByType[type] ?? []
+        let sortedRaw = rawSamples.sorted { $0.startDate < $1.startDate }
+        let earliest = sortedRaw.first
+        let latest = sortedRaw.last
+        let middle = sortedRaw.count >= 3 ? sortedRaw[1] : nil
+
+        let matchedTooEarly = earliest.map { sample in predicate.map { pred in Self.sample(sample, matches: pred) } ?? true } ?? false
+        let matchedInWindow = middle.map { sample in predicate.map { pred in Self.sample(sample, matches: pred) } ?? true } ?? false
+        let matchedFuture = latest.map { sample in predicate.map { pred in Self.sample(sample, matches: pred) } ?? true } ?? false
+
+        await recordSortedQuery(
+            RecordedSortedQuery(
+                type: type,
+                limit: limit,
+                ascending: ascending,
+                hasPredicate: predicate != nil,
+                matchedTooEarly: matchedTooEarly,
+                matchedInWindow: matchedInWindow,
+                matchedFuture: matchedFuture
+            )
+        )
+
+        let filtered = filteredSamples(type: type, predicate: predicate)
+        let sorted = filtered.sorted { ascending ? $0.startDate < $1.startDate : $0.startDate > $1.startDate }
+        if limit == HKObjectQueryNoLimit || limit <= 0 || sorted.count <= limit {
+            return sorted
+        }
+        return Array(sorted.prefix(limit))
     }
 
     func delete(_ objects: [HKObject]) async throws {}
+
+    private func recordSortedQuery(_ query: RecordedSortedQuery) {
+        sortedQueries.append(query)
+    }
+
+    private nonisolated func filteredSamples(type: HKSampleType, predicate: NSPredicate?) -> [HKSample] {
+        let samples = samplesByType[type] ?? []
+        guard let predicate else { return samples }
+        return samples.filter { Self.sample($0, matches: predicate) }
+    }
+
+    private static func sample(_ sample: HKSample, matches predicate: NSPredicate) -> Bool {
+        if let compound = predicate as? NSCompoundPredicate {
+            switch compound.compoundPredicateType {
+            case .and:
+                return compound.subpredicates.allSatisfy { sub in
+                    guard let subPredicate = sub as? NSPredicate else { return true }
+                    return Self.sample(sample, matches: subPredicate)
+                }
+            case .or:
+                return compound.subpredicates.contains { sub in
+                    guard let subPredicate = sub as? NSPredicate else { return false }
+                    return Self.sample(sample, matches: subPredicate)
+                }
+            case .not:
+                guard let first = compound.subpredicates.first as? NSPredicate else { return true }
+                return !Self.sample(sample, matches: first)
+            @unknown default:
+                return true
+            }
+        }
+        if let comparison = predicate as? NSComparisonPredicate,
+           comparison.rightExpression.expressionType == .constantValue,
+           let bound = comparison.rightExpression.constantValue as? Date {
+            let keyPath = comparison.leftExpression.keyPath
+            let sampleDate = keyPath == "endDate" ? sample.endDate : sample.startDate
+            switch comparison.predicateOperatorType {
+            case .greaterThanOrEqualTo:
+                return sampleDate >= bound
+            case .greaterThan:
+                return sampleDate > bound
+            case .lessThanOrEqualTo:
+                return sampleDate <= bound
+            case .lessThan:
+                return sampleDate < bound
+            default:
+                return true
+            }
+        }
+        return predicate.evaluate(with: sample)
+    }
 }

@@ -340,10 +340,26 @@ struct BodyCompositionAnalyticsStateTests {
         )
         #expect(result == false)
         #expect(state.analytics == nil)
-        #expect(state.loadState == .loading)
+        #expect(state.loadState == .error)
+        #expect(state.failedWindow == .thirtyDays)
         #expect(state.isAccessVerified == false)
         #expect(coordinator.revocationEpoch == 0)
         #expect((await cache.allObservedDays())[.bodyMass] == calendar.startOfDay(for: may18))
+
+        // Clearing transient error and retrying via failedWindow recovers cleanly
+        await store.setAuthError(nil)
+        let retryResult = await state.verifyAndLoad(
+            window: state.failedWindow ?? state.selectedWindow,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(retryResult == true)
+        #expect(state.isAccessVerified == true)
+        #expect(state.failedWindow == nil)
+        #expect(state.analytics?.latestWeightPoint?.rawWeightKg == 73.3)
     }
 
     @Test("window switch failure rolls back selectedWindow, preserves prior analytics, and records failedWindow")
@@ -765,6 +781,26 @@ struct BodyCompositionAnalyticsStateTests {
         #expect(state.selectedWindow == .thirtyDays)
         #expect(state.loadedWindow == .thirtyDays)
         #expect(state.failedWindow == .oneYear)
+        #expect(state.analytics == nil)
+        #expect(state.loadState == .error)
+        #expect(state.isAccessVerified == false)
+        #expect(coordinator.revocationEpoch == 0)
+
+        // Retrying failedWindow after transient error clears loads the requested window cleanly
+        await store.setAuthError(nil)
+        let retryResult = await state.verifyAndLoad(
+            window: state.failedWindow,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(retryResult == true)
+        #expect(state.selectedWindow == .oneYear)
+        #expect(state.loadedWindow == .oneYear)
+        #expect(state.failedWindow == nil)
+        #expect(state.analytics?.latestWeightPoint?.rawWeightKg == 73.3)
     }
 
     @Test("body-fat-only records populate analytics and expose selectedDayPoint without weight samples")
