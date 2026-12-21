@@ -43,11 +43,15 @@ struct ContentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if !os(macOS)
+    @Environment(\.healthDataCache) private var healthDataCache
     @Environment(\.healthKitService) private var healthKitService
+    @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     #endif
     @State private var navigation: AppNavigation
     @State private var workoutCoordinator: ActiveWorkoutCoordinator
     @State private var pendingStartSheetSource: WorkoutStartSource?
+    @State private var hydrationState = HydrationAnalyticsState()
+    @State private var isDrainingQuickLogQueue = false
 
     init(
         initialTab: AppTab = .overview,
@@ -176,6 +180,7 @@ struct ContentView: View {
         }
         .environment(navigation)
         .environment(workoutCoordinator)
+        .environment(hydrationState)
         .detectsCrashRecovery(navigation: navigation, workoutCoordinator: workoutCoordinator)
         .task(id: workoutCoordinator.restTimer.restEndDate) {
             await workoutCoordinator.restTimer.handleTimerTask()
@@ -206,6 +211,14 @@ struct ContentView: View {
         .onOpenURL { url in
             navigation.handleIncomingURL(url)
         }
+        #if !os(macOS)
+        .onAppear {
+            drainPendingHydrationQuickLogsIfNeeded()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .vitalStrideQuickLogHydrationRequested)) { _ in
+            drainPendingHydrationQuickLogsIfNeeded()
+        }
+        #endif
         .sheet(isPresented: $coordinator.showingStartOptions, onDismiss: {
             guard let source = pendingStartSheetSource else { return }
             pendingStartSheetSource = nil
@@ -269,6 +282,26 @@ struct ContentView: View {
         }
         #endif
     }
+
+    #if !os(macOS)
+    private func drainPendingHydrationQuickLogsIfNeeded() {
+        guard !isDrainingQuickLogQueue else { return }
+        guard !HydrationQuickLogBridge.shared.pendingCommands.isEmpty else { return }
+        isDrainingQuickLogQueue = true
+        navigation.selectedTab = .overview
+        Task { @MainActor in
+            defer { isDrainingQuickLogQueue = false }
+            while let command = HydrationQuickLogBridge.shared.dequeueNextCommand() {
+                _ = await hydrationState.handleTrustedQuickLog(
+                    command,
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator
+                )
+            }
+        }
+    }
+    #endif
 }
 
 #Preview("VitalStride · 三 Tab 完整体验") {

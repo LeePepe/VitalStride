@@ -53,7 +53,9 @@ final class HydrationAnalyticsState {
 
     private var readGeneration: UInt64 = 0
     private var mutationGeneration: UInt64 = 0
-    private var inFlightCommandIDs: Set<UUID> = []
+    private var isAccessVerified = false
+    private var verifiedCoordinatorEpoch: UInt64?
+    private var inFlightCommandTasks: [UUID: Task<Bool, Never>] = [:]
     private var completedCommandIDs: Set<UUID> = []
 
     private let calculator = HydrationAnalyticsCalculator()
@@ -130,7 +132,12 @@ final class HydrationAnalyticsState {
     ) async {
         goalMilliliters = HydrationPreferences.setGoalMilliliters(newGoal, in: preferencesDefaults)
         reloadWidgets()
-        await load(cache: cache, service: service, coordinator: coordinator, forceRefresh: false)
+        await refreshThroughVerificationGate(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            forceRefresh: false
+        )
     }
 
     func clearDeepLinkFeedback() {
@@ -141,6 +148,8 @@ final class HydrationAnalyticsState {
     /// Hides in-memory health data and feedback without purging persisted caches when foreground
     /// access verification returns `.indeterminate` (transient failure, not confirmed revocation).
     func hideUnverifiedData() {
+        isAccessVerified = false
+        verifiedCoordinatorEpoch = nil
         readGeneration &+= 1
         isRefreshing = false
         clearDeepLinkFeedback()
@@ -158,12 +167,17 @@ final class HydrationAnalyticsState {
         } else {
             revocationEpoch &+= 1
         }
+        isAccessVerified = false
+        verifiedCoordinatorEpoch = nil
         readGeneration &+= 1
         mutationGeneration &+= 1
         isRefreshing = false
         mutationStatus = .idle
         clearDeepLinkFeedback()
-        inFlightCommandIDs.removeAll()
+        for task in inFlightCommandTasks.values {
+            task.cancel()
+        }
+        inFlightCommandTasks.removeAll()
         completedCommandIDs.removeAll()
         let emptySummary = calculator.summarize(
             from: [],
@@ -171,6 +185,50 @@ final class HydrationAnalyticsState {
             currentBundleIdentifier: currentBundleIdentifier
         )
         loadState = .empty(emptySummary)
+    }
+
+    private func hasVerifiedAccess(for coordinator: HealthRevocationCoordinator?) -> Bool {
+        guard let coordinator else { return true }
+        guard !coordinator.isPurgeInFlight else { return false }
+        return isAccessVerified && verifiedCoordinatorEpoch == coordinator.revocationEpoch
+    }
+
+    private func refreshThroughVerificationGate(
+        cache: HealthDataCache,
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator?,
+        forceRefresh: Bool,
+        asOf: Date = Date(),
+        calendar: Calendar = .current
+    ) async {
+        if coordinator == nil {
+            await load(
+                cache: cache,
+                service: service,
+                coordinator: nil,
+                forceRefresh: forceRefresh,
+                asOf: asOf,
+                calendar: calendar
+            )
+        } else if hasVerifiedAccess(for: coordinator) {
+            await load(
+                cache: cache,
+                service: service,
+                coordinator: coordinator,
+                forceRefresh: forceRefresh,
+                asOf: asOf,
+                calendar: calendar
+            )
+        } else {
+            await revalidateOnForeground(
+                cache: cache,
+                service: service,
+                coordinator: coordinator,
+                forceRefresh: forceRefresh,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
     }
 
     private func isReadContextValid(
@@ -255,7 +313,8 @@ final class HydrationAnalyticsState {
                 hideUnverifiedData()
                 return
             case .verified:
-                break
+                isAccessVerified = true
+                verifiedCoordinatorEpoch = coordinator.revocationEpoch
             }
         }
         guard isReadContextValid(
@@ -286,6 +345,17 @@ final class HydrationAnalyticsState {
     ) async {
         guard !Task.isCancelled else { return }
         if let coordinator, coordinator.isPurgeInFlight {
+            return
+        }
+        if let coordinator, !hasVerifiedAccess(for: coordinator) {
+            await revalidateOnForeground(
+                cache: cache,
+                service: service,
+                coordinator: coordinator,
+                forceRefresh: forceRefresh,
+                asOf: asOf,
+                calendar: calendar
+            )
             return
         }
         syncPreferencesFromDefaults()
@@ -321,7 +391,7 @@ final class HydrationAnalyticsState {
                 capturedStateEpoch: epoch,
                 capturedCoordinatorEpoch: coordinatorEpoch,
                 coordinator: coordinator
-            ) else {
+            ), hasVerifiedAccess(for: coordinator) else {
                 return
             }
             let computed = calculator.summarize(
@@ -369,34 +439,47 @@ final class HydrationAnalyticsState {
             return false
         }
 
-        if completedCommandIDs.contains(clientCommandID) || inFlightCommandIDs.contains(clientCommandID) {
+        if completedCommandIDs.contains(clientCommandID) {
             return true
         }
-        inFlightCommandIDs.insert(clientCommandID)
-        var didCompleteSave = false
+        if let existingTask = inFlightCommandTasks[clientCommandID] {
+            return await existingTask.value
+        }
 
         let capturedMutationGeneration = mutationGeneration
         let capturedStateEpoch = revocationEpoch
         let capturedCoordinatorEpoch = coordinator?.revocationEpoch
-        mutationStatus = .saving
-        var terminalStatus: HydrationMutationStatus = .idle
-        defer {
-            if !didCompleteSave {
-                inFlightCommandIDs.remove(clientCommandID)
+        let saveTask = Task<Bool, Never> { @MainActor [weak self] in
+            guard let self else { return false }
+            self.mutationStatus = .saving
+            var terminalStatus: HydrationMutationStatus = .idle
+            defer {
+                self.inFlightCommandTasks.removeValue(forKey: clientCommandID)
+                if self.mutationGeneration == capturedMutationGeneration {
+                    self.mutationStatus = terminalStatus
+                }
             }
-            if mutationGeneration == capturedMutationGeneration {
-                mutationStatus = terminalStatus
-            }
-        }
 
-        var authStatus = service.hydrationWriteAuthorizationStatus()
-        writeAuthorizationState = authStatus
+            var authStatus = service.hydrationWriteAuthorizationStatus()
+            self.writeAuthorizationState = authStatus
 
-        if authStatus == .notDetermined {
-            do {
-                try await service.requestHydrationAuthorization()
-            } catch {
-                guard isMutationContextValid(
+            if authStatus == .notDetermined {
+                do {
+                    try await service.requestHydrationAuthorization()
+                } catch {
+                    guard self.isMutationContextValid(
+                        capturedMutationGeneration: capturedMutationGeneration,
+                        capturedStateEpoch: capturedStateEpoch,
+                        capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+                        coordinator: coordinator
+                    ) else {
+                        return false
+                    }
+                    self.logger.error("hydration_auth status=failed")
+                    terminalStatus = .actionFailed
+                    return false
+                }
+                guard self.isMutationContextValid(
                     capturedMutationGeneration: capturedMutationGeneration,
                     capturedStateEpoch: capturedStateEpoch,
                     capturedCoordinatorEpoch: capturedCoordinatorEpoch,
@@ -404,68 +487,62 @@ final class HydrationAnalyticsState {
                 ) else {
                     return false
                 }
-                logger.error("hydration_auth status=failed")
+                authStatus = service.hydrationWriteAuthorizationStatus()
+                self.writeAuthorizationState = authStatus
+            }
+
+            switch authStatus {
+            case .authorized:
+                break
+            case .denied:
+                terminalStatus = .writeDenied
+                return false
+            case .unavailable, .notDetermined:
+                terminalStatus = .writeUnavailable
+                return false
+            }
+
+            do {
+                _ = try await service.saveWaterIntake(
+                    milliliters: amount,
+                    date: date,
+                    clientCommandID: clientCommandID
+                )
+                self.completedCommandIDs.insert(clientCommandID)
+
+                guard self.isMutationContextValid(
+                    capturedMutationGeneration: capturedMutationGeneration,
+                    capturedStateEpoch: capturedStateEpoch,
+                    capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+                    coordinator: coordinator
+                ) else {
+                    return false
+                }
+                terminalStatus = .idle
+                self.reloadWidgets()
+                await self.refreshThroughVerificationGate(
+                    cache: cache,
+                    service: service,
+                    coordinator: coordinator,
+                    forceRefresh: true
+                )
+                return true
+            } catch {
+                guard self.isMutationContextValid(
+                    capturedMutationGeneration: capturedMutationGeneration,
+                    capturedStateEpoch: capturedStateEpoch,
+                    capturedCoordinatorEpoch: capturedCoordinatorEpoch,
+                    coordinator: coordinator
+                ) else {
+                    return false
+                }
+                self.logger.error("hydration_log status=failed")
                 terminalStatus = .actionFailed
                 return false
             }
-            guard isMutationContextValid(
-                capturedMutationGeneration: capturedMutationGeneration,
-                capturedStateEpoch: capturedStateEpoch,
-                capturedCoordinatorEpoch: capturedCoordinatorEpoch,
-                coordinator: coordinator
-            ) else {
-                return false
-            }
-            authStatus = service.hydrationWriteAuthorizationStatus()
-            writeAuthorizationState = authStatus
         }
-
-        switch authStatus {
-        case .authorized:
-            break
-        case .denied:
-            terminalStatus = .writeDenied
-            return false
-        case .unavailable, .notDetermined:
-            terminalStatus = .writeUnavailable
-            return false
-        }
-
-        do {
-            _ = try await service.saveWaterIntake(
-                milliliters: amount,
-                date: date,
-                clientCommandID: clientCommandID
-            )
-            inFlightCommandIDs.remove(clientCommandID)
-            completedCommandIDs.insert(clientCommandID)
-            didCompleteSave = true
-
-            guard isMutationContextValid(
-                capturedMutationGeneration: capturedMutationGeneration,
-                capturedStateEpoch: capturedStateEpoch,
-                capturedCoordinatorEpoch: capturedCoordinatorEpoch,
-                coordinator: coordinator
-            ) else {
-                return false
-            }
-            terminalStatus = .idle
-            reloadWidgets()
-            await load(cache: cache, service: service, coordinator: coordinator, forceRefresh: true)
-            return true
-        } catch {
-            guard isMutationContextValid(
-                capturedMutationGeneration: capturedMutationGeneration,
-                capturedStateEpoch: capturedStateEpoch,
-                capturedCoordinatorEpoch: capturedCoordinatorEpoch,
-                coordinator: coordinator
-            ) else {
-                return false
-            }
-            logger.error("hydration_log status=failed")
-            terminalStatus = .actionFailed
-            return false
-        }
+        inFlightCommandTasks[clientCommandID] = saveTask
+        return await saveTask.value
     }
 
     /// Executes a trusted in-process quick-log command issued by VitalStride's own
@@ -483,13 +560,6 @@ final class HydrationAnalyticsState {
         }
         let capturedStateEpoch = revocationEpoch
         let capturedCoordinatorEpoch = coordinator?.revocationEpoch
-
-        if completedCommandIDs.contains(command.commandID) || inFlightCommandIDs.contains(command.commandID) {
-            let feedback = HydrationDeepLinkFeedback.logged(milliliters: command.milliliters)
-            deepLinkFeedback = feedback
-            isDeepLinkFeedbackPresented = true
-            return feedback
-        }
 
         let succeeded = await logWater(
             milliliters: command.milliliters,
@@ -510,6 +580,10 @@ final class HydrationAnalyticsState {
 
         let feedback: HydrationDeepLinkFeedback
         if succeeded {
+            guard hasVerifiedAccess(for: coordinator) else {
+                clearDeepLinkFeedback()
+                return nil
+            }
             feedback = .logged(milliliters: command.milliliters)
         } else if mutationStatus == .writeDenied || mutationStatus == .writeUnavailable {
             feedback = .authorizationRequired
@@ -556,7 +630,12 @@ final class HydrationAnalyticsState {
             terminalStatus = .idle
             if deleted {
                 reloadWidgets()
-                await load(cache: cache, service: service, coordinator: coordinator, forceRefresh: true)
+                await refreshThroughVerificationGate(
+                    cache: cache,
+                    service: service,
+                    coordinator: coordinator,
+                    forceRefresh: true
+                )
             }
             return deleted
         } catch {

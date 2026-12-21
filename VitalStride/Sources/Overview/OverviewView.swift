@@ -20,7 +20,7 @@ struct OverviewView: View {
     @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var trainingOverviewState = TrainingAnalyticsState(selectedWindow: .fourWeeks, isOverviewMode: true)
-    @State private var hydrationOverviewState = HydrationAnalyticsState()
+    @State private var fallbackHydrationState = HydrationAnalyticsState()
     @State private var isShowingHydrationDetail = false
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
@@ -33,11 +33,16 @@ struct OverviewView: View {
     @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @Environment(\.modelContext) private var modelContext
     @Environment(AppNavigation.self) private var appNavigation
+    @Environment(HydrationAnalyticsState.self) private var sharedHydrationState: HydrationAnalyticsState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.routingSignalStore) private var signalStore
     @Environment(\.instinctLedgerStore) private var instinctLedgerStore
 
     @Query private var recentWorkouts: [Workout]
+
+    private var hydrationOverviewState: HydrationAnalyticsState {
+        sharedHydrationState ?? fallbackHydrationState
+    }
 
     init() {
         let thirtyDaysAgo = Calendar.current.date(
@@ -425,27 +430,21 @@ struct OverviewView: View {
                     .font(.subheadline)
                 }
             }
-            .snackbar(isPresented: $hydrationOverviewState.isDeepLinkFeedbackPresented, edge: .top) {
+            .snackbar(
+                isPresented: Binding(
+                    get: { hydrationOverviewState.isDeepLinkFeedbackPresented },
+                    set: { hydrationOverviewState.isDeepLinkFeedbackPresented = $0 }
+                ),
+                edge: .top
+            ) {
                 hydrationSnackbarContent
             }
         }
         .onAppear {
             registerHydrationRevocationHandlersIfNeeded()
-            if let pending = HydrationQuickLogBridge.shared.consumePendingCommand() {
-                Task {
-                    await handleTrustedHydrationQuickLog(pending)
-                }
-            }
         }
         .onDisappear {
             unregisterHydrationRevocationHandlers()
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .vitalStrideQuickLogHydrationRequested)) { _ in
-            if let pending = HydrationQuickLogBridge.shared.consumePendingCommand() {
-                Task {
-                    await handleTrustedHydrationQuickLog(pending)
-                }
-            }
         }
     }
 
@@ -481,15 +480,6 @@ struct OverviewView: View {
             }
             isShowingHydrationDetail = true
         }
-    }
-
-    private func handleTrustedHydrationQuickLog(_ command: HydrationQuickLogCommand) async {
-        _ = await hydrationOverviewState.handleTrustedQuickLog(
-            command,
-            cache: healthDataCache,
-            service: healthKitService,
-            coordinator: revocationCoordinator
-        )
     }
 
     @ViewBuilder

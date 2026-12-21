@@ -20,6 +20,8 @@ struct HydrationAnalyticsStateTests {
             var authRequestCount = 0
             var statusCheckError: (any Error)?
             var saveDelayNanoseconds: UInt64 = 0
+            var saveError: (any Error)?
+            var saveCallCount = 0
         }
 
         private let storage = OSAllocatedUnfairLock(initialState: State())
@@ -38,6 +40,10 @@ struct HydrationAnalyticsStateTests {
 
         var savedSamples: [HKQuantitySample] {
             storage.withLock(\.savedSamples)
+        }
+
+        var saveCallCount: Int {
+            storage.withLock(\.saveCallCount)
         }
 
         var deletedCount: Int {
@@ -62,6 +68,10 @@ struct HydrationAnalyticsStateTests {
 
         func setSaveDelayNanoseconds(_ delay: UInt64) {
             storage.withLock { $0.saveDelayNanoseconds = delay }
+        }
+
+        func setSaveError(_ error: (any Error)?) {
+            storage.withLock { $0.saveError = error }
         }
 
         func requestAuthorization(
@@ -116,9 +126,15 @@ struct HydrationAnalyticsStateTests {
         }
 
         func save(_ object: HKObject) async throws {
-            let delay = storage.withLock(\.saveDelayNanoseconds)
+            let (delay, errorToThrow) = storage.withLock { state -> (UInt64, (any Error)?) in
+                state.saveCallCount += 1
+                return (state.saveDelayNanoseconds, state.saveError)
+            }
             if delay > 0 {
                 try await Task.sleep(nanoseconds: delay)
+            }
+            if let errorToThrow {
+                throw errorToThrow
             }
             if let quantitySample = object as? HKQuantitySample {
                 storage.withLock { state in
@@ -322,8 +338,8 @@ struct HydrationAnalyticsStateTests {
         let (defaults, suiteName) = makeIsolatedDefaults()
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
-        HydrationQuickLogBridge.shared.clearPendingCommand()
-        defer { HydrationQuickLogBridge.shared.clearPendingCommand() }
+        HydrationQuickLogBridge.shared.clearPendingCommands()
+        defer { HydrationQuickLogBridge.shared.clearPendingCommands() }
 
         let store = MockHydrationHealthStore(authStatus: .sharingAuthorized)
         let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-two-taps")
@@ -336,17 +352,113 @@ struct HydrationAnalyticsStateTests {
 
         let firstIntent = QuickLogHydrationIntent(milliliters: 250)
         _ = try await firstIntent.perform()
-        let firstCommand = try #require(HydrationQuickLogBridge.shared.consumePendingCommand())
-
         let secondIntent = QuickLogHydrationIntent(milliliters: 250)
         _ = try await secondIntent.perform()
-        let secondCommand = try #require(HydrationQuickLogBridge.shared.consumePendingCommand())
+
+        let firstCommand = try #require(HydrationQuickLogBridge.shared.dequeueNextCommand())
+        let secondCommand = try #require(HydrationQuickLogBridge.shared.dequeueNextCommand())
+        #expect(HydrationQuickLogBridge.shared.dequeueNextCommand() == nil)
 
         #expect(firstCommand.commandID != secondCommand.commandID)
         _ = await state.handleTrustedQuickLog(firstCommand, cache: cache, service: service, coordinator: coordinator)
         _ = await state.handleTrustedQuickLog(secondCommand, cache: cache, service: service, coordinator: coordinator)
 
         #expect(store.savedSamples.count == 2)
+    }
+
+    @Test("Overlapping identical commandID calls propagate real failure when HealthKit save throws")
+    func overlappingSameCommandIDPropagatesSaveFailure() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let store = MockHydrationHealthStore(authStatus: .sharingAuthorized)
+        store.setSaveDelayNanoseconds(80_000_000)
+        store.setSaveError(TransientStatusError())
+        let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-overlap-fail")
+        let cache = HealthDataCache(dataProvider: StubWaterDataProvider(points: []))
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HydrationAnalyticsState(
+            preferencesDefaults: defaults,
+            currentBundleIdentifier: "com.leepepe.vitalstride"
+        )
+
+        let cmdID = UUID()
+        async let first = state.logWater(
+            milliliters: 250,
+            clientCommandID: cmdID,
+            cache: cache,
+            service: service,
+            coordinator: coordinator
+        )
+        async let second = state.logWater(
+            milliliters: 250,
+            clientCommandID: cmdID,
+            cache: cache,
+            service: service,
+            coordinator: coordinator
+        )
+        let results = await (first, second)
+
+        #expect(results.0 == false)
+        #expect(results.1 == false)
+        #expect(store.saveCallCount == 1)
+        #expect(store.savedSamples.isEmpty)
+    }
+
+    @Test("After indeterminate verification, updating goal or completing an in-flight quick log never exposes unverified summary or numeric feedback")
+    func indeterminateBlocksGoalRefreshAndInFlightQuickLogFeedback() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let now = Date()
+        let point = HealthDataPoint(
+            id: UUID(),
+            sampleType: .dietaryWater,
+            startDate: now,
+            endDate: now,
+            value: 800,
+            unit: "mL",
+            sleepStage: nil,
+            sourceName: "VitalStride",
+            sourceBundleIdentifier: "com.leepepe.vitalstride"
+        )
+        let store = MockHydrationHealthStore(authStatus: .sharingAuthorized)
+        let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-indet-gate")
+        let cache = HealthDataCache(dataProvider: StubWaterDataProvider(points: [point]))
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HydrationAnalyticsState(
+            preferencesDefaults: defaults,
+            currentBundleIdentifier: "com.leepepe.vitalstride"
+        )
+
+        await state.revalidateOnForeground(cache: cache, service: service, coordinator: coordinator, asOf: now)
+        #expect(state.summary.todayTotalMilliliters == 800)
+
+        // Start a delayed quick-log while verified, then flip to indeterminate mid-flight.
+        store.setSaveDelayNanoseconds(90_000_000)
+        let quickLogTask = Task {
+            await state.handleTrustedQuickLog(
+                HydrationQuickLogCommand(milliliters: 250, commandID: UUID()),
+                cache: cache,
+                service: service,
+                coordinator: coordinator
+            )
+        }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        store.setStatusCheckError(TransientStatusError())
+        await state.revalidateOnForeground(cache: cache, service: service, coordinator: coordinator, asOf: now)
+
+        let feedback = await quickLogTask.value
+        #expect(feedback == nil)
+        #expect(state.deepLinkFeedback == nil)
+        #expect(state.isDeepLinkFeedbackPresented == false)
+        #expect(state.summary.todayTotalMilliliters == 0)
+
+        // Updating goal while still indeterminate must not restore stale summary.
+        await state.updateGoalMilliliters(2_500, cache: cache, service: service, coordinator: coordinator)
+        #expect(state.goalMilliliters == 2_500)
+        #expect(state.summary.todayTotalMilliliters == 0)
+        #expect(state.summary.todayEntries.isEmpty)
     }
 
     @Test("Concurrent load during delayed save does not abort save or wedge mutationStatus")

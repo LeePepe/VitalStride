@@ -28,19 +28,20 @@ enum HydrationQuickLogNotificationKey {
     static let commandID = "commandID"
 }
 
-/// In-process trusted bridge between `QuickLogHydrationIntent` (which runs in the main iOS app
-/// process via `openAppWhenRun = true`) and the active SwiftUI view hierarchy.
-/// Holds only the pending command in memory so cold-start launches don't miss the notification.
+/// In-process trusted FIFO bridge between `QuickLogHydrationIntent` (which runs in the main iOS app
+/// process via `openAppWhenRun = true`) and the root SwiftUI view hierarchy (`ContentView`).
+/// Holds pending commands strictly in memory (never persisted to `UserDefaults`) so rapid consecutive
+/// widget taps are queued in FIFO order without overwriting prior commands.
 @MainActor
 final class HydrationQuickLogBridge {
     static let shared = HydrationQuickLogBridge()
 
-    private(set) var pendingCommand: HydrationQuickLogCommand?
+    private(set) var pendingCommands: [HydrationQuickLogCommand] = []
 
     private init() {}
 
     func enqueue(_ command: HydrationQuickLogCommand) {
-        pendingCommand = command
+        pendingCommands.append(command)
         NotificationCenter.default.post(
             name: .vitalStrideQuickLogHydrationRequested,
             object: nil,
@@ -51,13 +52,19 @@ final class HydrationQuickLogBridge {
         )
     }
 
-    func consumePendingCommand() -> HydrationQuickLogCommand? {
-        defer { pendingCommand = nil }
-        return pendingCommand
+    func dequeueNextCommand() -> HydrationQuickLogCommand? {
+        guard !pendingCommands.isEmpty else { return nil }
+        return pendingCommands.removeFirst()
     }
 
-    func clearPendingCommand() {
-        pendingCommand = nil
+    func drainPendingCommands() -> [HydrationQuickLogCommand] {
+        let drained = pendingCommands
+        pendingCommands.removeAll()
+        return drained
+    }
+
+    func clearPendingCommands() {
+        pendingCommands.removeAll()
     }
 }
 
