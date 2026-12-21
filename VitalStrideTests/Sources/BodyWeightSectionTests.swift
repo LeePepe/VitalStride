@@ -220,6 +220,25 @@ struct NearestWeightTests {
         let result = WeightAnalyzer.nearest(to: date(2026, 6, 1), in: [])
         #expect(result == nil)
     }
+
+    @Test("Moving average with displayInterval includes 6-day warmup before cropping")
+    func movingAverageIncludesWarmupBeforeCropping() {
+        let displayInterval = DateInterval(start: date(2026, 6, 10), end: date(2026, 6, 15))
+        let warmupPoints = [
+            WeightDataPoint(date: date(2026, 6, 6), weight: 80.0),
+            WeightDataPoint(date: date(2026, 6, 10), weight: 76.0)
+        ]
+        let trend = WeightAnalyzer.movingAverage(
+            of: warmupPoints,
+            windowSize: 7,
+            displayInterval: displayInterval,
+            calendar: testCalendar
+        )
+        // Only June 10 falls inside displayInterval, and its 7-day smooth includes June 6 warmup: (80 + 76) / 2 = 78.0
+        #expect(trend.count == 1)
+        #expect(trend[0].date == date(2026, 6, 10))
+        #expect(abs(trend[0].weight - 78.0) < 0.001)
+    }
 }
 
 // MARK: - Model Tests

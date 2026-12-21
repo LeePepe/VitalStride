@@ -91,6 +91,7 @@ enum BodyCompositionFormatter {
 final class BodyCompositionAnalyticsState {
     private(set) var loadState: BodyCompositionLoadState = .loading
     var selectedWindow: BodyCompositionWindow
+    private(set) var loadedWindow: BodyCompositionWindow
     var selectedDayDate: Date?
     private(set) var failedWindow: BodyCompositionWindow?
     private(set) var isRefreshing = false
@@ -111,21 +112,31 @@ final class BodyCompositionAnalyticsState {
 
     init(selectedWindow: BodyCompositionWindow = .thirtyDays) {
         self.selectedWindow = selectedWindow
+        self.loadedWindow = selectedWindow
     }
 
     var analytics: BodyCompositionAnalytics? {
         loadState.analytics
     }
 
+    /// Resolves the single authoritative observed `BodyCompositionDayPoint` for a given target date.
+    /// Both `BodyWeightSmoothChart` highlight and `BodyCompositionDetailView` snapshot consume this
+    /// helper so dragging onto sparse gap days always highlights and displays the exact same day.
+    static func nearestDayPoint(
+        to targetDate: Date?,
+        in points: [BodyCompositionDayPoint]
+    ) -> BodyCompositionDayPoint? {
+        guard !points.isEmpty else { return nil }
+        guard let targetDate else { return points.last }
+        return points.min { lhs, rhs in
+            abs(lhs.dayDate.timeIntervalSince(targetDate)) < abs(rhs.dayDate.timeIntervalSince(targetDate))
+        }
+    }
+
     var selectedDayPoint: BodyCompositionDayPoint? {
         guard let analytics else { return nil }
-        if let selectedDayDate,
-           let matched = analytics.weightPoints.first(where: {
-               Calendar.current.isDate($0.dayDate, inSameDayAs: selectedDayDate)
-           }) {
-            return matched
-        }
-        return analytics.latestWeightPoint
+        return Self.nearestDayPoint(to: selectedDayDate, in: analytics.weightPoints)
+            ?? analytics.latestWeightPoint
     }
 
     /// Synchronously clears all in-memory HealthKit-derived body composition state
@@ -166,7 +177,7 @@ final class BodyCompositionAnalyticsState {
         calendar: Calendar = .current
     ) async -> Bool {
         let targetWindow = window ?? selectedWindow
-        let previousWindow = selectedWindow
+        let previousWindow = loadState.analytics?.window ?? loadedWindow
         let previousAnalytics = loadState.analytics
 
         verificationGeneration &+= 1
@@ -259,10 +270,11 @@ final class BodyCompositionAnalyticsState {
         calendar: Calendar = .current
     ) async -> Bool {
         let targetWindow = window ?? selectedWindow
-        let rollbackWindow = previousWindow ?? selectedWindow
+        let rollbackWindow = previousWindow ?? loadState.analytics?.window ?? loadedWindow
         let priorAnalytics = previousAnalytics ?? loadState.analytics
 
         let capturedEpoch = coordinator?.revocationEpoch ?? revocationEpoch
+        let capturedCacheEpoch = await cache.currentPurgeEpoch
         guard isAccessVerified,
               verifiedCoordinatorEpoch == capturedEpoch,
               coordinator?.isPurgeInFlight != true,
@@ -296,6 +308,13 @@ final class BodyCompositionAnalyticsState {
         } catch is CancellationError {
             return false
         } catch HealthKitServiceError.authorizationNotDetermined {
+            guard isReadStillCurrent(
+                readGen: readGen,
+                capturedEpoch: capturedEpoch,
+                coordinator: coordinator
+            ) else {
+                return false
+            }
             if let coordinator {
                 _ = await coordinator.triggerRevocation(
                     cache: cache,
@@ -307,47 +326,76 @@ final class BodyCompositionAnalyticsState {
             }
             return false
         } catch {
-            guard !Task.isCancelled,
-                  readGen == readGeneration,
-                  capturedEpoch == (coordinator?.revocationEpoch ?? revocationEpoch),
-                  coordinator?.isPurgeInFlight != true,
-                  isAccessVerified,
-                  verifiedCoordinatorEpoch == capturedEpoch else {
+            guard isReadStillCurrentAndVerified(
+                readGen: readGen,
+                capturedEpoch: capturedEpoch,
+                coordinator: coordinator
+            ) else {
                 return false
             }
             logger.error("body_comp_load status=failed")
             if let priorAnalytics {
                 selectedWindow = rollbackWindow
+                loadedWindow = priorAnalytics.window
                 failedWindow = targetWindow
                 loadState = .populated(priorAnalytics)
             } else {
+                selectedWindow = rollbackWindow
                 failedWindow = targetWindow
                 loadState = .error
             }
             return false
         }
 
-        guard !Task.isCancelled,
-              readGen == readGeneration,
-              capturedEpoch == (coordinator?.revocationEpoch ?? revocationEpoch),
-              coordinator?.isPurgeInFlight != true,
-              isAccessVerified,
-              verifiedCoordinatorEpoch == capturedEpoch else {
+        guard isReadStillCurrentAndVerified(
+            readGen: readGen,
+            capturedEpoch: capturedEpoch,
+            coordinator: coordinator
+        ) else {
             return false
         }
 
         // Per-type comparable disappearance check: only check sample types that previously had
-        // recorded real observations. A user who only tracks weight (never body fat/lean mass/BMI)
-        // must never trigger a revocation purge because unobserved types are empty.
+        // recorded real observations AND whose entire local calendar day `[dayStart, dayEnd)` is
+        // strictly covered by `fetchInterval` (`fetchInterval.start <= dayStart && fetchInterval.end >= dayEnd`).
+        // A partial today interval or an unobserved sample type must never trigger a false purge.
         let previouslyObservedDays = await cache.allObservedDays()
+        guard isReadStillCurrentAndVerified(
+            readGen: readGen,
+            capturedEpoch: capturedEpoch,
+            coordinator: coordinator
+        ) else {
+            return false
+        }
+        let currentCacheEpochBeforePurgeCheck = await cache.currentPurgeEpoch
+        guard currentCacheEpochBeforePurgeCheck == capturedCacheEpoch,
+              isReadStillCurrentAndVerified(
+                  readGen: readGen,
+                  capturedEpoch: capturedEpoch,
+                  coordinator: coordinator
+              ) else {
+            return false
+        }
         for sampleType in HealthKitService.bodyCompositionSampleTypes {
-            guard let priorObservedDay = previouslyObservedDays[sampleType],
-                  priorObservedDay >= fetchStart,
-                  priorObservedDay <= todayStart else {
+            guard let priorObservedDay = previouslyObservedDays[sampleType] else {
+                continue
+            }
+            let observedDayStart = calendar.startOfDay(for: priorObservedDay)
+            guard let observedDayEnd = calendar.date(byAdding: .day, value: 1, to: observedDayStart) else {
+                continue
+            }
+            guard fetchInterval.start <= observedDayStart && fetchInterval.end >= observedDayEnd else {
                 continue
             }
             let fetchedForType = bundle[sampleType] ?? []
             if fetchedForType.isEmpty {
+                guard isReadStillCurrent(
+                    readGen: readGen,
+                    capturedEpoch: capturedEpoch,
+                    coordinator: coordinator
+                ) else {
+                    return false
+                }
                 if let coordinator {
                     _ = await coordinator.triggerRevocation(
                         cache: cache,
@@ -361,33 +409,34 @@ final class BodyCompositionAnalyticsState {
             }
         }
 
-        guard !Task.isCancelled,
-              readGen == readGeneration,
-              capturedEpoch == (coordinator?.revocationEpoch ?? revocationEpoch),
-              coordinator?.isPurgeInFlight != true,
-              isAccessVerified,
-              verifiedCoordinatorEpoch == capturedEpoch else {
-            return false
-        }
-
-        // Record observed days strictly per sample type when real samples exist.
+        // Record observed days strictly per sample type when real samples exist, bound to
+        // `capturedCacheEpoch` so a concurrent revocation purge can never be repopulated.
         for sampleType in HealthKitService.bodyCompositionSampleTypes {
             let typePoints = bundle[sampleType] ?? []
             if let latestObserved = typePoints.filter({ $0.startDate <= asOf }).max(by: { $0.startDate < $1.startDate }) {
+                guard isReadStillCurrentAndVerified(
+                    readGen: readGen,
+                    capturedEpoch: capturedEpoch,
+                    coordinator: coordinator
+                ) else {
+                    return false
+                }
                 await cache.recordObservedDay(
                     calendar.startOfDay(for: latestObserved.startDate),
                     for: sampleType,
+                    expectedPurgeEpoch: capturedCacheEpoch,
                     calendar: calendar
                 )
             }
         }
 
-        guard !Task.isCancelled,
-              readGen == readGeneration,
-              capturedEpoch == (coordinator?.revocationEpoch ?? revocationEpoch),
-              coordinator?.isPurgeInFlight != true,
-              isAccessVerified,
-              verifiedCoordinatorEpoch == capturedEpoch else {
+        let finalCacheEpoch = await cache.currentPurgeEpoch
+        guard finalCacheEpoch == capturedCacheEpoch,
+              isReadStillCurrentAndVerified(
+                  readGen: readGen,
+                  capturedEpoch: capturedEpoch,
+                  coordinator: coordinator
+              ) else {
             return false
         }
 
@@ -402,6 +451,7 @@ final class BodyCompositionAnalyticsState {
         )
 
         selectedWindow = targetWindow
+        loadedWindow = targetWindow
         failedWindow = nil
 
         if computed.weightPoints.isEmpty && computed.bodyFatPoints.isEmpty {
@@ -412,6 +462,27 @@ final class BodyCompositionAnalyticsState {
             loadState = .populated(computed)
         }
         return true
+    }
+
+    private func isReadStillCurrent(
+        readGen: UInt64,
+        capturedEpoch: UInt64,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        !Task.isCancelled
+            && readGen == readGeneration
+            && capturedEpoch == (coordinator?.revocationEpoch ?? revocationEpoch)
+            && coordinator?.isPurgeInFlight != true
+    }
+
+    private func isReadStillCurrentAndVerified(
+        readGen: UInt64,
+        capturedEpoch: UInt64,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        isReadStillCurrent(readGen: readGen, capturedEpoch: capturedEpoch, coordinator: coordinator)
+            && isAccessVerified
+            && verifiedCoordinatorEpoch == capturedEpoch
     }
 
     // MARK: - Preview Fixtures

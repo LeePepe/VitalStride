@@ -35,10 +35,7 @@ struct BodyCompositionDetailView: View {
                         selection: Binding(
                             get: { localState.selectedWindow },
                             set: { newWindow in
-                                guard newWindow != localState.selectedWindow else { return }
-                                localState.selectedWindow = newWindow
-                                requestedWindow = newWindow
-                                windowLoadTrigger &+= 1
+                                selectWindow(newWindow)
                             }
                         )
                     )
@@ -181,8 +178,8 @@ struct BodyCompositionDetailView: View {
         } else {
             nil
         }
-        let displayBodyFat = point?.bodyFatPercent ?? analytics.latestBodyFatPercent
-        let displayBMI = point?.bmi ?? analytics.latestBMI
+        let displayBodyFat = point?.bodyFatPercent
+        let displayBMI = point?.bmi
 
         return Card {
             HStack(alignment: .center, spacing: Space.xs) {
@@ -257,7 +254,16 @@ struct BodyCompositionDetailView: View {
     // MARK: - Card 2: Lean Mass vs Fat Mass Split
 
     private func massSplitCard(analytics: BodyCompositionAnalytics) -> some View {
-        let split = selectedPointSplit(analytics: analytics) ?? analytics.massSplit
+        let selectedSplit = selectedPointSplit(analytics: analytics)
+        let split = selectedSplit ?? analytics.massSplit
+        let isFallbackSplitDate: Bool = {
+            guard selectedSplit == nil,
+                  let split,
+                  let selectedDay = localState.selectedDayPoint?.dayDate else {
+                return false
+            }
+            return !Calendar.current.isDate(split.observedDate, inSameDayAs: selectedDay)
+        }()
 
         return Card {
             HStack(alignment: .center, spacing: Space.xs) {
@@ -289,6 +295,21 @@ struct BodyCompositionDetailView: View {
             }
 
             if let split {
+                if isFallbackSplitDate {
+                    Text(
+                        String(
+                            format: String(
+                                localized: "body_comp_overview_recorded_on_format",
+                                defaultValue: "Recorded %@",
+                                comment: "Honest date label when latest weigh-in is not from today"
+                            ),
+                            BodyCompositionFormatter.shortMonthDay(split.observedDate)
+                        )
+                    )
+                    .font(TypeScale.meta)
+                    .foregroundStyle(theme.neutrals.text2)
+                }
+
                 GeometryReader { proxy in
                     let leanWidth = max(0, proxy.size.width * split.leanMassShare)
                     HStack(spacing: 2) {
@@ -407,6 +428,13 @@ struct BodyCompositionDetailView: View {
 
     private func triggerRefresh(window: BodyCompositionWindow) {
         requestedWindow = window
+        windowLoadTrigger &+= 1
+    }
+
+    private func selectWindow(_ newWindow: BodyCompositionWindow) {
+        guard newWindow != localState.selectedWindow else { return }
+        localState.selectedWindow = newWindow
+        requestedWindow = newWindow
         windowLoadTrigger &+= 1
     }
 

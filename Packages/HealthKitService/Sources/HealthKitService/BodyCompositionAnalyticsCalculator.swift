@@ -72,12 +72,23 @@ public struct BodyMassSplit: Sendable, Equatable {
     }
 }
 
+public struct BodyWeightSample: Sendable, Equatable {
+    public let timestamp: Date
+    public let weightKg: Double
+
+    public init(timestamp: Date, weightKg: Double) {
+        self.timestamp = timestamp
+        self.weightKg = weightKg
+    }
+}
+
 public struct BodyCompositionAnalytics: Sendable, Equatable {
     public let window: BodyCompositionWindow
     public let asOf: Date
     public let weightPoints: [BodyCompositionDayPoint]
     public let bodyFatPoints: [BodyCompositionDayPoint]
     public let latestWeightPoint: BodyCompositionDayPoint?
+    public let latestSingleWeightSample: BodyWeightSample?
     public let latestSmoothedWeightKg: Double?
     public let sevenDayTrendDeltaKg: Double?
     public let windowWeightDeltaKg: Double?
@@ -95,6 +106,7 @@ public struct BodyCompositionAnalytics: Sendable, Equatable {
         weightPoints: [BodyCompositionDayPoint],
         bodyFatPoints: [BodyCompositionDayPoint],
         latestWeightPoint: BodyCompositionDayPoint?,
+        latestSingleWeightSample: BodyWeightSample? = nil,
         latestSmoothedWeightKg: Double?,
         sevenDayTrendDeltaKg: Double?,
         windowWeightDeltaKg: Double?,
@@ -111,6 +123,7 @@ public struct BodyCompositionAnalytics: Sendable, Equatable {
         self.weightPoints = weightPoints
         self.bodyFatPoints = bodyFatPoints
         self.latestWeightPoint = latestWeightPoint
+        self.latestSingleWeightSample = latestSingleWeightSample
         self.latestSmoothedWeightKg = latestSmoothedWeightKg
         self.sevenDayTrendDeltaKg = sevenDayTrendDeltaKg
         self.windowWeightDeltaKg = windowWeightDeltaKg
@@ -366,11 +379,16 @@ public struct BodyCompositionAnalyticsCalculator: Sendable {
         }
 
         let latestWeightPoint = windowWeightPoints.last
+        let latestSingleWeightSample = latestValidSingleWeightSample(
+            from: bodyMassPoints,
+            windowStartDay: windowStartDay,
+            asOf: asOf,
+            calendar: calendar
+        )
         let latestSmoothedWeightKg = latestWeightPoint?.smoothedWeightKg
 
         let sevenDayTrendDeltaKg = computeSevenDayTrendDelta(
             latestWeightPoint: latestWeightPoint,
-            windowWeightPoints: windowWeightPoints,
             sortedAllWeightPairs: sortedAllWeightPairs,
             calendar: calendar
         )
@@ -412,6 +430,7 @@ public struct BodyCompositionAnalyticsCalculator: Sendable {
             weightPoints: windowWeightPoints,
             bodyFatPoints: windowBodyFatPoints,
             latestWeightPoint: latestWeightPoint,
+            latestSingleWeightSample: latestSingleWeightSample,
             latestSmoothedWeightKg: latestSmoothedWeightKg,
             sevenDayTrendDeltaKg: sevenDayTrendDeltaKg,
             windowWeightDeltaKg: windowWeightDeltaKg,
@@ -473,6 +492,32 @@ public struct BodyCompositionAnalyticsCalculator: Sendable {
             buckets[day] = (sum: existing.sum + kilograms, count: existing.count + 1)
         }
         return buckets.mapValues { $0.sum / Double($0.count) }
+    }
+
+    private static func latestValidSingleWeightSample(
+        from points: [HealthDataPoint],
+        windowStartDay: Date,
+        asOf: Date,
+        calendar: Calendar
+    ) -> BodyWeightSample? {
+        var latest: BodyWeightSample?
+        for point in points {
+            guard point.sampleType == .bodyMass,
+                  point.startDate <= asOf,
+                  calendar.startOfDay(for: point.startDate) >= windowStartDay,
+                  let kilograms = convertMassToKilograms(value: point.value, unit: point.unit),
+                  validBodyMassRangeKg.contains(kilograms) else {
+                continue
+            }
+            if let current = latest {
+                if point.startDate >= current.timestamp {
+                    latest = BodyWeightSample(timestamp: point.startDate, weightKg: kilograms)
+                }
+            } else {
+                latest = BodyWeightSample(timestamp: point.startDate, weightKg: kilograms)
+            }
+        }
+        return latest
     }
 
     private static func dailyBodyFatMeans(
@@ -541,12 +586,28 @@ public struct BodyCompositionAnalyticsCalculator: Sendable {
 
     private static func computeSevenDayTrendDelta(
         latestWeightPoint: BodyCompositionDayPoint?,
-        windowWeightPoints: [BodyCompositionDayPoint],
         sortedAllWeightPairs: [(day: Date, weightKg: Double)],
         calendar: Calendar
     ) -> Double? {
         guard let latestPoint = latestWeightPoint,
               let latestSmoothed = latestPoint.smoothedWeightKg else {
+            return nil
+        }
+
+        let comparableRangeStart = offsetDay(
+            from: latestPoint.dayDate,
+            by: -10,
+            calendar: calendar
+        )
+        let comparableRangeEnd = offsetDay(
+            from: latestPoint.dayDate,
+            by: -5,
+            calendar: calendar
+        )
+        let hasComparableObservation = sortedAllWeightPairs.contains {
+            $0.day >= comparableRangeStart && $0.day <= comparableRangeEnd
+        }
+        guard hasComparableObservation else {
             return nil
         }
 
@@ -563,16 +624,6 @@ public struct BodyCompositionAnalyticsCalculator: Sendable {
             calendar: calendar
         ) {
             return latestSmoothed - comparableSmoothed
-        }
-
-        if let fallbackEarlierPoint = windowWeightPoints.last(where: { $0.dayDate <= targetComparisonDay }),
-           let fallbackSmoothed = fallbackEarlierPoint.smoothedWeightKg {
-            return latestSmoothed - fallbackSmoothed
-        }
-
-        if let earliestPoint = windowWeightPoints.first(where: { $0.dayDate < latestPoint.dayDate }),
-           let earliestSmoothed = earliestPoint.smoothedWeightKg {
-            return latestSmoothed - earliestSmoothed
         }
 
         return nil

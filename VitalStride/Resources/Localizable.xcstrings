@@ -24082,7 +24082,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "30天"
+            "value": "30\u5929"
           }
         }
       }
@@ -24098,7 +24098,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "90天"
+            "value": "90\u5929"
           }
         }
       }
@@ -24114,7 +24114,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "6个月"
+            "value": "6\u4e2a\u6708"
           }
         }
       }
@@ -24130,7 +24130,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "1年"
+            "value": "1\u5e74"
           }
         }
       }
@@ -24146,7 +24146,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "身体成分"
+            "value": "\u8eab\u4f53\u6210\u5206"
           }
         }
       }
@@ -24162,7 +24162,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在同步体重与身体成分趋势…"
+            "value": "\u6b63\u5728\u540c\u6b65\u4f53\u91cd\u4e0e\u8eab\u4f53\u6210\u5206\u8d8b\u52bf\u2026"
           }
         }
       }
@@ -24178,7 +24178,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "近 30 天暂无称重记录，轻点查看历史。"
+            "value": "\u8fd1 30 \u5929\u6682\u65e0\u79f0\u91cd\u8bb0\u5f55\uff0c\u8f7b\u70b9\u67e5\u770b\u5386\u53f2\u3002"
           }
         }
       }
@@ -24194,7 +24194,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "重试"
+            "value": "\u91cd\u8bd5"
           }
         }
       }
@@ -24210,7 +24210,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂时无法加载身体成分数据。"
+            "value": "\u6682\u65f6\u65e0\u6cd5\u52a0\u8f7d\u8eab\u4f53\u6210\u5206\u6570\u636e\u3002"
           }
         }
       }
@@ -24226,7 +24226,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "记录于 %@"
+            "value": "\u8bb0\u5f55\u4e8e %@"
           }
         }
       }
@@ -24242,7 +24242,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "7日 %@"
+            "value": "7\u65e5 %@"
           }
         }
       }
@@ -24258,7 +24258,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "7日平滑 %@"
+            "value": "7\u65e5\u5e73\u6ed1 %@"
           }
         }
       }
@@ -24274,7 +24274,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "体脂 %@"
+            "value": "\u4f53\u8102 %@"
           }
         }
       }
@@ -24290,7 +24290,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "7日日历平滑体重"
+            "value": "7\u65e5\u65e5\u5386\u5e73\u6ed1\u4f53\u91cd"
           }
         }
       }
@@ -24306,7 +24306,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "7日日历平滑"
+            "value": "7\u65e5\u65e5\u5386\u5e73\u6ed1"
           }
         }
       }
@@ -24322,7 +24322,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "原始称重"
+            "value": "\u539f\u59cb\u79f0\u91cd"
           }
         }
       }
@@ -24338,7 +24338,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该时间窗口内暂无称重记录。"
+            "value": "\u8be5\u65f6\u95f4\u7a97\u53e3\u5185\u6682\u65e0\u79f0\u91cd\u8bb0\u5f55\u3002"
           }
         }
       }
@@ -24354,7 +24354,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "7日日历平滑体重与原始称重散点趋势图"
+            "value": "7\u65e5\u65e5\u5386\u5e73\u6ed1\u4f53\u91cd\u4e0e\u539f\u59cb\u79f0\u91cd\u6563\u70b9\u8d8b\u52bf\u56fe"
           }
         }
       }
@@ -24370,7 +24370,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "体脂率趋势"
+            "value": "\u4f53\u8102\u7387\u8d8b\u52bf"
           }
         }
       }
@@ -24386,7 +24386,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "该时间窗口内暂无体脂测量记录，体重趋势仍可正常查看。"
+            "value": "\u8be5\u65f6\u95f4\u7a97\u53e3\u5185\u6682\u65e0\u4f53\u8102\u6d4b\u91cf\u8bb0\u5f55\uff0c\u4f53\u91cd\u8d8b\u52bf\u4ecd\u53ef\u6b63\u5e38\u67e5\u770b\u3002"
           }
         }
       }
@@ -24396,13 +24396,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Latest %@ · %d readings"
+            "value": "Latest %@ \u00b7 %d readings"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "最新 %@ · %d 次测量"
+            "value": "\u6700\u65b0 %@ \u00b7 %d \u6b21\u6d4b\u91cf"
           }
         }
       }
@@ -24418,7 +24418,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "体脂率稀疏趋势图"
+            "value": "\u4f53\u8102\u7387\u7a00\u758f\u8d8b\u52bf\u56fe"
           }
         }
       }
@@ -24434,7 +24434,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在加载身体成分"
+            "value": "\u6b63\u5728\u52a0\u8f7d\u8eab\u4f53\u6210\u5206"
           }
         }
       }
@@ -24450,7 +24450,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "正在计算7日日历平滑体重、体脂率与瘦体重。"
+            "value": "\u6b63\u5728\u8ba1\u7b977\u65e5\u65e5\u5386\u5e73\u6ed1\u4f53\u91cd\u3001\u4f53\u8102\u7387\u4e0e\u7626\u4f53\u91cd\u3002"
           }
         }
       }
@@ -24466,7 +24466,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "当前窗口暂无身体成分记录"
+            "value": "\u5f53\u524d\u7a97\u53e3\u6682\u65e0\u8eab\u4f53\u6210\u5206\u8bb0\u5f55"
           }
         }
       }
@@ -24482,7 +24482,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "可尝试切换到 90天、6个月或 1年，或在 Apple 健康中开启身体测量读取权限。"
+            "value": "\u53ef\u5c1d\u8bd5\u5207\u6362\u5230 90\u5929\u30016\u4e2a\u6708\u6216 1\u5e74\uff0c\u6216\u5728 Apple \u5065\u5eb7\u4e2d\u5f00\u542f\u8eab\u4f53\u6d4b\u91cf\u8bfb\u53d6\u6743\u9650\u3002"
           }
         }
       }
@@ -24498,7 +24498,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法加载身体成分数据"
+            "value": "\u65e0\u6cd5\u52a0\u8f7d\u8eab\u4f53\u6210\u5206\u6570\u636e"
           }
         }
       }
@@ -24514,7 +24514,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "暂时无法读取体重与身体成分样本。"
+            "value": "\u6682\u65f6\u65e0\u6cd5\u8bfb\u53d6\u4f53\u91cd\u4e0e\u8eab\u4f53\u6210\u5206\u6837\u672c\u3002"
           }
         }
       }
@@ -24530,7 +24530,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "在 Apple 健康中打开身体测量"
+            "value": "\u5728 Apple \u5065\u5eb7\u4e2d\u6253\u5f00\u8eab\u4f53\u6d4b\u91cf"
           }
         }
       }
@@ -24546,7 +24546,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "选中日身体快照"
+            "value": "\u9009\u4e2d\u65e5\u8eab\u4f53\u5feb\u7167"
           }
         }
       }
@@ -24562,7 +24562,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "较7日平滑 %@"
+            "value": "\u8f837\u65e5\u5e73\u6ed1 %@"
           }
         }
       }
@@ -24578,7 +24578,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "体脂率"
+            "value": "\u4f53\u8102\u7387"
           }
         }
       }
@@ -24594,7 +24594,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "瘦体重与体脂质量拆分"
+            "value": "\u7626\u4f53\u91cd\u4e0e\u4f53\u8102\u8d28\u91cf\u62c6\u5206"
           }
         }
       }
@@ -24610,7 +24610,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "由体脂率派生估算"
+            "value": "\u7531\u4f53\u8102\u7387\u6d3e\u751f\u4f30\u7b97"
           }
         }
       }
@@ -24626,7 +24626,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "直接瘦体重测量"
+            "value": "\u76f4\u63a5\u7626\u4f53\u91cd\u6d4b\u91cf"
           }
         }
       }
@@ -24642,7 +24642,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "瘦体重"
+            "value": "\u7626\u4f53\u91cd"
           }
         }
       }
@@ -24658,7 +24658,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "体脂质量"
+            "value": "\u4f53\u8102\u8d28\u91cf"
           }
         }
       }
@@ -24674,7 +24674,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "记录瘦体重或体脂率后即可查看瘦体重与体脂质量拆分。"
+            "value": "\u8bb0\u5f55\u7626\u4f53\u91cd\u6216\u4f53\u8102\u7387\u540e\u5373\u53ef\u67e5\u770b\u7626\u4f53\u91cd\u4e0e\u4f53\u8102\u8d28\u91cf\u62c6\u5206\u3002"
           }
         }
       }
@@ -24690,7 +24690,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "加载 %@ 窗口失败，已保留上一窗口数据。"
+            "value": "\u52a0\u8f7d %@ \u7a97\u53e3\u5931\u8d25\uff0c\u5df2\u4fdd\u7559\u4e0a\u4e00\u7a97\u53e3\u6570\u636e\u3002"
           }
         }
       }

@@ -54,6 +54,7 @@ enum WeightAnalyzer {
     static func movingAverage(
         of points: [WeightDataPoint],
         windowSize: Int = 7,
+        displayInterval: DateInterval? = nil,
         calendar: Calendar = .current
     ) -> [WeightDataPoint] {
         guard !points.isEmpty else { return [] }
@@ -62,9 +63,23 @@ enum WeightAnalyzer {
             windowDays: windowSize,
             calendar: calendar
         )
-        return smoothed.map {
+        let mapped = smoothed.map {
             WeightDataPoint(date: $0.day, weight: $0.smoothedWeightKg)
         }
+        guard let displayInterval else { return mapped }
+        let displayStartDay = calendar.startOfDay(for: displayInterval.start)
+        return mapped.filter { $0.date >= displayStartDay && $0.date < displayInterval.end }
+    }
+
+    static func warmupInterval(
+        for interval: DateInterval,
+        windowSize: Int = 7,
+        calendar: Calendar = .current
+    ) -> DateInterval {
+        let warmupDays = max(0, windowSize - 1)
+        let warmupStart = calendar.date(byAdding: .day, value: -warmupDays, to: interval.start)
+            ?? interval.start.addingTimeInterval(TimeInterval(-warmupDays * 86_400))
+        return DateInterval(start: warmupStart, end: interval.end)
     }
 
     static func nearest(
@@ -208,11 +223,13 @@ struct BodyWeightSection: View {
         let interval = range.dateInterval()
 
         do {
-            let rawPoints = try await cache.data(for: .bodyMass, in: interval)
+            let queryInterval = WeightAnalyzer.warmupInterval(for: interval)
+            let rawPoints = try await cache.data(for: .bodyMass, in: queryInterval)
             guard !Task.isCancelled else { return }
 
             let points = WeightAnalyzer.extractWeightPoints(from: rawPoints, in: interval)
-            let trend = WeightAnalyzer.movingAverage(of: points)
+            let warmupPoints = WeightAnalyzer.extractWeightPoints(from: rawPoints, in: queryInterval)
+            let trend = WeightAnalyzer.movingAverage(of: warmupPoints, displayInterval: interval)
             let stats = WeightAnalyzer.computeStatistics(from: points)
 
             dataPoints = points

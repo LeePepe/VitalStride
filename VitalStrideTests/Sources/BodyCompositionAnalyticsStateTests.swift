@@ -8,15 +8,13 @@ import VitalModels
 @Suite("BodyCompositionAnalyticsState")
 @MainActor
 struct BodyCompositionAnalyticsStateTests {
-    private final class MockBodyCompHealthStore: HealthStoreProviding, @unchecked Sendable {
-        static var isHealthDataAvailable: Bool { true }
+    private actor MockBodyCompHealthStore: HealthStoreProviding {
+        nonisolated static var isHealthDataAvailable: Bool { true }
 
-        private let lock = NSLock()
         private var samplesByType: [HKSampleType: [HKSample]]
         private var authStatus: HKAuthorizationRequestStatus
         private var queryError: (any Error)?
         private var authError: (any Error)?
-        private var shouldThrowOnSpecificWindow: Bool = false
 
         init(
             samplesByType: [HKSampleType: [HKSample]] = [:],
@@ -27,19 +25,19 @@ struct BodyCompositionAnalyticsStateTests {
         }
 
         func setSamples(_ samples: [HKSample], for type: HKSampleType) {
-            lock.withLock { samplesByType[type] = samples }
+            samplesByType[type] = samples
         }
 
         func setAuthStatus(_ status: HKAuthorizationRequestStatus) {
-            lock.withLock { authStatus = status }
+            authStatus = status
         }
 
         func setQueryError(_ error: (any Error)?) {
-            lock.withLock { queryError = error }
+            queryError = error
         }
 
         func setAuthError(_ error: (any Error)?) {
-            lock.withLock { authError = error }
+            authError = error
         }
 
         func requestAuthorization(toShare typesToShare: Set<HKSampleType>, read typesToRead: Set<HKObjectType>) async throws {}
@@ -48,23 +46,21 @@ struct BodyCompositionAnalyticsStateTests {
             toShare typesToShare: Set<HKSampleType>,
             read typesToRead: Set<HKObjectType>
         ) async throws -> HKAuthorizationRequestStatus {
-            try lock.withLock {
-                if let authError { throw authError }
-                return authStatus
-            }
+            if let authError { throw authError }
+            return authStatus
         }
 
-        func executeAnchoredQuery(
+        nonisolated func executeAnchoredQuery(
             type: HKSampleType,
             predicate: NSPredicate?,
             anchor: HKQueryAnchor?,
             limit: Int
         ) async throws -> AnchoredQueryResult {
-            let samples = try executeSampleQuerySync(type: type)
+            let samples = try await fetchSamples(type: type)
             return AnchoredQueryResult(samples: samples, deletedObjectUUIDs: [], newAnchor: nil)
         }
 
-        func executeObserverAnchoredQuery(
+        nonisolated func executeObserverAnchoredQuery(
             type: HKSampleType,
             predicate: NSPredicate?,
             anchor: HKQueryAnchor?,
@@ -73,19 +69,17 @@ struct BodyCompositionAnalyticsStateTests {
             AsyncStream { $0.finish() }
         }
 
-        func stopQuery(_ query: HKQuery) {}
+        nonisolated func stopQuery(_ query: HKQuery) {}
 
-        func executeSampleQuery(type: HKSampleType, predicate: NSPredicate?, limit: Int) async throws -> [HKSample] {
-            try executeSampleQuerySync(type: type)
+        nonisolated func executeSampleQuery(type: HKSampleType, predicate: NSPredicate?, limit: Int) async throws -> [HKSample] {
+            try await fetchSamples(type: type)
         }
 
         func delete(_ objects: [HKObject]) async throws {}
 
-        private func executeSampleQuerySync(type: HKSampleType) throws -> [HKSample] {
-            try lock.withLock {
-                if let queryError { throw queryError }
-                return samplesByType[type] ?? []
-            }
+        private func fetchSamples(type: HKSampleType) throws -> [HKSample] {
+            if let queryError { throw queryError }
+            return samplesByType[type] ?? []
         }
     }
 
@@ -189,10 +183,14 @@ struct BodyCompositionAnalyticsStateTests {
         defer { defaults.removePersistentDomain(forName: suiteName) }
 
         let state = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
-        var sawEmptyDuringWillPurge = false
+        var willPurgeRan = false
+        var sawClearedBeforeDidPurge = false
         let tokens = ContentView.registerBodyCompositionRevocationHandlers(for: state, on: coordinator)
-        let auditToken = coordinator.registerWillPurgeHandler { _ in
-            sawEmptyDuringWillPurge = (state.analytics == nil && !state.isAccessVerified)
+        let willAuditToken = coordinator.registerWillPurgeHandler { _ in
+            willPurgeRan = true
+        }
+        let didAuditToken = coordinator.registerHandler { _ in
+            sawClearedBeforeDidPurge = (willPurgeRan && state.analytics == nil && !state.isAccessVerified)
         }
         defer {
             ContentView.unregisterBodyCompositionRevocationHandlers(
@@ -200,7 +198,8 @@ struct BodyCompositionAnalyticsStateTests {
                 didPurgeToken: tokens?.didPurge,
                 from: coordinator
             )
-            coordinator.unregisterHandler(auditToken)
+            coordinator.unregisterHandler(willAuditToken)
+            coordinator.unregisterHandler(didAuditToken)
         }
 
         let loaded = await state.verifyAndLoad(
@@ -215,7 +214,7 @@ struct BodyCompositionAnalyticsStateTests {
         #expect(state.analytics != nil)
 
         // Simulate silent HealthKit read revocation: previously observed .bodyMass disappears
-        store.setSamples([], for: HKQuantityType(.bodyMass))
+        await store.setSamples([], for: HKQuantityType(.bodyMass))
         let afterRevoke = await state.verifyAndLoad(
             window: .thirtyDays,
             cache: cache,
@@ -226,7 +225,7 @@ struct BodyCompositionAnalyticsStateTests {
         )
         #expect(afterRevoke == false)
         #expect(coordinator.revocationEpoch == 1)
-        #expect(sawEmptyDuringWillPurge == true)
+        #expect(sawClearedBeforeDidPurge == true)
         #expect(state.analytics == nil)
         #expect(state.loadState == .empty)
         #expect(state.isAccessVerified == false)
@@ -260,7 +259,7 @@ struct BodyCompositionAnalyticsStateTests {
 
         // Transient authorization check error -> .indeterminate
         struct TransientError: Error {}
-        store.setAuthError(TransientError())
+        await store.setAuthError(TransientError())
         let result = await state.verifyAndLoad(
             window: .thirtyDays,
             cache: cache,
@@ -305,11 +304,11 @@ struct BodyCompositionAnalyticsStateTests {
 
         // Simulate query failure when switching to 90D
         struct QueryFailure: Error {}
-        store.setQueryError(QueryFailure())
+        await store.setQueryError(QueryFailure())
+        // Simulate segmented bar setting selectedWindow before verifyAndLoad runs
+        state.selectedWindow = .ninetyDays
         let switched = await state.loadFresh(
             window: .ninetyDays,
-            previousWindow: .thirtyDays,
-            previousAnalytics: state.analytics,
             cache: cache,
             service: service,
             coordinator: coordinator,
@@ -318,6 +317,7 @@ struct BodyCompositionAnalyticsStateTests {
         )
         #expect(switched == false)
         #expect(state.selectedWindow == .thirtyDays)
+        #expect(state.loadedWindow == .thirtyDays)
         #expect(state.failedWindow == .ninetyDays)
         #expect(state.analytics?.latestWeightPoint?.rawWeightKg == 73.3)
     }
@@ -363,5 +363,125 @@ struct BodyCompositionAnalyticsStateTests {
         #expect(a11y.contains("73.3 kg"))
         #expect(a11y.contains("12/19"))
         #expect(a11y.contains("15.8%"))
+    }
+
+    @Test("partial today interval does not falsely trigger revocation purge for same-day observed weight")
+    func partialTodayIntervalDoesNotFalsePurge() async {
+        let calendar = Self.utcCalendar()
+        let may20Evening = Self.makeDate(year: 2026, month: 5, day: 20, hour: 21, calendar: calendar)
+        let may20Morning = Self.makeDate(year: 2026, month: 5, day: 20, hour: 6, calendar: calendar)
+
+        let store = MockBodyCompHealthStore(samplesByType: [
+            HKQuantityType(.bodyMass): [
+                HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 73.3), start: may20Evening, end: may20Evening)
+            ]
+        ])
+        let (cache, service, coordinator, defaults, suiteName) = Self.makeTestEnvironment(store: store)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
+        _ = await state.verifyAndLoad(
+            window: .thirtyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: may20Evening,
+            calendar: calendar
+        )
+        #expect((await cache.allObservedDays())[.bodyMass] == calendar.startOfDay(for: may20Evening))
+
+        // Simulate an empty partial-day fetch (asOf = May 20 06:00 does not cover the full observed day May 20)
+        await store.setSamples([], for: HKQuantityType(.bodyMass))
+        _ = await state.loadFresh(
+            window: .thirtyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: may20Morning,
+            calendar: calendar
+        )
+        #expect(coordinator.revocationEpoch == 0)
+        #expect((await cache.allObservedDays())[.bodyMass] == calendar.startOfDay(for: may20Evening))
+    }
+
+    @Test("recordObservedDay rejects writes when expectedPurgeEpoch mismatches current cache epoch")
+    func recordObservedDayRejectsStalePurgeEpoch() async {
+        let calendar = Self.utcCalendar()
+        let may18 = Self.makeDate(year: 2026, month: 5, day: 18, calendar: calendar)
+        let store = MockBodyCompHealthStore()
+        let (cache, _, _, defaults, suiteName) = Self.makeTestEnvironment(store: store)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let staleEpoch = await cache.currentPurgeEpoch
+        _ = await cache.purgeAllReturningSuccess()
+        await cache.recordObservedDay(
+            may18,
+            for: .bodyMass,
+            expectedPurgeEpoch: staleEpoch,
+            calendar: calendar
+        )
+        #expect((await cache.allObservedDays()).isEmpty)
+    }
+
+    @Test("nearestDayPoint keeps chart selection and detail snapshot aligned on sparse gap days")
+    func nearestDayPointAlignsChartAndSnapshot() async {
+        let calendar = Self.utcCalendar()
+        let may1 = Self.makeDate(year: 2026, month: 5, day: 1, calendar: calendar)
+        let may10 = Self.makeDate(year: 2026, month: 5, day: 10, calendar: calendar)
+        let may3Gap = Self.makeDate(year: 2026, month: 5, day: 3, calendar: calendar)
+        let asOf = Self.makeDate(year: 2026, month: 5, day: 12, calendar: calendar)
+
+        let store = MockBodyCompHealthStore(samplesByType: [
+            HKQuantityType(.bodyMass): [
+                HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 75.0), start: may1, end: may1),
+                HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 73.5), start: may10, end: may10)
+            ]
+        ])
+        let (cache, service, coordinator, defaults, suiteName) = Self.makeTestEnvironment(store: store)
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let state = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
+        _ = await state.verifyAndLoad(
+            window: .thirtyDays,
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            asOf: asOf,
+            calendar: calendar
+        )
+        state.selectedDayDate = may3Gap
+
+        let expected = BodyCompositionAnalyticsState.nearestDayPoint(
+            to: may3Gap,
+            in: state.analytics?.weightPoints ?? []
+        )
+        #expect(expected?.dayDate == calendar.startOfDay(for: may1))
+        #expect(state.selectedDayPoint == expected)
+    }
+
+    @Test("GenericHealthAggregator filters invalid bodyFatPercentage samples and normalizes valid 0...1 ratios")
+    func genericHealthAggregatorFiltersInvalidBodyFat() {
+        let calendar = Self.utcCalendar()
+        let may10 = Self.makeDate(year: 2026, month: 5, day: 10, hour: 9, calendar: calendar)
+        let may11 = Self.makeDate(year: 2026, month: 5, day: 11, hour: 9, calendar: calendar)
+        let interval = DateInterval(
+            start: Self.makeDate(year: 2026, month: 5, day: 9, hour: 0, calendar: calendar),
+            end: Self.makeDate(year: 2026, month: 5, day: 12, hour: 0, calendar: calendar)
+        )
+        let samples = [
+            HealthDataPoint(id: UUID(), sampleType: .bodyFatPercentage, startDate: may10, endDate: may10, value: 0.158, unit: "%", sleepStage: nil, sourceName: "Scale"),
+            HealthDataPoint(id: UUID(), sampleType: .bodyFatPercentage, startDate: may10, endDate: may10, value: 0.005, unit: "%", sleepStage: nil, sourceName: "Bad"),
+            HealthDataPoint(id: UUID(), sampleType: .bodyFatPercentage, startDate: may11, endDate: may11, value: 0.0, unit: "%", sleepStage: nil, sourceName: "Zero"),
+            HealthDataPoint(id: UUID(), sampleType: .bodyFatPercentage, startDate: may11, endDate: may11, value: .nan, unit: "%", sleepStage: nil, sourceName: "NaN")
+        ]
+        let daily = GenericHealthAggregator.aggregateDiscrete(
+            dataPoints: samples,
+            sampleType: .bodyFatPercentage,
+            in: interval,
+            calendar: calendar
+        )
+        #expect(daily.count == 1)
+        #expect(daily[0].date == calendar.startOfDay(for: may10))
+        #expect(abs(daily[0].value - 15.8) < 0.0001)
     }
 }

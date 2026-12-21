@@ -74,12 +74,24 @@ enum GenericHealthAggregator {
         in interval: DateInterval,
         calendar: Calendar = .current
     ) -> [DailyData] {
-        let filtered = dataPoints.filter {
-            $0.sampleType == sampleType && $0.startDate >= interval.start && $0.startDate < interval.end
+        let filtered: [(date: Date, value: Double)] = dataPoints.compactMap { point in
+            guard point.sampleType == sampleType,
+                  point.startDate >= interval.start,
+                  point.startDate < interval.end else {
+                return nil
+            }
+            if sampleType == .bodyFatPercentage {
+                guard let normalized = BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: point.value) else {
+                    return nil
+                }
+                return (date: point.startDate, value: normalized)
+            }
+            guard point.value.isFinite else { return nil }
+            return (date: point.startDate, value: point.value)
         }
 
         let grouped = Dictionary(grouping: filtered) {
-            calendar.startOfDay(for: $0.startDate)
+            calendar.startOfDay(for: $0.date)
         }
 
         return grouped.map { (day, points) in
@@ -231,7 +243,7 @@ struct GenericHealthDetailView: View {
             return distanceUnit.convert(fromKilometers: value)
         }
         if sampleType == .bodyFatPercentage {
-            return BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: value) ?? value
+            return value
         }
         if isBodyMassSampleType {
             return weightUnit == .lb ? value * 2.20462 : value

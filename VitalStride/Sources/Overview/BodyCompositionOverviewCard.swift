@@ -37,8 +37,8 @@ struct BodyCompositionOverviewCard: View {
     // MARK: - Populated Card (Option B: Latest Single Weigh-In Primary)
 
     private func populatedCard(analytics: BodyCompositionAnalytics) -> some View {
-        let latestPoint = analytics.latestWeightPoint
-        let primaryText = BodyCompositionFormatter.weightString(latestPoint?.rawWeightKg, unit: weightUnit)
+        let primaryWeightKg = analytics.latestSingleWeightSample?.weightKg ?? analytics.latestWeightPoint?.rawWeightKg
+        let primaryText = BodyCompositionFormatter.weightString(primaryWeightKg, unit: weightUnit)
         let staleDateLabel = Self.staleDateLabel(for: analytics)
         let deltaLabel = Self.sevenDayDeltaPillLabel(for: analytics, unit: weightUnit)
         let secondaryText = Self.secondarySummaryText(for: analytics, unit: weightUnit)
@@ -214,7 +214,10 @@ struct BodyCompositionOverviewCard: View {
         for analytics: BodyCompositionAnalytics,
         calendar: Calendar = .current
     ) -> String? {
-        guard let latestDay = analytics.latestWeightPoint?.dayDate else { return nil }
+        guard let latestTimestamp = analytics.latestSingleWeightSample?.timestamp ?? analytics.latestWeightPoint?.dayDate else {
+            return nil
+        }
+        let latestDay = calendar.startOfDay(for: latestTimestamp)
         let todayStart = calendar.startOfDay(for: analytics.asOf)
         guard !calendar.isDate(latestDay, inSameDayAs: todayStart) else { return nil }
         let shortDate = BodyCompositionFormatter.shortMonthDay(latestDay, calendar: calendar)

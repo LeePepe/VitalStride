@@ -32,10 +32,7 @@ struct BodyWeightSmoothChart: View {
     }
 
     private var selectedPoint: BodyCompositionDayPoint? {
-        guard let selectedDayDate else { return points.last }
-        return points.min { lhs, rhs in
-            abs(lhs.dayDate.timeIntervalSince(selectedDayDate)) < abs(rhs.dayDate.timeIntervalSince(selectedDayDate))
-        }
+        BodyCompositionAnalyticsState.nearestDayPoint(to: selectedDayDate, in: points)
     }
 
     private var xAxisFormat: Date.FormatStyle {

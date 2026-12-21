@@ -371,6 +371,52 @@ struct BodyCompositionAnalyticsCalculatorTests {
         #expect(result.massSplit == nil)
         #expect(result.observedWeightDays == 0)
         #expect(result.observedBodyFatDays == 0)
+        #expect(result.latestSingleWeightSample == nil)
+    }
+
+    @Test("latestSingleWeightSample preserves latest single weigh-in on same day instead of daily mean")
+    func latestSingleWeightSampleUsesLastRawWeighIn() {
+        let calendar = Self.utcCalendar()
+        let morning = Self.date(year: 2026, month: 5, day: 20, hour: 7, calendar: calendar)
+        let evening = Self.date(year: 2026, month: 5, day: 20, hour: 21, calendar: calendar)
+        let asOf = Self.date(year: 2026, month: 5, day: 20, hour: 22, calendar: calendar)
+
+        let result = BodyCompositionAnalyticsCalculator.analyze(
+            bodyMassPoints: [
+                Self.makePoint(sampleType: .bodyMass, date: evening, value: 73.7, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: morning, value: 73.1, unit: "kg")
+            ],
+            window: .thirtyDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        // Daily mean is 73.4, while latest single weigh-in is the evening 73.7 sample
+        #expect(abs((result.latestWeightPoint?.rawWeightKg ?? 0) - 73.4) < 0.0001)
+        #expect(result.latestSingleWeightSample?.timestamp == evening)
+        #expect(abs((result.latestSingleWeightSample?.weightKg ?? 0) - 73.7) < 0.0001)
+    }
+
+    @Test("sevenDayTrendDeltaKg returns nil when only distant observations exist (May 1 and May 25)")
+    func sevenDayTrendDeltaNilWithoutComparableSevenDayBaseline() {
+        let calendar = Self.utcCalendar()
+        let may1 = Self.date(year: 2026, month: 5, day: 1, hour: 8, calendar: calendar)
+        let may25 = Self.date(year: 2026, month: 5, day: 25, hour: 8, calendar: calendar)
+        let asOf = Self.date(year: 2026, month: 5, day: 25, hour: 12, calendar: calendar)
+
+        let result = BodyCompositionAnalyticsCalculator.analyze(
+            bodyMassPoints: [
+                Self.makePoint(sampleType: .bodyMass, date: may1, value: 76.0, unit: "kg"),
+                Self.makePoint(sampleType: .bodyMass, date: may25, value: 74.0, unit: "kg")
+            ],
+            window: .thirtyDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        // 24-day span must NOT be labeled as a 7-day trend delta, while window delta remains -2.0
+        #expect(result.sevenDayTrendDeltaKg == nil)
+        #expect(abs((result.windowWeightDeltaKg ?? 0) - (-2.0)) < 0.0001)
     }
 
     // MARK: - HealthKitService Fresh Bounded Seam
