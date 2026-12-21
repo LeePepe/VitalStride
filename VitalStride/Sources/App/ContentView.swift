@@ -52,6 +52,9 @@ struct ContentView: View {
     @State private var pendingStartSheetSource: WorkoutStartSource?
     @State private var hydrationState = HydrationAnalyticsState()
     @State private var isDrainingQuickLogQueue = false
+    #if !os(macOS)
+    @State private var hydrationDidPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    #endif
 
     init(
         initialTab: AppTab = .overview,
@@ -213,7 +216,18 @@ struct ContentView: View {
         }
         #if !os(macOS)
         .onAppear {
+            if hydrationDidPurgeToken == nil {
+                hydrationDidPurgeToken = revocationCoordinator?.registerHandler { _ in
+                    drainPendingHydrationQuickLogsIfNeeded()
+                }
+            }
             drainPendingHydrationQuickLogsIfNeeded()
+        }
+        .onDisappear {
+            if let token = hydrationDidPurgeToken {
+                revocationCoordinator?.unregisterHandler(token)
+                hydrationDidPurgeToken = nil
+            }
         }
         .onReceive(NotificationCenter.default.publisher(for: .vitalStrideQuickLogHydrationRequested)) { _ in
             drainPendingHydrationQuickLogsIfNeeded()
@@ -286,12 +300,15 @@ struct ContentView: View {
     #if !os(macOS)
     private func drainPendingHydrationQuickLogsIfNeeded() {
         guard !isDrainingQuickLogQueue else { return }
+        guard revocationCoordinator?.isPurgeInFlight != true else { return }
         guard !HydrationQuickLogBridge.shared.pendingCommands.isEmpty else { return }
         isDrainingQuickLogQueue = true
         navigation.selectedTab = .overview
         Task { @MainActor in
             defer { isDrainingQuickLogQueue = false }
-            while let command = HydrationQuickLogBridge.shared.dequeueNextCommand() {
+            while revocationCoordinator?.isPurgeInFlight != true,
+                  let command = HydrationQuickLogBridge.shared.dequeueNextCommand()
+            {
                 _ = await hydrationState.handleTrustedQuickLog(
                     command,
                     cache: healthDataCache,

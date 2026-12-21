@@ -19,6 +19,7 @@ struct HydrationAnalyticsStateTests {
             var querySamples: [HKSample] = []
             var authRequestCount = 0
             var statusCheckError: (any Error)?
+            var statusCheckDelayNanoseconds: UInt64 = 0
             var saveDelayNanoseconds: UInt64 = 0
             var saveError: (any Error)?
             var saveCallCount = 0
@@ -66,6 +67,10 @@ struct HydrationAnalyticsStateTests {
             storage.withLock { $0.statusCheckError = error }
         }
 
+        func setStatusCheckDelayNanoseconds(_ delay: UInt64) {
+            storage.withLock { $0.statusCheckDelayNanoseconds = delay }
+        }
+
         func setSaveDelayNanoseconds(_ delay: UInt64) {
             storage.withLock { $0.saveDelayNanoseconds = delay }
         }
@@ -90,6 +95,10 @@ struct HydrationAnalyticsStateTests {
             toShare typesToShare: Set<HKSampleType>,
             read typesToRead: Set<HKObjectType>
         ) async throws -> HKAuthorizationRequestStatus {
+            let delay = storage.withLock(\.statusCheckDelayNanoseconds)
+            if delay > 0 {
+                try await Task.sleep(nanoseconds: delay)
+            }
             if let error = storage.withLock(\.statusCheckError) {
                 throw error
             }
@@ -459,6 +468,61 @@ struct HydrationAnalyticsStateTests {
         #expect(state.goalMilliliters == 2_500)
         #expect(state.summary.todayTotalMilliliters == 0)
         #expect(state.summary.todayEntries.isEmpty)
+    }
+
+    @Test("Goal update while foreground verification is in-flight does not mask indeterminate outcome")
+    func goalUpdateDuringInFlightVerificationDoesNotMaskIndeterminate() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let now = Date()
+        let point = HealthDataPoint(
+            id: UUID(),
+            sampleType: .dietaryWater,
+            startDate: now,
+            endDate: now,
+            value: 650,
+            unit: "mL",
+            sleepStage: nil,
+            sourceName: "VitalStride",
+            sourceBundleIdentifier: "com.leepepe.vitalstride"
+        )
+        let store = MockHydrationHealthStore(authStatus: .sharingAuthorized)
+        let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-verify-isolation")
+        let cache = HealthDataCache(dataProvider: StubWaterDataProvider(points: [point]))
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HydrationAnalyticsState(
+            preferencesDefaults: defaults,
+            currentBundleIdentifier: "com.leepepe.vitalstride"
+        )
+
+        await state.revalidateOnForeground(cache: cache, service: service, coordinator: coordinator, asOf: now)
+        _ = await state.handleTrustedQuickLog(
+            HydrationQuickLogCommand(milliliters: 250, commandID: UUID()),
+            cache: cache,
+            service: service,
+            coordinator: coordinator
+        )
+        #expect(state.isAccessVerified == true)
+        #expect(state.summary.todayTotalMilliliters == 650)
+        #expect(state.isDeepLinkFeedbackPresented == true)
+
+        // Suspend foreground verification so updateGoal runs while verification is in flight.
+        store.setStatusCheckDelayNanoseconds(90_000_000)
+        store.setStatusCheckError(TransientStatusError())
+        let revalidateTask = Task {
+            await state.revalidateOnForeground(cache: cache, service: service, coordinator: coordinator, asOf: now)
+        }
+        try? await Task.sleep(nanoseconds: 20_000_000)
+        await state.updateGoalMilliliters(2_400, cache: cache, service: service, coordinator: coordinator)
+        await revalidateTask.value
+
+        #expect(state.isAccessVerified == false)
+        #expect(state.goalMilliliters == 2_400)
+        #expect(state.summary.todayTotalMilliliters == 0)
+        #expect(state.summary.todayEntries.isEmpty)
+        #expect(state.deepLinkFeedback == nil)
+        #expect(state.isDeepLinkFeedbackPresented == false)
     }
 
     @Test("Concurrent load during delayed save does not abort save or wedge mutationStatus")

@@ -53,10 +53,16 @@ final class HydrationAnalyticsState {
 
     private var readGeneration: UInt64 = 0
     private var mutationGeneration: UInt64 = 0
-    private var isAccessVerified = false
+    private var verificationGeneration: UInt64 = 0
+    private var activeVerificationCount = 0
+    private(set) var isAccessVerified = false
     private var verifiedCoordinatorEpoch: UInt64?
-    private var inFlightCommandTasks: [UUID: Task<Bool, Never>] = [:]
+    private var inFlightCommandTasks: [UUID: (token: UUID, task: Task<Bool, Never>)] = [:]
     private var completedCommandIDs: Set<UUID> = []
+
+    private var isVerificationInFlight: Bool {
+        activeVerificationCount > 0
+    }
 
     private let calculator = HydrationAnalyticsCalculator()
     private let preferencesDefaults: UserDefaults
@@ -169,13 +175,14 @@ final class HydrationAnalyticsState {
         }
         isAccessVerified = false
         verifiedCoordinatorEpoch = nil
+        verificationGeneration &+= 1
         readGeneration &+= 1
         mutationGeneration &+= 1
         isRefreshing = false
         mutationStatus = .idle
         clearDeepLinkFeedback()
-        for task in inFlightCommandTasks.values {
-            task.cancel()
+        for entry in inFlightCommandTasks.values {
+            entry.task.cancel()
         }
         inFlightCommandTasks.removeAll()
         completedCommandIDs.removeAll()
@@ -189,7 +196,7 @@ final class HydrationAnalyticsState {
 
     private func hasVerifiedAccess(for coordinator: HealthRevocationCoordinator?) -> Bool {
         guard let coordinator else { return true }
-        guard !coordinator.isPurgeInFlight else { return false }
+        guard !coordinator.isPurgeInFlight, !isVerificationInFlight else { return false }
         return isAccessVerified && verifiedCoordinatorEpoch == coordinator.revocationEpoch
     }
 
@@ -210,6 +217,8 @@ final class HydrationAnalyticsState {
                 asOf: asOf,
                 calendar: calendar
             )
+        } else if isVerificationInFlight {
+            return
         } else if hasVerifiedAccess(for: coordinator) {
             await load(
                 cache: cache,
@@ -278,51 +287,18 @@ final class HydrationAnalyticsState {
         if let coordinator, coordinator.isPurgeInFlight {
             return
         }
-        readGeneration &+= 1
-        let capturedReadGeneration = readGeneration
-        let capturedStateEpoch = revocationEpoch
-        let capturedCoordinatorEpoch = coordinator?.revocationEpoch
-
         if let coordinator {
-            let outcome = await coordinator.verifyComparableAccess(
+            let verified = await verifyCoordinatorAccess(
                 cache: cache,
                 service: service,
-                types: [.dietaryWater],
+                coordinator: coordinator,
                 calendar: calendar
             )
-            guard isReadContextValid(
-                capturedReadGeneration: capturedReadGeneration,
-                capturedStateEpoch: capturedStateEpoch,
-                capturedCoordinatorEpoch: capturedCoordinatorEpoch,
-                coordinator: coordinator
-            ) else {
+            guard verified else {
                 return
-            }
-            switch outcome {
-            case .revoked:
-                _ = await coordinator.triggerRevocation(
-                    cache: cache,
-                    service: service,
-                    reason: "hydration_foreground_revocation"
-                )
-                resetForRevocation(newEpoch: coordinator.revocationEpoch)
-                await onSilentRevocationPurged?()
-                return
-            case .indeterminate:
-                logger.info("hydration_revalidate status=indeterminate")
-                hideUnverifiedData()
-                return
-            case .verified:
-                isAccessVerified = true
-                verifiedCoordinatorEpoch = coordinator.revocationEpoch
             }
         }
-        guard isReadContextValid(
-            capturedReadGeneration: capturedReadGeneration,
-            capturedStateEpoch: capturedStateEpoch,
-            capturedCoordinatorEpoch: capturedCoordinatorEpoch,
-            coordinator: coordinator
-        ) else {
+        guard !Task.isCancelled, hasVerifiedAccess(for: coordinator) else {
             return
         }
         await load(
@@ -335,6 +311,57 @@ final class HydrationAnalyticsState {
         )
     }
 
+    private func verifyCoordinatorAccess(
+        cache: HealthDataCache,
+        service: HealthKitService,
+        coordinator: HealthRevocationCoordinator,
+        calendar: Calendar
+    ) async -> Bool {
+        verificationGeneration &+= 1
+        let capturedVerificationGeneration = verificationGeneration
+        let capturedStateEpoch = revocationEpoch
+        let capturedCoordinatorEpoch = coordinator.revocationEpoch
+        activeVerificationCount += 1
+        defer {
+            activeVerificationCount = max(0, activeVerificationCount - 1)
+        }
+
+        let outcome = await coordinator.verifyComparableAccess(
+            cache: cache,
+            service: service,
+            types: [.dietaryWater],
+            calendar: calendar
+        )
+        guard !Task.isCancelled,
+              verificationGeneration == capturedVerificationGeneration,
+              revocationEpoch == capturedStateEpoch,
+              !coordinator.isPurgeInFlight,
+              coordinator.revocationEpoch == capturedCoordinatorEpoch
+        else {
+            return false
+        }
+
+        switch outcome {
+        case .revoked:
+            _ = await coordinator.triggerRevocation(
+                cache: cache,
+                service: service,
+                reason: "hydration_foreground_revocation"
+            )
+            resetForRevocation(newEpoch: coordinator.revocationEpoch)
+            await onSilentRevocationPurged?()
+            return false
+        case .indeterminate:
+            logger.info("hydration_revalidate status=indeterminate")
+            hideUnverifiedData()
+            return false
+        case .verified:
+            isAccessVerified = true
+            verifiedCoordinatorEpoch = coordinator.revocationEpoch
+            return true
+        }
+    }
+
     func load(
         cache: HealthDataCache,
         service: HealthKitService,
@@ -345,6 +372,9 @@ final class HydrationAnalyticsState {
     ) async {
         guard !Task.isCancelled else { return }
         if let coordinator, coordinator.isPurgeInFlight {
+            return
+        }
+        if coordinator != nil, isVerificationInFlight {
             return
         }
         if let coordinator, !hasVerifiedAccess(for: coordinator) {
@@ -442,10 +472,11 @@ final class HydrationAnalyticsState {
         if completedCommandIDs.contains(clientCommandID) {
             return true
         }
-        if let existingTask = inFlightCommandTasks[clientCommandID] {
-            return await existingTask.value
+        if let existing = inFlightCommandTasks[clientCommandID] {
+            return await existing.task.value
         }
 
+        let taskToken = UUID()
         let capturedMutationGeneration = mutationGeneration
         let capturedStateEpoch = revocationEpoch
         let capturedCoordinatorEpoch = coordinator?.revocationEpoch
@@ -454,7 +485,9 @@ final class HydrationAnalyticsState {
             self.mutationStatus = .saving
             var terminalStatus: HydrationMutationStatus = .idle
             defer {
-                self.inFlightCommandTasks.removeValue(forKey: clientCommandID)
+                if self.inFlightCommandTasks[clientCommandID]?.token == taskToken {
+                    self.inFlightCommandTasks.removeValue(forKey: clientCommandID)
+                }
                 if self.mutationGeneration == capturedMutationGeneration {
                     self.mutationStatus = terminalStatus
                 }
@@ -541,7 +574,7 @@ final class HydrationAnalyticsState {
                 return false
             }
         }
-        inFlightCommandTasks[clientCommandID] = saveTask
+        inFlightCommandTasks[clientCommandID] = (token: taskToken, task: saveTask)
         return await saveTask.value
     }
 
