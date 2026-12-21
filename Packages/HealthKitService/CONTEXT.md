@@ -16,7 +16,7 @@ red_lines:
 roles:
   Types:   [HealthDataPoint, HealthSampleType, HealthWorkoutRecord]
   Repo:    [HealthKitAnchorStore, SwiftDataCachePersistence, HealthCachePersisting]
-  Service: [HealthDataCache, HealthKitService, WorkoutSessionManager, HealthMetricsCalculator, TrainingLoadCalculator, TrainingPerformanceAnalyticsCalculator, SleepArchitectureAnalyzer, SleepAnalyticsCalculator, HeartRecoveryAnalyticsCalculator, AerobicEfficiencyCalculator, HydrationAnalyticsCalculator]
+  Service: [HealthDataCache, HealthKitService, WorkoutSessionManager, HealthMetricsCalculator, TrainingLoadCalculator, TrainingPerformanceAnalyticsCalculator, SleepArchitectureAnalyzer, SleepAnalyticsCalculator, HeartRecoveryAnalyticsCalculator, AerobicEfficiencyCalculator, HydrationAnalyticsCalculator, BodyCompositionAnalyticsCalculator]
 test: swift test --package-path Packages/HealthKitService
 owns: [HealthKitService, HealthDataCache, HealthKitAnchorStore, HealthSampleType]
 ---
@@ -122,6 +122,10 @@ L2 miss → HealthKit fetch → L1+L2 回填 → 返回
 - **`HydrationAnalyticsCalculator`**:
   - 纯值 `Sendable` 饮水聚合计算引擎：过滤非 `.dietaryWater`、`> asOf` 未来样本、非有限值（NaN/Inf）及 `<= 0` 无效值；支持注入 `Calendar` 与 `asOf`。
   - 基于 `HealthDataPoint.sourceBundleIdentifier` 区分本 App 来源（`isOwnedByCurrentApp`）与外部 Apple Health 来源，`lastOwnedTodayEntry` 严格限定为今日最新一条本 App 写入记录；输出精确 7 个连续本地日历日槽位（DST 23h/25h 安全，无记录日为 `0 mL`）、7 日均值与达标天数。
+- **`BodyCompositionAnalyticsCalculator`**:
+  - 纯值 `Sendable` 身体成分与体重趋势分析引擎（零 HealthKit 查询或日志，保留底层 `.bodyFatPercentage` `0...1` 存储/L1/L2 契约）：通过单一 typed 边界 `normalizedBodyFatPercent(from:)` 将 `0...1` 比例安全规范化为 `0...100` 百分数并防双重缩放（生理范围 `2...75%`），过滤未来样本与非有限/异常值（体重 `20...350 kg`、瘦体重 `10...250 kg`、BMI `10...80`）。
+  - 提供真实 7 日日历窗口 `[day - 6d, day]` 平滑体重序列 `calendarSmoothedWeightSeries`（含窗口前 6 天历史预热、DST 23h/25h 本地日历日精确归日，绝不按样本下标跨越数周）；优先使用直接 `.leanBodyMass` 计算瘦体重/体脂质量拆分，缺失时由 `bodyFatPercent` 派生并标记 `isDerivedFromBodyFat == true`；稀疏体脂观测日绝不补零，`latestWeightPoint` 保留真实观测日。
+  - `HealthKitService` 配套提供新鲜有界、不写 L2 缓存也不推进 anchor 的 `fetchBodyCompositionSamples`、`fetchLatestBodyCompositionSample`（按时间降序 `limit = 1`）与 `fetchBodyCompositionBundle` seam，避免空桶污染冷启动 inventory。
 
 ## 平台
 

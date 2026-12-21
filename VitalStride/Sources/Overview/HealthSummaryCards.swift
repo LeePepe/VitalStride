@@ -258,6 +258,7 @@ struct SleepSummaryCard: View {
 // MARK: - Weight Summary
 
 struct WeightSummaryCard: View {
+    @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
     @State private var latestWeight: Double?
     @State private var hasError = false
     @State private var isLoading: Bool
@@ -290,13 +291,14 @@ struct WeightSummaryCard: View {
                     .foregroundStyle(theme.warning)
                     .accessibilityLabel(String(localized: "无法加载体重数据", comment: "Health summary load error"))
             } else if let weight = latestWeight {
-                Text(weight.formatted(.number.precision(.fractionLength(1))))
+                let displayWeight = weightUnit == .lb ? weight * 2.20462 : weight
+                Text(displayWeight.formatted(.number.precision(.fractionLength(1))))
                     .font(TypeScale.display)
                     .monospacedDigit()
                     .layoutPriority(1)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
-                Text(String(localized: "kg", comment: "Kilogram"))
+                Text(weightUnit.rawValue)
                     .font(.caption)
                     .foregroundStyle(theme.secondaryForeground)
             } else {

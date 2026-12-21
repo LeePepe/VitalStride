@@ -30,6 +30,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
     case overview = "overview"
     case sleep = "sleep"
     case heart = "heart"
+    case bodyComposition = "bodyComposition"
     case workout = "workout"
     case data = "data"
     case ai = "ai"
@@ -42,6 +43,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .overview: "chart.bar.fill"
         case .sleep: "moon.fill"
         case .heart: "heart.fill"
+        case .bodyComposition: "scalemass.fill"
         case .workout: "dumbbell.fill"
         case .data: "heart.text.square.fill"
         case .ai: "brain"
@@ -55,6 +57,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .overview: String(localized: "概览", comment: "Sidebar section: Overview")
         case .sleep: String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sidebar section: Sleep")
         case .heart: String(localized: "heart_card_title", defaultValue: "Heart & Recovery", comment: "Sidebar section: Heart & Recovery")
+        case .bodyComposition: String(localized: "body_comp_card_title", defaultValue: "Body Composition", comment: "Sidebar section: Body Composition")
         case .workout: String(localized: "训练", comment: "Sidebar section: Workouts")
         case .data: String(localized: "数据", comment: "Sidebar section: Data")
         case .ai: String(localized: "AI 助手", comment: "Sidebar section: AI assistant")
@@ -71,6 +74,7 @@ enum SidebarSection: String, CaseIterable, Identifiable {
         case .overview: MacHolisticOverview()
         case .sleep: NavigationStack { SleepDetailView() }
         case .heart: NavigationStack { HeartDetailView() }
+        case .bodyComposition: NavigationStack { BodyCompositionDetailView() }
         case .workout: NavigationStack { TrainingPerformanceDetailView() }
         case .data: DataView()
         case .ai: AIView()
@@ -85,14 +89,20 @@ private struct MacHolisticOverview: View {
     @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @Environment(\.modelContext) private var modelContext
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(BodyCompositionAnalyticsState.self) private var sharedBodyCompositionState: BodyCompositionAnalyticsState?
     @State private var holisticState = HolisticDashboardState()
     @State private var sleepOverviewState = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var trainingOverviewState = TrainingAnalyticsState(selectedWindow: .fourWeeks, isOverviewMode: true)
+    @State private var fallbackBodyCompositionState = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
     @Query private var recentWorkouts: [Workout]
+
+    private var bodyCompositionOverviewState: BodyCompositionAnalyticsState {
+        sharedBodyCompositionState ?? fallbackBodyCompositionState
+    }
 
     init() {
         let thirtyDaysAgo = Calendar.current.date(
@@ -116,6 +126,10 @@ private struct MacHolisticOverview: View {
                     TrainingOverviewCard(state: trainingOverviewState, onRetry: retryTrainingLoad)
                     SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepLoad)
                     HeartOverviewCard(state: heartOverviewState, onRetry: retryHeartLoad)
+                    BodyCompositionOverviewCard(
+                        state: bodyCompositionOverviewState,
+                        onRetry: retryBodyCompositionLoad
+                    )
                     HolisticDashboardSection(state: holisticState, onRetry: retryLoad)
                 }
                 .padding(Space.lg)
@@ -168,6 +182,12 @@ private struct MacHolisticOverview: View {
                     coordinator: revocationCoordinator,
                     window: .sevenDays
                 )
+                _ = await bodyCompositionOverviewState.verifyAndLoad(
+                    window: .thirtyDays,
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator
+                )
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts)
             }
             .task(id: authCheckRevision) {
@@ -191,6 +211,12 @@ private struct MacHolisticOverview: View {
                     coordinator: revocationCoordinator,
                     window: .sevenDays
                 )
+                _ = await bodyCompositionOverviewState.verifyAndLoad(
+                    window: .thirtyDays,
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator
+                )
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts, forceRefresh: true)
             }
             .onChange(of: scenePhase) { _, newPhase in
@@ -202,6 +228,7 @@ private struct MacHolisticOverview: View {
                 sleepOverviewState.resetForAuthorizationRevoked()
                 heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                 trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+                bodyCompositionOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch ?? 0)
                 authCheckRevision &+= 1
             }
             .onDisappear {
@@ -258,12 +285,27 @@ private struct MacHolisticOverview: View {
             )
         }
     }
+
+    private func retryBodyCompositionLoad() {
+        Task {
+            _ = await bodyCompositionOverviewState.verifyAndLoad(
+                window: .thirtyDays,
+                cache: healthDataCache,
+                service: healthKitService,
+                coordinator: revocationCoordinator
+            )
+        }
+    }
 }
 
 struct MacContentView: View {
     @Environment(\.theme) private var theme
+    @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @State private var selectedSection: SidebarSection? = .overview
     @State private var navigation = AppNavigation(selectedTab: .overview)
+    @State private var bodyCompositionState = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
+    @State private var bodyCompWillPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    @State private var bodyCompDidPurgeToken: HealthRevocationCoordinator.CleanupToken?
 
     var body: some View {
         NavigationSplitView {
@@ -284,6 +326,26 @@ struct MacContentView: View {
             }
         }
         .environment(navigation)
+        .environment(bodyCompositionState)
+        .onAppear {
+            guard bodyCompWillPurgeToken == nil, bodyCompDidPurgeToken == nil, let revocationCoordinator else { return }
+            bodyCompWillPurgeToken = revocationCoordinator.registerWillPurgeHandler { newEpoch in
+                bodyCompositionState.resetForRevocation(newEpoch: newEpoch)
+            }
+            bodyCompDidPurgeToken = revocationCoordinator.registerHandler { _ in
+                bodyCompositionState.resetForRevocation(newEpoch: revocationCoordinator.revocationEpoch)
+            }
+        }
+        .onDisappear {
+            if let token = bodyCompWillPurgeToken {
+                revocationCoordinator?.unregisterHandler(token)
+                bodyCompWillPurgeToken = nil
+            }
+            if let token = bodyCompDidPurgeToken {
+                revocationCoordinator?.unregisterHandler(token)
+                bodyCompDidPurgeToken = nil
+            }
+        }
         .onChange(of: navigation.selectedTab) { _, newTab in
             let mapped: SidebarSection = switch newTab {
             case .overview: .overview

@@ -1,4 +1,5 @@
 import Foundation
+import HealthKit
 import Testing
 @testable import HealthKitService
 
@@ -371,4 +372,99 @@ struct BodyCompositionAnalyticsCalculatorTests {
         #expect(result.observedWeightDays == 0)
         #expect(result.observedBodyFatDays == 0)
     }
+
+    // MARK: - HealthKitService Fresh Bounded Seam
+
+    @Test("HealthKitService body composition queries return ordered bounded samples and latest sample without touching anchors")
+    func freshBoundedAndLatestSeam() async throws {
+        let calendar = Self.utcCalendar()
+        let day1 = Self.date(year: 2026, month: 5, day: 1, hour: 8, calendar: calendar)
+        let day10 = Self.date(year: 2026, month: 5, day: 10, hour: 8, calendar: calendar)
+        let day15 = Self.date(year: 2026, month: 5, day: 15, hour: 8, calendar: calendar)
+        let asOf = Self.date(year: 2026, month: 5, day: 20, hour: 12, calendar: calendar)
+
+        let weightSamples: [HKSample] = [
+            HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 75.0), start: day1, end: day1),
+            HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 73.5), start: day15, end: day15),
+            HKQuantitySample(type: HKQuantityType(.bodyMass), quantity: HKQuantity(unit: .gramUnit(with: .kilo), doubleValue: 74.2), start: day10, end: day10),
+        ]
+        let bodyFatSamples: [HKSample] = [
+            HKQuantitySample(type: HKQuantityType(.bodyFatPercentage), quantity: HKQuantity(unit: .percent(), doubleValue: 0.158), start: day15, end: day15),
+        ]
+
+        let store = BodyCompositionMockHealthStore(samplesByType: [
+            HKQuantityType(.bodyMass): weightSamples,
+            HKQuantityType(.bodyFatPercentage): bodyFatSamples,
+        ])
+        let suiteName = "body-comp-seam-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let anchorStore = HealthKitAnchorStore(defaults: defaults)
+        let service = HealthKitService(healthStore: store, anchorStore: anchorStore, deviceIdentifier: "test-device")
+
+        let range = DateInterval(start: day1, end: asOf)
+        let bundle = try await service.fetchBodyCompositionBundle(in: range)
+        let fetchedWeights = bundle[.bodyMass] ?? []
+        #expect(fetchedWeights.count == 3)
+        #expect(fetchedWeights.map { $0.value } == [75.0, 74.2, 73.5])
+
+        // Raw storage contract for .bodyFatPercentage remains 0...1 ratio
+        let fetchedFat = bundle[.bodyFatPercentage] ?? []
+        #expect(fetchedFat.count == 1)
+        #expect(abs((fetchedFat.first?.value ?? 0) - 0.158) < 0.0001)
+        #expect(BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: fetchedFat[0].value) == 15.8)
+
+        // Latest sample uses descending order and returns day15 (73.5 kg), not arbitrary first sample
+        let latest = try await service.fetchLatestBodyCompositionSample(for: .bodyMass, upTo: asOf)
+        #expect(latest?.startDate == day15)
+        #expect(latest?.value == 73.5)
+
+        // Anchors remain untouched
+        #expect(anchorStore.anchor(for: .bodyMass, deviceIdentifier: "test-device") == nil)
+    }
+}
+
+private struct BodyCompositionMockHealthStore: HealthStoreProviding {
+    static var isHealthDataAvailable: Bool { true }
+
+    let samplesByType: [HKSampleType: [HKSample]]
+
+    init(samplesByType: [HKSampleType: [HKSample]]) {
+        self.samplesByType = samplesByType
+    }
+
+    func requestAuthorization(toShare typesToShare: Set<HKSampleType>, read typesToRead: Set<HKObjectType>) async throws {}
+
+    func statusForAuthorizationRequest(
+        toShare typesToShare: Set<HKSampleType>,
+        read typesToRead: Set<HKObjectType>
+    ) async throws -> HKAuthorizationRequestStatus {
+        .unnecessary
+    }
+
+    func executeAnchoredQuery(
+        type: HKSampleType,
+        predicate: NSPredicate?,
+        anchor: HKQueryAnchor?,
+        limit: Int
+    ) async throws -> AnchoredQueryResult {
+        AnchoredQueryResult(samples: samplesByType[type] ?? [], deletedObjectUUIDs: [], newAnchor: nil)
+    }
+
+    func executeObserverAnchoredQuery(
+        type: HKSampleType,
+        predicate: NSPredicate?,
+        anchor: HKQueryAnchor?,
+        limit: Int
+    ) -> AsyncStream<AnchoredQueryResult> {
+        AsyncStream { $0.finish() }
+    }
+
+    func stopQuery(_ query: HKQuery) {}
+
+    func executeSampleQuery(type: HKSampleType, predicate: NSPredicate?, limit: Int) async throws -> [HKSample] {
+        samplesByType[type] ?? []
+    }
+
+    func delete(_ objects: [HKObject]) async throws {}
 }

@@ -205,6 +205,7 @@ struct GenericHealthDetailView: View {
     let sampleType: HealthSampleType
 
     @AppStorage("distanceUnit") private var distanceUnit: DistanceUnit = .km
+    @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
     @State private var selectedRange: TimeRange = .week
     @State private var windowAnchor: Date = Date()
     @State private var dailyData: [GenericHealthAggregator.DailyData] = []
@@ -221,14 +222,31 @@ struct GenericHealthDetailView: View {
         sampleType == .distanceWalkingRunning || sampleType == .distanceCycling
     }
 
+    private var isBodyMassSampleType: Bool {
+        sampleType == .bodyMass || sampleType == .leanBodyMass
+    }
+
     private func convertedValue(_ value: Double) -> Double {
-        guard isDistanceSampleType else { return value }
-        return distanceUnit.convert(fromKilometers: value)
+        if isDistanceSampleType {
+            return distanceUnit.convert(fromKilometers: value)
+        }
+        if sampleType == .bodyFatPercentage {
+            return BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: value) ?? value
+        }
+        if isBodyMassSampleType {
+            return weightUnit == .lb ? value * 2.20462 : value
+        }
+        return value
     }
 
     private var displayUnitLabel: String {
-        guard isDistanceSampleType else { return sampleType.unitLabel }
-        return distanceUnit.abbreviation
+        if isDistanceSampleType {
+            return distanceUnit.abbreviation
+        }
+        if isBodyMassSampleType {
+            return weightUnit.rawValue
+        }
+        return sampleType.unitLabel
     }
 
     var body: some View {

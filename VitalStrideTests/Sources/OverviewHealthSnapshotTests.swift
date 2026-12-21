@@ -748,7 +748,8 @@ struct SummaryCardReuseVerificationTests {
         #expect(overviewSource.contains("HeartOverviewCard("))
         #expect(!overviewSource.contains("HeartRateSummaryCard(preloaded:"))
         #expect(overviewSource.contains("SleepOverviewCard("))
-        #expect(overviewSource.contains("WeightSummaryCard(preloaded:"))
+        #expect(overviewSource.contains("BodyCompositionOverviewCard("))
+        #expect(!overviewSource.contains("WeightSummaryCard(preloaded:"))
     }
 
     @Test("DataView source references shared SummaryCard types")

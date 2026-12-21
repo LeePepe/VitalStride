@@ -21,6 +21,7 @@ struct OverviewView: View {
     @State private var heartOverviewState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
     @State private var trainingOverviewState = TrainingAnalyticsState(selectedWindow: .fourWeeks, isOverviewMode: true)
     @State private var fallbackHydrationState = HydrationAnalyticsState()
+    @State private var fallbackBodyCompositionState = BodyCompositionAnalyticsState(selectedWindow: .thirtyDays)
     @State private var isShowingHydrationDetail = false
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
@@ -32,6 +33,7 @@ struct OverviewView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(AppNavigation.self) private var appNavigation
     @Environment(HydrationAnalyticsState.self) private var sharedHydrationState: HydrationAnalyticsState?
+    @Environment(BodyCompositionAnalyticsState.self) private var sharedBodyCompositionState: BodyCompositionAnalyticsState?
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.routingSignalStore) private var signalStore
     @Environment(\.instinctLedgerStore) private var instinctLedgerStore
@@ -40,6 +42,10 @@ struct OverviewView: View {
 
     private var hydrationOverviewState: HydrationAnalyticsState {
         sharedHydrationState ?? fallbackHydrationState
+    }
+
+    private var bodyCompositionOverviewState: BodyCompositionAnalyticsState {
+        sharedBodyCompositionState ?? fallbackBodyCompositionState
     }
 
     init() {
@@ -72,6 +78,10 @@ struct OverviewView: View {
                         if snapshotState.isAuthorized {
                             SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepOverview)
                             HeartOverviewCard(state: heartOverviewState, onRetry: retryHeartOverview)
+                            BodyCompositionOverviewCard(
+                                state: bodyCompositionOverviewState,
+                                onRetry: retryBodyCompositionOverview
+                            )
                             HydrationOverviewCard(state: hydrationOverviewState) {
                                 Task {
                                     await hydrationOverviewState.logWater(
@@ -117,6 +127,7 @@ struct OverviewView: View {
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+                    bodyCompositionOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch ?? 0)
                     await trainingOverviewState.load(
                         container: modelContext.container,
                         service: nil,
@@ -163,6 +174,12 @@ struct OverviewView: View {
                                 service: healthKitService,
                                 coordinator: revocationCoordinator,
                                 forceRefresh: true
+                            )
+                            _ = await bodyCompositionOverviewState.verifyAndLoad(
+                                window: .thirtyDays,
+                                cache: healthDataCache,
+                                service: healthKitService,
+                                coordinator: revocationCoordinator
                             )
                         },
                         loadInstinctSnapshot: {
@@ -312,6 +329,12 @@ struct OverviewView: View {
                                     service: healthKitService,
                                     coordinator: revocationCoordinator
                                 )
+                                _ = await bodyCompositionOverviewState.verifyAndLoad(
+                                    window: .thirtyDays,
+                                    cache: healthDataCache,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator
+                                )
                             } else {
                                 await sleepOverviewState.load(
                                     cache: healthDataCache,
@@ -337,6 +360,12 @@ struct OverviewView: View {
                                     service: healthKitService,
                                     coordinator: revocationCoordinator,
                                     forceRefresh: false
+                                )
+                                _ = await bodyCompositionOverviewState.verifyAndLoad(
+                                    window: .thirtyDays,
+                                    cache: healthDataCache,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator
                                 )
                             }
                         },
@@ -364,6 +393,7 @@ struct OverviewView: View {
             .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
                 trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                 hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
+                bodyCompositionOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch ?? 0)
                 authCheckRevision &+= 1
             }
             .onChange(of: appNavigation.pendingHydrationDeepLink) { _, action in
@@ -566,6 +596,18 @@ struct OverviewView: View {
                 coordinator: revocationCoordinator,
                 window: .sevenDays,
                 forceRefresh: true
+            )
+        }
+    }
+
+    private func retryBodyCompositionOverview() {
+        guard !bodyCompositionOverviewState.isRefreshing else { return }
+        Task {
+            _ = await bodyCompositionOverviewState.verifyAndLoad(
+                window: .thirtyDays,
+                cache: healthDataCache,
+                service: healthKitService,
+                coordinator: revocationCoordinator
             )
         }
     }
@@ -1093,7 +1135,6 @@ private struct OverviewHealthSnapshot: View {
             Grid(horizontalSpacing: 12, verticalSpacing: 12) {
                 GridRow {
                     StepsSummaryCard(preloaded: snapshot.todaySteps)
-                    WeightSummaryCard(preloaded: snapshot.latestWeight)
                 }
             }
         }

@@ -126,7 +126,9 @@ final class StepsBodyRecoveryState {
             weightPoints: pointsForWeight,
             weightStatistics: WeightAnalyzer.computeStatistics(from: pointsForWeight),
             weightMovingAverage: WeightAnalyzer.movingAverage(of: pointsForWeight),
-            bodyFatPercentage: latest(points, type: .bodyFatPercentage),
+            bodyFatPercentage: latest(points, type: .bodyFatPercentage).flatMap {
+                BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: $0)
+            },
             leanBodyMassKg: latest(points, type: .leanBodyMass),
             bmi: latest(points, type: .bodyMassIndex)
         )
@@ -234,7 +236,7 @@ struct StepsBodyRecoveryView: View {
                 CompactMetric(title: StepsBodyCopy.average, value: weightValue(movingAverage.last?.weight))
                 Sparkline(data: movingAverage.map(\.weight), color: theme.chart(0)).frame(width: 72, height: 28)
             }
-            Grid(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) { GridRow { CompactMetric(title: StepsBodyCopy.bodyFat, value: state.bodyFatPercentage.map { "\($0.formatted(.number.precision(.fractionLength(1))))%" } ?? "—"); CompactMetric(title: StepsBodyCopy.leanMass, value: state.leanBodyMassKg.map(weightValue) ?? "—"); CompactMetric(title: "BMI", value: state.bmi.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "—") } }
+            Grid(horizontalSpacing: Space.xs, verticalSpacing: Space.xs) { GridRow { CompactMetric(title: StepsBodyCopy.bodyFat, value: state.bodyFatPercentage.flatMap { BodyCompositionAnalyticsCalculator.normalizedBodyFatPercent(from: $0) }.map { "\($0.formatted(.number.precision(.fractionLength(1))))%" } ?? "—"); CompactMetric(title: StepsBodyCopy.leanMass, value: state.leanBodyMassKg.map(weightValue) ?? "—"); CompactMetric(title: "BMI", value: state.bmi.map { $0.formatted(.number.precision(.fractionLength(1))) } ?? "—") } }
             Text(StepsBodyCopy.guardrail).font(.caption2).foregroundStyle(theme.tertiaryForeground).lineLimit(2).fixedSize(horizontal: false, vertical: true)
         }
     }

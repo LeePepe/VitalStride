@@ -225,6 +225,7 @@ targets:
       - path: VitalStride/Sources/Overview/HeartOverviewCard.swift
       - path: VitalStride/Sources/Overview/TrainingOverviewCard.swift
       - path: VitalStride/Sources/Overview/HydrationOverviewCard.swift
+      - path: VitalStride/Sources/Overview/BodyCompositionOverviewCard.swift
       - path: VitalStride/Sources/App/OnboardingView.swift
       - path: VitalStride/Sources/WorkoutHistory/WorkoutHeartRateStats.swift
     dependencies:

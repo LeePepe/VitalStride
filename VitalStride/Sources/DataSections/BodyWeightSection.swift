@@ -53,15 +53,17 @@ enum WeightAnalyzer {
 
     static func movingAverage(
         of points: [WeightDataPoint],
-        windowSize: Int = 7
+        windowSize: Int = 7,
+        calendar: Calendar = .current
     ) -> [WeightDataPoint] {
-        guard points.count >= 2 else { return points }
-        let sorted = points.sorted { $0.date < $1.date }
-        return sorted.enumerated().map { index, point in
-            let start = Swift.max(0, index - windowSize + 1)
-            let window = sorted[start...index]
-            let avg = window.reduce(0.0) { $0 + $1.weight } / Double(window.count)
-            return WeightDataPoint(date: point.date, weight: avg)
+        guard !points.isEmpty else { return [] }
+        let smoothed = BodyCompositionAnalyticsCalculator.calendarSmoothedWeightSeries(
+            dailyWeights: points.map { (day: $0.date, weightKg: $0.weight) },
+            windowDays: windowSize,
+            calendar: calendar
+        )
+        return smoothed.map {
+            WeightDataPoint(date: $0.day, weight: $0.smoothedWeightKg)
         }
     }
 

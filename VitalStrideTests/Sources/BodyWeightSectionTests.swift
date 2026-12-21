@@ -8,12 +8,13 @@ import Testing
 
 private let testCalendar: Calendar = {
     var cal = Calendar(identifier: .gregorian)
-    cal.timeZone = TimeZone(identifier: "UTC")!
+    cal.timeZone = TimeZone(secondsFromGMT: 0) ?? .gmt
     return cal
 }()
 
 private func date(_ year: Int, _ month: Int, _ day: Int, hour: Int = 0, minute: Int = 0) -> Date {
-    testCalendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))!
+    testCalendar.date(from: DateComponents(year: year, month: month, day: day, hour: hour, minute: minute))
+        ?? Date(timeIntervalSince1970: 0)
 }
 
 private func makeWeightPoint(
@@ -183,6 +184,19 @@ struct MovingAverageTests {
         #expect(result.count == 2)
         #expect(result[0].weight == 80.0)
         #expect(result[1].weight == 75.0)
+    }
+
+    @Test("Calendar window excludes sparse samples older than 7 calendar days")
+    func calendarWindowExcludesSparseOldSamples() {
+        let points = [
+            WeightDataPoint(date: date(2026, 6, 1), weight: 80.0),
+            WeightDataPoint(date: date(2026, 6, 6), weight: 76.0),
+            WeightDataPoint(date: date(2026, 6, 11), weight: 72.0),
+            WeightDataPoint(date: date(2026, 6, 16), weight: 70.0),
+        ]
+        let result = WeightAnalyzer.movingAverage(of: points, windowSize: 7)
+        #expect(result.count == 4)
+        #expect(abs(result[3].weight - 71.0) < 0.01)
     }
 }
 

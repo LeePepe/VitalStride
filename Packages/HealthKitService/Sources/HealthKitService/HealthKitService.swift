@@ -45,6 +45,13 @@ public protocol HealthStoreProviding: Sendable {
         limit: Int
     ) async throws -> [HKSample]
 
+    func executeSortedSampleQuery(
+        type: HKSampleType,
+        predicate: NSPredicate?,
+        limit: Int,
+        ascending: Bool
+    ) async throws -> [HKSample]
+
     func save(_ object: HKObject) async throws
 
     func delete(_ objects: [HKObject]) async throws
@@ -111,6 +118,20 @@ extension HealthStoreProviding {
     }
 
     public func save(_ object: HKObject) async throws {}
+
+    public func executeSortedSampleQuery(
+        type: HKSampleType,
+        predicate: NSPredicate?,
+        limit: Int,
+        ascending: Bool
+    ) async throws -> [HKSample] {
+        let samples = try await executeSampleQuery(type: type, predicate: predicate, limit: HKObjectQueryNoLimit)
+        let sorted = samples.sorted { ascending ? $0.startDate < $1.startDate : $0.startDate > $1.startDate }
+        if limit == HKObjectQueryNoLimit || limit <= 0 || sorted.count <= limit {
+            return sorted
+        }
+        return Array(sorted.prefix(limit))
+    }
 
     public func startWatchApp(with workoutConfiguration: HKWorkoutConfiguration) async throws {}
 
@@ -224,6 +245,30 @@ extension HKHealthStore: HealthStoreProviding {
         }
     }
 
+    public func executeSortedSampleQuery(
+        type: HKSampleType,
+        predicate: NSPredicate?,
+        limit: Int,
+        ascending: Bool
+    ) async throws -> [HKSample] {
+        let sortDescriptor = NSSortDescriptor(key: HKSampleSortIdentifierStartDate, ascending: ascending)
+        return try await withCheckedThrowingContinuation { continuation in
+            let query = HKSampleQuery(
+                sampleType: type,
+                predicate: predicate,
+                limit: limit,
+                sortDescriptors: [sortDescriptor]
+            ) { _, samples, error in
+                if let error {
+                    continuation.resume(throwing: error)
+                    return
+                }
+                continuation.resume(returning: samples ?? [])
+            }
+            self.execute(query)
+        }
+    }
+
     public func save(_ object: HKObject) async throws {
         try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
             self.save(object) { _, error in
@@ -317,6 +362,13 @@ public final class HealthKitService: Sendable {
 
     public static let hydrationWriteTypes: Set<HKSampleType> = [
         HKQuantityType(.dietaryWater),
+    ]
+
+    public static let bodyCompositionSampleTypes: Set<HealthSampleType> = [
+        .bodyMass,
+        .bodyFatPercentage,
+        .leanBodyMass,
+        .bodyMassIndex,
     ]
 
     public static let maximumSingleHydrationMilliliters: Double = 5_000
@@ -852,6 +904,116 @@ public final class HealthKitService: Sendable {
         } catch {
             logQuery(sampleType: sampleType, count: 0, start: start, isFirstSync: isFirstSync, error: error)
             throw HealthKitServiceError.queryFailed(underlying: error)
+        }
+    }
+
+    // MARK: - Fresh Bounded Body Composition Reads (No L2 Cache Writes)
+
+    /// Executes a fresh, bounded, ascending sample query for a body composition sample type
+    /// without mutating L1/L2 caches or anchor state.
+    public func fetchBodyCompositionSamples(
+        for sampleType: HealthSampleType,
+        in dateRange: DateInterval
+    ) async throws -> [HealthDataPoint] {
+        guard type(of: healthStore).isHealthDataAvailable else {
+            throw HealthKitServiceError.healthDataNotAvailable
+        }
+        let hkType = sampleType.hkSampleType
+        let status = try await healthStore.statusForAuthorizationRequest(
+            toShare: [],
+            read: [hkType]
+        )
+        guard status == .unnecessary else {
+            throw HealthKitServiceError.authorizationNotDetermined
+        }
+
+        let start = ContinuousClock.now
+        let capturedEpoch = currentPurgeEpoch
+        let predicate = HKQuery.predicateForSamples(withStart: dateRange.start, end: dateRange.end)
+
+        do {
+            let samples = try await healthStore.executeSortedSampleQuery(
+                type: hkType,
+                predicate: predicate,
+                limit: HKObjectQueryNoLimit,
+                ascending: true
+            )
+            guard currentPurgeEpoch == capturedEpoch else {
+                logger.info(
+                    "body_comp_query discarded due to purge epoch change type=\(sampleType.rawValue, privacy: .private)"
+                )
+                return []
+            }
+            let points = samples.compactMap { convertToDataPoint($0, sampleType: sampleType) }
+            logQuery(sampleType: sampleType, count: points.count, start: start, isFirstSync: false, error: nil)
+            return points
+        } catch {
+            logQuery(sampleType: sampleType, count: 0, start: start, isFirstSync: false, error: error)
+            throw HealthKitServiceError.queryFailed(underlying: error)
+        }
+    }
+
+    /// Fetches the single most recent sample (`startDate <= asOf`) using a descending sorted
+    /// HealthKit query (`limit = 1`), without touching L1/L2 caches or anchors.
+    public func fetchLatestBodyCompositionSample(
+        for sampleType: HealthSampleType,
+        upTo asOf: Date = Date()
+    ) async throws -> HealthDataPoint? {
+        guard type(of: healthStore).isHealthDataAvailable else {
+            throw HealthKitServiceError.healthDataNotAvailable
+        }
+        let hkType = sampleType.hkSampleType
+        let status = try await healthStore.statusForAuthorizationRequest(
+            toShare: [],
+            read: [hkType]
+        )
+        guard status == .unnecessary else {
+            throw HealthKitServiceError.authorizationNotDetermined
+        }
+
+        let start = ContinuousClock.now
+        let capturedEpoch = currentPurgeEpoch
+        let predicate = HKQuery.predicateForSamples(withStart: nil, end: asOf)
+
+        do {
+            let samples = try await healthStore.executeSortedSampleQuery(
+                type: hkType,
+                predicate: predicate,
+                limit: 1,
+                ascending: false
+            )
+            guard currentPurgeEpoch == capturedEpoch else {
+                logger.info(
+                    "body_comp_latest discarded due to purge epoch change type=\(sampleType.rawValue, privacy: .private)"
+                )
+                return nil
+            }
+            let point = samples.first.flatMap { convertToDataPoint($0, sampleType: sampleType) }
+            logQuery(sampleType: sampleType, count: point == nil ? 0 : 1, start: start, isFirstSync: false, error: nil)
+            return point
+        } catch {
+            logQuery(sampleType: sampleType, count: 0, start: start, isFirstSync: false, error: error)
+            throw HealthKitServiceError.queryFailed(underlying: error)
+        }
+    }
+
+    /// Concurrently fetches bounded fresh history for all body composition sample types without
+    /// writing empty buckets into L2 cache.
+    public func fetchBodyCompositionBundle(
+        in dateRange: DateInterval
+    ) async throws -> [HealthSampleType: [HealthDataPoint]] {
+        try await withThrowingTaskGroup(of: (HealthSampleType, [HealthDataPoint]).self) { group in
+            for sampleType in Self.bodyCompositionSampleTypes {
+                group.addTask {
+                    let points = try await self.fetchBodyCompositionSamples(for: sampleType, in: dateRange)
+                    return (sampleType, points)
+                }
+            }
+            var bundle: [HealthSampleType: [HealthDataPoint]] = [:]
+            for try await (sampleType, points) in group {
+                bundle[sampleType] = points
+            }
+            return bundle
         }
     }
 
