@@ -41,19 +41,6 @@ struct HydrationWidgetEntry: TimelineEntry {
     let date: Date
     let stepMilliliters: Double
     let goalMilliliters: Double
-    let commandID: UUID
-
-    init(
-        date: Date,
-        stepMilliliters: Double,
-        goalMilliliters: Double,
-        commandID: UUID = UUID()
-    ) {
-        self.date = date
-        self.stepMilliliters = stepMilliliters
-        self.goalMilliliters = goalMilliliters
-        self.commandID = commandID
-    }
 
     var previewFillRatio: Double {
         guard goalMilliliters > 0 else { return 0.15 }
@@ -66,8 +53,7 @@ struct HydrationWidgetProvider: TimelineProvider {
         HydrationWidgetEntry(
             date: Date(),
             stepMilliliters: HydrationPreferences.defaultStepMilliliters,
-            goalMilliliters: HydrationPreferences.defaultGoalMilliliters,
-            commandID: UUID()
+            goalMilliliters: HydrationPreferences.defaultGoalMilliliters
         )
     }
 
@@ -84,8 +70,7 @@ struct HydrationWidgetProvider: TimelineProvider {
         HydrationWidgetEntry(
             date: Date(),
             stepMilliliters: HydrationPreferences.stepMilliliters(),
-            goalMilliliters: HydrationPreferences.goalMilliliters(),
-            commandID: UUID()
+            goalMilliliters: HydrationPreferences.goalMilliliters()
         )
     }
 }
@@ -119,13 +104,6 @@ private struct HydrationWidgetEntryView: View {
 
     private var goalLitersText: String {
         String(format: "%.1f L", entry.goalMilliliters / 1_000.0)
-    }
-
-    private var logURL: URL? {
-        HydrationPreferences.logDeepLinkURL(
-            milliliters: entry.stepMilliliters,
-            commandID: entry.commandID
-        )
     }
 
     private var detailURL: URL? {
@@ -177,26 +155,25 @@ private struct HydrationWidgetEntryView: View {
                     )
                 )
 
-                if let logURL {
-                    Link(destination: logURL) {
-                        HStack(spacing: 6) {
-                            Image(systemName: "drop.fill")
-                                .accessibilityHidden(true)
-                            Text("+\(stepInt) mL")
-                                .font(.headline.weight(.semibold).monospacedDigit())
-                        }
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 40)
-                        .background(waterTint, in: Capsule())
+                Button(intent: QuickLogHydrationIntent(milliliters: stepInt)) {
+                    HStack(spacing: 6) {
+                        Image(systemName: "drop.fill")
+                            .accessibilityHidden(true)
+                        Text("+\(stepInt) mL")
+                            .font(.headline.weight(.semibold).monospacedDigit())
                     }
-                    .accessibilityLabel(
-                        String(
-                            localized: "widget.hydration.quick_log_a11y",
-                            defaultValue: "Open VitalStride and log water",
-                            comment: "Widget quick log button accessibility label"
-                        )
-                    )
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 40)
+                    .background(waterTint, in: Capsule())
                 }
+                .buttonStyle(.plain)
+                .accessibilityLabel(
+                    String(
+                        localized: "widget.hydration.quick_log_a11y",
+                        defaultValue: "Open VitalStride and log water",
+                        comment: "Widget quick log button accessibility label"
+                    )
+                )
 
                 Button(intent: AdjustHydrationStepIntent(deltaMilliliters: 50)) {
                     Image(systemName: "plus")
@@ -248,22 +225,21 @@ private struct HydrationWidgetEntryView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
 
-            if let logURL {
-                Link(destination: logURL) {
-                    Text("+\(stepInt) mL")
-                        .font(.subheadline.weight(.semibold).monospacedDigit())
-                        .foregroundStyle(.white)
-                        .frame(maxWidth: .infinity, minHeight: 36)
-                        .background(waterTint, in: Capsule())
-                }
-                .accessibilityLabel(
-                    String(
-                        localized: "widget.hydration.quick_log_a11y",
-                        defaultValue: "Open VitalStride and log water",
-                        comment: "Small widget quick log button accessibility label"
-                    )
-                )
+            Button(intent: QuickLogHydrationIntent(milliliters: stepInt)) {
+                Text("+\(stepInt) mL")
+                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.white)
+                    .frame(maxWidth: .infinity, minHeight: 36)
+                    .background(waterTint, in: Capsule())
             }
+            .buttonStyle(.plain)
+            .accessibilityLabel(
+                String(
+                    localized: "widget.hydration.quick_log_a11y",
+                    defaultValue: "Open VitalStride and log water",
+                    comment: "Small widget quick log button accessibility label"
+                )
+            )
         }
         .widgetURL(detailURL)
         .containerBackground(for: .widget) {

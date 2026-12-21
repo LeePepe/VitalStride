@@ -8,9 +8,11 @@ struct HydrationDetailView: View {
     @Environment(\.healthDataCache) private var healthDataCache
     @Environment(\.healthKitService) private var healthKitService
     @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
+    @Environment(\.scenePhase) private var scenePhase
 
     @State private var state: HydrationAnalyticsState
     @State private var isShowingGoalSheet = false
+    @State private var authCheckRevision: UInt64 = 0
 
     init(state: HydrationAnalyticsState = HydrationAnalyticsState()) {
         _state = State(initialValue: state)
@@ -55,7 +57,7 @@ struct HydrationDetailView: View {
             }
         }
         .refreshable {
-            await state.load(
+            await state.revalidateOnForeground(
                 cache: healthDataCache,
                 service: healthKitService,
                 coordinator: revocationCoordinator,
@@ -63,12 +65,26 @@ struct HydrationDetailView: View {
             )
         }
         .task {
-            await state.load(
+            await state.revalidateOnForeground(
                 cache: healthDataCache,
                 service: healthKitService,
                 coordinator: revocationCoordinator,
                 forceRefresh: false
             )
+        }
+        .task(id: authCheckRevision) {
+            guard authCheckRevision > 0 else { return }
+            await state.revalidateOnForeground(
+                cache: healthDataCache,
+                service: healthKitService,
+                coordinator: revocationCoordinator,
+                forceRefresh: true
+            )
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            if newPhase == .active {
+                authCheckRevision &+= 1
+            }
         }
         .sheet(isPresented: $isShowingGoalSheet) {
             HydrationGoalSheet(

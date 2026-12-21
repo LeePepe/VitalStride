@@ -1,9 +1,98 @@
 import Foundation
+#if canImport(AppIntents) && os(iOS)
+import AppIntents
+#endif
 
 enum HydrationDeepLinkAction: Equatable, Sendable {
-    case openDetail
-    case logWater(milliliters: Double, commandID: UUID?)
+    /// Navigates to Hydration Detail. An optional `suggestedMilliliters` only pre-selects
+    /// the step amount for explicit user confirmation — external URLs NEVER auto-write HealthKit.
+    case openDetail(suggestedMilliliters: Double? = nil)
 }
+
+/// Trusted in-process quick-log command issued by VitalStride's own `QuickLogHydrationIntent`.
+/// Carries a fresh per-tap `commandID` generated at tap execution time (never frozen in a
+/// WidgetKit `TimelineEntry`) and never persists health values to disk.
+struct HydrationQuickLogCommand: Equatable, Sendable {
+    let milliliters: Double
+    let commandID: UUID
+}
+
+extension Notification.Name {
+    static let vitalStrideQuickLogHydrationRequested = Notification.Name(
+        "com.vitalstride.hydration.quickLogRequested"
+    )
+}
+
+enum HydrationQuickLogNotificationKey {
+    static let milliliters = "milliliters"
+    static let commandID = "commandID"
+}
+
+/// In-process trusted bridge between `QuickLogHydrationIntent` (which runs in the main iOS app
+/// process via `openAppWhenRun = true`) and the active SwiftUI view hierarchy.
+/// Holds only the pending command in memory so cold-start launches don't miss the notification.
+@MainActor
+final class HydrationQuickLogBridge {
+    static let shared = HydrationQuickLogBridge()
+
+    private(set) var pendingCommand: HydrationQuickLogCommand?
+
+    private init() {}
+
+    func enqueue(_ command: HydrationQuickLogCommand) {
+        pendingCommand = command
+        NotificationCenter.default.post(
+            name: .vitalStrideQuickLogHydrationRequested,
+            object: nil,
+            userInfo: [
+                HydrationQuickLogNotificationKey.milliliters: command.milliliters,
+                HydrationQuickLogNotificationKey.commandID: command.commandID.uuidString,
+            ]
+        )
+    }
+
+    func consumePendingCommand() -> HydrationQuickLogCommand? {
+        defer { pendingCommand = nil }
+        return pendingCommand
+    }
+
+    func clearPendingCommand() {
+        pendingCommand = nil
+    }
+}
+
+#if canImport(AppIntents) && os(iOS)
+/// Trusted widget quick-log intent (`openAppWhenRun = true`).
+/// Runs in the main iOS app process when the user taps the widget's `+<step> mL` button,
+/// generating a fresh per-tap `UUID()` at execution time so consecutive taps are never
+/// collapsed by a frozen TimelineEntry UUID, while preventing external URLs from forging writes.
+struct QuickLogHydrationIntent: AppIntent {
+    static let title: LocalizedStringResource = "Quick Log Water"
+    static let description = IntentDescription(
+        "Opens VitalStride and logs the selected water volume to Apple Health."
+    )
+    static let openAppWhenRun: Bool = true
+
+    @Parameter(title: "Volume (mL)")
+    var milliliters: Int
+
+    init() {
+        self.milliliters = Int(HydrationPreferences.defaultStepMilliliters)
+    }
+
+    init(milliliters: Int) {
+        self.milliliters = Int(HydrationPreferences.clampStep(Double(milliliters)).rounded())
+    }
+
+    @MainActor
+    func perform() async throws -> some IntentResult {
+        let clamped = HydrationPreferences.clampStep(Double(milliliters))
+        let command = HydrationQuickLogCommand(milliliters: clamped, commandID: UUID())
+        HydrationQuickLogBridge.shared.enqueue(command)
+        return .result()
+    }
+}
+#endif
 
 /// Non-health user preferences for hydration tracking (`stepMilliliters` and `goalMilliliters`).
 ///
@@ -78,19 +167,6 @@ enum HydrationPreferences {
         return min(maxGoalMilliliters, max(minGoalMilliliters, snapped))
     }
 
-    static func logDeepLinkURL(milliliters: Double, commandID: UUID = UUID()) -> URL? {
-        let clamped = Int(clampStep(milliliters).rounded())
-        var components = URLComponents()
-        components.scheme = "vitalstride"
-        components.host = "hydration"
-        components.path = "/log"
-        components.queryItems = [
-            URLQueryItem(name: "ml", value: String(clamped)),
-            URLQueryItem(name: "cmd", value: commandID.uuidString.lowercased()),
-        ]
-        return components.url
-    }
-
     static func detailDeepLinkURL() -> URL? {
         var components = URLComponents()
         components.scheme = "vitalstride"
@@ -99,10 +175,15 @@ enum HydrationPreferences {
     }
 
     /// Parses `vitalstride://hydration` and `vitalstride://hydration/log?ml=<50...1000>[&cmd=<UUID>]`.
-    /// Strictly enforces exact parameter contracts:
+    ///
+    /// Security: External URLs NEVER trigger an automatic HealthKit write. Both forms resolve to
+    /// `.openDetail(...)`, where a valid `ml` only pre-selects the step amount for explicit user
+    /// confirmation inside `HydrationDetailView`.
+    ///
+    /// Parameter contract:
     /// - `openDetail` accepts no query items;
-    /// - `log` requires exactly one integer `ml` parameter within `50...1000`, allows at most one
-    ///   optional valid UUID `cmd` parameter, and rejects duplicate, unknown, non-integer, or
+    /// - `/log` requires exactly one ASCII integer `ml` parameter within `50...1000`, allows at most
+    ///   one optional valid UUID `cmd` parameter, and rejects duplicate, unknown, non-integer, or
     ///   out-of-range query parameters.
     static func parseDeepLink(_ url: URL) -> HydrationDeepLinkAction? {
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
@@ -117,7 +198,7 @@ enum HydrationPreferences {
             guard (components.queryItems ?? []).isEmpty else {
                 return nil
             }
-            return .openDetail
+            return .openDetail(suggestedMilliliters: nil)
         }
         guard normalizedPath == "log" else {
             return nil
@@ -154,14 +235,12 @@ enum HydrationPreferences {
             return nil
         }
 
-        var commandID: UUID?
         if let cmdText = cmdValues.first {
-            guard let parsedUUID = UUID(uuidString: cmdText) else {
+            guard UUID(uuidString: cmdText) != nil else {
                 return nil
             }
-            commandID = parsedUUID
         }
 
-        return .logWater(milliliters: Double(intAmount), commandID: commandID)
+        return .openDetail(suggestedMilliliters: clampStep(Double(intAmount)))
     }
 }

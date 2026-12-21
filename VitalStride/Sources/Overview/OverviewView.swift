@@ -431,9 +431,21 @@ struct OverviewView: View {
         }
         .onAppear {
             registerHydrationRevocationHandlersIfNeeded()
+            if let pending = HydrationQuickLogBridge.shared.consumePendingCommand() {
+                Task {
+                    await handleTrustedHydrationQuickLog(pending)
+                }
+            }
         }
         .onDisappear {
             unregisterHydrationRevocationHandlers()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .vitalStrideQuickLogHydrationRequested)) { _ in
+            if let pending = HydrationQuickLogBridge.shared.consumePendingCommand() {
+                Task {
+                    await handleTrustedHydrationQuickLog(pending)
+                }
+            }
         }
     }
 
@@ -463,17 +475,21 @@ struct OverviewView: View {
 
     private func handleHydrationDeepLink(_ action: HydrationDeepLinkAction) async {
         switch action {
-        case .openDetail:
+        case .openDetail(let suggestedMilliliters):
+            if let suggestedMilliliters {
+                hydrationOverviewState.applySuggestedStep(suggestedMilliliters)
+            }
             isShowingHydrationDetail = true
-        case .logWater(let milliliters, let commandID):
-            _ = await hydrationOverviewState.handleDeepLinkLog(
-                milliliters: milliliters,
-                commandID: commandID,
-                cache: healthDataCache,
-                service: healthKitService,
-                coordinator: revocationCoordinator
-            )
         }
+    }
+
+    private func handleTrustedHydrationQuickLog(_ command: HydrationQuickLogCommand) async {
+        _ = await hydrationOverviewState.handleTrustedQuickLog(
+            command,
+            cache: healthDataCache,
+            service: healthKitService,
+            coordinator: revocationCoordinator
+        )
     }
 
     @ViewBuilder
