@@ -20,6 +20,8 @@ struct HydrationAnalyticsStateTests {
             var authRequestCount = 0
             var statusCheckError: (any Error)?
             var statusCheckDelayNanoseconds: UInt64 = 0
+            var statusCheckDelayQueue: [UInt64] = []
+            var statusCheckErrorQueue: [(any Error)?] = []
             var saveDelayNanoseconds: UInt64 = 0
             var saveError: (any Error)?
             var saveCallCount = 0
@@ -71,6 +73,13 @@ struct HydrationAnalyticsStateTests {
             storage.withLock { $0.statusCheckDelayNanoseconds = delay }
         }
 
+        func enqueueStatusCheckStep(delayNanoseconds: UInt64, error: (any Error)? = nil) {
+            storage.withLock { state in
+                state.statusCheckDelayQueue.append(delayNanoseconds)
+                state.statusCheckErrorQueue.append(error)
+            }
+        }
+
         func setSaveDelayNanoseconds(_ delay: UInt64) {
             storage.withLock { $0.saveDelayNanoseconds = delay }
         }
@@ -95,11 +104,19 @@ struct HydrationAnalyticsStateTests {
             toShare typesToShare: Set<HKSampleType>,
             read typesToRead: Set<HKObjectType>
         ) async throws -> HKAuthorizationRequestStatus {
-            let delay = storage.withLock(\.statusCheckDelayNanoseconds)
+            let (delay, queuedError) = storage.withLock { state -> (UInt64, (any Error)?) in
+                let nextDelay = state.statusCheckDelayQueue.isEmpty
+                    ? state.statusCheckDelayNanoseconds
+                    : state.statusCheckDelayQueue.removeFirst()
+                let nextError = state.statusCheckErrorQueue.isEmpty
+                    ? state.statusCheckError
+                    : state.statusCheckErrorQueue.removeFirst()
+                return (nextDelay, nextError)
+            }
             if delay > 0 {
                 try await Task.sleep(nanoseconds: delay)
             }
-            if let error = storage.withLock(\.statusCheckError) {
+            if let error = queuedError {
                 throw error
             }
             return storage.withLock(\.requestStatus)
@@ -847,5 +864,72 @@ struct HydrationAnalyticsStateTests {
         }
         #expect(HydrationQuickLogBridge.shared.pendingCommands.isEmpty)
         #expect(store.savedSamples.count == 1)
+    }
+
+    @Test("Newer verification finishing while an older verification is still suspended immediately loads populated data and ignores the stale completion")
+    func newerVerificationLoadsWhileOlderVerificationIsSuspended() async {
+        let (defaults, suiteName) = makeIsolatedDefaults()
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        let now = Date()
+        let waterPoint = HealthDataPoint(
+            id: UUID(),
+            sampleType: .dietaryWater,
+            startDate: now.addingTimeInterval(-300),
+            endDate: now.addingTimeInterval(-300),
+            value: 450,
+            unit: "mL",
+            sleepStage: nil,
+            sourceName: "VitalStride",
+            sourceBundleIdentifier: "com.leepepe.vitalstride"
+        )
+        let store = MockHydrationHealthStore(authStatus: .sharingAuthorized, requestStatus: .unnecessary)
+        store.enqueueStatusCheckStep(delayNanoseconds: 140_000_000, error: TransientStatusError())
+        store.enqueueStatusCheckStep(delayNanoseconds: 10_000_000, error: nil)
+
+        let service = HealthKitService(healthStore: store, deviceIdentifier: "test-hydration-concurrent-verify")
+        let cache = HealthDataCache(dataProvider: StubWaterDataProvider(points: [waterPoint]))
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: false)
+        let state = HydrationAnalyticsState(
+            preferencesDefaults: defaults,
+            currentBundleIdentifier: "com.leepepe.vitalstride"
+        )
+
+        let olderVerification = Task { @MainActor in
+            await state.revalidateOnForeground(
+                cache: cache,
+                service: service,
+                coordinator: coordinator,
+                forceRefresh: true,
+                asOf: now
+            )
+        }
+        try? await Task.sleep(nanoseconds: 25_000_000)
+
+        await state.revalidateOnForeground(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            forceRefresh: true,
+            asOf: now
+        )
+
+        #expect(state.isAccessVerified == true)
+        if case .populated = state.loadState {
+            // expected
+        } else {
+            Issue.record("Expected populated loadState after newer verification succeeded")
+        }
+        #expect(state.summary.todayTotalMilliliters == 450)
+
+        await olderVerification.value
+
+        #expect(state.isAccessVerified == true)
+        if case .populated = state.loadState {
+            // expected
+        } else {
+            Issue.record("Expected populated loadState to remain after stale verification completed")
+        }
+        #expect(state.summary.todayTotalMilliliters == 450)
     }
 }

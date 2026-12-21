@@ -54,14 +54,14 @@ final class HydrationAnalyticsState {
     private var readGeneration: UInt64 = 0
     private var mutationGeneration: UInt64 = 0
     private var verificationGeneration: UInt64 = 0
-    private var activeVerificationCount = 0
+    private var activeVerificationGeneration: UInt64?
     private(set) var isAccessVerified = false
     private var verifiedCoordinatorEpoch: UInt64?
     private var inFlightCommandTasks: [UUID: (token: UUID, task: Task<Bool, Never>)] = [:]
     private var completedCommandIDs: Set<UUID> = []
 
     private var isVerificationInFlight: Bool {
-        activeVerificationCount > 0
+        activeVerificationGeneration == verificationGeneration
     }
 
     private let calculator = HydrationAnalyticsCalculator()
@@ -176,6 +176,7 @@ final class HydrationAnalyticsState {
         isAccessVerified = false
         verifiedCoordinatorEpoch = nil
         verificationGeneration &+= 1
+        activeVerificationGeneration = nil
         readGeneration &+= 1
         mutationGeneration &+= 1
         isRefreshing = false
@@ -321,9 +322,11 @@ final class HydrationAnalyticsState {
         let capturedVerificationGeneration = verificationGeneration
         let capturedStateEpoch = revocationEpoch
         let capturedCoordinatorEpoch = coordinator.revocationEpoch
-        activeVerificationCount += 1
+        activeVerificationGeneration = capturedVerificationGeneration
         defer {
-            activeVerificationCount = max(0, activeVerificationCount - 1)
+            if activeVerificationGeneration == capturedVerificationGeneration {
+                activeVerificationGeneration = nil
+            }
         }
 
         let outcome = await coordinator.verifyComparableAccess(
