@@ -24071,6 +24071,108 @@
         }
       }
     },
+    "Quick Log Water": {
+      "comment": "AppIntent title for logging water from widget",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Quick Log Water"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "快捷记录喝水"
+          }
+        }
+      }
+    },
+    "Opens VitalStride and logs the selected water volume to Health.": {
+      "comment": "AppIntent description for QuickLogHydrationIntent (ITMS-90626 safe)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Opens VitalStride and logs the selected water volume to Health."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "打开 VitalStride 并将所选水量记录到健康。"
+          }
+        }
+      }
+    },
+    "Volume (mL)": {
+      "comment": "AppIntent parameter title for water volume in milliliters",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Volume (mL)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "水量 (mL)"
+          }
+        }
+      }
+    },
+    "Adjust Hydration Step": {
+      "comment": "AppIntent title for adjusting quick-log cup step in widget",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjust Hydration Step"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "调整单次杯量"
+          }
+        }
+      }
+    },
+    "Adjusts the quick-log cup volume preference without accessing health data.": {
+      "comment": "AppIntent description for AdjustHydrationStepIntent (ITMS-90626 safe)",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Adjusts the quick-log cup volume preference without accessing health data."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "调整快捷记录的单次杯量偏好，不读取健康数据。"
+          }
+        }
+      }
+    },
+    "Delta (mL)": {
+      "comment": "AppIntent parameter title for cup step delta in milliliters",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Delta (mL)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "单次调整量 (mL)"
+          }
+        }
+      }
+    },
     "body_comp_window_30d": {
       "localizations": {
         "en": {

@@ -1,3 +1,6 @@
+#if canImport(AppIntents) && os(iOS)
+import AppIntents
+#endif
 import Foundation
 import HealthKit
 import HealthKitService
@@ -1351,3 +1354,284 @@ struct HydrationAnalyticsStateTests {
         }
     }
 }
+
+#if canImport(AppIntents) && os(iOS)
+@Suite("AppIntent Siri & App Store Connect Compliance (ITMS-90626)")
+struct AppIntentComplianceTests {
+    private static let missingTranslationSentinel = "__MISSING_APP_INTENT_TRANSLATION__"
+
+    private static let forbiddenSubstrings: [String] = [
+        "apple",
+        "siri",
+        "苹果",
+        "healthkit",
+    ]
+
+    private static let forbiddenPlatformWords: [String] = [
+        "iphone",
+        "ipad",
+        "ipod",
+        "ios",
+        "ipados",
+        "macos",
+        "watchos",
+        "tvos",
+        "visionos",
+    ]
+
+    private static func firstForbiddenTerm(in text: String) -> String? {
+        let lowered = text.lowercased()
+        for term in forbiddenSubstrings where lowered.contains(term) {
+            return term
+        }
+        let tokens = lowered.components(separatedBy: CharacterSet.alphanumerics.inverted)
+        for word in forbiddenPlatformWords where tokens.contains(word) {
+            return word
+        }
+        return nil
+    }
+
+    private static func localizationBundles(in hostBundle: Bundle) throws -> [String: Bundle] {
+        let lprojURLs = try FileManager.default.contentsOfDirectory(
+            at: hostBundle.bundleURL,
+            includingPropertiesForKeys: nil
+        ).filter { $0.pathExtension == "lproj" }
+
+        var result: [String: Bundle] = [:]
+        for url in lprojURLs {
+            let lang = url.deletingPathExtension().lastPathComponent
+            if let bundle = Bundle(url: url) {
+                result[lang] = bundle
+            }
+        }
+        return result
+    }
+
+    private static func candidateAppIntentBundles() throws -> [Bundle] {
+        var bundles: [Bundle] = [Bundle.main]
+        if let plugInsURL = Bundle.main.builtInPlugInsURL,
+           FileManager.default.fileExists(atPath: plugInsURL.path) {
+            let items = try FileManager.default.contentsOfDirectory(
+                at: plugInsURL,
+                includingPropertiesForKeys: nil
+            )
+            for url in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                if let bundle = Bundle(url: url) {
+                    bundles.append(bundle)
+                }
+            }
+        }
+        let watchDirURL = Bundle.main.bundleURL.appendingPathComponent("Watch", isDirectory: true)
+        if FileManager.default.fileExists(atPath: watchDirURL.path) {
+            let items = try FileManager.default.contentsOfDirectory(
+                at: watchDirURL,
+                includingPropertiesForKeys: nil
+            )
+            for url in items.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                if let bundle = Bundle(url: url) {
+                    bundles.append(bundle)
+                }
+            }
+        }
+        return bundles
+    }
+
+    private static func collectLocalizedKeys(from jsonValue: Any, path: String) -> [(field: String, key: String)] {
+        var collected: [(field: String, key: String)] = []
+        if let dict = jsonValue as? [String: Any] {
+            if let key = dict["key"] as? String, dict["alternatives"] != nil {
+                collected.append((path, key))
+            }
+            for (childKey, childValue) in dict.sorted(by: { $0.key < $1.key }) where childKey != "key" {
+                let childPath = path.isEmpty ? childKey : "\(path).\(childKey)"
+                collected.append(contentsOf: collectLocalizedKeys(from: childValue, path: childPath))
+            }
+        } else if let array = jsonValue as? [Any] {
+            for (idx, element) in array.enumerated() {
+                collected.append(contentsOf: collectLocalizedKeys(from: element, path: "\(path)[\(idx)]"))
+            }
+        }
+        return collected
+    }
+
+    @Test("ITMS-90626 detector catches prohibited Apple/Siri/platform words case-insensitively without false positives")
+    func detectorCatchesForbiddenTerms() {
+        #expect(
+            Self.firstForbiddenTerm(
+                in: "Opens VitalStride and logs the selected water volume to Apple Health."
+            ) == "apple"
+        )
+        #expect(Self.firstForbiddenTerm(in: "Ask SIRI to log water") == "siri")
+        #expect(Self.firstForbiddenTerm(in: "写入苹果健康") == "苹果")
+        #expect(Self.firstForbiddenTerm(in: "Adjusts step without HealthKit access") == "healthkit")
+        #expect(Self.firstForbiddenTerm(in: "Open on iPhone to confirm") == "iphone")
+        #expect(Self.firstForbiddenTerm(in: "Supported on iOS") == "ios")
+
+        #expect(
+            Self.firstForbiddenTerm(
+                in: "Opens VitalStride and logs the selected water volume to Health."
+            ) == nil
+        )
+        #expect(
+            Self.firstForbiddenTerm(
+                in: "Adjusts the quick-log cup volume preference without accessing health data."
+            ) == nil
+        )
+        #expect(Self.firstForbiddenTerm(in: "打开 VitalStride 并将所选水量记录到健康。") == nil)
+        #expect(Self.firstForbiddenTerm(in: "curiosity ratios") == nil)
+    }
+
+    @Test("QuickLogHydrationIntent title and description contain no Apple/Siri terms across all localizations")
+    func quickLogHydrationIntentDirectMetadataCompliance() throws {
+        let titleKey = QuickLogHydrationIntent.title.key
+        let descriptionKey = QuickLogHydrationIntent.description.descriptionText.key
+
+        #expect(!titleKey.isEmpty)
+        #expect(!descriptionKey.isEmpty)
+        #expect(Self.firstForbiddenTerm(in: titleKey) == nil)
+        #expect(Self.firstForbiddenTerm(in: descriptionKey) == nil)
+
+        let lprojBundles = try Self.localizationBundles(in: .main)
+        #expect(lprojBundles["en"] != nil)
+        #expect(lprojBundles["zh-Hans"] != nil)
+
+        for (lang, langBundle) in lprojBundles.sorted(by: { $0.key < $1.key }) {
+            for (label, key) in [("title", titleKey), ("description", descriptionKey)] {
+                let localized = langBundle.localizedString(
+                    forKey: key,
+                    value: Self.missingTranslationSentinel,
+                    table: "Localizable"
+                )
+                #expect(
+                    localized != Self.missingTranslationSentinel,
+                    "Missing \(lang) Localizable.xcstrings entry for QuickLogHydrationIntent.\(label): \(key)"
+                )
+                #expect(!localized.isEmpty)
+                #expect(
+                    Self.firstForbiddenTerm(in: localized) == nil,
+                    "Forbidden Siri/AppIntent term in \(lang) QuickLogHydrationIntent.\(label): \(localized)"
+                )
+            }
+        }
+    }
+
+    @Test("All bundled AppIntents across app and extensions have localized titles/descriptions free of Apple/Siri terms")
+    func allBundledAppIntentsComplyWithITMS90626() throws {
+        let bundles = try Self.candidateAppIntentBundles()
+        var discoveredActionIdentifiers: Set<String> = []
+
+        for bundle in bundles {
+            let actionsDataURL = bundle.bundleURL
+                .appendingPathComponent("Metadata.appintents", isDirectory: true)
+                .appendingPathComponent("extract.actionsdata", isDirectory: false)
+            guard FileManager.default.fileExists(atPath: actionsDataURL.path) else {
+                continue
+            }
+
+            let data = try Data(contentsOf: actionsDataURL)
+            let root = try #require(
+                try JSONSerialization.jsonObject(with: data) as? [String: Any],
+                "Expected JSON dictionary in \(actionsDataURL.lastPathComponent)"
+            )
+            let actions = try #require(
+                root["actions"] as? [String: [String: Any]],
+                "Expected actions dictionary in \(bundle.bundleURL.lastPathComponent)"
+            )
+
+            let lprojBundles = try Self.localizationBundles(in: bundle)
+            #expect(
+                lprojBundles["en"] != nil,
+                "Expected en.lproj in \(bundle.bundleURL.lastPathComponent)"
+            )
+            #expect(
+                lprojBundles["zh-Hans"] != nil,
+                "Expected zh-Hans.lproj in \(bundle.bundleURL.lastPathComponent)"
+            )
+
+            for (actionID, actionPayload) in actions.sorted(by: { $0.key < $1.key }) {
+                discoveredActionIdentifiers.insert(actionID)
+
+                var extractedFields: [(field: String, key: String)] = []
+                if let titleDict = actionPayload["title"] as? [String: Any],
+                   let titleKey = titleDict["key"] as? String {
+                    extractedFields.append(("title", titleKey))
+                }
+                if let descMeta = actionPayload["descriptionMetadata"] as? [String: Any],
+                   let descText = descMeta["descriptionText"] as? [String: Any],
+                   let descKey = descText["key"] as? String {
+                    extractedFields.append(("description", descKey))
+                }
+                if let parameters = actionPayload["parameters"] as? [[String: Any]] {
+                    for param in parameters {
+                        let paramName = (param["name"] as? String) ?? "unknown"
+                        if let paramTitle = param["title"] as? [String: Any],
+                           let paramTitleKey = paramTitle["key"] as? String {
+                            extractedFields.append(("parameter.\(paramName).title", paramTitleKey))
+                        }
+                        if let paramDesc = param["description"] as? [String: Any],
+                           let paramDescKey = paramDesc["key"] as? String {
+                            extractedFields.append(("parameter.\(paramName).description", paramDescKey))
+                        }
+                    }
+                }
+
+                #expect(
+                    extractedFields.contains { $0.field == "title" },
+                    "Expected extracted title for \(actionID) in \(bundle.bundleURL.lastPathComponent)"
+                )
+
+                for item in extractedFields {
+                    #expect(!item.key.isEmpty)
+                    #expect(
+                        Self.firstForbiddenTerm(in: item.key) == nil,
+                        "Forbidden term in \(bundle.bundleURL.lastPathComponent) \(actionID).\(item.field): \(item.key)"
+                    )
+                    for (lang, langBundle) in lprojBundles.sorted(by: { $0.key < $1.key }) {
+                        let localized = langBundle.localizedString(
+                            forKey: item.key,
+                            value: Self.missingTranslationSentinel,
+                            table: "Localizable"
+                        )
+                        #expect(
+                            localized != Self.missingTranslationSentinel,
+                            "Missing \(lang) Localizable.xcstrings entry for \(actionID).\(item.field): \(item.key)"
+                        )
+                        #expect(!localized.isEmpty)
+                        #expect(
+                            Self.firstForbiddenTerm(in: localized) == nil,
+                            "Forbidden term in \(lang) \(actionID).\(item.field): \(localized)"
+                        )
+                    }
+                }
+            }
+
+            for topSection in ["autoShortcuts", "entities", "enums"] {
+                guard let sectionValue = root[topSection] else { continue }
+                for item in Self.collectLocalizedKeys(from: sectionValue, path: topSection) {
+                    #expect(!item.key.isEmpty)
+                    #expect(
+                        Self.firstForbiddenTerm(in: item.key) == nil,
+                        "Forbidden term in \(bundle.bundleURL.lastPathComponent) \(item.field): \(item.key)"
+                    )
+                    for (lang, langBundle) in lprojBundles.sorted(by: { $0.key < $1.key }) {
+                        let localized = langBundle.localizedString(
+                            forKey: item.key,
+                            value: Self.missingTranslationSentinel,
+                            table: "Localizable"
+                        )
+                        if localized != Self.missingTranslationSentinel {
+                            #expect(
+                                Self.firstForbiddenTerm(in: localized) == nil,
+                                "Forbidden term in \(lang) \(item.field): \(localized)"
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        #expect(discoveredActionIdentifiers.contains("QuickLogHydrationIntent"))
+        #expect(discoveredActionIdentifiers.contains("AdjustHydrationStepIntent"))
+    }
+}
+#endif

@@ -76,7 +76,7 @@ final class HydrationQuickLogBridge {
 struct QuickLogHydrationIntent: AppIntent {
     static let title: LocalizedStringResource = "Quick Log Water"
     static let description = IntentDescription(
-        "Opens VitalStride and logs the selected water volume to Apple Health."
+        "Opens VitalStride and logs the selected water volume to Health."
     )
     static let openAppWhenRun: Bool = true
 

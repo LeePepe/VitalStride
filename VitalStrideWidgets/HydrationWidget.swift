@@ -14,7 +14,7 @@ import WidgetKit
 struct AdjustHydrationStepIntent: AppIntent {
     static let title: LocalizedStringResource = "Adjust Hydration Step"
     static let description = IntentDescription(
-        "Adjusts the quick-log cup volume preference without accessing HealthKit data."
+        "Adjusts the quick-log cup volume preference without accessing health data."
     )
 
     @Parameter(title: "Delta (mL)")
