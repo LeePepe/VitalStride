@@ -1360,14 +1360,21 @@ struct HydrationAnalyticsStateTests {
 struct AppIntentComplianceTests {
     private static let missingTranslationSentinel = "__MISSING_APP_INTENT_TRANSLATION__"
 
-    private static let forbiddenSubstrings: [String] = [
-        "apple",
-        "siri",
+    /// Non-ASCII brand terms matched via case-insensitive substring search.
+    private static let forbiddenNonASCIISubstrings: [String] = [
         "苹果",
-        "healthkit",
     ]
 
-    private static let forbiddenPlatformWords: [String] = [
+    /// ASCII Apple/Siri/platform brand terms matched with ASCII alphanumeric boundaries
+    /// (`(?<![a-z0-9])<term>(?![a-z0-9])`), so CJK-adjacent phrases like `"在iPhone上记录喝水"` or
+    /// `"同步到Apple健康"` are caught while English words like `"pineapple"` or `"curiosity"` are not.
+    private static let forbiddenASCIITerms: [String] = [
+        "apple health",
+        "apple watch",
+        "apple",
+        "sirikit",
+        "siri",
+        "healthkit",
         "iphone",
         "ipad",
         "ipod",
@@ -1379,14 +1386,22 @@ struct AppIntentComplianceTests {
         "visionos",
     ]
 
+    private static let expectedKnownIntentParameterNames: [String: Set<String>] = [
+        "QuickLogHydrationIntent": ["milliliters"],
+        "AdjustHydrationStepIntent": ["deltaMilliliters"],
+    ]
+
     private static func firstForbiddenTerm(in text: String) -> String? {
         let lowered = text.lowercased()
-        for term in forbiddenSubstrings where lowered.contains(term) {
+        for term in forbiddenNonASCIISubstrings where lowered.contains(term) {
             return term
         }
-        let tokens = lowered.components(separatedBy: CharacterSet.alphanumerics.inverted)
-        for word in forbiddenPlatformWords where tokens.contains(word) {
-            return word
+        for term in forbiddenASCIITerms {
+            let escaped = NSRegularExpression.escapedPattern(for: term)
+            let pattern = "(?<![a-z0-9])\(escaped)(?![a-z0-9])"
+            if lowered.range(of: pattern, options: .regularExpression) != nil {
+                return term
+            }
         }
         return nil
     }
@@ -1459,10 +1474,16 @@ struct AppIntentComplianceTests {
         #expect(
             Self.firstForbiddenTerm(
                 in: "Opens VitalStride and logs the selected water volume to Apple Health."
-            ) == "apple"
+            ) == "apple health"
         )
         #expect(Self.firstForbiddenTerm(in: "Ask SIRI to log water") == "siri")
         #expect(Self.firstForbiddenTerm(in: "写入苹果健康") == "苹果")
+        #expect(Self.firstForbiddenTerm(in: "写入Apple健康") == "apple")
+        #expect(Self.firstForbiddenTerm(in: "同步到Apple健康") == "apple")
+        #expect(Self.firstForbiddenTerm(in: "在iPhone上记录喝水") == "iphone")
+        #expect(Self.firstForbiddenTerm(in: "在Apple Watch上查看") == "apple watch")
+        #expect(Self.firstForbiddenTerm(in: "用Siri快捷记录") == "siri")
+        #expect(Self.firstForbiddenTerm(in: "在macOS上查看") == "macos")
         #expect(Self.firstForbiddenTerm(in: "Adjusts step without HealthKit access") == "healthkit")
         #expect(Self.firstForbiddenTerm(in: "Open on iPhone to confirm") == "iphone")
         #expect(Self.firstForbiddenTerm(in: "Supported on iOS") == "ios")
@@ -1478,6 +1499,7 @@ struct AppIntentComplianceTests {
             ) == nil
         )
         #expect(Self.firstForbiddenTerm(in: "打开 VitalStride 并将所选水量记录到健康。") == nil)
+        #expect(Self.firstForbiddenTerm(in: "pineapple juice") == nil)
         #expect(Self.firstForbiddenTerm(in: "curiosity ratios") == nil)
     }
 
@@ -1519,6 +1541,7 @@ struct AppIntentComplianceTests {
     func allBundledAppIntentsComplyWithITMS90626() throws {
         let bundles = try Self.candidateAppIntentBundles()
         var discoveredActionIdentifiers: Set<String> = []
+        var discoveredBundleCountWithActionsData = 0
 
         for bundle in bundles {
             let actionsDataURL = bundle.bundleURL
@@ -1527,6 +1550,8 @@ struct AppIntentComplianceTests {
             guard FileManager.default.fileExists(atPath: actionsDataURL.path) else {
                 continue
             }
+            discoveredBundleCountWithActionsData += 1
+            let bundleName = bundle.bundleURL.lastPathComponent
 
             let data = try Data(contentsOf: actionsDataURL)
             let root = try #require(
@@ -1535,56 +1560,92 @@ struct AppIntentComplianceTests {
             )
             let actions = try #require(
                 root["actions"] as? [String: [String: Any]],
-                "Expected actions dictionary in \(bundle.bundleURL.lastPathComponent)"
+                "Expected actions dictionary in \(bundleName)"
             )
+            #expect(!actions.isEmpty, "Expected non-empty actions in \(bundleName)")
 
             let lprojBundles = try Self.localizationBundles(in: bundle)
             #expect(
                 lprojBundles["en"] != nil,
-                "Expected en.lproj in \(bundle.bundleURL.lastPathComponent)"
+                "Expected en.lproj in \(bundleName)"
             )
             #expect(
                 lprojBundles["zh-Hans"] != nil,
-                "Expected zh-Hans.lproj in \(bundle.bundleURL.lastPathComponent)"
+                "Expected zh-Hans.lproj in \(bundleName)"
             )
 
             for (actionID, actionPayload) in actions.sorted(by: { $0.key < $1.key }) {
                 discoveredActionIdentifiers.insert(actionID)
 
-                var extractedFields: [(field: String, key: String)] = []
-                if let titleDict = actionPayload["title"] as? [String: Any],
-                   let titleKey = titleDict["key"] as? String {
-                    extractedFields.append(("title", titleKey))
-                }
-                if let descMeta = actionPayload["descriptionMetadata"] as? [String: Any],
-                   let descText = descMeta["descriptionText"] as? [String: Any],
-                   let descKey = descText["key"] as? String {
-                    extractedFields.append(("description", descKey))
-                }
-                if let parameters = actionPayload["parameters"] as? [[String: Any]] {
-                    for param in parameters {
-                        let paramName = (param["name"] as? String) ?? "unknown"
-                        if let paramTitle = param["title"] as? [String: Any],
-                           let paramTitleKey = paramTitle["key"] as? String {
-                            extractedFields.append(("parameter.\(paramName).title", paramTitleKey))
-                        }
-                        if let paramDesc = param["description"] as? [String: Any],
-                           let paramDescKey = paramDesc["key"] as? String {
-                            extractedFields.append(("parameter.\(paramName).description", paramDescKey))
-                        }
+                let titleDict = try #require(
+                    actionPayload["title"] as? [String: Any],
+                    "Missing title dictionary for \(actionID) in \(bundleName)"
+                )
+                let titleKey = try #require(
+                    titleDict["key"] as? String,
+                    "Missing title.key for \(actionID) in \(bundleName)"
+                )
+
+                let descMeta = try #require(
+                    actionPayload["descriptionMetadata"] as? [String: Any],
+                    "Missing descriptionMetadata for \(actionID) in \(bundleName)"
+                )
+                let descText = try #require(
+                    descMeta["descriptionText"] as? [String: Any],
+                    "Missing descriptionMetadata.descriptionText for \(actionID) in \(bundleName)"
+                )
+                let descKey = try #require(
+                    descText["key"] as? String,
+                    "Missing descriptionMetadata.descriptionText.key for \(actionID) in \(bundleName)"
+                )
+
+                var extractedFields: [(field: String, key: String)] = [
+                    ("title", titleKey),
+                    ("description", descKey),
+                ]
+
+                let parameters = try #require(
+                    actionPayload["parameters"] as? [[String: Any]],
+                    "Missing parameters array for \(actionID) in \(bundleName)"
+                )
+                var extractedParamNames: Set<String> = []
+                for param in parameters {
+                    let paramName = try #require(
+                        param["name"] as? String,
+                        "Missing parameter name in \(actionID) (\(bundleName))"
+                    )
+                    extractedParamNames.insert(paramName)
+                    let paramTitle = try #require(
+                        param["title"] as? [String: Any],
+                        "Missing title dictionary for \(actionID).\(paramName) in \(bundleName)"
+                    )
+                    let paramTitleKey = try #require(
+                        paramTitle["key"] as? String,
+                        "Missing title.key for \(actionID).\(paramName) in \(bundleName)"
+                    )
+                    extractedFields.append(("parameter.\(paramName).title", paramTitleKey))
+
+                    if let paramDesc = param["description"] as? [String: Any] {
+                        let paramDescKey = try #require(
+                            paramDesc["key"] as? String,
+                            "Missing description.key for \(actionID).\(paramName) in \(bundleName)"
+                        )
+                        extractedFields.append(("parameter.\(paramName).description", paramDescKey))
                     }
                 }
 
-                #expect(
-                    extractedFields.contains { $0.field == "title" },
-                    "Expected extracted title for \(actionID) in \(bundle.bundleURL.lastPathComponent)"
-                )
+                if let expectedParams = Self.expectedKnownIntentParameterNames[actionID] {
+                    #expect(
+                        extractedParamNames == expectedParams,
+                        "Expected parameters \(expectedParams) for \(actionID) in \(bundleName), got \(extractedParamNames)"
+                    )
+                }
 
                 for item in extractedFields {
                     #expect(!item.key.isEmpty)
                     #expect(
                         Self.firstForbiddenTerm(in: item.key) == nil,
-                        "Forbidden term in \(bundle.bundleURL.lastPathComponent) \(actionID).\(item.field): \(item.key)"
+                        "Forbidden term in \(bundleName) \(actionID).\(item.field): \(item.key)"
                     )
                     for (lang, langBundle) in lprojBundles.sorted(by: { $0.key < $1.key }) {
                         let localized = langBundle.localizedString(
@@ -1611,7 +1672,7 @@ struct AppIntentComplianceTests {
                     #expect(!item.key.isEmpty)
                     #expect(
                         Self.firstForbiddenTerm(in: item.key) == nil,
-                        "Forbidden term in \(bundle.bundleURL.lastPathComponent) \(item.field): \(item.key)"
+                        "Forbidden term in \(bundleName) \(item.field): \(item.key)"
                     )
                     for (lang, langBundle) in lprojBundles.sorted(by: { $0.key < $1.key }) {
                         let localized = langBundle.localizedString(
@@ -1630,6 +1691,10 @@ struct AppIntentComplianceTests {
             }
         }
 
+        #expect(
+            discoveredBundleCountWithActionsData >= 2,
+            "Expected Metadata.appintents/extract.actionsdata in both VitalStride.app and VitalStrideWidgets.appex"
+        )
         #expect(discoveredActionIdentifiers.contains("QuickLogHydrationIntent"))
         #expect(discoveredActionIdentifiers.contains("AdjustHydrationStepIntent"))
     }
