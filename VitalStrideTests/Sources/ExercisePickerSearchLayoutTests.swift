@@ -135,6 +135,116 @@ struct ExercisePickerSearchLayoutTests {
             Attachment.record(Array(data), named: "picker-search-\(entry.slug).png")
         }
     }
+
+    @Test("Rendered full-catalog ExercisePickerView v04-B in light and dark appearance")
+    @MainActor
+    func renderFullCatalogV04BLightAndDark() async throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let suiteName = "com.vitalstride.test.V04BSnapshots.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suiteName) ?? .standard
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+
+        ExerciseSeeder.seedIfNeeded(context: container.mainContext, userDefaults: defaults)
+        // Seed completed workout history for top exercises so real "间隔 X 次 · 已练 Y 次"
+        // training history subtitles render inside the 390pt card layout.
+        let seededExercises = try container.mainContext.fetch(FetchDescriptor<Exercise>())
+        let bandExercises = seededExercises.filter { $0.equipment == .band }.prefix(3)
+        for offset in 0..<4 {
+            let start = Date(timeIntervalSince1970: 1_735_689_600 + Double(offset) * 86_400)
+            let workout = Workout(
+                type: .strength,
+                startDate: start,
+                endDate: start.addingTimeInterval(3_600),
+                source: .recorded
+            )
+            container.mainContext.insert(workout)
+            if offset < 2 {
+                for (idx, exercise) in bandExercises.enumerated() {
+                    let entry = WorkoutExercise(order: idx, exercise: exercise)
+                    entry.workout = workout
+                    container.mainContext.insert(entry)
+                }
+            }
+        }
+        try container.mainContext.save()
+        let output = TK1SnapshotRenderer.outputDirectory
+        try FileManager.default.createDirectory(at: output, withIntermediateDirectories: true)
+
+        for (slug, scheme): (String, ColorScheme) in [("light", .light), ("dark", .dark)] {
+            var recordedFrames: [String: CGRect] = [:]
+            let view = ExercisePickerView(onSelect: { _ in })
+                .modelContainer(container)
+                .environment(\.locale, Locale(identifier: "zh-Hans"))
+                .environment(\.exercisePickerLayoutFrameReporter) { key, rect in
+                    recordedFrames[key] = rect
+                }
+                .preferredColorScheme(scheme)
+                .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
+
+            let image = try await TK1SnapshotRenderer.render(
+                view,
+                size: CGSize(width: 390, height: 844),
+                appearance: scheme
+            ) { _ in
+                try await Task.sleep(for: .milliseconds(350))
+                let cardFrames = recordedFrames
+                    .filter { $0.key.hasPrefix("card:") }
+                    .map(\.value)
+                let renderedSubtitles = recordedFrames.keys
+                    .filter { $0.hasPrefix("subtitle:") }
+                    .map { String($0.dropFirst("subtitle:".count)) }
+                let expectedHistoryBadge = try #require(
+                    ExercisePickerView.trainingHistoryBadgeText(
+                        for: ExerciseTrainingHistoryStats(
+                            trainedSessionCount: 2,
+                            sessionsSinceLastTrained: 2
+                        )
+                    ),
+                    "Expected non-nil localized training history badge for seeded stats"
+                )
+                #expect(!expectedHistoryBadge.isEmpty)
+                var matchedSubtitle: String?
+                for subtitle in renderedSubtitles where subtitle.contains(expectedHistoryBadge) {
+                    matchedSubtitle = subtitle
+                    break
+                }
+                _ = try #require(
+                    matchedSubtitle,
+                    "Expected rendered training history subtitle containing '\(expectedHistoryBadge)', got \(renderedSubtitles)"
+                )
+                let indexBarFrame = try #require(
+                    recordedFrames["index_bar"],
+                    "Expected rendered EquipmentIndexBar hit frame to exist"
+                )
+                #expect(indexBarFrame.width >= 44)
+                _ = try #require(cardFrames.first, "Expected rendered ExerciseCard frames to exist")
+                for cardFrame in cardFrames {
+                    #expect(
+                        cardFrame.maxX <= indexBarFrame.minX + 0.5,
+                        "Rendered card maxX (\(cardFrame.maxX)) overlapped index bar minX (\(indexBarFrame.minX))"
+                    )
+                }
+            }
+            let data = try #require(image.pngData())
+            #expect(data.count > 15_000)
+            #expect(image.cgImage?.width == 1170)
+            #expect(image.cgImage?.height == 2532)
+            try data.write(to: output.appendingPathComponent("layer3-full-\(slug).png"))
+            Attachment.record(Array(data), named: "layer3-full-\(slug).png")
+        }
+
+        // Verify selection indicator contract across single vs multiple modes,
+        // 390pt text column width, accessibility 1-column reflow, and zero index-bar hit overlap.
+        #expect(!ExercisePickerView.showsSelectionIndicator(isMultiSelect: false))
+        #expect(ExercisePickerView.showsSelectionIndicator(isMultiSelect: true))
+        #expect(ExercisePickerView.cardTextColumnWidth(containerWidth: 390, showsIndexBar: true) >= 88)
+        #expect(ExercisePickerView.columnCount(dynamicTypeSize: .accessibility1, sizeCategory: .large) == 1)
+        #expect(
+            ExercisePickerView.cardGridContentMaxX(containerWidth: 390, showsIndexBar: true)
+                <= ExercisePickerView.equipmentIndexBarHitMinX(containerWidth: 390)
+        )
+    }
+
     /// At accessibility sizes the fixture is taller than the viewport. Scroll
     /// the real grid to its final row to verify Cable Row's full title and
     /// metadata, plus the bottom clearance provided by the production dock.
