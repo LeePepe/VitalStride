@@ -266,7 +266,7 @@ def parse_pbxproj_target_resources(
     *,
     required_targets: tuple[str, ...] = REQUIRED_APP_TARGETS,
 ) -> dict[str, set[str]]:
-    """Fail-closed object-graph resolver: PBXNativeTarget -> PBXResourcesBuildPhase -> PBXBuildFile -> fileRef."""
+    """Fail-closed object-graph resolver across PBXResourcesBuildPhase and PBXCopyFilesBuildPhase."""
     plist = _parse_openstep_plist(pbxproj_text)
     objects = plist.get("objects")
     if not isinstance(objects, dict) or not objects:
@@ -314,6 +314,7 @@ def parse_pbxproj_target_resources(
             raise ValueError(f"Target {target_name!r} missing 'buildPhases' list")
 
         resource_phases: list[dict[str, object]] = []
+        copy_files_phases: list[dict[str, object]] = []
         for phase_id in build_phases:
             if not isinstance(phase_id, str) or phase_id not in objects:
                 raise ValueError(f"Target {target_name!r} references missing buildPhase {phase_id!r}")
@@ -327,19 +328,22 @@ def parse_pbxproj_target_resources(
                 )
             if phase_isa == "PBXResourcesBuildPhase":
                 resource_phases.append(phase_obj)
+            elif phase_isa == "PBXCopyFilesBuildPhase":
+                copy_files_phases.append(phase_obj)
 
         if not resource_phases:
             raise ValueError(f"Target {target_name!r} has no PBXResourcesBuildPhase")
 
         resolved_names: set[str] = set()
-        for res_phase in resource_phases:
-            files = res_phase.get("files")
+        for bundled_phase in (*resource_phases, *copy_files_phases):
+            phase_kind = bundled_phase.get("isa")
+            files = bundled_phase.get("files")
             if not isinstance(files, list):
-                raise ValueError(f"PBXResourcesBuildPhase in {target_name!r} missing 'files' list")
+                raise ValueError(f"{phase_kind} in {target_name!r} missing 'files' list")
             for build_file_id in files:
                 if not isinstance(build_file_id, str) or build_file_id not in objects:
                     raise ValueError(
-                        f"PBXResourcesBuildPhase in {target_name!r} references missing PBXBuildFile {build_file_id!r}"
+                        f"{phase_kind} in {target_name!r} references missing PBXBuildFile {build_file_id!r}"
                     )
                 build_file = objects[build_file_id]
                 if not isinstance(build_file, dict) or build_file.get("isa") != "PBXBuildFile":
@@ -538,9 +542,13 @@ class CatalogV10MediaTests(unittest.TestCase):
         valid = build_synthetic_animated_webp()
         self.assertEqual(self.builder.inspect_animated_webp_bytes(valid), ((180, 180), 2))
 
-        # Genuine lossy VP8 keyframe sub-chunk (RFC 6386 intra keyframe + 0x9d 0x01 0x2a sync code).
+        # Complete libwebp-encoded 180x180 lossy VP8 keyframe bitstream (112 bytes, full partition0 +DCT data).
         valid_vp8_payload = (
             b"\xf0\n\x00\x9d\x01*\xb4\x00\xb4\x00>\x91H\xa1M%\xa4#\" H\x00"
+            b"\xb0\x12\tin\xe1v\xb1\x1b@\x15\x9b\xd1W\x082\x08j\xa95\xdbh\xb8A\x90"
+            b"CUI\xae\xdbE\xc2\x0c\x82\x1a\xaaMv\xda.\x10d\x10\xd5Rk\xb6\xd1p\x83 "
+            b"\x86\xaa\x93]\xb6\x8b\x84\x19\x045T\x9a\xed\xb4\\ \xc8!\xaa\xa4\xd7i"
+            b"\x80\x00\xfe\xff\x93\xa9\xf4\xde\x98y\x00\x00\x00\x00\x00\x00\x00"
         )
         valid_vp8_subchunk = (
             b"VP8 "
@@ -721,6 +729,29 @@ class CatalogV10MediaTests(unittest.TestCase):
         self.assertNotEqual(wrong_phase_isa, pbxproj_raw)
         with self.assertRaises(ValueError):
             parse_pbxproj_target_resources(wrong_phase_isa)
+
+        # Injecting a PBXCopyFilesBuildPhase into Watch that copies ExerciseMediaAnimated or a .webp file
+        # must be surfaced by parse_pbxproj_target_resources so Watch/Widget leak assertions catch it.
+        injected_copy_phase = (
+            pbxproj_raw.replace(
+                "7FCB7926BF397249DF67777B /* Resources */,\n\t\t\t\tCEE48F8B58F5B5EA60FEA336 /* Frameworks */,",
+                "7FCB7926BF397249DF67777B /* Resources */,\n\t\t\t\tCAFEBABECAFEBABECAFEBABE /* CopyMedia */,\n\t\t\t\tCEE48F8B58F5B5EA60FEA336 /* Frameworks */,",
+                1,
+            ).replace(
+                "objects = {\n",
+                "objects = {\n"
+                "\t\tCAFEBABECAFEBABECAFEBABE = {isa = PBXCopyFilesBuildPhase; dstPath = \"\"; dstSubfolderSpec = 7; files = (FEEDFACEFEEDFACEFEEDFACE, FACEFEEDFACEFEEDFACEFEED); };\n"
+                "\t\tFEEDFACEFEEDFACEFEEDFACE = {isa = PBXBuildFile; fileRef = 55EDF258F203D741B4D1DD47; };\n"
+                "\t\tFACEFEEDFACEFEEDFACEFEED = {isa = PBXBuildFile; fileRef = A1B2C3D4E5F60718293A4B5C; };\n"
+                "\t\tA1B2C3D4E5F60718293A4B5C = {isa = PBXFileReference; lastKnownFileType = image; path = \"0043-qXTaZnJ.webp\"; sourceTree = \"<group>\"; };\n",
+                1,
+            )
+        )
+        self.assertNotEqual(injected_copy_phase, pbxproj_raw)
+        leaked_watch_resources = parse_pbxproj_target_resources(injected_copy_phase)["VitalStrideWatch Watch App"]
+        self.assertIn("ExerciseMediaAnimated", leaked_watch_resources)
+        self.assertIn("0043-qXTaZnJ.webp", leaked_watch_resources)
+        self.assertFalse(FORBIDDEN_WATCH_WIDGET_RESOURCES.isdisjoint(leaked_watch_resources))
 
 
 if __name__ == "__main__":

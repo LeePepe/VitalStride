@@ -361,9 +361,9 @@ struct ExerciseThumbnailLoaderTests {
             }
         }
         let cancelledResult = await callerTask.value
+        await loader.waitUntilAllDecodeTasksFinish()
         watchdog.cancel()
         _ = await watchdog.value
-        await loader.waitUntilAllDecodeTasksFinish()
         let snapshot = await probe.snapshot()
 
         #expect(cancelledResult.isEmpty)
