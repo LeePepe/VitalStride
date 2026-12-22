@@ -171,4 +171,79 @@ struct ExerciseThumbnailLoaderTests {
         #expect(!tracker.isCurrent(token: req3.token, normalizedKey: req3.normalizedKey, isCancelled: false))
         #expect(tracker.isCurrent(token: reqNil.token, normalizedKey: nil, isCancelled: false))
     }
+
+    @Test("ExerciseAnimatedThumbnailLoader decodes bundled 180x180 animated WebP frames and returns empty for invalid keys")
+    func animatedLoaderDecodesBundledWebPFrames() async throws {
+        let animatedLoader = ExerciseAnimatedThumbnailLoader()
+        let frames = await animatedLoader.frames(for: "0043-qXTaZnJ", bundle: .main)
+        #expect(frames.count >= 2)
+        for frame in frames {
+            #expect(frame.image.width == 180)
+            #expect(frame.image.height == 180)
+            #expect(frame.duration >= ExerciseAnimationPlaybackState.minimumFrameDuration)
+            #expect(frame.duration <= ExerciseAnimationPlaybackState.maximumFrameDuration)
+        }
+
+        #expect(await animatedLoader.frames(for: "", bundle: .main).isEmpty)
+        #expect(await animatedLoader.frames(for: "   ", bundle: .main).isEmpty)
+        #expect(await animatedLoader.frames(for: "nonexistent-webp-key", bundle: .main).isEmpty)
+    }
+
+    @Test("ExerciseAnimationPlaybackState loops frames, toggles pause, degrades to static under Reduce Motion, and releases frames on reset")
+    func animationPlaybackStateMachineAndReduceMotion() async throws {
+        let animatedLoader = ExerciseAnimatedThumbnailLoader()
+        let decoded = await animatedLoader.frames(for: "0043-qXTaZnJ", bundle: .main)
+        let sampleFrames = Array(decoded.prefix(3))
+        #expect(sampleFrames.count == 3)
+
+        var state = ExerciseAnimationPlaybackState()
+        #expect(!state.hasAnimation)
+        #expect(!state.isAnimating)
+        #expect(state.displayedFrameImage == nil)
+
+        state.load(mediaKey: "0043-qXTaZnJ", frames: sampleFrames, reduceMotion: false)
+        #expect(state.hasAnimation)
+        #expect(state.canTogglePlayback)
+        #expect(state.isAnimating)
+        #expect(state.currentFrameIndex == 0)
+        #expect(state.displayedFrameImage != nil)
+
+        state.advanceFrame()
+        #expect(state.currentFrameIndex == 1)
+        state.advanceFrame()
+        #expect(state.currentFrameIndex == 2)
+        state.advanceFrame()
+        #expect(state.currentFrameIndex == 0, "Playback must loop cleanly back to frame 0")
+
+        // Pause stops frame stepping; resume continues cleanly.
+        state.togglePause()
+        #expect(state.isUserPaused)
+        #expect(!state.isAnimating)
+        state.advanceFrame()
+        #expect(state.currentFrameIndex == 0)
+        state.togglePause()
+        #expect(!state.isUserPaused)
+        #expect(state.isAnimating)
+
+        // Enabling Reduce Motion degrades immediately to static first frame and drops decoded frames.
+        state.setReduceMotion(true)
+        #expect(state.reduceMotion)
+        #expect(!state.isAnimating)
+        #expect(!state.canTogglePlayback)
+        #expect(state.displayedFrameImage == nil)
+        #expect(state.frames.isEmpty)
+
+        // Loading while Reduce Motion is active keeps frames empty so static .heic plate renders.
+        state.load(mediaKey: "0043-qXTaZnJ", frames: sampleFrames, reduceMotion: true)
+        #expect(state.frames.isEmpty)
+        #expect(!state.isAnimating)
+
+        // Sheet dismissal reset releases all frames and mediaKey state.
+        state.load(mediaKey: "0043-qXTaZnJ", frames: sampleFrames, reduceMotion: false)
+        #expect(state.frames.count == 3)
+        state.reset()
+        #expect(state.mediaKey == nil)
+        #expect(state.frames.isEmpty)
+        #expect(!state.isAnimating)
+    }
 }

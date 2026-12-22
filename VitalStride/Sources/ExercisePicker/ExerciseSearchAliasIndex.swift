@@ -14,7 +14,7 @@ struct ExerciseSearchAliasIndex: Sendable {
         case missingRequiredField(String)
     }
 
-    static let supportedSidecarVersions: Set<String> = ["8", "9"]
+    static let supportedSidecarVersions: Set<String> = ["8", "9", "10"]
 
     private struct SearchAliasesDTO: Decodable {
         let version: String

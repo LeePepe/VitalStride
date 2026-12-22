@@ -416,8 +416,8 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
         source_data = json.loads(SOURCE_DATA_PATH.read_text(encoding="utf-8"))
         report = json.loads(REPORT_PATH.read_text(encoding="utf-8"))
 
-        self.assertEqual(catalog["version"], "9")
-        self.assertEqual(aliases["version"], "9")
+        self.assertEqual(catalog["version"], "10")
+        self.assertEqual(aliases["version"], "10")
         self.assertEqual(len(catalog["exercises"]), 340)
         self.assertLess(CATALOG_PATH.stat().st_size, 120_000)
         self.assertNotIn("equipmentKeywords", catalog)
@@ -440,8 +440,15 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
 
         covered = [row for row in catalog["exercises"] if row.get("mediaKey")]
         self.assertGreaterEqual(len(covered) / len(catalog["exercises"]), 0.70)
+        upstream_nulled_ids = {
+            "1298bc08-d1f2-5836-a923-81f4c2e019fa",
+            "f1b2e5c0-a086-5231-9dcd-828ded8ec72d",
+        }
         for row in upstream_rows:
-            self.assertTrue(row.get("mediaKey"))
+            if row["id"] in upstream_nulled_ids:
+                self.assertIsNone(row.get("mediaKey"))
+            else:
+                self.assertTrue(row.get("mediaKey"))
 
         source_ids = [source_data[row["id"]]["id"] for row in upstream_rows]
         self.assertEqual(len(source_ids), 82)
@@ -537,7 +544,7 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
     def test_importer_dual_file_load_reconcile_guard_and_split(self) -> None:
         module = load_module()
         hydrated = module.load_existing_catalog()
-        self.assertEqual(hydrated["version"], "9")
+        self.assertEqual(hydrated["version"], "10")
         self.assertEqual(len(hydrated["exercises"]), 340)
         self.assertTrue(all(row.get("nameEn") and row.get("nameZh") for row in hydrated["exercises"]))
         upstream_with_sd = [
@@ -546,10 +553,10 @@ class CheckedInExerciseCatalogTests(unittest.TestCase):
         ]
         self.assertEqual(len(upstream_with_sd), 82)
 
-        # Guard: legacy v5 full-dataset importer must refuse to overwrite curated v9 catalog by default.
-        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v9"):
+        # Guard: legacy v5 full-dataset importer must refuse to overwrite curated v10 catalog by default.
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v10"):
             module.ensure_writable_target_version(hydrated)
-        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v9"):
+        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v10"):
             module.ensure_writable_target_version(hydrated, allow_overwrite=True)
 
         # Reconcile + split preserves searchKeywords on upstream rows and keeps version accurate ("5").

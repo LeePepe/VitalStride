@@ -2574,7 +2574,7 @@ struct ExerciseSeederTests {
             defaults.stringArray(forKey: ExerciseSeeder.seedMediaPresetIDsKey)
         )
         let legacy653fa89MediaPresetIDs = Array(Set(currentMediaPresetIDs).union(demotedFrom653fa89)).sorted()
-        #expect(legacy653fa89MediaPresetIDs.count == 296)
+        #expect(legacy653fa89MediaPresetIDs.count == 268)
         defaults.set(legacy653fa89MediaPresetIDs, forKey: ExerciseSeeder.seedMediaPresetIDsKey)
         defaults.removeObject(forKey: ExerciseSeeder.seedMediaKeysByPresetIDKey)
         defaults.removeObject(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey)
@@ -2599,7 +2599,7 @@ struct ExerciseSeederTests {
         let preservedCustom = try #require(try fetchExercise(presetId: customTargetID, context: context))
         #expect(repairedHangSnatch.mediaKey == nil)
         #expect(preservedCustom.mediaKey == "8888-UserImg")
-        #expect(defaults.stringArray(forKey: ExerciseSeeder.seedMediaPresetIDsKey)?.count == 293)
+        #expect(defaults.stringArray(forKey: ExerciseSeeder.seedMediaPresetIDsKey)?.count == 265)
         #expect(defaults.dictionary(forKey: ExerciseSeeder.seedMediaKeysByPresetIDKey) != nil)
         #expect(defaults.dictionary(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey) != nil)
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
@@ -2657,7 +2657,7 @@ struct ExerciseSeederTests {
 
     // MARK: - Catalog v9 Apple Localization Migration Tests
 
-    @Test("v9 blank store seed populates 340 bilingual snapshots from Exercises.strings and hits cold-start short-circuit")
+    @Test("v10 blank store seed populates 340 bilingual snapshots from Exercises.strings and hits cold-start short-circuit")
     func v9BlankStoreSeedAndShortCircuit() throws {
         let container = try ModelContainerConfiguration.makeTestContainer()
         let context = ModelContext(container)
@@ -2668,7 +2668,7 @@ struct ExerciseSeederTests {
 
         let seeded = try context.fetch(FetchDescriptor<Exercise>())
         #expect(seeded.count == ExerciseSeeder.expectedPresetCount)
-        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "9")
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "10")
         #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
 
         let sledLegPress = try #require(
@@ -2703,7 +2703,31 @@ struct ExerciseSeederTests {
         let catalogURL = try #require(
             Bundle.main.url(forResource: ExerciseSeeder.catalogResourceName, withExtension: "json")
         )
-        let v9Data = try Data(contentsOf: catalogURL)
+        let currentCatalogJSON = try #require(
+            JSONSerialization.jsonObject(with: Data(contentsOf: catalogURL)) as? [String: Any]
+        )
+        let currentExercises = try #require(currentCatalogJSON["exercises"] as? [[String: Any]])
+        let nameKeyByID = Dictionary(
+            uniqueKeysWithValues: currentExercises.compactMap { row -> (String, String)? in
+                guard let id = row["id"] as? String, let nameKey = row["nameKey"] as? String else { return nil }
+                return (id, nameKey)
+            }
+        )
+        let v8Exercises = try #require(v8JSON["exercises"] as? [[String: Any]])
+        let synthesizedV9Exercises: [[String: Any]] = try v8Exercises.map { row in
+            let id = try #require(row["id"] as? String)
+            let nameKey = try #require(nameKeyByID[id])
+            var out = row
+            out.removeValue(forKey: "nameEn")
+            out.removeValue(forKey: "nameZh")
+            out.removeValue(forKey: "searchKeywords")
+            out["nameKey"] = nameKey
+            return out
+        }
+        let v9Data = try JSONSerialization.data(withJSONObject: [
+            "version": "9",
+            "exercises": synthesizedV9Exercises,
+        ])
 
         try ExerciseSeeder.seed(
             context: context,
@@ -2751,7 +2775,7 @@ struct ExerciseSeederTests {
 
         #expect(saveCallCount == 0, "Healthy v8 -> v9 upgrade should not perform unnecessary SwiftData writes")
         #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "9")
-        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+        #expect(!ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
 
         let upgradedPreset = try #require(
             ExerciseSeeder.findByPresetId("1901b9f9-844f-5302-8917-1bcac6e531f2", context: context)
@@ -2766,6 +2790,84 @@ struct ExerciseSeederTests {
         let allExercises = try context.fetch(FetchDescriptor<Exercise>())
         #expect(allExercises.count == ExerciseSeeder.expectedPresetCount + 1)
         #expect(allExercises.contains { $0.isCustom && $0.nameEn == "My Custom Press" })
+    }
+
+    @Test("Upgrading v8 store to v10 replaces 17 mediaKeys, clears 28 mismatched mediaKeys, fixes 4 equipment enums, and preserves custom exercises")
+    func v8ToV10UpgradeCleansMediaAndEquipmentPreservingCustomExercises() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let defaults = makeUserDefaults()
+        defer { cleanUp(defaults) }
+
+        let testBundle = Bundle(for: BundleMarker.self)
+        let v8FixtureURL = try #require(
+            testBundle.url(forResource: "exercises-catalog-v8", withExtension: "json")
+        )
+        let v8Data = try Data(contentsOf: v8FixtureURL)
+        try ExerciseSeeder.seed(
+            context: context,
+            userDefaults: defaults,
+            catalogData: v8Data,
+            bundle: .main
+        )
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "8")
+
+        // Simulate missing UserDefaults media provenance (e.g., CloudKit-restored store) to prove
+        // retiredCatalogMediaKeysByPresetID alone clears all 26 orphan-backed nulled keys too.
+        defaults.removeObject(forKey: ExerciseSeeder.seedMediaKeysByPresetIDKey)
+        defaults.removeObject(forKey: ExerciseSeeder.seedAppliedMediaKeysByStoreKey)
+
+        let customExercise = Exercise(
+            nameEn: "User Custom Gorilla Pull",
+            nameZh: "用户自定义划船",
+            muscleGroup: .back,
+            equipment: .dumbbell,
+            isCustom: true,
+            mediaKey: "0293-BJ0Hz5L"
+        )
+        context.insert(customExercise)
+
+        let preservedCustomPreset = try #require(
+            ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440001", context: context)
+        )
+        preservedCustomPreset.mediaKey = "9999-UserCustom"
+        try context.save()
+
+        ExerciseSeeder.seedIfNeeded(context: context, userDefaults: defaults, bundle: .main)
+        #expect(defaults.string(forKey: ExerciseSeeder.seedVersionKey) == "10")
+        #expect(ExerciseSeeder.canShortCircuitColdStart(context: context, userDefaults: defaults))
+
+        let scaption = try #require(ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440172", context: context))
+        #expect(scaption.mediaKey == "0311-AQ0mC4Y")
+        let reversePulldown = try #require(ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440131", context: context))
+        #expect(reversePulldown.mediaKey == "0245-xBYcQHj")
+        let proneTRaise = try #require(ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440146", context: context))
+        #expect(proneTRaise.mediaKey == "3542-jgbvVJ0")
+
+        let smithHipRaise = try #require(ExerciseSeeder.findByPresetId("1298bc08-d1f2-5836-a923-81f4c2e019fa", context: context))
+        #expect(smithHipRaise.mediaKey == nil)
+        let nordicCurl = try #require(ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440196", context: context))
+        #expect(nordicCurl.mediaKey == nil)
+        let gorillaRow = try #require(ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440152", context: context))
+        #expect(gorillaRow.mediaKey == nil)
+
+        let abWheel = try #require(ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440057", context: context))
+        #expect(abWheel.equipment == .wheelRoller)
+        let svendPress = try #require(ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440119", context: context))
+        #expect(svendPress.equipment == .weighted)
+        let stabilityCrunch = try #require(ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440254", context: context))
+        #expect(stabilityCrunch.equipment == .stabilityBall)
+        let medBallSlam = try #require(ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440290", context: context))
+        #expect(medBallSlam.equipment == .medicineBall)
+
+        let customAfter = try #require(
+            try context.fetch(FetchDescriptor<Exercise>(predicate: #Predicate { $0.isCustom == true })).first
+        )
+        #expect(customAfter.mediaKey == "0293-BJ0Hz5L")
+        let preservedPresetAfter = try #require(
+            ExerciseSeeder.findByPresetId("550e8400-e29b-41d4-a716-446655440001", context: context)
+        )
+        #expect(preservedPresetAfter.mediaKey == "9999-UserCustom")
     }
 
     @Test("Corrupted v9 payloads fail fast with SeedError and leave store and version stamp untouched")

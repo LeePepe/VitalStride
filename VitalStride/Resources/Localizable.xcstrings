@@ -6104,6 +6104,57 @@
         }
       }
     },
+    "picker.animation.hint": {
+      "comment": "Toggle exercise animation playback",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Double-tap to toggle animation playback"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "轻点切换动作演示播放或暂停"
+          }
+        }
+      }
+    },
+    "picker.animation.pause": {
+      "comment": "Pause exercise animation",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Pause exercise animation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "暂停动作演示"
+          }
+        }
+      }
+    },
+    "picker.animation.play": {
+      "comment": "Play exercise animation",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Play exercise animation"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "播放动作演示"
+          }
+        }
+      }
+    },
     "picker.delete": {
       "comment": "Exercise picker redesign",
       "localizations": {

@@ -7,14 +7,18 @@ Source snapshot:
 - Data file: `data/exercises.json`
 - Media attribution: `© Gym visual — https://gymvisual.com/`
 
-### Catalog v8 Local Thumbnail Notice (Internal / Pre-Release Only)
+### Catalog v8–v10 Local Thumbnail & Animation Notice (Internal / Pre-Release Only)
 
-For internal self-use and pre-release testing in Catalog v8, VitalStride locally
-bundles deduplicated 180×180 static exercise thumbnails sourced from the pinned
+For internal self-use and pre-release testing in Catalog v8–v10, VitalStride locally
+bundles deduplicated 180×180 static exercise thumbnails (`images/*.jpg` transcoded
+to `.heic` under `VitalStride/Resources/ExerciseMedia/`) and lightweight 180×180
+looping exercise animations (`videos/*.gif` transcoded to animated `.webp` under
+`VitalStride/Resources/ExerciseMediaAnimated/`, attached to iOS and macOS only and
+excluded from watchOS and Widgets) sourced from the pinned
 commit `7455efae41b330c265e7cd4b78dfa848e7ce5ebd` (`images/*.jpg`), transcoded
-to HEIC under `VitalStride/Resources/ExerciseMedia/`. No upstream animation GIFs
-or `videos/` binaries are downloaded or vendored. All bundled thumbnails carry
-attribution `© Gym visual — https://gymvisual.com/`.
+with zero raw `.jpg`, `.gif`, or `videos/` binaries vendored in the repository.
+All bundled thumbnails and animations carry attribution
+`© Gym visual — https://gymvisual.com/`.
 
 **App Store Release Gate (NON-NEGOTIABLE):** Before any public App Store release,
 VitalStride MUST either obtain a direct commercial license from Gym visual or

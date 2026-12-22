@@ -7,13 +7,13 @@ enum ExerciseSeeder {
     private static let logger = Logger(subsystem: "com.vitalstride", category: "ExerciseSeeder")
     private static let upstreamSource = "hasaneyldrm/exercises-dataset"
     private static let vitalStrideSource = "vitalstride"
-    private static let validatedCatalogVersions: Set<String> = ["5", "6", "7", "8", "9"]
-    private static let pruningCatalogVersions: Set<String> = ["6", "7", "8", "9"]
-    private static let vitalStrideEquipmentSyncVersions: Set<String> = ["7", "8", "9"]
-    private static let mediaKeySyncVersions: Set<String> = ["8", "9"]
-    private static let splitSourceDataVersions: Set<String> = ["7", "8", "9"]
+    private static let validatedCatalogVersions: Set<String> = ["5", "6", "7", "8", "9", "10"]
+    private static let pruningCatalogVersions: Set<String> = ["6", "7", "8", "9", "10"]
+    private static let vitalStrideEquipmentSyncVersions: Set<String> = ["7", "8", "9", "10"]
+    private static let mediaKeySyncVersions: Set<String> = ["8", "9", "10"]
+    private static let splitSourceDataVersions: Set<String> = ["7", "8", "9", "10"]
     private static let requiredInstructionLanguages: Set<String> = ["en", "es", "fr", "hi", "it", "ko", "pl", "ru", "tr", "zh"]
-    static let currentCatalogVersion = "9"
+    static let currentCatalogVersion = "10"
     static let expectedPresetCount = 340
     static let catalogResourceName = "exercises-catalog"
     static let searchAliasesResourceName = "exercises-search-aliases"
@@ -43,23 +43,68 @@ enum ExerciseSeeder {
     static let seedMediaKeysByPresetIDKey = "com.vitalstride.exerciseSeedMediaKeysByPresetID"
     static let seedAppliedMediaKeysByStoreKey = "com.vitalstride.exerciseSeedAppliedMediaKeysByStore"
     private static let retiredCatalogMediaKeysByPresetID: [String: Set<String>] = [
+        "1298bc08-d1f2-5836-a923-81f4c2e019fa": ["0756-CqhoytW"],
+        "550e8400-e29b-41d4-a716-446655440017": ["0606-aaXr7ld"],
+        "550e8400-e29b-41d4-a716-446655440076": ["0334-DsgkuIt"],
         "550e8400-e29b-41d4-a716-446655440087": ["0979-9pa4H5m"],
         "550e8400-e29b-41d4-a716-446655440088": ["0972-tZkGYZ9"],
+        "550e8400-e29b-41d4-a716-446655440090": ["3544-5VXmnV5"],
+        "550e8400-e29b-41d4-a716-446655440093": ["0648-SiWCcTN"],
         "550e8400-e29b-41d4-a716-446655440094": ["1700-FS63wTN"],
+        "550e8400-e29b-41d4-a716-446655440095": ["0551-Ha7SZ3y"],
         "550e8400-e29b-41d4-a716-446655440106": ["0662-I4hDWkc"],
+        "550e8400-e29b-41d4-a716-446655440112": ["0025-EIeI8Vf"],
+        "550e8400-e29b-41d4-a716-446655440113": ["0289-SpYC0Kp"],
+        "550e8400-e29b-41d4-a716-446655440114": ["0340-7gdLIXa"],
+        "550e8400-e29b-41d4-a716-446655440118": ["1262-w4dLzSx"],
+        "550e8400-e29b-41d4-a716-446655440127": ["0047-3TZduzM"],
+        "550e8400-e29b-41d4-a716-446655440130": ["0818-rkg41Fb"],
+        "550e8400-e29b-41d4-a716-446655440131": ["0673-ecpY0rH"],
+        "550e8400-e29b-41d4-a716-446655440135": ["1313-oROuvrX"],
+        "550e8400-e29b-41d4-a716-446655440146": ["3541-PbzNu7c"],
+        "550e8400-e29b-41d4-a716-446655440152": ["0293-BJ0Hz5L"],
+        "550e8400-e29b-41d4-a716-446655440153": ["0027-eZyBC3j"],
+        "550e8400-e29b-41d4-a716-446655440164": ["0091-kTbSH9h"],
+        "550e8400-e29b-41d4-a716-446655440165": ["0041-b2Uoz54"],
+        "550e8400-e29b-41d4-a716-446655440166": ["0546-BkxB8LW"],
+        "550e8400-e29b-41d4-a716-446655440168": ["0546-BkxB8LW"],
+        "550e8400-e29b-41d4-a716-446655440171": ["0383-EAs3xL9"],
+        "550e8400-e29b-41d4-a716-446655440172": ["0376-c9MnDRp"],
         "550e8400-e29b-41d4-a716-446655440174": ["0162-u2X71Np"],
+        "550e8400-e29b-41d4-a716-446655440181": ["1436-Gnfo4FM"],
+        "550e8400-e29b-41d4-a716-446655440186": ["0743-Qa55kX1"],
         "550e8400-e29b-41d4-a716-446655440189": ["3543-wfotm7S"],
         "550e8400-e29b-41d4-a716-446655440192": ["1410-py1HSzx"],
         "550e8400-e29b-41d4-a716-446655440193": ["0710-7WaDzyL"],
+        "550e8400-e29b-41d4-a716-446655440196": ["3193-Vvwjz6N"],
+        "550e8400-e29b-41d4-a716-446655440208": ["1757-gKozT8X"],
+        "550e8400-e29b-41d4-a716-446655440213": ["0624-sVQCCeG"],
+        "550e8400-e29b-41d4-a716-446655440215": ["1675-6sMAmNv"],
+        "550e8400-e29b-41d4-a716-446655440217": ["0190-YTur5nR"],
+        "550e8400-e29b-41d4-a716-446655440231": ["2186-CQHoDm0"],
+        "550e8400-e29b-41d4-a716-446655440241": ["0190-YTur5nR"],
+        "550e8400-e29b-41d4-a716-446655440242": ["1761-BaE7O6U"],
         "550e8400-e29b-41d4-a716-446655440244": ["3303-pQ0Mx1Z"],
         "550e8400-e29b-41d4-a716-446655440246": ["1014-H6ETwO9"],
         "550e8400-e29b-41d4-a716-446655440251": ["0979-9pa4H5m"],
+        "550e8400-e29b-41d4-a716-446655440262": ["0243-aVs3BR3"],
+        "550e8400-e29b-41d4-a716-446655440272": ["0067-xHKN2s8"],
+        "550e8400-e29b-41d4-a716-446655440273": ["0028-SGY8Zui"],
         "550e8400-e29b-41d4-a716-446655440274": ["0776-dG5Smob"],
         "550e8400-e29b-41d4-a716-446655440278": ["0295-7Hg55JG"],
         "550e8400-e29b-41d4-a716-446655440286": ["1374-iPm26QU"],
         "550e8400-e29b-41d4-a716-446655440291": ["0521-b9kqlBy"],
+        "550e8400-e29b-41d4-a716-446655440292": ["0648-SiWCcTN"],
         "550e8400-e29b-41d4-a716-446655440293": ["0431-aXtJhlg"],
+        "550e8400-e29b-41d4-a716-446655440303": ["0213-pwt0pnM"],
+        "550e8400-e29b-41d4-a716-446655440306": ["0861-fUBheHs"],
+        "550e8400-e29b-41d4-a716-446655440307": ["0155-0CXGHya"],
+        "550e8400-e29b-41d4-a716-446655440308": ["0188-xLYSdtg"],
+        "550e8400-e29b-41d4-a716-446655440309": ["1265-GKEH6jj"],
+        "550e8400-e29b-41d4-a716-446655440316": ["0178-goJ6ezq"],
+        "550e8400-e29b-41d4-a716-446655440317": ["0162-u2X71Np"],
         "550e8400-e29b-41d4-a716-446655440324": ["0710-7WaDzyL"],
+        "f1b2e5c0-a086-5231-9dcd-828ded8ec72d": ["0852-JZuApnB"],
     ]
 
     enum SeedError: Error, Equatable {

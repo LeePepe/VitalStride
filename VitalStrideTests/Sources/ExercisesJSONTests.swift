@@ -141,10 +141,10 @@ struct ExercisesJSONTests {
         sourceDataByID = try JSONDecoder().decode([String: PresetExerciseSourceData].self, from: rawSourceData)
     }
 
-    @Test("Catalog version is v9")
+    @Test("Catalog version is v10")
     func catalogVersion() {
-        #expect(version == "9")
-        #expect(aliases.version == "9")
+        #expect(version == "10")
+        #expect(aliases.version == "10")
     }
 
     @Test("Dual-file v9 catalog stays lightweight with zero inline names/searchKeywords/sourceData and compiled Exercises.strings")
@@ -165,26 +165,115 @@ struct ExercisesJSONTests {
         #expect(sourceDataByID.count == 82)
     }
 
-    @Test("Every non-nil mediaKey resolves to a decodable 180x180 HEIC asset in Bundle.main ExerciseMedia")
+    @Test("Every non-nil mediaKey resolves 1:1 to decodable 180x180 HEIC + animated WebP assets with zero orphans")
     func bundledExerciseMediaFilesExistAndDecode() async {
         let nonNilKeys = Set(exercises.compactMap(\.mediaKey).filter { !$0.isEmpty })
-        #expect(nonNilKeys.count >= 200)
+        #expect(nonNilKeys.count == 222)
         let coveredCount = exercises.filter { !($0.mediaKey ?? "").isEmpty }.count
+        #expect(coveredCount == 265)
         #expect(Double(coveredCount) / Double(exercises.count) >= 0.70)
 
         let loader = ExerciseThumbnailLoader(maxCachedEntries: 16)
+        let animatedLoader = ExerciseAnimatedThumbnailLoader()
         for mediaKey in nonNilKeys.sorted() {
             #expect(
                 ExerciseThumbnailLoader.resourceURL(for: mediaKey, bundle: .main) != nil,
                 "Missing ExerciseMedia/\(mediaKey).heic in Bundle.main"
             )
+            #expect(
+                ExerciseAnimatedThumbnailLoader.resourceURL(for: mediaKey, bundle: .main) != nil,
+                "Missing ExerciseMediaAnimated/\(mediaKey).webp in Bundle.main"
+            )
+        }
+        if let staticDir = Bundle.main.resourceURL?.appendingPathComponent(ExerciseThumbnailLoader.mediaDirectoryName),
+           let staticFiles = try? FileManager.default.contentsOfDirectory(at: staticDir, includingPropertiesForKeys: nil) {
+            let bundledStaticKeys = Set(staticFiles.filter { $0.pathExtension == "heic" }.map { $0.deletingPathExtension().lastPathComponent })
+            #expect(bundledStaticKeys == nonNilKeys, "Zero orphan .heic files allowed in Bundle.main/ExerciseMedia")
+        }
+        if let animatedDir = Bundle.main.resourceURL?.appendingPathComponent(ExerciseAnimatedThumbnailLoader.animatedMediaDirectoryName),
+           let animatedFiles = try? FileManager.default.contentsOfDirectory(at: animatedDir, includingPropertiesForKeys: nil) {
+            let bundledAnimatedKeys = Set(animatedFiles.filter { $0.pathExtension == "webp" }.map { $0.deletingPathExtension().lastPathComponent })
+            #expect(bundledAnimatedKeys == nonNilKeys, "Zero orphan .webp files allowed in Bundle.main/ExerciseMediaAnimated")
         }
         // Spot-decode sample keys across upstream and vitalstride rows to verify ImageIO decoding.
         for sampleKey in nonNilKeys.sorted().prefix(10) {
             let image = await loader.image(for: sampleKey, bundle: .main)
             #expect(image?.width == 180)
             #expect(image?.height == 180)
+            let frames = await animatedLoader.frames(for: sampleKey, bundle: .main)
+            #expect(frames.count >= 2)
+            #expect(frames.first?.image.width == 180)
+            #expect(frames.first?.image.height == 180)
         }
+    }
+
+    @Test("v10 audit cleanup replaces 17 exact mediaKeys, nulls 28 mismatched mediaKeys, and fixes 4 equipment enums")
+    func v10MediaCleanupAndEquipmentFixes() {
+        let byID = Dictionary(uniqueKeysWithValues: exercises.map { ($0.id, $0) })
+
+        let expectedReplacements: [String: String] = [
+            "550e8400-e29b-41d4-a716-446655440076": "2143-RSOsp5d", // Lu Raise
+            "550e8400-e29b-41d4-a716-446655440090": "0705-RKjH6Lt", // Side Plank
+            "550e8400-e29b-41d4-a716-446655440114": "0296-RxayqAZ", // Dumbbell Squeeze Press
+            "550e8400-e29b-41d4-a716-446655440127": "1719-gx7s7uF", // Incline Barbell Close-Grip Press
+            "550e8400-e29b-41d4-a716-446655440130": "2616-4c9BhzB", // Close-Grip Lat Pulldown
+            "550e8400-e29b-41d4-a716-446655440131": "0245-xBYcQHj", // Reverse-Grip Lat Pulldown
+            "550e8400-e29b-41d4-a716-446655440146": "3542-jgbvVJ0", // Dumbbell Prone T Raise
+            "550e8400-e29b-41d4-a716-446655440153": "0118-SzX3uzM", // Barbell Yates Row
+            "550e8400-e29b-41d4-a716-446655440166": "0553-blBXysN", // Kettlebell Press
+            "550e8400-e29b-41d4-a716-446655440171": "0348-53Ttlck", // Dumbbell Prone Reverse Fly
+            "550e8400-e29b-41d4-a716-446655440172": "0311-AQ0mC4Y", // Dumbbell Scaption
+            "550e8400-e29b-41d4-a716-446655440215": "0374-mwpPcr1", // Spider Curl
+            "550e8400-e29b-41d4-a716-446655440231": "1748-6CKUx7o", // EZ-Bar Skull Crusher
+            "550e8400-e29b-41d4-a716-446655440242": "1764-VEcJRo2", // Hanging Knee Raise
+            "550e8400-e29b-41d4-a716-446655440303": "0180-hvV79Si", // Seated V-Bar Cable Row
+            "550e8400-e29b-41d4-a716-446655440306": "1318-yaMIo4D", // Cable Neutral-Grip Chest-Supported Row
+            "550e8400-e29b-41d4-a716-446655440307": "0158-7saC5zz", // High-to-Low Cable Crossover
+        ]
+        for (presetID, expectedMediaKey) in expectedReplacements {
+            #expect(byID[presetID]?.mediaKey == expectedMediaKey, "Expected \(presetID) -> \(expectedMediaKey)")
+        }
+
+        let expectedNulledIDs: Set<String> = [
+            "1298bc08-d1f2-5836-a923-81f4c2e019fa",
+            "f1b2e5c0-a086-5231-9dcd-828ded8ec72d",
+            "550e8400-e29b-41d4-a716-446655440017",
+            "550e8400-e29b-41d4-a716-446655440093",
+            "550e8400-e29b-41d4-a716-446655440095",
+            "550e8400-e29b-41d4-a716-446655440112",
+            "550e8400-e29b-41d4-a716-446655440113",
+            "550e8400-e29b-41d4-a716-446655440118",
+            "550e8400-e29b-41d4-a716-446655440135",
+            "550e8400-e29b-41d4-a716-446655440152",
+            "550e8400-e29b-41d4-a716-446655440164",
+            "550e8400-e29b-41d4-a716-446655440165",
+            "550e8400-e29b-41d4-a716-446655440168",
+            "550e8400-e29b-41d4-a716-446655440181",
+            "550e8400-e29b-41d4-a716-446655440186",
+            "550e8400-e29b-41d4-a716-446655440196",
+            "550e8400-e29b-41d4-a716-446655440208",
+            "550e8400-e29b-41d4-a716-446655440213",
+            "550e8400-e29b-41d4-a716-446655440217",
+            "550e8400-e29b-41d4-a716-446655440241",
+            "550e8400-e29b-41d4-a716-446655440262",
+            "550e8400-e29b-41d4-a716-446655440272",
+            "550e8400-e29b-41d4-a716-446655440273",
+            "550e8400-e29b-41d4-a716-446655440292",
+            "550e8400-e29b-41d4-a716-446655440308",
+            "550e8400-e29b-41d4-a716-446655440309",
+            "550e8400-e29b-41d4-a716-446655440316",
+            "550e8400-e29b-41d4-a716-446655440317",
+        ]
+        #expect(expectedNulledIDs.count == 28)
+        for presetID in expectedNulledIDs {
+            #expect(byID[presetID] != nil, "Preset \(presetID) must remain in catalog")
+            #expect(byID[presetID]?.mediaKey == nil, "Expected \(presetID) mediaKey to be nil")
+        }
+
+        #expect(byID["550e8400-e29b-41d4-a716-446655440057"]?.equipment == "wheel_roller")
+        #expect(byID["550e8400-e29b-41d4-a716-446655440119"]?.equipment == "weighted")
+        #expect(byID["550e8400-e29b-41d4-a716-446655440254"]?.equipment == "stability_ball")
+        #expect(byID["550e8400-e29b-41d4-a716-446655440290"]?.equipment == "medicine_ball")
     }
 
     @Test("Catalog contains the curated golden row count")
@@ -367,16 +456,16 @@ struct ExercisesJSONTests {
         #expect(counts == [
             .band: 9,
             .barbell: 55,
-            .bodyweight: 38,
+            .bodyweight: 36,
             .cable: 59,
-            .dumbbell: 57,
+            .dumbbell: 55,
             .ezBarbell: 8,
             .kettlebell: 20,
             .leverageMachine: 20,
             .machine: 38,
             .smithMachine: 12,
-            .weighted: 8,
-            .other: 16
+            .weighted: 9,
+            .other: 19
         ])
         #expect(grouped.allSatisfy { section, items in
             !items.isEmpty && items.allSatisfy { $0.section == section }
@@ -403,7 +492,7 @@ struct ExercisesJSONTests {
                     .upperBodyErgometer,
                     .wheelRoller
                 ].contains($0.equipment) }
-                .count == 16
+                .count == 19
         )
     }
 }
@@ -425,6 +514,7 @@ private func equipment(fromSourceValue sourceValue: String) -> Equipment {
     case "leverage machine": .leverageMachine
     case "machine": .machine
     case "medicine ball": .medicineBall
+    case "medicine_ball": .medicineBall
     case "olympic barbell": .olympicBarbell
     case "resistance band": .resistanceBand
     case "roller": .roller
@@ -433,6 +523,7 @@ private func equipment(fromSourceValue sourceValue: String) -> Equipment {
     case "sled machine": .sledMachine
     case "smith machine": .smithMachine
     case "stability ball": .stabilityBall
+    case "stability_ball": .stabilityBall
     case "stationary bike": .stationaryBike
     case "stepmill machine": .stepmillMachine
     case "tire": .tire
@@ -440,6 +531,7 @@ private func equipment(fromSourceValue sourceValue: String) -> Equipment {
     case "upper body ergometer": .upperBodyErgometer
     case "weighted": .weighted
     case "wheel roller": .wheelRoller
+    case "wheel_roller": .wheelRoller
     default:
         preconditionFailure("Unsupported exercise equipment in fixture: \(sourceValue)")
     }

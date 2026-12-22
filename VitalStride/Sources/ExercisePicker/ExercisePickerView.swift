@@ -1650,7 +1650,7 @@ struct ExercisePickerView: View {
                     Section {
                         HStack {
                             Spacer(minLength: 0)
-                            ExerciseThumbnailView(
+                            ExerciseAnimatedThumbnailView(
                                 mediaKey: exercise.mediaKey,
                                 size: 180,
                                 cornerRadius: 20,

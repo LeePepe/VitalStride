@@ -50,6 +50,224 @@ final class ExerciseThumbnailMemoryCache {
     }
 }
 
+/// Single decoded animation frame and its display duration in seconds.
+struct ExerciseAnimationFrame: Sendable {
+    let image: CGImage
+    let duration: TimeInterval
+}
+
+/// Pure value-type state machine driving exercise detail animation playback,
+/// `Reduce Motion` static degradation, tap-to-pause toggling, and clean memory
+/// release on dismiss.
+struct ExerciseAnimationPlaybackState: Sendable {
+    static let minimumFrameDuration: TimeInterval = 0.06
+    static let maximumFrameDuration: TimeInterval = 2.0
+    static let defaultFrameDuration: TimeInterval = 0.12
+
+    private(set) var mediaKey: String?
+    private(set) var frames: [ExerciseAnimationFrame] = []
+    private(set) var currentFrameIndex: Int = 0
+    private(set) var isUserPaused: Bool = false
+    private(set) var reduceMotion: Bool = false
+
+    var hasAnimation: Bool {
+        frames.count >= 2
+    }
+
+    var canTogglePlayback: Bool {
+        hasAnimation && !reduceMotion
+    }
+
+    var isAnimating: Bool {
+        canTogglePlayback && !isUserPaused
+    }
+
+    var displayedFrameImage: CGImage? {
+        guard hasAnimation, !reduceMotion, frames.indices.contains(currentFrameIndex) else {
+            return nil
+        }
+        return frames[currentFrameIndex].image
+    }
+
+    var currentFrameDelayNanoseconds: UInt64 {
+        let rawDuration: TimeInterval = if frames.indices.contains(currentFrameIndex) {
+            frames[currentFrameIndex].duration
+        } else {
+            Self.defaultFrameDuration
+        }
+        let clamped = min(Self.maximumFrameDuration, max(Self.minimumFrameDuration, rawDuration))
+        return UInt64((clamped * 1_000_000_000).rounded())
+    }
+
+    mutating func load(
+        mediaKey: String,
+        frames: [ExerciseAnimationFrame],
+        reduceMotion: Bool
+    ) {
+        let trimmed = mediaKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.mediaKey = trimmed.isEmpty ? nil : trimmed
+        self.reduceMotion = reduceMotion
+        self.currentFrameIndex = 0
+        self.isUserPaused = false
+        if reduceMotion || frames.count < 2 || trimmed.isEmpty {
+            self.frames = []
+        } else {
+            self.frames = frames
+        }
+    }
+
+    mutating func setReduceMotion(_ reduceMotion: Bool) {
+        self.reduceMotion = reduceMotion
+        if reduceMotion {
+            currentFrameIndex = 0
+            isUserPaused = false
+            frames.removeAll()
+        }
+    }
+
+    mutating func advanceFrame() {
+        guard isAnimating else { return }
+        currentFrameIndex = (currentFrameIndex + 1) % frames.count
+    }
+
+    mutating func togglePause() {
+        guard canTogglePlayback else { return }
+        isUserPaused.toggle()
+    }
+
+    mutating func reset() {
+        mediaKey = nil
+        frames.removeAll()
+        currentFrameIndex = 0
+        isUserPaused = false
+    }
+}
+
+/// Asynchronous ImageIO animated WebP loader for the exercise detail sheet.
+/// Coalesces concurrent in-flight requests per `mediaKey` without permanently
+/// retaining multi-frame `CGImage` sequences after the detail sheet closes.
+actor ExerciseAnimatedThumbnailLoader {
+    static let shared = ExerciseAnimatedThumbnailLoader()
+    static let animatedMediaDirectoryName = "ExerciseMediaAnimated"
+    static let animatedMediaFileExtension = "webp"
+
+    private var inFlight: [String: Task<[ExerciseAnimationFrame], Never>] = [:]
+
+    func frames(
+        for mediaKey: String,
+        bundle: Bundle = .main
+    ) async -> [ExerciseAnimationFrame] {
+        let trimmedKey = mediaKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { return [] }
+
+        if let existingTask = inFlight[trimmedKey] {
+            return await existingTask.value
+        }
+
+        guard let url = Self.resourceURL(for: trimmedKey, bundle: bundle) else {
+            return []
+        }
+
+        let decodeTask = Task.detached(priority: .userInitiated) { () -> [ExerciseAnimationFrame] in
+            Self.decodeFrames(at: url)
+        }
+        inFlight[trimmedKey] = decodeTask
+        let decoded = await decodeTask.value
+        inFlight.removeValue(forKey: trimmedKey)
+        return decoded
+    }
+
+    nonisolated static func resourceURL(
+        for mediaKey: String,
+        bundle: Bundle = .main
+    ) -> URL? {
+        let trimmedKey = mediaKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { return nil }
+        return bundle.url(
+            forResource: trimmedKey,
+            withExtension: animatedMediaFileExtension,
+            subdirectory: animatedMediaDirectoryName
+        )
+    }
+
+    nonisolated static func decodeFrames(at url: URL) -> [ExerciseAnimationFrame] {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return []
+        }
+        return decodeFrames(from: source)
+    }
+
+    nonisolated static func decodeFrames(from data: Data) -> [ExerciseAnimationFrame] {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil) else {
+            return []
+        }
+        return decodeFrames(from: source)
+    }
+
+    private nonisolated static func decodeFrames(from source: CGImageSource) -> [ExerciseAnimationFrame] {
+        let count = CGImageSourceGetCount(source)
+        guard count >= 2 else { return [] }
+
+        let imageOptions: [CFString: Any] = [
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceShouldCache: false,
+        ]
+        var frames: [ExerciseAnimationFrame] = []
+        frames.reserveCapacity(count)
+
+        for index in 0..<count {
+            if Task.isCancelled {
+                return []
+            }
+            guard let cgImage = CGImageSourceCreateImageAtIndex(source, index, imageOptions as CFDictionary) else {
+                continue
+            }
+            let delay = frameDelay(source: source, index: index)
+            frames.append(ExerciseAnimationFrame(image: cgImage, duration: delay))
+        }
+
+        return frames.count >= 2 ? frames : []
+    }
+
+    private nonisolated static func frameDelay(source: CGImageSource, index: Int) -> TimeInterval {
+        guard let rawProps = CGImageSourceCopyPropertiesAtIndex(source, index, nil) as? [CFString: Any] else {
+            return ExerciseAnimationPlaybackState.defaultFrameDuration
+        }
+
+        if let webpDict = rawProps[kCGImagePropertyWebPDictionary] as? [CFString: Any] {
+            if let unclamped = webpDict[kCGImagePropertyWebPUnclampedDelayTime] as? Double, unclamped > 0.01 {
+                return min(
+                    ExerciseAnimationPlaybackState.maximumFrameDuration,
+                    max(ExerciseAnimationPlaybackState.minimumFrameDuration, unclamped)
+                )
+            }
+            if let clamped = webpDict[kCGImagePropertyWebPDelayTime] as? Double, clamped > 0.01 {
+                return min(
+                    ExerciseAnimationPlaybackState.maximumFrameDuration,
+                    max(ExerciseAnimationPlaybackState.minimumFrameDuration, clamped)
+                )
+            }
+        }
+
+        if let gifDict = rawProps[kCGImagePropertyGIFDictionary] as? [CFString: Any] {
+            if let unclamped = gifDict[kCGImagePropertyGIFUnclampedDelayTime] as? Double, unclamped > 0.01 {
+                return min(
+                    ExerciseAnimationPlaybackState.maximumFrameDuration,
+                    max(ExerciseAnimationPlaybackState.minimumFrameDuration, unclamped)
+                )
+            }
+            if let clamped = gifDict[kCGImagePropertyGIFDelayTime] as? Double, clamped > 0.01 {
+                return min(
+                    ExerciseAnimationPlaybackState.maximumFrameDuration,
+                    max(ExerciseAnimationPlaybackState.minimumFrameDuration, clamped)
+                )
+            }
+        }
+
+        return ExerciseAnimationPlaybackState.defaultFrameDuration
+    }
+}
+
 /// Cross-platform asynchronous HEIC thumbnail loader backed by `ImageIO`
 /// and a bounded in-memory LRU cache. Returns `CGImage` (natively `Sendable`
 /// in Swift 6) so both iOS and macOS views share one decode pipeline without

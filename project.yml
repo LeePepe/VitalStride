@@ -111,7 +111,10 @@ targets:
           - "*.entitlements"
           - "Resources/Info.plist"
           - "Resources/ExerciseMedia"
+          - "Resources/ExerciseMediaAnimated"
       - path: VitalStride/Resources/ExerciseMedia
+        type: folder
+      - path: VitalStride/Resources/ExerciseMediaAnimated
         type: folder
     dependencies:
       - package: VitalModels
@@ -190,12 +193,16 @@ targets:
         excludes:
           - "Info.plist"
           - "ExerciseMedia"
+          - "ExerciseMediaAnimated"
       - path: VitalStride/Resources/ExerciseMedia
+        type: folder
+      - path: VitalStride/Resources/ExerciseMediaAnimated
         type: folder
       - path: VitalStride/Sources/ExercisePicker/ExerciseSeeder.swift
       - path: VitalStride/Sources/ExercisePicker/ExerciseLocalization.swift
       - path: VitalStride/Sources/ExercisePicker/ExerciseThumbnailLoader.swift
       - path: VitalStride/Sources/ExercisePicker/ExerciseThumbnailView.swift
+      - path: VitalStride/Sources/ExercisePicker/ExerciseAnimatedThumbnailView.swift
       - path: VitalStride/Sources/DataSections/DataView.swift
       - path: VitalStride/Sources/Overview/UserInterestTracker.swift
       - path: VitalStride/Sources/Overview/HealthSummaryCards.swift
@@ -328,6 +335,7 @@ targets:
           - "exercises-search-aliases.json"
           - "Exercises.xcstrings"
           - "ExerciseMedia"
+          - "ExerciseMediaAnimated"
     dependencies:
       - package: VitalModels
       - package: HealthKitService
