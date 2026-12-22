@@ -1391,6 +1391,16 @@ struct AppIntentComplianceTests {
         "AdjustHydrationStepIntent": ["deltaMilliliters"],
     ]
 
+    private static let expectedRequiredActionsByBundle: [String: Set<String>] = [
+        "VitalStride.app": [
+            "QuickLogHydrationIntent",
+        ],
+        "VitalStrideWidgets.appex": [
+            "QuickLogHydrationIntent",
+            "AdjustHydrationStepIntent",
+        ],
+    ]
+
     private static func firstForbiddenTerm(in text: String) -> String? {
         let lowered = text.lowercased()
         for term in forbiddenNonASCIISubstrings where lowered.contains(term) {
@@ -1540,8 +1550,7 @@ struct AppIntentComplianceTests {
     @Test("All bundled AppIntents across app and extensions have localized titles/descriptions free of Apple/Siri terms")
     func allBundledAppIntentsComplyWithITMS90626() throws {
         let bundles = try Self.candidateAppIntentBundles()
-        var discoveredActionIdentifiers: Set<String> = []
-        var discoveredBundleCountWithActionsData = 0
+        var discoveredActionsByBundle: [String: Set<String>] = [:]
 
         for bundle in bundles {
             let actionsDataURL = bundle.bundleURL
@@ -1550,7 +1559,6 @@ struct AppIntentComplianceTests {
             guard FileManager.default.fileExists(atPath: actionsDataURL.path) else {
                 continue
             }
-            discoveredBundleCountWithActionsData += 1
             let bundleName = bundle.bundleURL.lastPathComponent
 
             let data = try Data(contentsOf: actionsDataURL)
@@ -1563,6 +1571,7 @@ struct AppIntentComplianceTests {
                 "Expected actions dictionary in \(bundleName)"
             )
             #expect(!actions.isEmpty, "Expected non-empty actions in \(bundleName)")
+            var bundleActionIdentifiers: Set<String> = []
 
             let lprojBundles = try Self.localizationBundles(in: bundle)
             #expect(
@@ -1575,7 +1584,7 @@ struct AppIntentComplianceTests {
             )
 
             for (actionID, actionPayload) in actions.sorted(by: { $0.key < $1.key }) {
-                discoveredActionIdentifiers.insert(actionID)
+                bundleActionIdentifiers.insert(actionID)
 
                 let titleDict = try #require(
                     actionPayload["title"] as? [String: Any],
@@ -1665,6 +1674,7 @@ struct AppIntentComplianceTests {
                     }
                 }
             }
+            discoveredActionsByBundle[bundleName] = bundleActionIdentifiers
 
             for topSection in ["autoShortcuts", "entities", "enums"] {
                 guard let sectionValue = root[topSection] else { continue }
@@ -1691,12 +1701,16 @@ struct AppIntentComplianceTests {
             }
         }
 
-        #expect(
-            discoveredBundleCountWithActionsData >= 2,
-            "Expected Metadata.appintents/extract.actionsdata in both VitalStride.app and VitalStrideWidgets.appex"
-        )
-        #expect(discoveredActionIdentifiers.contains("QuickLogHydrationIntent"))
-        #expect(discoveredActionIdentifiers.contains("AdjustHydrationStepIntent"))
+        for (expectedBundleName, expectedActionIDs) in Self.expectedRequiredActionsByBundle.sorted(by: { $0.key < $1.key }) {
+            let actualActionIDs = try #require(
+                discoveredActionsByBundle[expectedBundleName],
+                "Missing Metadata.appintents/extract.actionsdata for \(expectedBundleName)"
+            )
+            #expect(
+                actualActionIDs.isSuperset(of: expectedActionIDs),
+                "Expected \(expectedBundleName) actions to include \(expectedActionIDs), got \(actualActionIDs)"
+            )
+        }
     }
 }
 #endif
