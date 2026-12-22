@@ -8,6 +8,7 @@ private actor DecodeCancelProbe {
     private var startedContinuation: CheckedContinuation<Void, Never>?
     private var gateContinuation: CheckedContinuation<Void, Never>?
     private var gateOpened = false
+    private(set) var didForceOpenForTimeout = false
     private(set) var visitedFrames: [Int] = []
     private(set) var totalFrameCount: Int = 0
     private(set) var observedDecodeCancellation = false
@@ -27,6 +28,11 @@ private actor DecodeCancelProbe {
         gateContinuation = nil
     }
 
+    func forceOpenForTimeout() {
+        didForceOpenForTimeout = true
+        openGate()
+    }
+
     private func recordCancellationAndOpenGate() {
         observedDecodeCancellation = true
         openGate()
@@ -40,11 +46,20 @@ private actor DecodeCancelProbe {
             startedContinuation = nil
             if !gateOpened {
                 await withTaskCancellationHandler {
-                    if gateOpened || Task.isCancelled {
+                    if gateOpened {
+                        return
+                    }
+                    if Task.isCancelled {
+                        observedDecodeCancellation = true
+                        gateOpened = true
                         return
                     }
                     await withCheckedContinuation { continuation in
-                        if gateOpened || Task.isCancelled {
+                        if gateOpened {
+                            continuation.resume()
+                        } else if Task.isCancelled {
+                            observedDecodeCancellation = true
+                            gateOpened = true
                             continuation.resume()
                         } else {
                             gateContinuation = continuation
@@ -55,6 +70,9 @@ private actor DecodeCancelProbe {
                         await self.recordCancellationAndOpenGate()
                     }
                 }
+            }
+            if Task.isCancelled {
+                observedDecodeCancellation = true
             }
         }
     }
@@ -314,12 +332,14 @@ struct ExerciseThumbnailLoaderTests {
         // Safety valve so a broken cancellation fails fast rather than hanging CI.
         let watchdog = Task {
             try? await Task.sleep(nanoseconds: 2_000_000_000)
-            await probe.openGate()
+            await probe.forceOpenForTimeout()
         }
         let cancelledResult = await callerTask.value
+        await loader.waitUntilAllDecodeTasksFinish()
         watchdog.cancel()
 
         #expect(cancelledResult.isEmpty)
+        #expect(!(await probe.didForceOpenForTimeout), "Decode cancellation timed out instead of unwinding promptly")
         #expect(await probe.observedDecodeCancellation, "Underlying WebP decode task must observe Task cancellation")
         #expect(await probe.totalFrameCount >= 2)
         #expect(await probe.visitedFrames == [0], "Decoder must stop at frame 0 instead of decoding remaining frames")
@@ -355,6 +375,7 @@ struct ExerciseThumbnailLoaderTests {
 
         await probe.openGate()
         let resultB = await waiterB.value
+        await loader.waitUntilAllDecodeTasksFinish()
         #expect(resultB.count >= 2)
         #expect(await loader.inFlightCount() == 0)
     }

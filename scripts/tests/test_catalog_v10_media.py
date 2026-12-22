@@ -93,6 +93,7 @@ def build_synthetic_animated_webp(
     frame_count: int = 2,
     frame_size: tuple[int, int] = (180, 180),
     duration_ms: int = 120,
+    anmf_subchunks: bytes | None = None,
 ) -> bytes:
     chunks = bytearray()
     flags = 0x02 if animation_flag else 0x00
@@ -107,6 +108,9 @@ def build_synthetic_animated_webp(
         anim_payload = b"\xff\xff\xff\x00" + struct.pack("<H", loop_count)
         chunks += b"ANIM" + struct.pack("<I", len(anim_payload)) + anim_payload
 
+    default_vp8l_stub = b"VP8L" + struct.pack("<I", 4) + b"\x2f\x00\x00\x00"
+    subchunk_bytes = default_vp8l_stub if anmf_subchunks is None else anmf_subchunks
+
     for _ in range(frame_count):
         anmf_header = (
             (0).to_bytes(3, "little")
@@ -116,40 +120,190 @@ def build_synthetic_animated_webp(
             + duration_ms.to_bytes(3, "little")
             + bytes([0x02])
         )
-        vp8l_stub = b"VP8L" + struct.pack("<I", 4) + b"\x2f\x00\x00\x00"
-        anmf_payload = anmf_header + vp8l_stub
+        anmf_payload = anmf_header + subchunk_bytes
         chunks += b"ANMF" + struct.pack("<I", len(anmf_payload)) + anmf_payload
+        if len(anmf_payload) & 1:
+            chunks += b"\x00"
 
     riff_size = 4 + len(chunks)
     return b"RIFF" + struct.pack("<I", riff_size) + b"WEBP" + bytes(chunks)
 
 
-def parse_pbxproj_target_resources(pbxproj_text: str) -> dict[str, set[str]]:
-    native_section = pbxproj_text.split("/* Begin PBXNativeTarget section */", 1)[1].split(
-        "/* End PBXNativeTarget section */", 1
-    )[0]
-    resources_section = pbxproj_text.split("/* Begin PBXResourcesBuildPhase section */", 1)[1].split(
-        "/* End PBXResourcesBuildPhase section */", 1
-    )[0]
+REQUIRED_APP_TARGETS: tuple[str, ...] = (
+    "VitalStride",
+    "VitalStrideMac",
+    "VitalStrideWatch Watch App",
+    "VitalStrideWidgets",
+)
 
-    phase_files: dict[str, set[str]] = {}
-    phase_pattern = re.compile(
-        r"([0-9A-F]{24})\s*/\*\s*Resources\s*\*/\s*=\s*\{\s*isa\s*=\s*PBXResourcesBuildPhase;.*?files\s*=\s*\((.*?)\);",
-        re.DOTALL,
-    )
-    file_comment_pattern = re.compile(r"/\*\s*(.+?)\s+in\s+Resources\s*\*/")
-    for phase_id, files_body in phase_pattern.findall(resources_section):
-        phase_files[phase_id] = set(file_comment_pattern.findall(files_body))
+
+def _tokenize_openstep_plist(src: str) -> list[str]:
+    """Tokenize an Xcode OpenStep plist while stripping all /* ... */ and // comments."""
+    tokens: list[str] = []
+    idx, length = 0, len(src)
+    while idx < length:
+        ch = src[idx]
+        if ch.isspace():
+            idx += 1
+        elif src[idx : idx + 2] == "/*":
+            end = src.find("*/", idx + 2)
+            if end == -1:
+                raise ValueError("Unterminated /* block comment in pbxproj")
+            idx = end + 2
+        elif src[idx : idx + 2] == "//":
+            end = src.find("\n", idx + 2)
+            idx = length if end == -1 else end + 1
+        elif ch in "{}()=;,":
+            tokens.append(ch)
+            idx += 1
+        elif ch == '"':
+            idx += 1
+            buf: list[str] = []
+            while idx < length and src[idx] != '"':
+                if src[idx] == "\\" and idx + 1 < length:
+                    buf.append(src[idx + 1])
+                    idx += 2
+                else:
+                    buf.append(src[idx])
+                    idx += 1
+            if idx >= length:
+                raise ValueError("Unterminated quoted string in pbxproj")
+            idx += 1
+            tokens.append("".join(buf))
+        else:
+            start = idx
+            while idx < length and not src[idx].isspace() and src[idx] not in '{}()=;,"':
+                if src[idx : idx + 2] in ("/*", "//"):
+                    break
+                idx += 1
+            tokens.append(src[start:idx])
+    return tokens
+
+
+def _parse_openstep_plist(src: str) -> dict[str, object]:
+    tokens = _tokenize_openstep_plist(src)
+    if not tokens:
+        raise ValueError("Empty pbxproj document")
+    pos = 0
+
+    def parse_value() -> object:
+        nonlocal pos
+        if pos >= len(tokens):
+            raise ValueError("Unexpected EOF while parsing pbxproj")
+        tok = tokens[pos]
+        if tok == "{":
+            pos += 1
+            mapping: dict[str, object] = {}
+            while pos < len(tokens) and tokens[pos] != "}":
+                key = tokens[pos]
+                pos += 1
+                if pos >= len(tokens) or tokens[pos] != "=":
+                    raise ValueError(f"Expected '=' after key {key!r}")
+                pos += 1
+                val = parse_value()
+                if pos >= len(tokens) or tokens[pos] != ";":
+                    raise ValueError(f"Expected ';' after value for key {key!r}")
+                pos += 1
+                mapping[key] = val
+            if pos >= len(tokens) or tokens[pos] != "}":
+                raise ValueError("Unterminated '{' dictionary in pbxproj")
+            pos += 1
+            return mapping
+        if tok == "(":
+            pos += 1
+            items: list[object] = []
+            while pos < len(tokens) and tokens[pos] != ")":
+                items.append(parse_value())
+                if pos < len(tokens) and tokens[pos] == ",":
+                    pos += 1
+            if pos >= len(tokens) or tokens[pos] != ")":
+                raise ValueError("Unterminated '(' list in pbxproj")
+            pos += 1
+            return items
+        pos += 1
+        return tok
+
+    root = parse_value()
+    if pos != len(tokens) or not isinstance(root, dict):
+        raise ValueError("Malformed top-level pbxproj dictionary")
+    return root
+
+
+def parse_pbxproj_target_resources(
+    pbxproj_text: str,
+    *,
+    required_targets: tuple[str, ...] = REQUIRED_APP_TARGETS,
+) -> dict[str, set[str]]:
+    """Fail-closed object-graph resolver: PBXNativeTarget -> PBXResourcesBuildPhase -> PBXBuildFile -> fileRef."""
+    plist = _parse_openstep_plist(pbxproj_text)
+    objects = plist.get("objects")
+    if not isinstance(objects, dict) or not objects:
+        raise ValueError("Missing or empty 'objects' graph in pbxproj")
+
+    native_targets: dict[str, dict[str, object]] = {}
+    for obj_id, obj in objects.items():
+        if isinstance(obj, dict) and obj.get("isa") == "PBXNativeTarget":
+            name = obj.get("name")
+            if not isinstance(name, str) or not name.strip():
+                raise ValueError(f"PBXNativeTarget {obj_id} missing valid 'name'")
+            if name in native_targets:
+                raise ValueError(f"Duplicate PBXNativeTarget name {name!r}")
+            native_targets[name] = obj
+
+    missing_targets = [t for t in required_targets if t not in native_targets]
+    if missing_targets:
+        raise ValueError(f"Missing required PBXNativeTarget(s): {missing_targets}")
 
     target_resources: dict[str, set[str]] = {}
-    target_pattern = re.compile(
-        r"[0-9A-F]{24}\s*/\*\s*([^\n*]+?)\s*\*/\s*=\s*\{\s*isa\s*=\s*PBXNativeTarget;.*?buildPhases\s*=\s*\((.*?)\);",
-        re.DOTALL,
-    )
-    res_phase_ref = re.compile(r"([0-9A-F]{24})\s*/\*\s*Resources\s*\*/")
-    for target_name, phases_body in target_pattern.findall(native_section):
-        match = res_phase_ref.search(phases_body)
-        target_resources[target_name] = phase_files.get(match.group(1), set()) if match else set()
+    for target_name in required_targets:
+        target_obj = native_targets[target_name]
+        build_phases = target_obj.get("buildPhases")
+        if not isinstance(build_phases, list):
+            raise ValueError(f"Target {target_name!r} missing 'buildPhases' list")
+
+        resource_phases: list[dict[str, object]] = []
+        for phase_id in build_phases:
+            if not isinstance(phase_id, str) or phase_id not in objects:
+                raise ValueError(f"Target {target_name!r} references missing buildPhase {phase_id!r}")
+            phase_obj = objects[phase_id]
+            if not isinstance(phase_obj, dict):
+                raise ValueError(f"Build phase {phase_id!r} is not a dictionary")
+            if phase_obj.get("isa") == "PBXResourcesBuildPhase":
+                resource_phases.append(phase_obj)
+
+        if not resource_phases:
+            raise ValueError(f"Target {target_name!r} has no PBXResourcesBuildPhase")
+
+        resolved_names: set[str] = set()
+        for res_phase in resource_phases:
+            files = res_phase.get("files")
+            if not isinstance(files, list):
+                raise ValueError(f"PBXResourcesBuildPhase in {target_name!r} missing 'files' list")
+            for build_file_id in files:
+                if not isinstance(build_file_id, str) or build_file_id not in objects:
+                    raise ValueError(
+                        f"PBXResourcesBuildPhase in {target_name!r} references missing PBXBuildFile {build_file_id!r}"
+                    )
+                build_file = objects[build_file_id]
+                if not isinstance(build_file, dict) or build_file.get("isa") != "PBXBuildFile":
+                    raise ValueError(f"Invalid PBXBuildFile object {build_file_id!r} in {target_name!r}")
+                ref_id = build_file.get("fileRef") or build_file.get("productRef")
+                if not isinstance(ref_id, str) or ref_id not in objects:
+                    raise ValueError(f"PBXBuildFile {build_file_id!r} in {target_name!r} missing valid fileRef")
+                ref_obj = objects[ref_id]
+                if not isinstance(ref_obj, dict):
+                    raise ValueError(f"Referenced file object {ref_id!r} is not a dictionary")
+                ref_name = ref_obj.get("name")
+                ref_path = ref_obj.get("path")
+                if isinstance(ref_name, str) and ref_name:
+                    resolved_names.add(ref_name)
+                if isinstance(ref_path, str) and ref_path:
+                    resolved_names.add(Path(ref_path).name)
+                if not (isinstance(ref_name, str) and ref_name) and not (isinstance(ref_path, str) and ref_path):
+                    raise ValueError(f"File reference {ref_id!r} in {target_name!r} has neither 'name' nor 'path'")
+
+        target_resources[target_name] = resolved_names
+
     return target_resources
 
 
@@ -216,6 +370,8 @@ class CatalogV10MediaTests(unittest.TestCase):
         self.assertEqual(mapping_audit["catalogVersion"], "10")
         entries = mapping_audit["vitalstrideMappings"]
         self.assertEqual(len(entries), 258)
+        authoritative_names = self.builder.load_authoritative_upstream_names()
+        self.assertEqual(len(authoritative_names), 1324)
 
         by_name = {entry["nameEn"]: entry for entry in entries}
         self.assertEqual(by_name["Kettlebell Press"]["upstreamId"], "0553")
@@ -227,11 +383,14 @@ class CatalogV10MediaTests(unittest.TestCase):
 
         for entry in entries:
             if entry["matchClass"] in ("A", "B"):
+                up_id = entry["upstreamId"]
+                self.assertIn(up_id, authoritative_names)
+                self.assertEqual(entry["upstreamName"], authoritative_names[up_id])
                 self.builder.validate_rationale_matches_upstream(
                     entry["nameEn"],
                     entry["matchClass"],
                     entry["rationale"],
-                    entry["upstreamName"],
+                    authoritative_names[up_id],
                 )
 
         with self.assertRaises(ValueError):
@@ -241,6 +400,31 @@ class CatalogV10MediaTests(unittest.TestCase):
                 "Exact match: dumbbell full can lateral raise",
                 "dumbbell standing around world",
             )
+        # Exact normalized match required: extra trailing prose must not pass via substring matching.
+        with self.assertRaises(ValueError):
+            self.builder.validate_rationale_matches_upstream(
+                "Kettlebell Press",
+                "A",
+                "Exact match: kettlebell two arm military press (single arm)",
+                "kettlebell two arm military press",
+            )
+        # Self-consistent tampered mapping (where mapping.upstreamName & rationale agree with each other
+        # but contradict locked repository upstream data) must fail check_offline().
+        tampered_mapping = json.loads(MAPPING_AUDIT_PATH.read_text(encoding="utf-8"))
+        for item in tampered_mapping["vitalstrideMappings"]:
+            if item["nameEn"] == "Lu Raise":
+                item["upstreamName"] = "dumbbell full can lateral raise"
+                item["rationale"] = "Exact match: dumbbell full can lateral raise"
+                break
+        with mock.patch.dict(
+            self.builder.VITALSTRIDE_CURATED_MAP,
+            {"Lu Raise": ("2143", "A", "Exact match: dumbbell full can lateral raise")},
+        ), mock.patch.object(
+            self.builder,
+            "load_json",
+            side_effect=lambda p: tampered_mapping if p == MAPPING_AUDIT_PATH else json.loads(p.read_text(encoding="utf-8")),
+        ):
+            self.assertEqual(self.builder.check_offline(), 1)
 
     def test_webp_inspector_is_fail_closed_and_works_without_pillow(self) -> None:
         valid = build_synthetic_animated_webp()
@@ -254,6 +438,24 @@ class CatalogV10MediaTests(unittest.TestCase):
             self.builder.inspect_animated_webp_bytes(build_synthetic_animated_webp(animation_flag=False))
         with self.assertRaises(ValueError):
             self.builder.inspect_animated_webp_bytes(build_synthetic_animated_webp(loop_count=1))
+        # Empty ANMF frame (16-byte header only, no VP8/VP8L bitstream sub-chunk) must fail closed.
+        with self.assertRaises(ValueError):
+            self.builder.inspect_animated_webp_bytes(build_synthetic_animated_webp(anmf_subchunks=b""))
+        # ANMF frame with ALPH only (no VP8/VP8L image bitstream) must fail closed.
+        with self.assertRaises(ValueError):
+            self.builder.inspect_animated_webp_bytes(
+                build_synthetic_animated_webp(anmf_subchunks=b"ALPH" + struct.pack("<I", 4) + b"\x00\x00\x00\x00")
+            )
+        # ANMF frame with 0-byte VP8L sub-chunk must fail closed.
+        with self.assertRaises(ValueError):
+            self.builder.inspect_animated_webp_bytes(
+                build_synthetic_animated_webp(anmf_subchunks=b"VP8L" + struct.pack("<I", 0))
+            )
+        # ANMF frame with truncated out-of-bounds VP8 bitstream sub-chunk must fail closed.
+        with self.assertRaises(ValueError):
+            self.builder.inspect_animated_webp_bytes(
+                build_synthetic_animated_webp(anmf_subchunks=b"VP8 " + struct.pack("<I", 32) + b"\x00\x00")
+            )
 
         single_frame_dims, single_frame_count = self.builder.inspect_animated_webp_bytes(
             build_synthetic_animated_webp(frame_count=1)
@@ -303,6 +505,35 @@ class CatalogV10MediaTests(unittest.TestCase):
         self.assertNotIn("ExerciseMediaAnimated", target_resources["VitalStrideWatch Watch App"])
         self.assertNotIn("ExerciseMedia", target_resources["VitalStrideWidgets"])
         self.assertNotIn("ExerciseMediaAnimated", target_resources["VitalStrideWidgets"])
+
+        # Stripping every /* ... */ comment from pbxproj must produce identical resolved target resources.
+        pbxproj_raw = PBXPROJ_PATH.read_text(encoding="utf-8")
+        comment_stripped = re.sub(r"/\*.*?\*/", "", pbxproj_raw, flags=re.DOTALL)
+        self.assertEqual(parse_pbxproj_target_resources(comment_stripped), target_resources)
+
+        # Missing Watch target or missing PBXResourcesBuildPhase must fail closed instead of returning empty set.
+        missing_watch_target = pbxproj_raw.replace(
+            'name = "VitalStrideWatch Watch App";',
+            'name = "RenamedUnexpectedWatchTarget";',
+            1,
+        )
+        with self.assertRaises(ValueError):
+            parse_pbxproj_target_resources(missing_watch_target)
+
+        missing_all_resource_phases = pbxproj_raw.replace(
+            "isa = PBXResourcesBuildPhase;",
+            "isa = PBXCopyFilesBuildPhase;",
+        )
+        with self.assertRaises(ValueError):
+            parse_pbxproj_target_resources(missing_all_resource_phases)
+
+        dangling_file_ref = re.sub(
+            r"fileRef = [0-9A-F]{24}",
+            "fileRef = DEADBEEFDEADBEEFDEADBEEF",
+            pbxproj_raw,
+        )
+        with self.assertRaises(ValueError):
+            parse_pbxproj_target_resources(dangling_file_ref)
 
 
 if __name__ == "__main__":

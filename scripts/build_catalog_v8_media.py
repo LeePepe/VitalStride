@@ -165,7 +165,7 @@ VITALSTRIDE_CURATED_MAP: dict[str, tuple[str, str, str]] = {
 
     # --- Legs ---
     "Barbell Back Squat": ("0043", "A", "Exact match: barbell full squat"),
-    "Leg Press": ("0739", "A", "Exact match: sled 45 leg press"),
+    "Leg Press": ("0739", "A", "Exact match: sled 45° leg press"),
     "Dumbbell Walking Lunge": ("0336", "A", "Exact match: dumbbell lunge"),
     "Leg Extension": ("0585", "A", "Exact match: lever leg extension"),
     "Lying Leg Curl": ("0586", "A", "Exact match: lever lying leg curl"),
@@ -242,7 +242,7 @@ VITALSTRIDE_CURATED_MAP: dict[str, tuple[str, str, str]] = {
     "Cable Crunch": ("0175", "A", "Exact match: cable kneeling crunch"),
     "Ab Wheel Rollout": ("0857", "A", "Exact match: wheel rollerout"),
     "Cable Woodchop": ("0862", "A", "Exact match: cable twist (up-down)"),
-    "Bicycle Crunch": ("0003", "A", "Exact match: air bike (bodyweight bicycle crunch)"),
+    "Bicycle Crunch": ("0003", "A", "Exact match: air bike"),
     "Side Plank": ("0705", "A", "Exact match: side bridge v. 2"),
     "Hanging Knee Raise": ("1764", "A", "Exact match: hanging leg hip raise"),
     "L-Sit Hold": ("3419", "A", "Exact match: l-sit on floor"),

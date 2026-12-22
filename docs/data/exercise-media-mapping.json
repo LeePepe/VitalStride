@@ -295,12 +295,12 @@
       "equipment": "machine",
       "matchClass": "A",
       "upstreamId": "0739",
-      "upstreamName": "sled 45в° leg press",
+      "upstreamName": "sled 45° leg press",
       "upstreamEquipment": "sled machine",
       "upstreamBodyPart": "upper legs",
       "upstreamTarget": "glutes",
       "mediaKey": "0739-10Z2DXU",
-      "rationale": "Exact match: sled 45 leg press"
+      "rationale": "Exact match: sled 45° leg press"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440033",
@@ -929,7 +929,7 @@
       "upstreamBodyPart": "waist",
       "upstreamTarget": "abs",
       "mediaKey": "0003-1ZFqTDN",
-      "rationale": "Exact match: air bike (bodyweight bicycle crunch)"
+      "rationale": "Exact match: air bike"
     },
     {
       "id": "550e8400-e29b-41d4-a716-446655440090",

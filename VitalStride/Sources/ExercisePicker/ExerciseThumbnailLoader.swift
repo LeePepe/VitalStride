@@ -162,6 +162,8 @@ actor ExerciseAnimatedThumbnailLoader {
 
     private let frameDecodeHook: FrameDecodeHook?
     private var inFlight: [URL: InFlightEntry] = [:]
+    private var runningDecodeIDs: Set<UUID> = []
+    private var idleContinuations: [UUID: CheckedContinuation<Void, Never>] = [:]
 
     init(frameDecodeHook: FrameDecodeHook? = nil) {
         self.frameDecodeHook = frameDecodeHook
@@ -174,6 +176,20 @@ actor ExerciseAnimatedThumbnailLoader {
     func waiterCount(for mediaKey: String, bundle: Bundle = .main) -> Int {
         guard let url = Self.resourceURL(for: mediaKey, bundle: bundle) else { return 0 }
         return inFlight[url]?.waiters.count ?? 0
+    }
+
+    func waitUntilAllDecodeTasksFinish() async {
+        if runningDecodeIDs.isEmpty {
+            return
+        }
+        let waiterID = UUID()
+        await withCheckedContinuation { continuation in
+            if runningDecodeIDs.isEmpty {
+                continuation.resume()
+            } else {
+                idleContinuations[waiterID] = continuation
+            }
+        }
     }
 
     func frames(
@@ -224,6 +240,7 @@ actor ExerciseAnimatedThumbnailLoader {
 
         let entryID = UUID()
         let hook = frameDecodeHook
+        runningDecodeIDs.insert(entryID)
         let decodeTask = Task.detached(priority: .userInitiated) { [weak self] in
             let decoded = await Self.decodeFramesAsync(at: url, frameDecodeHook: hook)
             await self?.completeEntry(for: url, entryID: entryID, frames: decoded)
@@ -254,6 +271,14 @@ actor ExerciseAnimatedThumbnailLoader {
         entryID: UUID,
         frames: [ExerciseAnimationFrame]
     ) {
+        runningDecodeIDs.remove(entryID)
+        if runningDecodeIDs.isEmpty && !idleContinuations.isEmpty {
+            let pending = Array(idleContinuations.values)
+            idleContinuations.removeAll()
+            for continuation in pending {
+                continuation.resume()
+            }
+        }
         guard let entry = inFlight[url], entry.id == entryID else { return }
         inFlight.removeValue(forKey: url)
         let payload = entry.task.isCancelled ? [] : frames

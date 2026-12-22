@@ -28,6 +28,7 @@ import concurrent.futures
 import importlib.util
 import io
 import json
+import re
 import struct
 import sys
 import urllib.request
@@ -42,6 +43,7 @@ XCSTRINGS_PATH = REPO_ROOT / "VitalStride" / "Resources" / "Exercises.xcstrings"
 MEDIA_DIR = REPO_ROOT / "VitalStride" / "Resources" / "ExerciseMedia"
 ANIMATED_MEDIA_DIR = REPO_ROOT / "VitalStride" / "Resources" / "ExerciseMediaAnimated"
 SOURCE_DATA_PATH = REPO_ROOT / "docs" / "data" / "exercises-source-data.json"
+RECONCILIATION_PATH = REPO_ROOT / "docs" / "data" / "exercise-catalog-reconciliation.json"
 PROVENANCE_PATH = REPO_ROOT / "scripts" / "exercises_dataset_provenance.json"
 MAPPING_AUDIT_PATH = REPO_ROOT / "docs" / "data" / "exercise-media-mapping.json"
 
@@ -82,9 +84,88 @@ def render_minified_json(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
 
 
+def clean_upstream_name(name: str) -> str:
+    """Repair known 4-row upstream mojibake ('в°' -> '°') identically to exercises-source-data.json."""
+    return name.replace("в°", "°")
+
+
 def normalize_upstream_name_for_rationale(name: str) -> str:
-    # Upstream id 0739 contains legacy mojibake ("sled 45в° leg press") in pinned source JSON.
-    return " ".join(name.replace("в°", "").lower().split())
+    return " ".join(clean_upstream_name(name).lower().split())
+
+
+def _normalize_alnum_tokens(name: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9]+", " ", clean_upstream_name(name).lower())).strip()
+
+
+def load_authoritative_upstream_names(
+    *,
+    source_data_path: Path = SOURCE_DATA_PATH,
+    provenance_path: Path = PROVENANCE_PATH,
+    reconciliation_path: Path = RECONCILIATION_PATH,
+) -> dict[str, str]:
+    """Resolve authoritative upstream exerciseId -> name from checked-in locked repository sources.
+
+    Cross-verifies:
+      1. `docs/data/exercises-source-data.json` (82 upstream-backed catalog rows with exact `id` & `name`),
+      2. `scripts/exercises_dataset_provenance.json` (`upstreamNamesById` across all 1,324 pinned rows), and
+      3. `docs/data/exercise-catalog-reconciliation.json` (all 1,324 `sourceId -> normalizedName` entries).
+    """
+    source_data = load_json(source_data_path)
+    provenance = load_json(provenance_path)
+    reconciliation = load_json(reconciliation_path)
+
+    raw_names_by_id = provenance.get("upstreamNamesById")
+    expected_count = provenance.get("upstreamRowCount")
+    if not isinstance(raw_names_by_id, dict) or len(raw_names_by_id) != expected_count:
+        raise ValueError(
+            f"Provenance upstreamNamesById missing or count mismatch: expected {expected_count}"
+        )
+
+    rec_prov = reconciliation.get("provenance", {})
+    if rec_prov.get("commit") != provenance.get("commit") or rec_prov.get("sha256") != provenance.get("sha256"):
+        raise ValueError("Reconciliation provenance commit/sha256 out of sync with provenance manifest")
+
+    authoritative: dict[str, str] = {
+        str(ex_id): clean_upstream_name(str(ex_name))
+        for ex_id, ex_name in raw_names_by_id.items()
+    }
+
+    rec_seen: dict[str, str] = {}
+    for section in ("matchedByExistingUUID", "matchedByOriginalName", "newUpstream"):
+        for row in reconciliation.get(section, []):
+            src_id = row.get("sourceId")
+            norm_name = row.get("normalizedName")
+            if not isinstance(src_id, str) or not isinstance(norm_name, str):
+                raise ValueError(f"Malformed reconciliation entry in {section}: {row!r}")
+            rec_seen[src_id] = norm_name
+
+    if set(rec_seen.keys()) != set(authoritative.keys()):
+        raise ValueError("Mismatch between reconciliation sourceIds and provenance upstreamNamesById")
+    for src_id, norm_name in rec_seen.items():
+        if _normalize_alnum_tokens(authoritative[src_id]) != norm_name:
+            raise ValueError(
+                f"Authoritative name mismatch against reconciliation for {src_id}: "
+                f"{authoritative[src_id]!r} vs {norm_name!r}"
+            )
+
+    if not isinstance(source_data, dict) or not source_data:
+        raise ValueError("docs/data/exercises-source-data.json must be a non-empty JSON object")
+    for catalog_id, row in source_data.items():
+        if not isinstance(row, dict):
+            raise ValueError(f"Malformed source-data entry for {catalog_id!r}")
+        src_id = row.get("id")
+        src_name = row.get("name")
+        if not isinstance(src_id, str) or not isinstance(src_name, str) or not src_name.strip():
+            raise ValueError(f"Missing id/name in exercises-source-data.json for {catalog_id!r}")
+        cleaned_sd_name = clean_upstream_name(src_name)
+        if authoritative.get(src_id) != cleaned_sd_name:
+            raise ValueError(
+                f"exercises-source-data.json name mismatch for {src_id}: "
+                f"{cleaned_sd_name!r} vs {authoritative.get(src_id)!r}"
+            )
+        authoritative[src_id] = cleaned_sd_name
+
+    return authoritative
 
 
 def validate_rationale_matches_upstream(
@@ -93,18 +174,21 @@ def validate_rationale_matches_upstream(
     rationale: str,
     upstream_name: str,
 ) -> None:
+    if match_class not in ("A", "B"):
+        raise ValueError(f"Unexpected match_class {match_class!r} for {exercise_name!r}")
     expected_prefix = "Exact match: " if match_class == "A" else "Close variant: "
     if not rationale.startswith(expected_prefix):
         raise ValueError(
             f"Rationale for {exercise_name!r} (class {match_class}) must start with "
             f"{expected_prefix!r}, got {rationale!r}"
         )
+    rationale_body = rationale[len(expected_prefix) :]
     normalized_up = normalize_upstream_name_for_rationale(upstream_name)
-    normalized_rat = " ".join(rationale.lower().split())
-    if normalized_up not in normalized_rat:
+    normalized_rat = normalize_upstream_name_for_rationale(rationale_body)
+    if not normalized_up or normalized_rat != normalized_up:
         raise ValueError(
             f"Rationale for {exercise_name!r} contradicts upstream name {upstream_name!r}: "
-            f"got {rationale!r}"
+            f"expected '{expected_prefix}{upstream_name}', got {rationale!r}"
         )
 
 
@@ -133,6 +217,11 @@ def build_v10_catalog(
 
     localized_names = _v9.extract_xcstrings_names(xcstrings)
     upstream_by_id = {row["id"]: row for row in upstream_rows}
+    expected_prov_names = provenance.get("upstreamNamesById")
+    if isinstance(expected_prov_names, dict):
+        actual_clean_names = {row["id"]: clean_upstream_name(row["name"]) for row in upstream_rows}
+        if actual_clean_names != expected_prov_names:
+            raise ValueError("Pinned upstream snapshot names out of sync with provenance upstreamNamesById")
 
     vital_names: set[str] = set()
     for row in exercises:
@@ -198,7 +287,8 @@ def build_v10_catalog(
                 if up_row is None:
                     raise ValueError(f"Unknown upstream id {up_id} for {name_en}")
                 _v8.validate_anatomy_compatibility(hydration_probe, up_row)
-                validate_rationale_matches_upstream(name_en, match_class, rationale, up_row["name"])
+                cleaned_up_name = clean_upstream_name(up_row["name"])
+                validate_rationale_matches_upstream(name_en, match_class, rationale, cleaned_up_name)
                 media_key = _v8.media_key_from_upstream(up_row)
                 gif_rel = gif_rel_from_upstream(up_row, media_key)
                 out_row["mediaKey"] = media_key
@@ -213,7 +303,7 @@ def build_v10_catalog(
                         "equipment": out_row["equipment"],
                         "matchClass": match_class,
                         "upstreamId": up_id,
-                        "upstreamName": up_row["name"],
+                        "upstreamName": cleaned_up_name,
                         "upstreamEquipment": up_row["equipment"],
                         "upstreamBodyPart": up_row["body_part"],
                         "upstreamTarget": up_row["target"],
@@ -372,6 +462,38 @@ def inspect_animated_webp(path: Path) -> tuple[tuple[int, int], int]:
     return inspect_animated_webp_bytes(path.read_bytes(), label=path.name)
 
 
+def _validate_anmf_subchunks(payload: bytes, *, label: str) -> None:
+    if len(payload) <= 16:
+        raise ValueError(f"{label}: ANMF chunk missing image bitstream sub-chunk ({len(payload)} bytes)")
+
+    sub_offset = 16
+    image_bitstream_chunks = 0
+    while sub_offset < len(payload):
+        if sub_offset + 8 > len(payload):
+            raise ValueError(f"{label}: truncated ANMF sub-chunk header at offset {sub_offset}")
+        sub_fourcc = payload[sub_offset : sub_offset + 4]
+        (sub_size,) = struct.unpack_from("<I", payload, sub_offset + 4)
+        sub_payload_start = sub_offset + 8
+        sub_payload_end = sub_payload_start + sub_size
+        if sub_payload_end > len(payload):
+            raise ValueError(
+                f"{label}: truncated ANMF sub-chunk {sub_fourcc!r} ({sub_payload_end} > {len(payload)})"
+            )
+        if sub_fourcc in (b"VP8 ", b"VP8L"):
+            if sub_size <= 0:
+                raise ValueError(f"{label}: empty {sub_fourcc!r} image bitstream in ANMF")
+            image_bitstream_chunks += 1
+        padded_end = sub_payload_end + (sub_size & 1)
+        if padded_end > len(payload):
+            raise ValueError(f"{label}: missing RIFF pad byte in ANMF sub-chunk {sub_fourcc!r}")
+        sub_offset = padded_end
+
+    if image_bitstream_chunks != 1:
+        raise ValueError(
+            f"{label}: expected 1 VP8/VP8L image sub-chunk in ANMF, found {image_bitstream_chunks}"
+        )
+
+
 def inspect_animated_webp_bytes(data: bytes, *, label: str = "<webp>") -> tuple[tuple[int, int], int]:
     """Pure-stdlib RIFF/WEBP container validator (zero Pillow dependency).
 
@@ -417,7 +539,7 @@ def inspect_animated_webp_bytes(data: bytes, *, label: str = "<webp>") -> tuple[
                 raise ValueError(f"{label}: invalid ANIM chunk size {chunk_size}")
             (loop_count,) = struct.unpack_from("<H", payload, 4)
         elif fourcc == b"ANMF":
-            if chunk_size < 16:
+            if chunk_size <= 16:
                 raise ValueError(f"{label}: invalid ANMF chunk size {chunk_size}")
             frame_x = 2 * int.from_bytes(payload[0:3], "little")
             frame_y = 2 * int.from_bytes(payload[3:6], "little")
@@ -430,6 +552,7 @@ def inspect_animated_webp_bytes(data: bytes, *, label: str = "<webp>") -> tuple[
                 frame_x + frame_w > canvas_size[0] or frame_y + frame_h > canvas_size[1]
             ):
                 raise ValueError(f"{label}: ANMF frame exceeds canvas {canvas_size}")
+            _validate_anmf_subchunks(payload, label=label)
             frame_count += 1
 
         offset = payload_end + (chunk_size & 1)
@@ -549,7 +672,9 @@ def check_offline() -> int:
     catalog = load_json(CATALOG_PATH)
     aliases = load_json(ALIASES_PATH)
     xcstrings = load_json(XCSTRINGS_PATH)
+    source_data = load_json(SOURCE_DATA_PATH)
     mapping_audit = load_json(MAPPING_AUDIT_PATH)
+    authoritative_upstream_names = load_authoritative_upstream_names()
 
     if catalog.get("version") != TARGET_VERSION:
         print(f"error: expected catalog version {TARGET_VERSION!r}, got {catalog.get('version')!r}", file=sys.stderr)
@@ -572,6 +697,26 @@ def check_offline() -> int:
         print("error: uniqueMediaKeys mismatch between catalog and mapping audit", file=sys.stderr)
         return 1
 
+    for row in exercises:
+        if row.get("source") == UPSTREAM_SOURCE:
+            sd_row = source_data.get(row["id"])
+            if not isinstance(sd_row, dict):
+                print(f"error: missing exercises-source-data.json entry for {row['id']}", file=sys.stderr)
+                return 1
+            up_id = sd_row.get("id")
+            if row["id"] in UPSTREAM_NULL_MEDIA_IDS:
+                if row.get("mediaKey") is not None:
+                    print(f"error: expected nulled mediaKey for upstream exercise {row['id']}", file=sys.stderr)
+                    return 1
+            else:
+                mk = row.get("mediaKey")
+                if not isinstance(mk, str) or not mk.startswith(f"{up_id}-"):
+                    print(
+                        f"error: upstream exercise {row['id']} mediaKey {mk!r} does not match source id {up_id!r}",
+                        file=sys.stderr,
+                    )
+                    return 1
+
     for entry in mapping_audit.get("vitalstrideMappings", []):
         match_class = entry.get("matchClass")
         if match_class in ("A", "B"):
@@ -579,15 +724,37 @@ def check_offline() -> int:
             if curated is None:
                 print(f"error: mapping entry {entry['nameEn']!r} missing from VITALSTRIDE_CURATED_MAP", file=sys.stderr)
                 return 1
-            if (curated[0], curated[1], curated[2]) != (entry["upstreamId"], match_class, entry["rationale"]):
+            up_id = entry.get("upstreamId")
+            if not isinstance(up_id, str) or up_id not in authoritative_upstream_names:
+                print(
+                    f"error: mapping entry {entry['nameEn']!r} references unknown upstreamId {up_id!r}",
+                    file=sys.stderr,
+                )
+                return 1
+            authoritative_name = authoritative_upstream_names[up_id]
+            if entry.get("upstreamName") != authoritative_name:
+                print(
+                    f"error: mapping entry {entry['nameEn']!r} upstreamName {entry.get('upstreamName')!r} "
+                    f"does not match authoritative source name {authoritative_name!r} for {up_id}",
+                    file=sys.stderr,
+                )
+                return 1
+            if (curated[0], curated[1], curated[2]) != (up_id, match_class, entry["rationale"]):
                 print(f"error: mapping audit out of sync with VITALSTRIDE_CURATED_MAP for {entry['nameEn']!r}", file=sys.stderr)
                 return 1
             validate_rationale_matches_upstream(
                 entry["nameEn"],
                 match_class,
                 entry["rationale"],
-                entry["upstreamName"],
+                authoritative_name,
             )
+        elif match_class == "C":
+            if entry.get("upstreamId") is not None or entry.get("upstreamName") is not None or entry.get("mediaKey") is not None:
+                print(f"error: class C entry {entry.get('nameEn')!r} must have null upstream/media fields", file=sys.stderr)
+                return 1
+        else:
+            print(f"error: unexpected matchClass {match_class!r} for {entry.get('nameEn')!r}", file=sys.stderr)
+            return 1
 
     static_stats = verify_static_directory(expected_keys)
     animated_stats = verify_animated_directory(expected_keys)
