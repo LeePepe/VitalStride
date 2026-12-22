@@ -9,6 +9,17 @@ import VitalModels
 import UIKit
 #endif
 
+struct ExercisePickerLayoutFrameReporterKey: EnvironmentKey {
+    static let defaultValue: (@MainActor (String, CGRect) -> Void)? = nil
+}
+
+extension EnvironmentValues {
+    var exercisePickerLayoutFrameReporter: (@MainActor (String, CGRect) -> Void)? {
+        get { self[ExercisePickerLayoutFrameReporterKey.self] }
+        set { self[ExercisePickerLayoutFrameReporterKey.self] = newValue }
+    }
+}
+
 private let signposter = OSSignposter(subsystem: "com.vitalstride", category: "ExercisePicker")
 
 enum ExercisePickerLayoutVariant: String, CaseIterable, Identifiable, Sendable {
@@ -443,7 +454,7 @@ struct ExercisePickerView: View {
             sizeCategory: sizeCategory
         )
         return Array(
-            repeating: GridItem(.flexible(), spacing: 10),
+            repeating: GridItem(.flexible(), spacing: 8),
             count: count
         )
     }
@@ -558,12 +569,12 @@ struct ExercisePickerView: View {
                 Image(systemName: "line.3.horizontal.decrease")
                     .font(.subheadline.weight(.semibold))
                     .frame(width: 48, height: 48)
-                    .foregroundStyle(isSideFilterExpanded ? Color.white : Color.primary)
+                    .foregroundStyle(isSideFilterExpanded ? theme.onInteractiveFill : theme.foreground)
                     .background {
                         if isSideFilterExpanded {
-                            Color.accentColor.clipShape(Circle())
+                            theme.interactiveFill.clipShape(Circle())
                         } else if reduceTransparency || Self.isRunningUnderXCTest {
-                            Color(uiColor: .secondarySystemGroupedBackground)
+                            theme.surface
                                 .clipShape(Circle())
                         } else {
                             Color.clear.glassEffect(.regular, in: Circle())
@@ -571,12 +582,12 @@ struct ExercisePickerView: View {
                     }
                     .overlay {
                         if !isSideFilterExpanded {
-                            Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                            Circle().strokeBorder(theme.border, lineWidth: 0.75)
                         }
                     }
                 if !isSideFilterExpanded && hasActiveSideFilter {
                     Circle()
-                        .fill(Color.accentColor)
+                        .fill(theme.accent)
                         .frame(width: 8, height: 8)
                         .offset(x: -2, y: 2)
                         .accessibilityHidden(true)
@@ -604,17 +615,17 @@ struct ExercisePickerView: View {
                     Image(systemName: "magnifyingglass")
                         .font(.subheadline.weight(.semibold))
                         .frame(width: 48, height: 48)
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(theme.foreground)
                         .background {
                             if reduceTransparency || Self.isRunningUnderXCTest {
-                                Color(uiColor: .secondarySystemGroupedBackground)
+                                theme.surface
                                     .clipShape(Circle())
                             } else {
                                 Color.clear.glassEffect(.regular, in: Circle())
                             }
                         }
                         .overlay {
-                            Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                            Circle().strokeBorder(theme.border, lineWidth: 0.75)
                         }
                         .contentShape(Circle())
                 }
@@ -633,10 +644,10 @@ struct ExercisePickerView: View {
                         HStack(spacing: 6) {
                             Image(systemName: "magnifyingglass")
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.accentColor)
+                                .foregroundStyle(theme.accent)
                             Text(searchText)
                                 .font(.subheadline.weight(.semibold))
-                                .foregroundStyle(Color.primary)
+                                .foregroundStyle(theme.foreground)
                                 .lineLimit(1)
                         }
                         .padding(.leading, 14)
@@ -668,14 +679,14 @@ struct ExercisePickerView: View {
                 .frame(height: 48)
                 .background {
                     if reduceTransparency || Self.isRunningUnderXCTest {
-                        Color(uiColor: .secondarySystemGroupedBackground)
+                        theme.surface
                             .clipShape(Capsule())
                     } else {
                         Color.clear.glassEffect(.regular, in: Capsule())
                     }
                 }
                 .overlay {
-                    Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    Capsule().strokeBorder(theme.border, lineWidth: 0.75)
                 }
                 .clipShape(Capsule())
             }
@@ -694,17 +705,17 @@ struct ExercisePickerView: View {
             Image(systemName: "xmark")
                 .font(.subheadline.weight(.bold))
                 .frame(width: 48, height: 48)
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(theme.foreground)
                 .background {
                     if reduceTransparency || Self.isRunningUnderXCTest {
-                        Color(uiColor: .secondarySystemGroupedBackground)
+                        theme.surface
                             .clipShape(Circle())
                     } else {
                         Color.clear.glassEffect(.regular, in: Circle())
                     }
                 }
                 .overlay {
-                    Circle().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    Circle().strokeBorder(theme.border, lineWidth: 0.75)
                 }
                 .contentShape(Circle())
         }
@@ -772,8 +783,8 @@ struct ExercisePickerView: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 12)
             .frame(height: 32)
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .background(isSelected ? Color.accentColor : Color.primary.opacity(0.06), in: Capsule())
+            .foregroundStyle(isSelected ? theme.onInteractiveFill : theme.foreground)
+            .background(isSelected ? theme.interactiveFill : theme.inner, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -793,8 +804,8 @@ struct ExercisePickerView: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 12)
             .frame(height: 32)
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .background(isSelected ? Color.accentColor : Color.primary.opacity(0.06), in: Capsule())
+            .foregroundStyle(isSelected ? theme.onInteractiveFill : theme.foreground)
+            .background(isSelected ? theme.interactiveFill : theme.inner, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(isSelected ? .isSelected : [])
@@ -819,8 +830,8 @@ struct ExercisePickerView: View {
                 .minimumScaleFactor(0.7)
                 .padding(.horizontal, 5)
                 .frame(minHeight: 40)
-                .foregroundStyle(selectedMuscleGroup == group ? Color.white : Color.primary)
-                .background(selectedMuscleGroup == group ? Color.accentColor : Color.primary.opacity(0.07), in: Capsule())
+                .foregroundStyle(selectedMuscleGroup == group ? theme.onInteractiveFill : theme.foreground)
+                .background(selectedMuscleGroup == group ? theme.interactiveFill : theme.inner, in: Capsule())
         }
         .buttonStyle(.plain)
         .accessibilityAddTraits(selectedMuscleGroup == group ? .isSelected : [])
@@ -831,10 +842,10 @@ struct ExercisePickerView: View {
             Image(systemName: "plus")
                 .font(.subheadline.weight(.bold))
                 .frame(width: size, height: size)
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(theme.foreground)
                 .background {
                     if reduceTransparency || Self.isRunningUnderXCTest {
-                        Color(uiColor: .secondarySystemGroupedBackground)
+                        theme.surface
                             .clipShape(Circle())
                     } else {
                         Color.clear.glassEffect(.regular, in: Circle())
@@ -873,7 +884,7 @@ struct ExercisePickerView: View {
                 .font(.caption.weight(.semibold))
                 .padding(.horizontal, compact ? 9 : 11)
                 .frame(maxWidth: .infinity, minHeight: 40)
-                .foregroundStyle(selectedName == nil ? Color.primary : Color.accentColor)
+                .foregroundStyle(selectedName == nil ? theme.foreground : theme.accent)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
@@ -891,10 +902,10 @@ struct ExercisePickerView: View {
             }
         }
         .background(
-            selectedName == nil ? Color.primary.opacity(0.07) : Color.accentColor.opacity(0.14),
+            selectedName == nil ? theme.inner : theme.accent.opacity(0.14),
             in: Capsule()
         )
-        .overlay { Capsule().strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75) }
+        .overlay { Capsule().strokeBorder(theme.border, lineWidth: 0.75) }
         .accessibilityIdentifier("exercise_picker_filter_\(axis.rawValue)")
     }
 
@@ -914,11 +925,11 @@ struct ExercisePickerView: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 7)
             .frame(minHeight: 40)
-            .foregroundStyle(expandedFilterAxis == axis ? Color.accentColor : Color.primary)
+            .foregroundStyle(expandedFilterAxis == axis ? theme.accent : theme.foreground)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .background(Color.primary.opacity(0.07), in: Capsule())
+        .background(theme.inner, in: Capsule())
         .accessibilityIdentifier("exercise_picker_v04_\(axis.rawValue)")
     }
 
@@ -950,7 +961,7 @@ struct ExercisePickerView: View {
             .font(.caption2.weight(.semibold))
             .padding(.horizontal, 8)
             .padding(.vertical, 4)
-            .background(Color.accentColor.opacity(0.13), in: Capsule())
+            .background(theme.accent.opacity(0.14), in: Capsule())
     }
 
     @ViewBuilder
@@ -1009,8 +1020,8 @@ struct ExercisePickerView: View {
             .font(.caption.weight(.semibold))
             .frame(maxWidth: .infinity, minHeight: 40)
             .padding(.vertical, 2)
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .background(isSelected ? Color.accentColor : Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .foregroundStyle(isSelected ? theme.onInteractiveFill : theme.foreground)
+            .background(isSelected ? theme.interactiveFill : theme.inner, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1033,8 +1044,8 @@ struct ExercisePickerView: View {
             .font(.caption2.weight(.semibold))
             .frame(maxWidth: .infinity, minHeight: 40)
             .padding(.vertical, 2)
-            .foregroundStyle(isSelected ? Color.white : Color.primary)
-            .background(isSelected ? Color.accentColor : Color.primary.opacity(0.07), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+            .foregroundStyle(isSelected ? theme.onInteractiveFill : theme.foreground)
+            .background(isSelected ? theme.interactiveFill : theme.inner, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -1044,9 +1055,9 @@ struct ExercisePickerView: View {
     private func filterDrawerBackground<S: Shape>(shape: S) -> some View {
         Group {
             if reduceTransparency {
-                Color(uiColor: .secondarySystemGroupedBackground)
+                theme.surface
             } else if Self.isRunningUnderXCTest {
-                Color(uiColor: .secondarySystemGroupedBackground)
+                theme.surface
             } else {
                 Color.clear.glassEffect(.regular, in: shape)
             }
@@ -1105,14 +1116,14 @@ struct ExercisePickerView: View {
         NavigationStack {
             pickerLayout
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+                .background(theme.canvas.ignoresSafeArea())
                 .modifier(FloatingPanelAttachment(panel: floatingSearchAndFilterPanel))
             .navigationTitle(String(localized: "选择动作", comment: "Exercise picker navigation title"))
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(String(localized: "取消", comment: "Cancel button")) { dismiss() }
-                        .foregroundStyle(Color.primary)
+                        .foregroundStyle(theme.foreground)
                 }
             }
             .sheet(item: $presentedSheet) { sheet in
@@ -1240,7 +1251,8 @@ struct ExercisePickerView: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+        .background(theme.canvas.ignoresSafeArea())
+        .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
     }
 
     private func fetchTrainingStatsByExerciseID() -> [PersistentIdentifier: ExerciseTrainingHistoryStats] {
@@ -1393,10 +1405,10 @@ struct ExercisePickerView: View {
                 Image(systemName: "checkmark")
                     .font(.subheadline.weight(.bold))
                     .frame(width: 48, height: 48)
-                    .foregroundStyle(selectedIDs.isEmpty ? Color.secondary : Color.primary)
+                    .foregroundStyle(selectedIDs.isEmpty ? theme.tertiaryForeground : theme.foreground)
                     .background {
                         if reduceTransparency || Self.isRunningUnderXCTest {
-                            Color(uiColor: .secondarySystemGroupedBackground)
+                            theme.surface
                                 .clipShape(Circle())
                         } else {
                             Color.clear.glassEffect(.regular, in: Circle())
@@ -1405,9 +1417,9 @@ struct ExercisePickerView: View {
                 if !selectedIDs.isEmpty {
                     Text("\(selectedIDs.count)")
                         .font(.caption2.monospacedDigit().weight(.bold))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(theme.onInteractiveFill)
                         .padding(4)
-                        .background(Color.accentColor, in: Circle())
+                        .background(theme.interactiveFill, in: Circle())
                         .offset(x: 2, y: -2)
                 }
             }
@@ -1447,8 +1459,8 @@ struct ExercisePickerView: View {
                                 .font(.subheadline.weight(.semibold))
                                 .padding(.horizontal, 14)
                                 .frame(minHeight: 40)
-                                .foregroundStyle(Color.white)
-                                .background(Color.accentColor, in: Capsule())
+                                .foregroundStyle(theme.onInteractiveFill)
+                                .background(theme.interactiveFill, in: Capsule())
                         }
                         .buttonStyle(.plain)
                     }
@@ -1476,11 +1488,11 @@ struct ExercisePickerView: View {
                     .font(.caption.weight(.semibold))
                     .padding(.horizontal, 10)
                     .frame(minHeight: 44)
-                    .foregroundStyle(expandedFilterAxis == nil ? Color.primary : Color.accentColor)
+                    .foregroundStyle(expandedFilterAxis == nil ? theme.foreground : theme.accent)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .background(Color.primary.opacity(0.07), in: Capsule())
+                .background(theme.inner, in: Capsule())
                 .accessibilityLabel(String(localized: "筛选", comment: "Open filters"))
                 pickerCreateCircle(size: 44)
                 pickerConfirmOrb
@@ -1512,13 +1524,13 @@ struct ExercisePickerView: View {
                     .font(.caption.monospacedDigit().weight(.bold))
                     .padding(.horizontal, 6)
                     .padding(.vertical, 2)
-                    .background(Color.accentColor.opacity(0.16), in: Capsule())
+                    .background(theme.accent.opacity(0.16), in: Capsule())
             }
             .font(.subheadline.weight(.semibold))
             .frame(maxWidth: .infinity, minHeight: 44)
         }
         .buttonStyle(.plain)
-        .foregroundStyle(Color.primary)
+        .foregroundStyle(theme.foreground)
         .background { glassPanelBackground }
         .accessibilityIdentifier("exercise_picker_confirm")
         .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
@@ -1555,10 +1567,10 @@ struct ExercisePickerView: View {
         }
         .frame(width: Self.muscleSidebarWidth)
         .contentMargins(.bottom, 76, for: .scrollContent)
-        .background(Color(uiColor: .systemGroupedBackground))
+        .background(theme.canvas)
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(Color(uiColor: .separator))
+                .fill(theme.border)
                 .frame(width: 0.5)
         }
         .accessibilityIdentifier("exercise_picker_muscle_sidebar")
@@ -1591,21 +1603,21 @@ struct ExercisePickerView: View {
             if count > 0 {
                 Text("\(count)")
                     .font(.caption2.monospacedDigit().weight(.bold))
-                    .foregroundStyle(Color.white)
+                    .foregroundStyle(theme.onInteractiveFill)
                     .padding(.horizontal, 6)
                     .frame(minHeight: 16)
-                    .background(Color.accentColor, in: Capsule())
+                    .background(theme.interactiveFill, in: Capsule())
             }
         }
         .frame(maxWidth: .infinity, minHeight: 46)
-        .foregroundStyle(selected ? Color.accentColor : Color.secondary)
+        .foregroundStyle(selected ? theme.accent : theme.secondaryForeground)
         .background(
-            selected ? Color.accentColor.opacity(0.10) : Color.clear,
+            selected ? theme.accent.opacity(0.10) : Color.clear,
             in: RoundedRectangle(cornerRadius: 12, style: .continuous)
         )
         .overlay(alignment: .leading) {
             Capsule()
-                .fill(selected ? Color.accentColor : Color.clear)
+                .fill(selected ? theme.accent : Color.clear)
                 .frame(width: 3, height: 18)
                 .padding(.leading, 2)
         }
@@ -1636,6 +1648,20 @@ struct ExercisePickerView: View {
             VStack(spacing: 0) {
                 Form {
                     Section {
+                        HStack {
+                            Spacer(minLength: 0)
+                            ExerciseThumbnailView(
+                                mediaKey: exercise.mediaKey,
+                                size: 180,
+                                cornerRadius: 20,
+                                fallbackSystemImage: exercise.muscleGroup.sfSymbol
+                            )
+                            Spacer(minLength: 0)
+                        }
+                        .padding(.vertical, 6)
+                        .listRowBackground(Color.clear)
+                    }
+                    Section {
                         LabeledContent(String(localized: "picker.name.en", comment: "English exercise name"), value: exercise.nameEn)
                         LabeledContent(String(localized: "picker.name.zh", comment: "Chinese exercise name"), value: exercise.nameZh)
                         LabeledContent(String(localized: "picker.muscle", comment: "Exercise muscle group"), value: exercise.muscleGroup.localizedName)
@@ -1649,20 +1675,22 @@ struct ExercisePickerView: View {
                         }
                     }
                 }
+                .scrollContentBackground(.hidden)
+                .background(theme.canvas)
                 Button {
                     presentedSheet = nil
                     handleCardTap(exercise)
                 } label: {
                     Text(String(localized: "picker.select", comment: "Select exercise"))
                         .font(.headline.weight(.semibold))
-                        .foregroundStyle(Color.white)
+                        .foregroundStyle(theme.onInteractiveFill)
                         .frame(maxWidth: .infinity, minHeight: 48)
-                        .background(Color.accentColor, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                        .background(theme.interactiveFill, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }
                 .buttonStyle(.plain)
                 .padding(.horizontal, 16)
                 .padding(.vertical, 12)
-                .background(Color(uiColor: .systemGroupedBackground))
+                .background(theme.canvas)
             }
             .navigationTitle(ExerciseLocalization.displayName(for: exercise))
             .navigationBarTitleDisplayMode(.inline)
@@ -1672,6 +1700,7 @@ struct ExercisePickerView: View {
                 }
             }
         }
+        .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
     }
 
     private func deleteCustomExercise(_ exercise: Exercise) {
@@ -1695,26 +1724,46 @@ struct ExercisePickerView: View {
 
     // MARK: - Card Grid
     //
-    // Horizontal insets are symmetric (`8pt` leading and `8pt` trailing) and
-    // invariant across index-bar visibility so switching muscle groups between
-    // multi-section and single-section states never reflows `LazyVGrid` column
-    // widths. `EquipmentIndexBar` floats directly over the trailing edge of the
-    // card grid via `.overlay(alignment: .trailing)` with zero reserved gutter.
-    static nonisolated let cardGridHorizontalInset: CGFloat = 8
+    // Horizontal insets are invariant across index-bar visibility so switching
+    // muscle groups between multi-section and single-section states never
+    // reflows `LazyVGrid` column widths, while reserving a fixed trailing lane
+    // (`cardGridTrailingInset = 46pt`, matching `EquipmentIndexBar.hitWidth + 2pt`)
+    // so `EquipmentIndexBar`'s 44pt hit zone never overlaps column-2 exercise cards.
+    static nonisolated let cardGridHorizontalInset: CGFloat = 12
     static nonisolated let cardGridVerticalInset: CGFloat = 16
-    static nonisolated let cardGridIndexBarReserve: CGFloat = 0
+    static nonisolated let cardGridColumnSpacing: CGFloat = 8
+    static nonisolated let indexBarTrailingPadding: CGFloat = 2
+    static nonisolated let cardGridIndexBarReserve: CGFloat = EquipmentIndexBar.hitWidth + indexBarTrailingPadding - cardGridHorizontalInset
     static nonisolated let sectionPreviewTrailingOffset: CGFloat = EquipmentIndexBar.hitWidth + 4
 
-    /// Leading inset used by the card grid (`8pt`), independent of index-bar visibility.
+    /// Leading inset used by the card grid (`12pt`), independent of index-bar visibility.
     static nonisolated func cardGridLeadingInset(showsIndexBar _: Bool) -> CGFloat {
         cardGridHorizontalInset
     }
 
-    /// Trailing inset used by the card grid (`8pt`), matching `cardGridLeadingInset`
-    /// symmetrically since `EquipmentIndexBar` overlays on `.trailing` without
-    /// consuming horizontal layout width.
+    /// Trailing inset used by the card grid (`34pt`), invariant across
+    /// `showsIndexBar` transitions so column-2 cards clear `EquipmentIndexBar`
+    /// (`44pt` hit zone + `2pt` trailing padding = `46pt`) without overlap or
+    /// horizontal reflow.
     static nonisolated func cardGridTrailingInset(showsIndexBar _: Bool) -> CGFloat {
-        cardGridHorizontalInset
+        cardGridHorizontalInset + cardGridIndexBarReserve
+    }
+
+    /// Leftmost X coordinate of `EquipmentIndexBar`'s interactive 44pt hit frame
+    /// inside a container of width `containerWidth`.
+    static nonisolated func equipmentIndexBarHitMinX(containerWidth: CGFloat) -> CGFloat {
+        containerWidth - EquipmentIndexBar.hitWidth - indexBarTrailingPadding
+    }
+
+    /// Rightmost X coordinate of the card grid inside a container of width `containerWidth`.
+    static nonisolated func cardGridContentMaxX(containerWidth: CGFloat, showsIndexBar: Bool) -> CGFloat {
+        containerWidth - cardGridTrailingInset(showsIndexBar: showsIndexBar)
+    }
+
+    /// Single-select hides selection indicators completely; multi-select displays
+    /// the corner checkmark badge only on selected cards.
+    static nonisolated func showsSelectionIndicator(isMultiSelect: Bool) -> Bool {
+        isMultiSelect
     }
 
     /// Width available to the `LazyVGrid` columns after the fixed horizontal
@@ -1724,6 +1773,15 @@ struct ExercisePickerView: View {
         let used = cardGridLeadingInset(showsIndexBar: showsIndexBar)
             + cardGridTrailingInset(showsIndexBar: showsIndexBar)
         return max(0, containerWidth - used)
+    }
+
+    /// Width of the text column inside a standard 2-column `ExerciseCard`
+    /// for a given `containerWidth`, accounting for insets, column spacing,
+    /// full-bleed media width, divider, and horizontal text padding.
+    static nonisolated func cardTextColumnWidth(containerWidth: CGFloat, showsIndexBar: Bool) -> CGFloat {
+        let available = cardGridAvailableWidth(containerWidth: containerWidth, showsIndexBar: showsIndexBar)
+        let cardWidth = (available - cardGridColumnSpacing) / CGFloat(gridColumnCount)
+        return max(0, cardWidth - ExerciseCard.mediaBleedWidth - (ExerciseCard.textHorizontalPadding * 2))
     }
 
     /// MY-1418/MY-1419: the grid keeps a SINGLE `ScrollView` mounted for both
@@ -1760,7 +1818,7 @@ struct ExercisePickerView: View {
                     // `Section(header:)` rather than an outer `VStack`
                     // wrapping 17 nested `LazyVGrid` containers or a
                     // nested `LazyVStack` + `LazyVGrid`.
-                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 10) {
+                    LazyVGrid(columns: gridColumns, alignment: .leading, spacing: 8) {
                         ForEach(Array(groups.enumerated()), id: \.element.0) { sectionIndex, group in
                             let equipment = group.0
                             let items = group.1
@@ -1769,7 +1827,7 @@ struct ExercisePickerView: View {
                                     ExerciseCard(
                                         snapshot: snapshot,
                                         isSelected: selectedIDs.contains(snapshot.id),
-                                        showsSelectionIndicator: true
+                                        showsSelectionIndicator: Self.showsSelectionIndicator(isMultiSelect: isMultiSelect)
                                     ) {
                                         handleCardTap(snapshot)
                                     }
@@ -1799,7 +1857,7 @@ struct ExercisePickerView: View {
             // Short search results and the empty state must still
             // accept drags when their content fits in the viewport.
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            .background(theme.canvas.ignoresSafeArea())
             .scrollBounceBehavior(.always)
             // Keep the last row clear of the bottom dock without letting the
             // overlay participate in scroll layout or safe-area resolution.
@@ -1968,7 +2026,7 @@ struct ExercisePickerView: View {
                 )
             }
         )
-        .padding(.trailing, 2)
+        .padding(.trailing, Self.indexBarTrailingPadding)
     }
 
     /// MY-1249: `onScrollTargetVisibilityChange` threshold, expressed as the
@@ -2159,16 +2217,16 @@ struct ExercisePickerView: View {
         Label(equipment.localizedName, systemImage: equipment.sfSymbol)
             .lineLimit(2)
             .font(.subheadline.weight(.semibold))
-            .foregroundStyle(Color.primary)
+            .foregroundStyle(theme.foreground)
             .padding(16)
             .frame(width: Self.sectionPreviewPopupWidth, height: Self.sectionPreviewPopupHeight)
             .background(
-                Color(uiColor: .secondarySystemGroupedBackground),
+                theme.surface,
                 in: RoundedRectangle(cornerRadius: 16, style: .continuous)
             )
             .overlay {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    .strokeBorder(theme.border, lineWidth: 1)
             }
             .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
             .accessibilityHidden(true)
@@ -2224,14 +2282,14 @@ struct ExercisePickerView: View {
                 )
             Text(equipment.localizedName)
                 .font(.subheadline.weight(.bold))
-                .foregroundStyle(Color.primary)
+                .foregroundStyle(theme.foreground)
                 .lineLimit(1)
             Text("\(count)")
                 .font(.caption2.monospacedDigit().weight(.semibold))
-                .foregroundStyle(Color.secondary)
+                .foregroundStyle(theme.tertiaryForeground)
                 .padding(.horizontal, 7)
                 .padding(.vertical, 2)
-                .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
+                .background(theme.inner, in: Capsule())
             Spacer(minLength: 0)
         }
         .padding(.top, isFirst ? 0 : 12)
@@ -2291,6 +2349,14 @@ private struct FloatingPanelAttachment<Panel: View>: ViewModifier {
 
 private struct ExerciseCard: View, Equatable {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.sizeCategory) private var sizeCategory
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.theme) private var theme
+    @Environment(\.exercisePickerLayoutFrameReporter) private var frameReporter
+    @ScaledMetric(relativeTo: .subheadline) private var titleFontSize: CGFloat = 13.5
+    @ScaledMetric(relativeTo: .caption2) private var subtitleFontSize: CGFloat = 10.5
+    @ScaledMetric(relativeTo: .subheadline) private var standardScaledHeight: CGFloat = 76
+    @ScaledMetric(relativeTo: .body) private var accessibilityScaledHeight: CGFloat = 104
     let snapshot: ExercisePickerCardSnapshot
     let isSelected: Bool
     let showsSelectionIndicator: Bool
@@ -2315,73 +2381,120 @@ private struct ExerciseCard: View, Equatable {
         }
         .buttonStyle(ExerciseCardButtonStyle())
         .accessibilityAddTraits(isSelected ? .isSelected : [])
+        .accessibilityIdentifier("exercise_picker_card")
+        .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+            frameReporter?("card:\(snapshot.id.hashValue)", rect)
+        }
     }
 
+    static nonisolated let mediaBleedWidth: CGFloat = 66
+    static nonisolated let textHorizontalPadding: CGFloat = 4
+    private static let standardCardHeight: CGFloat = 76
+    private static let accessibilityCardHeight: CGFloat = 104
+    private static let cardCornerRadius: CGFloat = 16
+
     private var cardContent: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(alignment: .top, spacing: 6) {
+        let isAccessibilityLayout = dynamicTypeSize.isAccessibilitySize || sizeCategory.isAccessibilityCategory
+        let minCardHeight = max(
+            isAccessibilityLayout ? Self.accessibilityCardHeight : Self.standardCardHeight,
+            isAccessibilityLayout ? accessibilityScaledHeight : standardScaledHeight
+        )
+        let hairlineWidth = 1 / max(displayScale, 1)
+        let shape = RoundedRectangle(cornerRadius: Self.cardCornerRadius, style: .continuous)
+        let cardSurface: Color = if isSelected {
+            theme.accent.opacity(theme.isDark ? 0.14 : 0.08)
+        } else {
+            theme.isDark ? theme.inner : theme.surface
+        }
+        let showsSelectedCornerBadge = showsSelectionIndicator && isSelected
+
+        return HStack(spacing: 0) {
+            ExerciseThumbnailView(
+                mediaKey: snapshot.mediaKey,
+                width: Self.mediaBleedWidth,
+                height: minCardHeight,
+                presentationStyle: .fullBleed,
+                fallbackSystemImage: snapshot.muscleGroup.sfSymbol
+            )
+            .frame(maxHeight: .infinity)
+            .overlay(alignment: .trailing) {
+                Rectangle()
+                    .fill(theme.border)
+                    .frame(width: hairlineWidth)
+                    .frame(maxHeight: .infinity)
+            }
+
+            VStack(alignment: .leading, spacing: 3) {
                 Text(snapshot.localizedName)
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(Color.primary)
-                    .lineLimit(2, reservesSpace: true)
-                    .minimumScaleFactor(0.85)
+                    .font(.system(size: titleFontSize, weight: .semibold))
+                    .foregroundStyle(theme.foreground)
+                    .lineLimit(isAccessibilityLayout ? nil : 2)
+                    .minimumScaleFactor(0.88)
                     .fixedSize(horizontal: false, vertical: true)
                     .multilineTextAlignment(.leading)
+                    .padding(.trailing, showsSelectedCornerBadge ? 16 : 0)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .layoutPriority(1)
 
-                if showsSelectionIndicator {
-                    Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                        .font(.system(size: 20, weight: .semibold))
-                        .foregroundStyle(isSelected ? Color.accentColor : Color.secondary.opacity(0.38))
-                        .frame(width: 20, height: 20)
-                        .accessibilityHidden(true)
+                let subtitleText = Self.footerSubtitleText(
+                    muscleName: snapshot.muscleLocalizedName,
+                    stats: snapshot.trainingStats
+                )
+                Text(subtitleText)
+                .font(.system(size: subtitleFontSize, weight: .medium))
+                .monospacedDigit()
+                .foregroundStyle(theme.secondaryForeground)
+                .lineLimit(isAccessibilityLayout ? nil : 2)
+                .minimumScaleFactor(0.82)
+                .fixedSize(horizontal: false, vertical: true)
+                .multilineTextAlignment(.leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                    frameReporter?("subtitle:\(subtitleText)", rect)
                 }
             }
-
-            mediaPreview
-
-            Spacer(minLength: 0)
-
-            Text(Self.footerSubtitleText(
-                muscleName: snapshot.muscleLocalizedName,
-                stats: snapshot.trainingStats
-            ))
-            .font(.caption2)
-            .monospacedDigit()
-            .foregroundStyle(Color.secondary)
-            .lineLimit(1)
-            .minimumScaleFactor(0.85)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, Self.textHorizontalPadding)
+            .padding(.vertical, 6)
+            .frame(
+                maxWidth: .infinity,
+                minHeight: minCardHeight,
+                maxHeight: isAccessibilityLayout ? nil : minCardHeight,
+                alignment: .leading
+            )
         }
         .frame(
             maxWidth: .infinity,
-            minHeight: dynamicTypeSize.isAccessibilitySize ? 112 : 80,
-            alignment: .topLeading
+            minHeight: minCardHeight,
+            maxHeight: isAccessibilityLayout ? nil : minCardHeight,
+            alignment: .leading
         )
-        .padding(10)
-        .background(
-            isSelected ? Color.accentColor.opacity(0.10) : Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
+        .background(cardSurface, in: shape)
+        .clipShape(shape)
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
+            shape
                 .strokeBorder(
-                    isSelected ? Color.accentColor : Color.primary.opacity(0.06),
+                    isSelected ? theme.accent : theme.border,
                     lineWidth: isSelected ? 1.5 : 1
                 )
         }
-        .contentShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
-    }
-
-    @ViewBuilder
-    private var mediaPreview: some View {
-        ExerciseThumbnailView(
-            mediaKey: snapshot.mediaKey,
-            size: 44,
-            cornerRadius: 10,
-            fallbackSystemImage: snapshot.muscleGroup.sfSymbol
-        )
+        .overlay(alignment: .topTrailing) {
+            if showsSelectedCornerBadge {
+                ZStack {
+                    Circle()
+                        .fill(theme.accent)
+                        .frame(width: 16, height: 16)
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 8.5, weight: .bold))
+                        .foregroundStyle(theme.onAccent)
+                }
+                .padding(6)
+                .accessibilityHidden(true)
+                .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                    frameReporter?("selected_badge:\(snapshot.id.hashValue)", rect)
+                }
+            }
+        }
+        .contentShape(shape)
     }
 
     static nonisolated func trainingHistoryBadgeText(
@@ -2414,6 +2527,8 @@ private struct ExerciseCard: View, Equatable {
 
 private struct EquipmentIndexBar: View {
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.theme) private var theme
+    @Environment(\.exercisePickerLayoutFrameReporter) private var frameReporter
     @State private var isInteracting = false
     let equipments: [ExerciseSection]
     let activeEquipment: ExerciseSection?
@@ -2437,7 +2552,7 @@ private struct EquipmentIndexBar: View {
             ForEach(equipments, id: \.self) { equipment in
                 Text(ExercisePickerSectionGrouping.indexCharacter(for: equipment))
                     .font(.caption2.weight(activeEquipment == equipment ? .heavy : .semibold))
-                    .foregroundStyle(activeEquipment == equipment ? Color.accentColor : Color.secondary)
+                    .foregroundStyle(activeEquipment == equipment ? theme.accent : theme.tertiaryForeground)
                     .frame(width: 16)
                     .frame(maxHeight: .infinity)
             }
@@ -2446,10 +2561,10 @@ private struct EquipmentIndexBar: View {
         .frame(width: 20)
 
         glyphs
-            .background(Color.primary.opacity(reduceTransparency ? 0.10 : 0.07), in: Capsule())
+            .background(theme.surface.opacity(reduceTransparency ? 0.98 : (theme.isDark ? 0.92 : 0.96)), in: Capsule())
             .overlay {
                 Capsule()
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.75)
+                    .strokeBorder(theme.border, lineWidth: 0.75)
             }
     }
 
@@ -2462,6 +2577,9 @@ private struct EquipmentIndexBar: View {
                     .frame(height: height)
             }
             .frame(width: Self.hitWidth, height: height)
+            .onGeometryChange(for: CGRect.self) { $0.frame(in: .global) } action: { rect in
+                frameReporter?("index_bar", rect)
+            }
             .opacity(isInteracting ? 0.82 : 1)
             .contentShape(Rectangle())
             .gesture(DragGesture(minimumDistance: 0)
@@ -2484,6 +2602,7 @@ private struct EquipmentIndexBar: View {
             // markers, not overlapping sub-44pt buttons. VoiceOver also gets
             // a named action for every equipment section.
             .accessibilityElement(children: .ignore)
+            .accessibilityIdentifier("exercise_picker_index_bar")
             .accessibilityLabel(String(localized: "器械分区索引", comment: "Equipment section index"))
             .accessibilityValue(activeEquipment?.localizedName ?? "")
             .accessibilityAdjustableAction { direction in
@@ -2533,6 +2652,7 @@ private enum PickerSheet: Identifiable {
 private struct ExercisePickerSearchField: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.theme) private var theme
     @Binding var text: String
     @Binding var isSearchExpanded: Bool
     let focusRequestID: Int
@@ -2591,7 +2711,7 @@ private struct ExercisePickerSearchField: View {
         .frame(minHeight: 48)
         .background {
             if reduceTransparency || Self.isRunningUnderXCTest {
-                Color(uiColor: .secondarySystemGroupedBackground)
+                theme.surface
                     .clipShape(Capsule())
             } else {
                 Color.clear.glassEffect(.regular, in: Capsule())
@@ -2599,7 +2719,7 @@ private struct ExercisePickerSearchField: View {
         }
         .overlay {
             Capsule().strokeBorder(
-                isFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.08),
+                isFocused ? theme.accent.opacity(0.65) : theme.border,
                 lineWidth: 0.5
             )
         }
@@ -2627,6 +2747,7 @@ private struct ExercisePickerSearchField: View {
 /// the create action remains a compact visual circle with a 44pt hit target.
 struct PickerBottomBar: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.theme) private var theme
     @Binding var searchText: String
     @State private var isSearchExpanded: Bool
     @FocusState private var isSearchFocused: Bool
@@ -2674,7 +2795,7 @@ struct PickerBottomBar: View {
                 createButtonLabel
             }
             .buttonStyle(.plain)
-            .foregroundStyle(Color.accentColor)
+            .foregroundStyle(theme.accent)
             .frame(width: Space.minTapTarget, height: Space.minTapTarget)
             .accessibilityLabel(String(localized: "picker.create", comment: "Create custom exercise"))
                 .accessibilityIdentifier("exercise_picker_create_legacy_preview")
@@ -2694,13 +2815,13 @@ struct PickerBottomBar: View {
         .background {
             if !embedsInOuterDock {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .fill(Color(uiColor: .secondarySystemGroupedBackground))
+                    .fill(theme.surface)
             }
         }
         .overlay {
             if !embedsInOuterDock {
                 RoundedRectangle(cornerRadius: 18, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(0.08), lineWidth: 1)
+                    .strokeBorder(theme.border, lineWidth: 1)
             }
         }
         .shadow(
@@ -2796,18 +2917,18 @@ struct PickerBottomBar: View {
             }
         }
         .font(.subheadline.weight(.semibold))
-        .foregroundStyle(isConfirmDisabled ? Color.secondary : Color.white)
+        .foregroundStyle(isConfirmDisabled ? theme.tertiaryForeground : theme.onInteractiveFill)
         .fixedSize()
         .padding(.horizontal, Space.md)
         .frame(minWidth: Space.minTapTarget, minHeight: Space.minTapTarget)
         .background(
-            isConfirmDisabled ? Color(uiColor: .secondarySystemFill) : Color.accentColor,
+            isConfirmDisabled ? theme.inner : theme.interactiveFill,
             in: Capsule()
         )
         .overlay {
             Capsule()
                 .strokeBorder(
-                    isConfirmDisabled ? Color.primary.opacity(0.12) : Color.clear,
+                    isConfirmDisabled ? theme.border : Color.clear,
                     lineWidth: 1
                 )
         }
@@ -2857,7 +2978,7 @@ struct PickerBottomBar: View {
         .background(Color.clear, in: Capsule())
         .overlay {
             Capsule()
-                .stroke(isSearchFocused ? Color.accentColor.opacity(0.65) : Color.primary.opacity(0.08), lineWidth: 0.5)
+                .stroke(isSearchFocused ? theme.accent.opacity(0.65) : theme.border, lineWidth: 0.5)
         }
     }
 }

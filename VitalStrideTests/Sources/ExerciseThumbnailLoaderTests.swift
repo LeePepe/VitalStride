@@ -30,6 +30,51 @@ struct ExerciseThumbnailLoaderTests {
         #expect(await loader.image(for: "nonexistent-media-key", bundle: .main) == nil)
     }
 
+    @Test("Synchronous MainActor cache hits immediately after decode and respects LRU eviction")
+    @MainActor
+    func synchronousMainActorCacheHitsWithoutFlicker() async throws {
+        let syncCache = ExerciseThumbnailMemoryCache(maxEntries: 2)
+        let loader = ExerciseThumbnailLoader(maxCachedEntries: 4, syncCache: syncCache)
+        let keyA = "0025-EIeI8Vf"
+        let keyB = "0043-qXTaZnJ"
+        let keyC = "0314-ns0SIbU"
+
+        #expect(ExerciseThumbnailLoader.synchronousCachedImage(for: keyA, cache: syncCache) == nil)
+
+        let decodedA = try #require(await loader.image(for: keyA, bundle: .main))
+        let syncHitA = try #require(ExerciseThumbnailLoader.synchronousCachedImage(for: keyA, cache: syncCache))
+        #expect(syncHitA.width == decodedA.width)
+        #expect(syncHitA.height == decodedA.height)
+
+        _ = try #require(await loader.image(for: keyB, bundle: .main))
+        // Touch keyA so keyB becomes the least recently used entry.
+        #expect(ExerciseThumbnailLoader.synchronousCachedImage(for: keyA, cache: syncCache) != nil)
+
+        _ = try #require(await loader.image(for: keyC, bundle: .main))
+        #expect(ExerciseThumbnailLoader.synchronousCachedImage(for: keyA, cache: syncCache) != nil)
+        #expect(ExerciseThumbnailLoader.synchronousCachedImage(for: keyC, cache: syncCache) != nil)
+        #expect(ExerciseThumbnailLoader.synchronousCachedImage(for: keyB, cache: syncCache) == nil)
+    }
+
+    @Test("Warm actor cache hit backfills MainActor synchronous cache so subsequent mounts render without flicker")
+    @MainActor
+    func warmActorCacheHitPromotesToSynchronousMainActorCache() async throws {
+        let syncCache = ExerciseThumbnailMemoryCache(maxEntries: 4)
+        let loader = ExerciseThumbnailLoader(maxCachedEntries: 4, syncCache: syncCache)
+        let mediaKey = "0025-EIeI8Vf"
+
+        _ = try #require(await loader.image(for: mediaKey, bundle: .main))
+        // Simulate sync cache eviction while actor cache still retains the decoded image.
+        syncCache.clear()
+        #expect(ExerciseThumbnailLoader.synchronousCachedImage(for: mediaKey, cache: syncCache) == nil)
+
+        // Warm actor cache lookup must return the image AND backfill the MainActor sync cache.
+        let warmHit = try #require(await loader.cachedImage(for: mediaKey))
+        let syncHit = try #require(ExerciseThumbnailLoader.synchronousCachedImage(for: mediaKey, cache: syncCache))
+        #expect(syncHit.width == warmHit.width)
+        #expect(syncHit.height == warmHit.height)
+    }
+
     @Test("ExerciseThumbnailView hides stale image on A-to-B key switch and rejects cancelled/mismatched completions")
     func thumbnailViewRejectsStaleKeyAndCancelledCompletion() async throws {
         let loader = ExerciseThumbnailLoader(maxCachedEntries: 8)

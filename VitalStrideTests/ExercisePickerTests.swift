@@ -22,21 +22,21 @@ struct ExercisePickerTests {
         #expect(ExercisePickerLayoutVariant.v04SlimRailSplitBottomOrb.id == "v04SlimRailSplitBottomOrb")
     }
 
-    @Test("Card grid leading and trailing insets are symmetric 8pt with 0pt reserved right gutter")
+    @Test("Card grid leading and trailing insets clear EquipmentIndexBar 44pt hit zone with zero overlap")
     func symmetricCardGridInsets() {
         for showsIndexBar in [true, false] {
             let leading = ExercisePickerView.cardGridLeadingInset(showsIndexBar: showsIndexBar)
             let trailing = ExercisePickerView.cardGridTrailingInset(showsIndexBar: showsIndexBar)
-            #expect(leading == 8)
-            #expect(trailing == 8)
-            #expect(leading == trailing)
+            #expect(leading == 12)
+            #expect(trailing == 46)
+            #expect(trailing >= ExercisePickerView.equipmentIndexBarHitWidth + ExercisePickerView.indexBarTrailingPadding)
         }
-        #expect(ExercisePickerView.cardGridIndexBarReserve == 0)
+        #expect(ExercisePickerView.cardGridIndexBarReserve == 34)
         #expect(ExercisePickerView.floatingPanelCornerRadius == 22)
         #expect(ExercisePickerView.equipmentIndexBarHitWidth >= 44)
     }
 
-    @Test("Card grid available width reclaims full horizontal width minus symmetric 16pt margins")
+    @Test("Card grid available width deducts invariant 12pt leading and 46pt trailing margins")
     func availableWidthReclaimsTrailingGutter() {
         for containerWidth in [330.0, 390.0, 430.0] as [CGFloat] {
             let availableVisible = ExercisePickerView.cardGridAvailableWidth(
@@ -48,7 +48,7 @@ struct ExercisePickerTests {
                 showsIndexBar: false
             )
             #expect(availableVisible == availableHidden)
-            #expect(availableVisible == containerWidth - 16)
+            #expect(availableVisible == containerWidth - 58)
         }
     }
 
