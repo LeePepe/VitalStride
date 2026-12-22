@@ -90,25 +90,20 @@ VITALSTRIDE_CURATED_MAP: dict[str, tuple[str, str, str]] = {
     "Smith Machine Incline Press": ("0757", "A", "Exact match: smith incline bench press"),
     "Machine Incline Chest Press": ("1299", "A", "Exact match: lever incline chest press"),
     "Machine Pec Fly": ("0596", "A", "Exact match: lever seated fly"),
-    "Barbell Floor Press": ("0025", "B", "Close variant: barbell bench press"),
-    "Dumbbell Floor Press": ("0289", "B", "Close variant: dumbbell bench press"),
-    "Dumbbell Squeeze Press": ("0340", "B", "Close variant: dumbbell lying hammer press"),
+    "Dumbbell Squeeze Press": ("0296", "A", "Exact match: dumbbell close-grip press"),
     "Close-Grip Dumbbell Press": ("1731", "A", "Exact match: dumbbell close grip press"),
     "High Cable Fly": ("0227", "B", "Close variant: cable standing fly"),
     "Incline Cable Fly": ("0171", "A", "Exact match: cable incline fly"),
-    "Single-Arm Cable Fly": ("1262", "A", "Exact match: cable one arm decline chest fly"),
     "Svend Press": ("0856", "A", "Exact match: weighted svend press"),
     "Kettlebell Floor Press": ("1298", "A", "Exact match: kettlebell one arm floor press"),
     "Dumbbell Around the World": ("0288", "A", "Exact match: dumbbell around pullover"),
     "Barbell Guillotine Press": ("0045", "A", "Exact match: barbell guillotine bench press"),
     "Cable Crossover (Low to High)": ("0179", "A", "Exact match: cable low fly"),
     "Decline Machine Press": ("1300", "A", "Exact match: lever decline chest press"),
-    "Isometric Push-Up Hold": ("0662", "B", "Close variant: bodyweight push-up"),
-    "Incline Barbell Close-Grip Press": ("0047", "B", "Close variant: barbell incline bench press"),
+    "Isometric Push-Up Hold": ("0662", "B", "Close variant: push-up"),
+    "Incline Barbell Close-Grip Press": ("1719", "A", "Exact match: barbell incline close grip bench press"),
     "Deficit Push-Up": ("1274", "B", "Close variant: deep push up"),
-    "High-to-Low Cable Crossover": ("0155", "A", "Exact match: cable cross-over variation"),
-    "Seated Cable Chest Fly": ("0188", "B", "Close variant: cable middle fly"),
-    "Single-Arm Cable Chest Press": ("1265", "B", "Close variant: cable one arm incline press"),
+    "High-to-Low Cable Crossover": ("0158", "A", "Exact match: cable decline fly"),
     "Neutral-Grip Dumbbell Bench Press": ("0352", "A", "Exact match: dumbbell neutral grip bench press"),
     "Neutral-Grip Incline Dumbbell Press": ("0321", "A", "Exact match: dumbbell incline hammer press"),
 
@@ -116,17 +111,15 @@ VITALSTRIDE_CURATED_MAP: dict[str, tuple[str, str, str]] = {
     "Dumbbell Single-Arm Row": ("0292", "A", "Exact match: dumbbell one arm bent-over row"),
     "Lat Pulldown": ("2330", "A", "Exact match: cable lat pulldown full range of motion"),
     "Seated Cable Row": ("0861", "A", "Exact match: cable seated row"),
-    "T-Bar Row": ("0606", "A", "Exact match: lever t bar row"),
     "Machine Row": ("1350", "A", "Exact match: lever seated row"),
     "Straight-Arm Pulldown": ("0238", "A", "Exact match: cable straight arm pulldown"),
     "Pendlay Row": ("3017", "A", "Exact match: barbell pendlay row"),
     "Wide-Grip Lat Pulldown": ("0198", "B", "Close variant: cable pulldown"),
     "Barbell Deadlift Row": ("0027", "B", "Close variant: barbell bent over row"),
-    "Close-Grip Lat Pulldown": ("0818", "B", "Close variant: twin handle parallel grip lat pulldown"),
-    "Reverse-Grip Lat Pulldown": ("0673", "A", "Exact match: reverse grip machine lat pulldown"),
+    "Close-Grip Lat Pulldown": ("2616", "A", "Exact match: cable lateral pulldown with v-bar"),
+    "Reverse-Grip Lat Pulldown": ("0245", "A", "Exact match: cable underhand pulldown"),
     "Single-Arm Lat Pulldown": ("3563", "A", "Exact match: cable one arm pulldown"),
     "Machine Lat Pulldown": ("0579", "A", "Exact match: lever front pulldown"),
-    "Machine Rear Delt Row": ("1313", "B", "Close variant: lever unilateral row"),
     "Smith Machine Bent-Over Row": ("1359", "A", "Exact match: smith bent over row"),
     "Chest-Supported Dumbbell Row": ("0327", "A", "Exact match: dumbbell incline row"),
     "Seal Row": ("0248", "B", "Close variant: cambered bar lying row"),
@@ -135,21 +128,20 @@ VITALSTRIDE_CURATED_MAP: dict[str, tuple[str, str, str]] = {
     "Kettlebell Row": ("0541", "A", "Exact match: kettlebell one arm row"),
     "Kettlebell Renegade Row": ("0521", "A", "Exact match: kettlebell alternating renegade row"),
     "Dumbbell Prone Y Raise": ("3541", "A", "Exact match: dumbbell incline y-raise"),
-    "Dumbbell Prone T Raise": ("3541", "B", "Close variant: dumbbell incline y-raise"),
+    "Dumbbell Prone T Raise": ("3542", "A", "Exact match: dumbbell incline t-raise"),
     "Single-Arm Cable Row": ("0214", "A", "Exact match: cable seated one arm alternate row"),
     "Wide-Grip Seated Cable Row": ("0218", "A", "Exact match: cable seated wide-grip row"),
     "Machine High Row": ("0581", "A", "Exact match: lever high row"),
     "Bodyweight Back Extension": ("0489", "A", "Exact match: hyperextension"),
-    "Dumbbell Gorilla Row": ("0293", "B", "Close variant: dumbbell bent over row"),
-    "Barbell Yates Row": ("0027", "B", "Close variant: barbell bent over row"),
+    "Barbell Yates Row": ("0118", "A", "Exact match: barbell reverse grip bent over row"),
     "Neutral-Grip Pull-Up": ("0651", "A", "Exact match: pull up (neutral grip)"),
-    "Barbell Landmine Row": ("0574", "B", "Close variant: lever bent over row (barbell)"),
+    "Barbell Landmine Row": ("0574", "B", "Close variant: lever bent over row"),
     "Neutral-Grip Lat Pulldown": ("0818", "A", "Exact match: twin handle parallel grip lat pulldown"),
     "MAG Medium Neutral-Grip Lat Pulldown": ("0818", "B", "Close variant: twin handle parallel grip lat pulldown"),
-    "Seated V-Bar Cable Row": ("0213", "B", "Close variant: cable seated high row (v-bar)"),
+    "Seated V-Bar Cable Row": ("0180", "A", "Exact match: cable low seated row"),
     "Single-Arm Seated Cable Row": ("0214", "A", "Exact match: cable seated one arm alternate row"),
     "Rope Straight-Arm Pulldown": ("0237", "A", "Exact match: cable straight arm pulldown (with rope)"),
-    "Cable Neutral-Grip Chest-Supported Row": ("0861", "B", "Close variant: cable seated row"),
+    "Cable Neutral-Grip Chest-Supported Row": ("1318", "A", "Exact match: cable incline bench row"),
 
     # --- Shoulders ---
     "Barbell Overhead Press": ("1457", "A", "Exact match: barbell standing wide military press"),
@@ -158,58 +150,48 @@ VITALSTRIDE_CURATED_MAP: dict[str, tuple[str, str, str]] = {
     "Reverse Pec Deck Fly": ("0602", "A", "Exact match: lever seated reverse fly"),
     "Arnold Press": ("2137", "A", "Exact match: dumbbell arnold press"),
     "Cable Rear Delt Fly": ("0225", "A", "Exact match: cable standing cross-over high reverse fly"),
-    "Lu Raise": ("0334", "B", "Close variant: dumbbell lateral raise"),
+    "Lu Raise": ("2143", "A", "Exact match: dumbbell standing around world"),
     "Dumbbell Rear Delt Fly": ("0378", "A", "Exact match: dumbbell rear fly"),
     "Barbell Behind-the-Neck Press": ("0788", "A", "Exact match: standing behind neck press"),
     "Smith Machine Overhead Press": ("0766", "A", "Exact match: smith shoulder press"),
     "Machine Lateral Raise": ("0584", "A", "Exact match: lever lateral raise"),
-    "Barbell Z Press": ("0091", "B", "Close variant: barbell seated overhead press"),
-    "Plate Front Raise": ("0041", "B", "Close variant: barbell front raise"),
-    "Kettlebell Press": ("0546", "A", "Exact match: kettlebell seated press"),
-    "Kettlebell Bottoms-Up Press": ("0546", "B", "Close variant: kettlebell seated press"),
-    "Dumbbell Prone Reverse Fly": ("0383", "A", "Exact match: dumbbell reverse fly"),
-    "Dumbbell Scaption": ("0376", "B", "Close variant: dumbbell raise"),
+    "Kettlebell Press": ("0553", "A", "Exact match: kettlebell two arm military press"),
+    "Dumbbell Prone Reverse Fly": ("0348", "A", "Exact match: dumbbell lying rear lateral raise"),
+    "Dumbbell Scaption": ("0311", "A", "Exact match: dumbbell full can lateral raise"),
     "Single-Arm Dumbbell Press": ("0361", "A", "Exact match: dumbbell one arm shoulder press"),
     "Machine Reverse Fly": ("0602", "A", "Exact match: lever seated reverse fly"),
     "Barbell Bradford Press": ("0105", "A", "Exact match: barbell standing bradford press"),
-    "Behind-the-Back Cable Lateral Raise": ("0178", "B", "Close variant: cable lateral raise"),
-    "Cable Rope Front Raise": ("0162", "A", "Exact match: cable front raise"),
     "Neutral-Grip Dumbbell Shoulder Press": ("0404", "A", "Exact match: dumbbell seated shoulder press (parallel grip)"),
 
     # --- Legs ---
     "Barbell Back Squat": ("0043", "A", "Exact match: barbell full squat"),
-    "Leg Press": ("0739", "A", "Exact match: sled 45 leg press"),
+    "Leg Press": ("0739", "A", "Exact match: sled 45° leg press"),
     "Dumbbell Walking Lunge": ("0336", "A", "Exact match: dumbbell lunge"),
     "Leg Extension": ("0585", "A", "Exact match: lever leg extension"),
     "Lying Leg Curl": ("0586", "A", "Exact match: lever lying leg curl"),
     "Bulgarian Split Squat": ("0410", "A", "Exact match: dumbbell single leg split squat"),
     "Machine Calf Raise": ("0605", "A", "Exact match: lever standing calf raise"),
     "Goblet Squat": ("1760", "A", "Exact match: dumbbell goblet squat"),
-    "Barbell Hip Thrust": ("3562", "A", "Exact match: barbell glute bridge two legs on bench"),
+    "Barbell Hip Thrust": ("3562", "A", "Exact match: barbell glute bridge two legs on bench (male)"),
     "Cable Pull-Through": ("0196", "A", "Exact match: cable pull through (with rope)"),
     "Seated Leg Curl": ("0599", "A", "Exact match: lever seated leg curl"),
     "Hack Squat": ("0743", "A", "Exact match: sled hack squat"),
     "Sumo Deadlift": ("0117", "A", "Exact match: barbell sumo deadlift"),
     "Barbell Pause Squat": ("0043", "B", "Close variant: barbell full squat"),
-    "Safety Bar Squat": ("1436", "B", "Close variant: barbell high bar squat"),
     "Barbell Split Squat": ("2810", "A", "Exact match: barbell split squat v. 2"),
     "Smith Machine Squat": ("0770", "A", "Exact match: smith squat"),
     "Smith Machine Split Squat": ("0768", "A", "Exact match: smith single leg split squat"),
     "Single-Leg Press": ("1425", "A", "Exact match: sled 45 degrees one leg press"),
-    "Pendulum Squat": ("0743", "B", "Close variant: sled hack squat"),
-    "Pistol Squat": ("1759", "A", "Exact match: single leg squat (pistol)"),
+    "Pistol Squat": ("1759", "A", "Exact match: single leg squat (pistol) male"),
     "Bodyweight Lunge": ("1460", "A", "Exact match: walking lunge"),
     "Reverse Lunge": ("0381", "A", "Exact match: dumbbell rear lunge"),
-    "Nordic Hamstring Curl": ("3193", "B", "Close variant: glute-ham raise"),
     "Barbell Calf Raise": ("1372", "A", "Exact match: barbell standing calf raise"),
     "Seated Calf Raise": ("0594", "A", "Exact match: lever seated calf raise"),
     "Leg Press Calf Raise": ("1391", "A", "Exact match: sled calf press on leg press"),
     "Kettlebell Lunge": ("0536", "A", "Exact match: kettlebell lunge pass through"),
-    "Kettlebell Single-Leg Deadlift": ("1757", "B", "Close variant: dumbbell single leg deadlift"),
     "Hip Adductor Machine": ("0598", "A", "Exact match: lever seated hip adduction"),
     "Hip Abductor Machine": ("0597", "A", "Exact match: lever seated hip abduction"),
     "Barbell Stiff-Leg Deadlift": ("0116", "A", "Exact match: barbell straight leg deadlift"),
-    "Wall Sit": ("0624", "B", "Close variant: march sit (wall)"),
     "Cable Romanian Deadlift": ("0157", "A", "Exact match: cable deadlift"),
     "Cable Ankle-Cuff Glute Kickback": ("0228", "A", "Exact match: cable standing hip extension"),
 
@@ -228,9 +210,8 @@ VITALSTRIDE_CURATED_MAP: dict[str, tuple[str, str, str]] = {
     "Reverse Curl": ("0080", "A", "Exact match: barbell reverse curl"),
     "Cable Overhead Tricep Extension": ("0194", "A", "Exact match: cable overhead triceps extension (rope attachment)"),
     "Incline Dumbbell Curl": ("0318", "A", "Exact match: dumbbell incline curl"),
-    "Spider Curl": ("1675", "B", "Close variant: dumbbell reverse spider curl"),
+    "Spider Curl": ("0374", "A", "Exact match: dumbbell prone incline curl"),
     "Cable Hammer Curl": ("0165", "A", "Exact match: cable hammer curl (with rope)"),
-    "Bayesian Cable Curl": ("0190", "B", "Close variant: cable one arm curl"),
     "Zottman Curl": ("0439", "A", "Exact match: dumbbell zottman curl"),
     "Cross-Body Hammer Curl": ("0298", "A", "Exact match: dumbbell cross body hammer curl"),
     "EZ-Bar Preacher Curl": ("1627", "A", "Exact match: ez barbell close grip preacher curl"),
@@ -241,13 +222,12 @@ VITALSTRIDE_CURATED_MAP: dict[str, tuple[str, str, str]] = {
     "Cable Overhead Tricep Extension (Rope)": ("0194", "A", "Exact match: cable overhead triceps extension (rope attachment)"),
     "Single-Arm Cable Pushdown": ("1723", "A", "Exact match: cable one arm tricep pushdown"),
     "Cable Tricep Kickback": ("0860", "A", "Exact match: cable kickback"),
-    "EZ-Bar Skull Crusher": ("2186", "A", "Exact match: ez barbell decline triceps extension"),
+    "EZ-Bar Skull Crusher": ("1748", "A", "Exact match: ez bar lying close grip triceps extension behind head"),
     "Dumbbell French Press": ("2188", "A", "Exact match: dumbbell seated triceps extension"),
     "JM Press": ("0052", "A", "Exact match: barbell jm bench press"),
     "Machine Tricep Extension": ("0607", "A", "Exact match: lever triceps extension"),
     "Dumbbell Wrist Curl": ("0369", "A", "Exact match: dumbbell over bench wrist curl"),
     "Machine Preacher Curl": ("0592", "A", "Exact match: lever preacher curl"),
-    "Behind-Back Cable Curl": ("0190", "B", "Close variant: cable one arm curl"),
     "Rope Tricep Pushdown": ("0200", "A", "Exact match: cable pushdown (with rope attachment)"),
     "V-Bar Tricep Pushdown": ("0241", "A", "Exact match: cable triceps pushdown (v-bar)"),
     "Overhead Rope Tricep Extension": ("1724", "A", "Exact match: cable rope high pulley overhead tricep extension"),
@@ -262,24 +242,21 @@ VITALSTRIDE_CURATED_MAP: dict[str, tuple[str, str, str]] = {
     "Cable Crunch": ("0175", "A", "Exact match: cable kneeling crunch"),
     "Ab Wheel Rollout": ("0857", "A", "Exact match: wheel rollerout"),
     "Cable Woodchop": ("0862", "A", "Exact match: cable twist (up-down)"),
-    "Bicycle Crunch": ("0003", "A", "Exact match: air bike (bodyweight bicycle crunch)"),
-    "Side Plank": ("3544", "A", "Exact match: bodyweight incline side plank"),
-    "Hanging Knee Raise": ("1761", "A", "Exact match: hanging oblique knee raise"),
+    "Bicycle Crunch": ("0003", "A", "Exact match: air bike"),
+    "Side Plank": ("0705", "A", "Exact match: side bridge v. 2"),
+    "Hanging Knee Raise": ("1764", "A", "Exact match: hanging leg hip raise"),
     "L-Sit Hold": ("3419", "A", "Exact match: l-sit on floor"),
     "Lying Leg Raise": ("0620", "A", "Exact match: lying leg raise flat bench"),
     "Flutter Kick": ("0459", "A", "Exact match: flutter kicks"),
     "Barbell Rollout": ("0084", "A", "Exact match: barbell rollerout"),
-    "Stability Ball Crunch": ("2297", "A", "Exact match: stability ball crunch"),
+    "Stability Ball Crunch": ("2297", "A", "Exact match: stability ball crunch (full range hands behind head)"),
     "Plank Shoulder Tap": ("3699", "A", "Exact match: shoulder tap"),
     "Copenhagen Plank": ("1775", "A", "Exact match: side plank hip adduction"),
-    "Turkish Get-Up (Core)": ("0551", "A", "Exact match: kettlebell turkish get up"),
+    "Turkish Get-Up (Core)": ("0551", "A", "Exact match: kettlebell turkish get up (squat style)"),
     "Cable Chop (High to Low)": ("0862", "A", "Exact match: cable twist (up-down)"),
-    "Cable Chop (Low to High)": ("0243", "A", "Exact match: cable twist"),
 
     # --- Full Body ---
     "Conventional Deadlift": ("0032", "A", "Exact match: barbell deadlift"),
-    "Hang Clean": ("0648", "B", "Close variant: power clean"),
-    "Turkish Get-Up": ("0551", "A", "Exact match: kettlebell turkish get up (squat style)"),
     "Clean and Press": ("0028", "A", "Exact match: barbell clean and press"),
     "Farmer's Walk": ("2133", "A", "Exact match: farmers walk"),
     "Dumbbell Snatch": ("3888", "A", "Exact match: dumbbell one arm snatch"),
@@ -288,22 +265,36 @@ VITALSTRIDE_CURATED_MAP: dict[str, tuple[str, str, str]] = {
     "Kettlebell Snatch": ("0542", "A", "Exact match: kettlebell one arm snatch"),
     "Kettlebell Clean and Press": ("0537", "B", "Close variant: kettlebell one arm clean and jerk"),
     "Kettlebell Turkish Get-Up": ("0551", "A", "Exact match: kettlebell turkish get up (squat style)"),
-    "Barbell Snatch": ("0067", "B", "Close variant: barbell one arm snatch"),
-    "Barbell Clean and Jerk": ("0028", "B", "Close variant: barbell clean and press"),
     "Battle Rope Slam": ("0128", "A", "Exact match: battling ropes"),
     "Battle Rope Wave": ("0128", "A", "Exact match: battling ropes"),
     "Battle Rope Alternating Wave": ("0128", "A", "Exact match: battling ropes"),
     "Broad Jump": ("1472", "A", "Exact match: forward jump"),
     "Medicine Ball Slam": ("1354", "A", "Exact match: medicine ball overhead slam"),
-    "Barbell Hang Clean": ("0648", "B", "Close variant: power clean"),
     "Single-Arm Dumbbell Snatch": ("3888", "A", "Exact match: dumbbell one arm snatch"),
     "Jump Lunge": ("3582", "A", "Exact match: lunge with jump"),
+}
+
+# Upstream-sourced rows whose upstream visual conflicts with VitalStride's localized
+# exercise intent (e.g., Smith Hip Raise `0756` depicts hanging ab hip raise rather
+# than glute hip bridge; Weighted Squat `0852` depicts bodyweight vest squat).
+UPSTREAM_NULL_MEDIA_IDS: set[str] = {
+    "1298bc08-d1f2-5836-a923-81f4c2e019fa",  # Smith Hip Raise / 史密斯机臀桥
+    "f1b2e5c0-a086-5231-9dcd-828ded8ec72d",  # Weighted Squat / 负重深蹲
+}
+
+# P2 metadata equipment fixes on `vitalstride` rows using existing Equipment enum rawValues.
+VITALSTRIDE_EQUIPMENT_OVERRIDES: dict[str, str] = {
+    "550e8400-e29b-41d4-a716-446655440057": "wheel_roller",     # Ab Wheel Rollout / 健腹轮
+    "550e8400-e29b-41d4-a716-446655440119": "weighted",         # Svend Press / 斯文德推胸
+    "550e8400-e29b-41d4-a716-446655440254": "stability_ball",   # Stability Ball Crunch / 瑞士球卷腹
+    "550e8400-e29b-41d4-a716-446655440290": "medicine_ball",    # Medicine Ball Slam / 药球砸地
 }
 
 # Anatomically compatible cross-group overrides where upstream body_part taxonomy
 # differs from VitalStride's muscleGroup (e.g., flutter kicks tagged upper legs,
 # spider push-up tagged upper legs, neutral grip bench tagged triceps).
 ALLOWED_CROSS_GROUP_PAIRS: set[tuple[str, str]] = {
+    ("back", "shoulders"),   # dumbbell incline t-raise (rear delts / upper back)
     ("chest", "arms"),       # dumbbell neutral grip bench press (triceps) / close grip press
     ("chest", "legs"),       # spider crawl push up (glutes in upstream)
     ("core", "legs"),        # flutter kicks / side plank hip adduction / turkish get-up
@@ -399,6 +390,8 @@ def build_v8_catalog(
             if k not in OPTIONAL_NULL_OMIT_KEYS or v is not None
         }
         source = row.get("source")
+        if row["id"] in VITALSTRIDE_EQUIPMENT_OVERRIDES:
+            out_row["equipment"] = VITALSTRIDE_EQUIPMENT_OVERRIDES[row["id"]]
         if source == UPSTREAM_SOURCE:
             sd = source_data_by_id.get(row["id"])
             if sd is None:
@@ -406,10 +399,14 @@ def build_v8_catalog(
             up_row = upstream_by_id.get(sd["id"])
             if up_row is None:
                 raise ValueError(f"Upstream id {sd['id']} not found in pinned dataset")
-            media_key = media_key_from_upstream(up_row)
-            out_row["mediaKey"] = media_key
-            media_key_to_image_rel[media_key] = up_row["image"]
-            counts["upstream82"] += 1
+            if row["id"] in UPSTREAM_NULL_MEDIA_IDS:
+                out_row.pop("mediaKey", None)
+                counts["classC"] += 1
+            else:
+                media_key = media_key_from_upstream(up_row)
+                out_row["mediaKey"] = media_key
+                media_key_to_image_rel[media_key] = up_row["image"]
+                counts["upstream82"] += 1
         elif source == VITALSTRIDE_SOURCE:
             match = VITALSTRIDE_CURATED_MAP.get(row["nameEn"])
             if match is not None:

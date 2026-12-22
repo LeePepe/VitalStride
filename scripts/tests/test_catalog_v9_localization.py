@@ -34,8 +34,8 @@ class CatalogV9LocalizationTests(unittest.TestCase):
         aliases = json.loads(ALIASES_PATH.read_text(encoding="utf-8"))
         xcstrings = json.loads(XCSTRINGS_PATH.read_text(encoding="utf-8"))
 
-        self.assertEqual(catalog["version"], "9")
-        self.assertEqual(aliases["version"], "9")
+        self.assertGreaterEqual(int(catalog["version"]), 9)
+        self.assertEqual(aliases["version"], catalog["version"])
         self.assertEqual(xcstrings["sourceLanguage"], "en")
         self.assertEqual(xcstrings["version"], "1.0")
 
@@ -118,21 +118,22 @@ class CatalogV9LocalizationTests(unittest.TestCase):
 
     def test_legacy_writers_refuse_to_overwrite_v9(self) -> None:
         v9_catalog = json.loads(CATALOG_PATH.read_text(encoding="utf-8"))
+        ver = v9_catalog["version"]
 
-        # build_catalog_v8_media.py must reject v9 both via helper and CLI entrypoint.
-        with self.assertRaisesRegex(ValueError, "Refusing to overwrite catalog v9"):
+        # build_catalog_v8_media.py must reject v9+ both via helper and CLI entrypoint.
+        with self.assertRaisesRegex(ValueError, f"Refusing to overwrite catalog v{ver}"):
             self.v8_builder.ensure_writable_target_version(v9_catalog)
         self.assertEqual(self.v8_builder.main(["--skip-download"]), 1)
 
-        # backfill_exercise_defaults.py must reject v9 both via helper and CLI entrypoint.
-        with self.assertRaisesRegex(ValueError, "Refusing to run legacy defaults backfill on catalog v9"):
+        # backfill_exercise_defaults.py must reject v9+ both via helper and CLI entrypoint.
+        with self.assertRaisesRegex(ValueError, f"Refusing to run legacy defaults backfill on catalog v{ver}"):
             self.backfill.ensure_writable_legacy_catalog(v9_catalog)
         self.assertEqual(self.backfill.main(), 1)
 
-        # import_mit_exercises.py must refuse to overwrite v9.
-        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v9"):
+        # import_mit_exercises.py must refuse to overwrite v9+.
+        with self.assertRaisesRegex(ValueError, f"Refusing to overwrite localized catalog v{ver}"):
             self.importer.ensure_writable_target_version(v9_catalog)
-        with self.assertRaisesRegex(ValueError, "Refusing to overwrite localized catalog v9"):
+        with self.assertRaisesRegex(ValueError, f"Refusing to overwrite localized catalog v{ver}"):
             self.importer.ensure_writable_target_version(v9_catalog, allow_overwrite=True)
 
 

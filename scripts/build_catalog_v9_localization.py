@@ -190,13 +190,20 @@ def build_v9_artifacts(
         "version": "1.0",
     }
 
+    existing_ver = str(current_catalog.get("version", "")).strip()
+    effective_version = (
+        str(max(int(TARGET_VERSION), int(existing_ver)))
+        if existing_ver.isdigit()
+        else TARGET_VERSION
+    )
+
     v9_catalog = {
-        "version": TARGET_VERSION,
+        "version": effective_version,
         "exercises": new_exercises,
     }
 
     v9_aliases = {
-        "version": TARGET_VERSION,
+        "version": effective_version,
         "equipmentKeywords": current_aliases["equipmentKeywords"],
         "searchSynonymGroups": current_aliases["searchSynonymGroups"],
         "keywordsByPresetID": aliases_keywords,
