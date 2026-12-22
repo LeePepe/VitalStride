@@ -5,10 +5,17 @@ import Testing
 @testable import VitalStride
 
 private actor DecodeCancelProbe {
+    struct Snapshot: Sendable {
+        let didTimeout: Bool
+        let observedDecodeCancellation: Bool
+        let totalFrameCount: Int
+        let visitedFrames: [Int]
+    }
+
     private var startedContinuation: CheckedContinuation<Void, Never>?
     private var gateContinuation: CheckedContinuation<Void, Never>?
     private var gateOpened = false
-    private(set) var didForceOpenForTimeout = false
+    private var didTimeout = false
     private(set) var visitedFrames: [Int] = []
     private(set) var totalFrameCount: Int = 0
     private(set) var observedDecodeCancellation = false
@@ -28,14 +35,25 @@ private actor DecodeCancelProbe {
         gateContinuation = nil
     }
 
-    func forceOpenForTimeout() {
-        didForceOpenForTimeout = true
+    func timeout() {
+        guard !gateOpened, !observedDecodeCancellation else { return }
+        didTimeout = true
         openGate()
     }
 
     private func recordCancellationAndOpenGate() {
+        guard !didTimeout else { return }
         observedDecodeCancellation = true
         openGate()
+    }
+
+    func snapshot() -> Snapshot {
+        Snapshot(
+            didTimeout: didTimeout,
+            observedDecodeCancellation: observedDecodeCancellation,
+            totalFrameCount: totalFrameCount,
+            visitedFrames: visitedFrames
+        )
     }
 
     func onFrame(index: Int, total: Int) async {
@@ -50,7 +68,9 @@ private actor DecodeCancelProbe {
                         return
                     }
                     if Task.isCancelled {
-                        observedDecodeCancellation = true
+                        if !didTimeout {
+                            observedDecodeCancellation = true
+                        }
                         gateOpened = true
                         return
                     }
@@ -58,7 +78,9 @@ private actor DecodeCancelProbe {
                         if gateOpened {
                             continuation.resume()
                         } else if Task.isCancelled {
-                            observedDecodeCancellation = true
+                            if !didTimeout {
+                                observedDecodeCancellation = true
+                            }
                             gateOpened = true
                             continuation.resume()
                         } else {
@@ -71,7 +93,7 @@ private actor DecodeCancelProbe {
                     }
                 }
             }
-            if Task.isCancelled {
+            if Task.isCancelled, !didTimeout {
                 observedDecodeCancellation = true
             }
         }
@@ -331,18 +353,24 @@ struct ExerciseThumbnailLoaderTests {
 
         // Safety valve so a broken cancellation fails fast rather than hanging CI.
         let watchdog = Task {
-            try? await Task.sleep(nanoseconds: 2_000_000_000)
-            await probe.forceOpenForTimeout()
+            do {
+                try await Task.sleep(nanoseconds: 2_000_000_000)
+                await probe.timeout()
+            } catch {
+                return
+            }
         }
         let cancelledResult = await callerTask.value
-        await loader.waitUntilAllDecodeTasksFinish()
         watchdog.cancel()
+        _ = await watchdog.value
+        await loader.waitUntilAllDecodeTasksFinish()
+        let snapshot = await probe.snapshot()
 
         #expect(cancelledResult.isEmpty)
-        #expect(!(await probe.didForceOpenForTimeout), "Decode cancellation timed out instead of unwinding promptly")
-        #expect(await probe.observedDecodeCancellation, "Underlying WebP decode task must observe Task cancellation")
-        #expect(await probe.totalFrameCount >= 2)
-        #expect(await probe.visitedFrames == [0], "Decoder must stop at frame 0 instead of decoding remaining frames")
+        #expect(!snapshot.didTimeout, "Decode cancellation timed out instead of unwinding promptly")
+        #expect(snapshot.observedDecodeCancellation, "Underlying WebP decode task must observe Task cancellation")
+        #expect(snapshot.totalFrameCount >= 2)
+        #expect(snapshot.visitedFrames == [0], "Decoder must stop at frame 0 instead of decoding remaining frames")
         #expect(await loader.inFlightCount() == 0)
     }
 

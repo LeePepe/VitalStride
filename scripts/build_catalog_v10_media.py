@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import hashlib
 import importlib.util
 import io
 import json
@@ -53,6 +54,9 @@ THUMBNAIL_DIMENSIONS = (180, 180)
 DEFAULT_WEBP_QUALITY = 75
 MAX_ANIMATED_TOTAL_BYTES = 12 * 1024 * 1024
 MIN_FRAME_DURATION_MS = 80
+EXPECTED_UPSTREAM_DATASET_COMMIT = "7455efae41b330c265e7cd4b78dfa848e7ce5ebd"
+EXPECTED_UPSTREAM_DATASET_SHA256 = "656634224b8977b99a6d765470ee123260d4979715eaa4e7c0b7c8bb0d79f93d"
+EXPECTED_UPSTREAM_NAMES_SHA256 = "8193ed6cfaa0d21194ccde9a70fd6dcf6e7814cdf449ccf9e4f98b231a666048"
 
 
 def _load_script_module(name: str, filename: str) -> Any:
@@ -90,7 +94,13 @@ def clean_upstream_name(name: str) -> str:
 
 
 def normalize_upstream_name_for_rationale(name: str) -> str:
-    return " ".join(clean_upstream_name(name).lower().split())
+    """Case- and outer-whitespace-only normalization; preserves exact punctuation and internal spacing."""
+    return clean_upstream_name(name).strip().lower()
+
+
+def compute_upstream_names_sha256(names_by_id: dict[str, str]) -> str:
+    canonical = json.dumps(names_by_id, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    return hashlib.sha256(canonical).hexdigest()
 
 
 def _normalize_alnum_tokens(name: str) -> str:
@@ -114,6 +124,15 @@ def load_authoritative_upstream_names(
     provenance = load_json(provenance_path)
     reconciliation = load_json(reconciliation_path)
 
+    if provenance.get("commit") != EXPECTED_UPSTREAM_DATASET_COMMIT:
+        raise ValueError(
+            f"Provenance commit mismatch: expected {EXPECTED_UPSTREAM_DATASET_COMMIT!r}, got {provenance.get('commit')!r}"
+        )
+    if provenance.get("sha256") != EXPECTED_UPSTREAM_DATASET_SHA256:
+        raise ValueError(
+            f"Provenance dataset sha256 mismatch: expected {EXPECTED_UPSTREAM_DATASET_SHA256!r}, got {provenance.get('sha256')!r}"
+        )
+
     raw_names_by_id = provenance.get("upstreamNamesById")
     expected_count = provenance.get("upstreamRowCount")
     if not isinstance(raw_names_by_id, dict) or len(raw_names_by_id) != expected_count:
@@ -121,14 +140,27 @@ def load_authoritative_upstream_names(
             f"Provenance upstreamNamesById missing or count mismatch: expected {expected_count}"
         )
 
+    authoritative: dict[str, str] = {}
+    for ex_id, ex_name in raw_names_by_id.items():
+        if not isinstance(ex_id, str) or not isinstance(ex_name, str) or not ex_name.strip():
+            raise ValueError(f"Malformed provenance upstreamNamesById entry: {ex_id!r} -> {ex_name!r}")
+        cleaned = clean_upstream_name(ex_name)
+        if cleaned != ex_name:
+            raise ValueError(f"Uncleaned mojibake in provenance upstreamNamesById for {ex_id!r}: {ex_name!r}")
+        authoritative[ex_id] = cleaned
+
+    manifest_names_sha = provenance.get("upstreamNamesSha256")
+    computed_names_sha = compute_upstream_names_sha256(authoritative)
+    if manifest_names_sha != EXPECTED_UPSTREAM_NAMES_SHA256 or computed_names_sha != EXPECTED_UPSTREAM_NAMES_SHA256:
+        raise ValueError(
+            "Provenance upstreamNamesById SHA-256 integrity check failed: "
+            f"manifest={manifest_names_sha!r}, computed={computed_names_sha!r}, "
+            f"expected={EXPECTED_UPSTREAM_NAMES_SHA256!r}"
+        )
+
     rec_prov = reconciliation.get("provenance", {})
     if rec_prov.get("commit") != provenance.get("commit") or rec_prov.get("sha256") != provenance.get("sha256"):
         raise ValueError("Reconciliation provenance commit/sha256 out of sync with provenance manifest")
-
-    authoritative: dict[str, str] = {
-        str(ex_id): clean_upstream_name(str(ex_name))
-        for ex_id, ex_name in raw_names_by_id.items()
-    }
 
     rec_seen: dict[str, str] = {}
     for section in ("matchedByExistingUUID", "matchedByOriginalName", "newUpstream"):
@@ -220,7 +252,10 @@ def build_v10_catalog(
     expected_prov_names = provenance.get("upstreamNamesById")
     if isinstance(expected_prov_names, dict):
         actual_clean_names = {row["id"]: clean_upstream_name(row["name"]) for row in upstream_rows}
-        if actual_clean_names != expected_prov_names:
+        if (
+            actual_clean_names != expected_prov_names
+            or compute_upstream_names_sha256(actual_clean_names) != EXPECTED_UPSTREAM_NAMES_SHA256
+        ):
             raise ValueError("Pinned upstream snapshot names out of sync with provenance upstreamNamesById")
 
     vital_names: set[str] = set()
@@ -479,9 +514,22 @@ def _validate_anmf_subchunks(payload: bytes, *, label: str) -> None:
             raise ValueError(
                 f"{label}: truncated ANMF sub-chunk {sub_fourcc!r} ({sub_payload_end} > {len(payload)})"
             )
-        if sub_fourcc in (b"VP8 ", b"VP8L"):
-            if sub_size <= 0:
-                raise ValueError(f"{label}: empty {sub_fourcc!r} image bitstream in ANMF")
+        sub_payload = payload[sub_payload_start:sub_payload_end]
+        if sub_fourcc == b"VP8L":
+            if len(sub_payload) < 5 or sub_payload[0] != 0x2F:
+                raise ValueError(
+                    f"{label}: invalid VP8L lossless bitstream header in ANMF (size={len(sub_payload)})"
+                )
+            image_bitstream_chunks += 1
+        elif sub_fourcc == b"VP8 ":
+            if (
+                len(sub_payload) < 10
+                or (sub_payload[0] & 0x01) != 0
+                or sub_payload[3:6] != b"\x9d\x01\x2a"
+            ):
+                raise ValueError(
+                    f"{label}: invalid VP8 keyframe bitstream header in ANMF (size={len(sub_payload)})"
+                )
             image_bitstream_chunks += 1
         padded_end = sub_payload_end + (sub_size & 1)
         if padded_end > len(payload):
