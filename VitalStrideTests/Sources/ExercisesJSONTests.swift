@@ -1,4 +1,5 @@
 import Foundation
+import ImageIO
 import Testing
 import VitalModels
 @testable import VitalStride
@@ -166,37 +167,98 @@ struct ExercisesJSONTests {
     }
 
     @Test("Every non-nil mediaKey resolves 1:1 to decodable 180x180 HEIC + animated WebP assets with zero orphans")
-    func bundledExerciseMediaFilesExistAndDecode() async {
+    func bundledExerciseMediaFilesExistAndDecode() async throws {
         let nonNilKeys = Set(exercises.compactMap(\.mediaKey).filter { !$0.isEmpty })
         #expect(nonNilKeys.count == 222)
         let coveredCount = exercises.filter { !($0.mediaKey ?? "").isEmpty }.count
         #expect(coveredCount == 265)
         #expect(Double(coveredCount) / Double(exercises.count) >= 0.70)
 
-        let loader = ExerciseThumbnailLoader(maxCachedEntries: 16)
-        let animatedLoader = ExerciseAnimatedThumbnailLoader()
+        let resourceRoot = try #require(Bundle.main.resourceURL)
+        let staticDir = resourceRoot.appendingPathComponent(ExerciseThumbnailLoader.mediaDirectoryName)
+        let animatedDir = resourceRoot.appendingPathComponent(ExerciseAnimatedThumbnailLoader.animatedMediaDirectoryName)
+
+        var isStaticDir: ObjCBool = false
+        var isAnimatedDir: ObjCBool = false
+        #expect(
+            FileManager.default.fileExists(atPath: staticDir.path, isDirectory: &isStaticDir) && isStaticDir.boolValue,
+            "Bundle.main must contain ExerciseMedia folder reference"
+        )
+        #expect(
+            FileManager.default.fileExists(atPath: animatedDir.path, isDirectory: &isAnimatedDir) && isAnimatedDir.boolValue,
+            "Bundle.main must contain ExerciseMediaAnimated folder reference"
+        )
+
+        let staticEntries = try FileManager.default.contentsOfDirectory(
+            at: staticDir,
+            includingPropertiesForKeys: [.isRegularFileKey]
+        )
+        let animatedEntries = try FileManager.default.contentsOfDirectory(
+            at: animatedDir,
+            includingPropertiesForKeys: [.isRegularFileKey]
+        )
+        for entry in staticEntries {
+            #expect(try entry.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true)
+        }
+        for entry in animatedEntries {
+            #expect(try entry.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile == true)
+        }
+
+        let expectedStaticNames = Set(nonNilKeys.map { "\($0).\(ExerciseThumbnailLoader.mediaFileExtension)" })
+        let expectedAnimatedNames = Set(nonNilKeys.map { "\($0).\(ExerciseAnimatedThumbnailLoader.animatedMediaFileExtension)" })
+        #expect(
+            Set(staticEntries.map(\.lastPathComponent)) == expectedStaticNames,
+            "Bundle.main/ExerciseMedia must match catalog non-nil mediaKey set 1:1 with zero orphans or extra files"
+        )
+        #expect(
+            Set(animatedEntries.map(\.lastPathComponent)) == expectedAnimatedNames,
+            "Bundle.main/ExerciseMediaAnimated must match catalog non-nil mediaKey set 1:1 with zero orphans or extra files"
+        )
+
         for mediaKey in nonNilKeys.sorted() {
-            #expect(
-                ExerciseThumbnailLoader.resourceURL(for: mediaKey, bundle: .main) != nil,
+            let staticURL = try #require(
+                ExerciseThumbnailLoader.resourceURL(for: mediaKey, bundle: .main),
                 "Missing ExerciseMedia/\(mediaKey).heic in Bundle.main"
             )
-            #expect(
-                ExerciseAnimatedThumbnailLoader.resourceURL(for: mediaKey, bundle: .main) != nil,
+            let staticSource = try #require(CGImageSourceCreateWithURL(staticURL as CFURL, nil))
+            #expect(CGImageSourceGetCount(staticSource) >= 1)
+            let staticProps = try #require(CGImageSourceCopyPropertiesAtIndex(staticSource, 0, nil) as? [CFString: Any])
+            #expect(staticProps[kCGImagePropertyPixelWidth] as? Int == 180)
+            #expect(staticProps[kCGImagePropertyPixelHeight] as? Int == 180)
+
+            let animatedURL = try #require(
+                ExerciseAnimatedThumbnailLoader.resourceURL(for: mediaKey, bundle: .main),
                 "Missing ExerciseMediaAnimated/\(mediaKey).webp in Bundle.main"
             )
+            let animatedData = try Data(contentsOf: animatedURL, options: .mappedIfSafe)
+            #expect(animatedData.count >= 30, "Truncated WebP file for \(mediaKey)")
+            #expect(String(decoding: animatedData.prefix(4), as: UTF8.self) == "RIFF")
+            #expect(String(decoding: animatedData[8..<12], as: UTF8.self) == "WEBP")
+            let riffSize = UInt32(animatedData[4])
+                | (UInt32(animatedData[5]) << 8)
+                | (UInt32(animatedData[6]) << 16)
+                | (UInt32(animatedData[7]) << 24)
+            #expect(Int(riffSize) + 8 == animatedData.count, "RIFF payload length mismatch for \(mediaKey)")
+
+            let animatedSource = try #require(CGImageSourceCreateWithURL(animatedURL as CFURL, nil))
+            #expect(
+                CGImageSourceGetCount(animatedSource) >= 2,
+                "Expected animated WebP (>=2 frames) for \(mediaKey)"
+            )
+            let animatedProps = try #require(CGImageSourceCopyPropertiesAtIndex(animatedSource, 0, nil) as? [CFString: Any])
+            #expect(animatedProps[kCGImagePropertyPixelWidth] as? Int == 180)
+            #expect(animatedProps[kCGImagePropertyPixelHeight] as? Int == 180)
         }
-        if let staticDir = Bundle.main.resourceURL?.appendingPathComponent(ExerciseThumbnailLoader.mediaDirectoryName),
-           let staticFiles = try? FileManager.default.contentsOfDirectory(at: staticDir, includingPropertiesForKeys: nil) {
-            let bundledStaticKeys = Set(staticFiles.filter { $0.pathExtension == "heic" }.map { $0.deletingPathExtension().lastPathComponent })
-            #expect(bundledStaticKeys == nonNilKeys, "Zero orphan .heic files allowed in Bundle.main/ExerciseMedia")
-        }
-        if let animatedDir = Bundle.main.resourceURL?.appendingPathComponent(ExerciseAnimatedThumbnailLoader.animatedMediaDirectoryName),
-           let animatedFiles = try? FileManager.default.contentsOfDirectory(at: animatedDir, includingPropertiesForKeys: nil) {
-            let bundledAnimatedKeys = Set(animatedFiles.filter { $0.pathExtension == "webp" }.map { $0.deletingPathExtension().lastPathComponent })
-            #expect(bundledAnimatedKeys == nonNilKeys, "Zero orphan .webp files allowed in Bundle.main/ExerciseMediaAnimated")
-        }
-        // Spot-decode sample keys across upstream and vitalstride rows to verify ImageIO decoding.
-        for sampleKey in nonNilKeys.sorted().prefix(10) {
+
+        let loader = ExerciseThumbnailLoader(maxCachedEntries: 16)
+        let animatedLoader = ExerciseAnimatedThumbnailLoader()
+        let sampleKeys = Array(nonNilKeys.sorted().prefix(6)) + [
+            "2143-RSOsp5d",
+            "0553-blBXysN",
+            "0311-AQ0mC4Y",
+            "1748-6CKUx7o",
+        ]
+        for sampleKey in sampleKeys {
             let image = await loader.image(for: sampleKey, bundle: .main)
             #expect(image?.width == 180)
             #expect(image?.height == 180)

@@ -1,9 +1,115 @@
+import DesignKit
 import Foundation
+import SwiftUI
 import Testing
 @testable import VitalStride
 
+private actor DecodeCancelProbe {
+    private var startedContinuation: CheckedContinuation<Void, Never>?
+    private var gateContinuation: CheckedContinuation<Void, Never>?
+    private var gateOpened = false
+    private(set) var visitedFrames: [Int] = []
+    private(set) var totalFrameCount: Int = 0
+    private(set) var observedDecodeCancellation = false
+
+    func waitUntilFirstFrameReached() async {
+        if !visitedFrames.isEmpty {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            startedContinuation = continuation
+        }
+    }
+
+    func openGate() {
+        gateOpened = true
+        gateContinuation?.resume()
+        gateContinuation = nil
+    }
+
+    private func recordCancellationAndOpenGate() {
+        observedDecodeCancellation = true
+        openGate()
+    }
+
+    func onFrame(index: Int, total: Int) async {
+        visitedFrames.append(index)
+        totalFrameCount = total
+        if index == 0 {
+            startedContinuation?.resume()
+            startedContinuation = nil
+            if !gateOpened {
+                await withTaskCancellationHandler {
+                    if gateOpened || Task.isCancelled {
+                        return
+                    }
+                    await withCheckedContinuation { continuation in
+                        if gateOpened || Task.isCancelled {
+                            continuation.resume()
+                        } else {
+                            gateContinuation = continuation
+                        }
+                    }
+                } onCancel: {
+                    Task {
+                        await self.recordCancellationAndOpenGate()
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Suite("ExerciseThumbnailLoader")
 struct ExerciseThumbnailLoaderTests {
+    @Test("Detail plate resolves static 180x180 HEIC synchronously on cold cache with zero placeholder flash")
+    @MainActor
+    func coldCacheDetailThumbnailRendersStaticFirstFrameSynchronously() throws {
+        let coldCache = ExerciseThumbnailMemoryCache(maxEntries: 8)
+        let mediaKey = "0553-blBXysN"
+
+        #expect(ExerciseThumbnailLoader.synchronousCachedImage(for: mediaKey, cache: coldCache) == nil)
+
+        let immediateImage = try #require(
+            ExerciseAnimatedThumbnailView.resolveInitialStaticImage(
+                for: mediaKey,
+                bundle: .main,
+                cache: coldCache
+            )
+        )
+        #expect(immediateImage.width == 180)
+        #expect(immediateImage.height == 180)
+        #expect(ExerciseThumbnailLoader.synchronousCachedImage(for: mediaKey, cache: coldCache) != nil)
+
+        // Render the SwiftUI detail plate synchronously on a brand-new cold cache without awaiting `.task`.
+        let renderColdCache = ExerciseThumbnailMemoryCache(maxEntries: 8)
+        let renderKey = "2143-RSOsp5d"
+        #expect(ExerciseThumbnailLoader.synchronousCachedImage(for: renderKey, cache: renderColdCache) == nil)
+
+        let view = ExerciseAnimatedThumbnailView(
+            mediaKey: renderKey,
+            size: 180,
+            cornerRadius: 20,
+            bundle: .main,
+            syncCache: renderColdCache
+        )
+        .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
+
+        let renderer = ImageRenderer(content: view)
+        renderer.scale = 1.0
+        let renderedCGImage = try #require(renderer.cgImage)
+        #expect(renderedCGImage.width == 180)
+        #expect(renderedCGImage.height == 180)
+        #expect(
+            ExerciseThumbnailLoader.synchronousCachedImage(for: renderKey, cache: renderColdCache) != nil,
+            "First synchronous SwiftUI render pass must decode and populate cold cache without placeholder flash"
+        )
+
+        #expect(ExerciseAnimatedThumbnailView.resolveInitialStaticImage(for: nil, bundle: .main, cache: renderColdCache) == nil)
+        #expect(ExerciseAnimatedThumbnailView.resolveInitialStaticImage(for: "  ", bundle: .main, cache: renderColdCache) == nil)
+        #expect(ExerciseAnimatedThumbnailView.resolveInitialStaticImage(for: "missing-key", bundle: .main, cache: renderColdCache) == nil)
+    }
+
     @Test("Decodes valid bundled 180x180 HEIC thumbnail and caches it")
     func decodesValidThumbnailAndHitsCache() async throws {
         let loader = ExerciseThumbnailLoader(maxCachedEntries: 8)
@@ -187,6 +293,70 @@ struct ExerciseThumbnailLoaderTests {
         #expect(await animatedLoader.frames(for: "", bundle: .main).isEmpty)
         #expect(await animatedLoader.frames(for: "   ", bundle: .main).isEmpty)
         #expect(await animatedLoader.frames(for: "nonexistent-webp-key", bundle: .main).isEmpty)
+    }
+
+    @Test("Cancelling animated WebP request cancels underlying decode task before remaining frames allocate")
+    func cancellingAnimatedLoadStopsInFlightDecodingImmediately() async throws {
+        let probe = DecodeCancelProbe()
+        let loader = ExerciseAnimatedThumbnailLoader { index, total in
+            await probe.onFrame(index: index, total: total)
+        }
+
+        let callerTask = Task {
+            await loader.frames(for: "0043-qXTaZnJ", bundle: .main)
+        }
+
+        await probe.waitUntilFirstFrameReached()
+        #expect(await loader.inFlightCount() == 1)
+
+        callerTask.cancel()
+
+        // Safety valve so a broken cancellation fails fast rather than hanging CI.
+        let watchdog = Task {
+            try? await Task.sleep(nanoseconds: 2_000_000_000)
+            await probe.openGate()
+        }
+        let cancelledResult = await callerTask.value
+        watchdog.cancel()
+
+        #expect(cancelledResult.isEmpty)
+        #expect(await probe.observedDecodeCancellation, "Underlying WebP decode task must observe Task cancellation")
+        #expect(await probe.totalFrameCount >= 2)
+        #expect(await probe.visitedFrames == [0], "Decoder must stop at frame 0 instead of decoding remaining frames")
+        #expect(await loader.inFlightCount() == 0)
+    }
+
+    @Test("Coalesced animated WebP requests keep shared decode alive until the last waiter cancels")
+    func coalescedWaiterCancellationPreservesActiveWaiter() async throws {
+        let probe = DecodeCancelProbe()
+        let loader = ExerciseAnimatedThumbnailLoader { index, total in
+            await probe.onFrame(index: index, total: total)
+        }
+
+        let waiterA = Task {
+            await loader.frames(for: "0043-qXTaZnJ", bundle: .main)
+        }
+        await probe.waitUntilFirstFrameReached()
+
+        let waiterB = Task {
+            await loader.frames(for: "0043-qXTaZnJ", bundle: .main)
+        }
+        while await loader.waiterCount(for: "0043-qXTaZnJ", bundle: .main) < 2 {
+            await Task.yield()
+        }
+        #expect(await loader.inFlightCount() == 1)
+        #expect(await loader.waiterCount(for: "0043-qXTaZnJ", bundle: .main) == 2)
+
+        waiterA.cancel()
+        let resultA = await waiterA.value
+        #expect(resultA.isEmpty)
+        #expect(await loader.waiterCount(for: "0043-qXTaZnJ", bundle: .main) == 1)
+        #expect(!(await probe.observedDecodeCancellation), "Shared decode must stay alive while waiterB is still awaiting")
+
+        await probe.openGate()
+        let resultB = await waiterB.value
+        #expect(resultB.count >= 2)
+        #expect(await loader.inFlightCount() == 0)
     }
 
     @Test("ExerciseAnimationPlaybackState loops frames, toggles pause, degrades to static under Reduce Motion, and releases frames on reset")

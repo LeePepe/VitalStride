@@ -145,36 +145,121 @@ struct ExerciseAnimationPlaybackState: Sendable {
 
 /// Asynchronous ImageIO animated WebP loader for the exercise detail sheet.
 /// Coalesces concurrent in-flight requests per `mediaKey` without permanently
-/// retaining multi-frame `CGImage` sequences after the detail sheet closes.
+/// retaining multi-frame `CGImage` sequences after the detail sheet closes, and
+/// cancels the underlying decode task immediately once all awaiting callers cancel.
 actor ExerciseAnimatedThumbnailLoader {
+    typealias FrameDecodeHook = @Sendable (_ frameIndex: Int, _ totalFrames: Int) async -> Void
+
+    private struct InFlightEntry {
+        let id: UUID
+        let task: Task<Void, Never>
+        var waiters: [UUID: CheckedContinuation<[ExerciseAnimationFrame], Never>]
+    }
+
     static let shared = ExerciseAnimatedThumbnailLoader()
     static let animatedMediaDirectoryName = "ExerciseMediaAnimated"
     static let animatedMediaFileExtension = "webp"
 
-    private var inFlight: [String: Task<[ExerciseAnimationFrame], Never>] = [:]
+    private let frameDecodeHook: FrameDecodeHook?
+    private var inFlight: [URL: InFlightEntry] = [:]
+
+    init(frameDecodeHook: FrameDecodeHook? = nil) {
+        self.frameDecodeHook = frameDecodeHook
+    }
+
+    func inFlightCount() -> Int {
+        inFlight.count
+    }
+
+    func waiterCount(for mediaKey: String, bundle: Bundle = .main) -> Int {
+        guard let url = Self.resourceURL(for: mediaKey, bundle: bundle) else { return 0 }
+        return inFlight[url]?.waiters.count ?? 0
+    }
 
     func frames(
         for mediaKey: String,
         bundle: Bundle = .main
     ) async -> [ExerciseAnimationFrame] {
+        guard !Task.isCancelled else { return [] }
         let trimmedKey = mediaKey.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmedKey.isEmpty else { return [] }
-
-        if let existingTask = inFlight[trimmedKey] {
-            return await existingTask.value
-        }
 
         guard let url = Self.resourceURL(for: trimmedKey, bundle: bundle) else {
             return []
         }
 
-        let decodeTask = Task.detached(priority: .userInitiated) { () -> [ExerciseAnimationFrame] in
-            Self.decodeFrames(at: url)
+        let waiterID = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { continuation in
+                registerWaiter(
+                    waiterID,
+                    for: url,
+                    isAlreadyCancelled: Task.isCancelled,
+                    continuation: continuation
+                )
+            }
+        } onCancel: {
+            Task {
+                await self.cancelWaiter(waiterID, for: url)
+            }
         }
-        inFlight[trimmedKey] = decodeTask
-        let decoded = await decodeTask.value
-        inFlight.removeValue(forKey: trimmedKey)
-        return decoded
+    }
+
+    private func registerWaiter(
+        _ waiterID: UUID,
+        for url: URL,
+        isAlreadyCancelled: Bool,
+        continuation: CheckedContinuation<[ExerciseAnimationFrame], Never>
+    ) {
+        guard !isAlreadyCancelled else {
+            continuation.resume(returning: [])
+            return
+        }
+
+        if var existing = inFlight[url], !existing.task.isCancelled {
+            existing.waiters[waiterID] = continuation
+            inFlight[url] = existing
+            return
+        }
+
+        let entryID = UUID()
+        let hook = frameDecodeHook
+        let decodeTask = Task.detached(priority: .userInitiated) { [weak self] in
+            let decoded = await Self.decodeFramesAsync(at: url, frameDecodeHook: hook)
+            await self?.completeEntry(for: url, entryID: entryID, frames: decoded)
+        }
+        inFlight[url] = InFlightEntry(
+            id: entryID,
+            task: decodeTask,
+            waiters: [waiterID: continuation]
+        )
+    }
+
+    private func cancelWaiter(_ waiterID: UUID, for url: URL) {
+        guard var entry = inFlight[url],
+              let continuation = entry.waiters.removeValue(forKey: waiterID) else {
+            return
+        }
+        if entry.waiters.isEmpty {
+            entry.task.cancel()
+            inFlight.removeValue(forKey: url)
+        } else {
+            inFlight[url] = entry
+        }
+        continuation.resume(returning: [])
+    }
+
+    private func completeEntry(
+        for url: URL,
+        entryID: UUID,
+        frames: [ExerciseAnimationFrame]
+    ) {
+        guard let entry = inFlight[url], entry.id == entryID else { return }
+        inFlight.removeValue(forKey: url)
+        let payload = entry.task.isCancelled ? [] : frames
+        for continuation in entry.waiters.values {
+            continuation.resume(returning: payload)
+        }
     }
 
     nonisolated static func resourceURL(
@@ -188,6 +273,17 @@ actor ExerciseAnimatedThumbnailLoader {
             withExtension: animatedMediaFileExtension,
             subdirectory: animatedMediaDirectoryName
         )
+    }
+
+    private nonisolated static func decodeFramesAsync(
+        at url: URL,
+        frameDecodeHook: FrameDecodeHook?
+    ) async -> [ExerciseAnimationFrame] {
+        guard !Task.isCancelled,
+              let source = CGImageSourceCreateWithURL(url as CFURL, nil) else {
+            return []
+        }
+        return await decodeFramesAsync(from: source, frameDecodeHook: frameDecodeHook)
     }
 
     nonisolated static func decodeFrames(at url: URL) -> [ExerciseAnimationFrame] {
@@ -204,7 +300,11 @@ actor ExerciseAnimatedThumbnailLoader {
         return decodeFrames(from: source)
     }
 
-    private nonisolated static func decodeFrames(from source: CGImageSource) -> [ExerciseAnimationFrame] {
+    private nonisolated static func decodeFramesAsync(
+        from source: CGImageSource,
+        frameDecodeHook: FrameDecodeHook?
+    ) async -> [ExerciseAnimationFrame] {
+        guard !Task.isCancelled else { return [] }
         let count = CGImageSourceGetCount(source)
         guard count >= 2 else { return [] }
 
@@ -217,10 +317,53 @@ actor ExerciseAnimatedThumbnailLoader {
 
         for index in 0..<count {
             if Task.isCancelled {
+                frames.removeAll()
+                return []
+            }
+            if let frameDecodeHook {
+                await frameDecodeHook(index, count)
+                if Task.isCancelled {
+                    frames.removeAll()
+                    return []
+                }
+            }
+            guard let cgImage = CGImageSourceCreateImageAtIndex(source, index, imageOptions as CFDictionary) else {
+                continue
+            }
+            if Task.isCancelled {
+                frames.removeAll()
+                return []
+            }
+            let delay = frameDelay(source: source, index: index)
+            frames.append(ExerciseAnimationFrame(image: cgImage, duration: delay))
+        }
+
+        return frames.count >= 2 ? frames : []
+    }
+
+    private nonisolated static func decodeFrames(from source: CGImageSource) -> [ExerciseAnimationFrame] {
+        guard !Task.isCancelled else { return [] }
+        let count = CGImageSourceGetCount(source)
+        guard count >= 2 else { return [] }
+
+        let imageOptions: [CFString: Any] = [
+            kCGImageSourceShouldCacheImmediately: true,
+            kCGImageSourceShouldCache: false,
+        ]
+        var frames: [ExerciseAnimationFrame] = []
+        frames.reserveCapacity(count)
+
+        for index in 0..<count {
+            if Task.isCancelled {
+                frames.removeAll()
                 return []
             }
             guard let cgImage = CGImageSourceCreateImageAtIndex(source, index, imageOptions as CFDictionary) else {
                 continue
+            }
+            if Task.isCancelled {
+                frames.removeAll()
+                return []
             }
             let delay = frameDelay(source: source, index: index)
             frames.append(ExerciseAnimationFrame(image: cgImage, duration: delay))
@@ -299,6 +442,30 @@ actor ExerciseThumbnailLoader {
     ) -> CGImage? {
         guard let mediaKey else { return nil }
         return cache.image(for: mediaKey)
+    }
+
+    /// Synchronously resolves a single static `.heic` thumbnail on `@MainActor`
+    /// for the 180pt detail sheet: returns an existing LRU memory hit or decodes
+    /// the ~4 KB bundled `.heic` on demand and populates `cache` so the very first
+    /// render pass shows the static illustration with zero placeholder flash.
+    @MainActor
+    static func synchronousOrDecodedImage(
+        for mediaKey: String?,
+        bundle: Bundle = .main,
+        cache: ExerciseThumbnailMemoryCache = .shared
+    ) -> CGImage? {
+        guard let mediaKey else { return nil }
+        let trimmedKey = mediaKey.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmedKey.isEmpty else { return nil }
+        if let cached = cache.image(for: trimmedKey) {
+            return cached
+        }
+        guard let url = resourceURL(for: trimmedKey, bundle: bundle),
+              let decoded = decodeCGImage(at: url) else {
+            return nil
+        }
+        cache.store(decoded, for: trimmedKey)
+        return decoded
     }
 
     @MainActor

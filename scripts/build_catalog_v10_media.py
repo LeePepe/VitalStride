@@ -28,13 +28,11 @@ import concurrent.futures
 import importlib.util
 import io
 import json
+import struct
 import sys
-import tempfile
 import urllib.request
 from pathlib import Path
 from typing import Any
-
-from PIL import Image, ImageChops, ImageSequence
 
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -82,6 +80,32 @@ def load_json(path: Path) -> Any:
 
 def render_minified_json(data: Any) -> str:
     return json.dumps(data, ensure_ascii=False, separators=(",", ":"))
+
+
+def normalize_upstream_name_for_rationale(name: str) -> str:
+    # Upstream id 0739 contains legacy mojibake ("sled 45в° leg press") in pinned source JSON.
+    return " ".join(name.replace("в°", "").lower().split())
+
+
+def validate_rationale_matches_upstream(
+    exercise_name: str,
+    match_class: str,
+    rationale: str,
+    upstream_name: str,
+) -> None:
+    expected_prefix = "Exact match: " if match_class == "A" else "Close variant: "
+    if not rationale.startswith(expected_prefix):
+        raise ValueError(
+            f"Rationale for {exercise_name!r} (class {match_class}) must start with "
+            f"{expected_prefix!r}, got {rationale!r}"
+        )
+    normalized_up = normalize_upstream_name_for_rationale(upstream_name)
+    normalized_rat = " ".join(rationale.lower().split())
+    if normalized_up not in normalized_rat:
+        raise ValueError(
+            f"Rationale for {exercise_name!r} contradicts upstream name {upstream_name!r}: "
+            f"got {rationale!r}"
+        )
 
 
 def gif_rel_from_upstream(row: dict[str, Any], expected_media_key: str) -> str:
@@ -174,6 +198,7 @@ def build_v10_catalog(
                 if up_row is None:
                     raise ValueError(f"Unknown upstream id {up_id} for {name_en}")
                 _v8.validate_anatomy_compatibility(hydration_probe, up_row)
+                validate_rationale_matches_upstream(name_en, match_class, rationale, up_row["name"])
                 media_key = _v8.media_key_from_upstream(up_row)
                 gif_rel = gif_rel_from_upstream(up_row, media_key)
                 out_row["mediaKey"] = media_key
@@ -271,6 +296,14 @@ def build_v10_catalog(
 
 
 def transcode_gif_bytes_to_webp(gif_bytes: bytes, *, quality: int) -> bytes:
+    try:
+        from PIL import Image, ImageChops, ImageSequence
+    except ImportError as exc:
+        raise RuntimeError(
+            "Pillow (PIL) is required only when transcoding GIFs to animated WebP; "
+            "install Pillow or use --check / --skip-download."
+        ) from exc
+
     with Image.open(io.BytesIO(gif_bytes)) as gif_img:
         frames: list[Image.Image] = []
         durations: list[int] = []
@@ -336,11 +369,76 @@ def download_and_convert_webp_one(
 
 
 def inspect_animated_webp(path: Path) -> tuple[tuple[int, int], int]:
-    with Image.open(path) as img:
-        if img.format != "WEBP":
-            raise ValueError(f"{path.name}: expected WEBP format, got {img.format!r}")
-        n_frames = int(getattr(img, "n_frames", 1))
-        return img.size, n_frames
+    return inspect_animated_webp_bytes(path.read_bytes(), label=path.name)
+
+
+def inspect_animated_webp_bytes(data: bytes, *, label: str = "<webp>") -> tuple[tuple[int, int], int]:
+    """Pure-stdlib RIFF/WEBP container validator (zero Pillow dependency).
+
+    Verifies exact RIFF/WEBP header & payload length, VP8X animation bit + canvas
+    dimensions, ANIM infinite-loop header (loop_count == 0), and >=2 well-formed
+    ANMF animation frames with positive geometry and duration.
+    """
+    if len(data) < 30:
+        raise ValueError(f"{label}: WebP file too small ({len(data)} bytes)")
+    if data[0:4] != b"RIFF" or data[8:12] != b"WEBP":
+        raise ValueError(f"{label}: invalid RIFF/WEBP magic header")
+    (riff_size,) = struct.unpack_from("<I", data, 4)
+    if riff_size + 8 != len(data):
+        raise ValueError(f"{label}: RIFF size mismatch ({riff_size + 8} vs {len(data)} bytes)")
+
+    offset = 12
+    canvas_size: tuple[int, int] | None = None
+    has_animation_flag = False
+    loop_count: int | None = None
+    frame_count = 0
+
+    while offset < len(data):
+        if offset + 8 > len(data):
+            raise ValueError(f"{label}: truncated RIFF chunk header at offset {offset}")
+        fourcc = data[offset : offset + 4]
+        (chunk_size,) = struct.unpack_from("<I", data, offset + 4)
+        payload_start = offset + 8
+        payload_end = payload_start + chunk_size
+        if payload_end > len(data):
+            raise ValueError(f"{label}: truncated chunk {fourcc!r} ({payload_end} > {len(data)})")
+        payload = data[payload_start:payload_end]
+
+        if fourcc == b"VP8X":
+            if chunk_size != 10:
+                raise ValueError(f"{label}: invalid VP8X chunk size {chunk_size}")
+            flags = payload[0]
+            has_animation_flag = bool(flags & 0x02)
+            width = 1 + int.from_bytes(payload[4:7], "little")
+            height = 1 + int.from_bytes(payload[7:10], "little")
+            canvas_size = (width, height)
+        elif fourcc == b"ANIM":
+            if chunk_size != 6:
+                raise ValueError(f"{label}: invalid ANIM chunk size {chunk_size}")
+            (loop_count,) = struct.unpack_from("<H", payload, 4)
+        elif fourcc == b"ANMF":
+            if chunk_size < 16:
+                raise ValueError(f"{label}: invalid ANMF chunk size {chunk_size}")
+            frame_x = 2 * int.from_bytes(payload[0:3], "little")
+            frame_y = 2 * int.from_bytes(payload[3:6], "little")
+            frame_w = 1 + int.from_bytes(payload[6:9], "little")
+            frame_h = 1 + int.from_bytes(payload[9:12], "little")
+            duration_ms = int.from_bytes(payload[12:15], "little")
+            if frame_w <= 0 or frame_h <= 0 or duration_ms <= 0:
+                raise ValueError(f"{label}: invalid ANMF geometry/duration")
+            if canvas_size is not None and (
+                frame_x + frame_w > canvas_size[0] or frame_y + frame_h > canvas_size[1]
+            ):
+                raise ValueError(f"{label}: ANMF frame exceeds canvas {canvas_size}")
+            frame_count += 1
+
+        offset = payload_end + (chunk_size & 1)
+
+    if canvas_size is None or not has_animation_flag or loop_count is None:
+        raise ValueError(f"{label}: missing animated WebP VP8X/ANIM chunks")
+    if loop_count != 0:
+        raise ValueError(f"{label}: expected infinite loop (0), got {loop_count}")
+    return canvas_size, frame_count
 
 
 def sync_animated_directory(
@@ -382,7 +480,11 @@ def verify_static_directory(expected_keys: set[str]) -> dict[str, Any]:
     if not MEDIA_DIR.is_dir():
         raise RuntimeError(f"Missing static media directory: {MEDIA_DIR}")
     expected_files = {f"{k}.heic" for k in expected_keys}
-    actual_files = {p.name for p in MEDIA_DIR.iterdir() if p.is_file()}
+    actual_entries = {p.name for p in MEDIA_DIR.iterdir()}
+    non_files = sorted(p.name for p in MEDIA_DIR.iterdir() if not p.is_file())
+    if non_files:
+        raise RuntimeError(f"Unexpected non-file entries in ExerciseMedia: {non_files}")
+    actual_files = actual_entries
     if actual_files != expected_files:
         raise RuntimeError(
             f"Static ExerciseMedia mismatch: extra={sorted(actual_files - expected_files)}, "
@@ -408,7 +510,11 @@ def verify_animated_directory(expected_keys: set[str]) -> dict[str, Any]:
     if not ANIMATED_MEDIA_DIR.is_dir():
         raise RuntimeError(f"Missing animated media directory: {ANIMATED_MEDIA_DIR}")
     expected_files = {f"{k}.webp" for k in expected_keys}
-    actual_files = {p.name for p in ANIMATED_MEDIA_DIR.iterdir() if p.is_file()}
+    actual_entries = {p.name for p in ANIMATED_MEDIA_DIR.iterdir()}
+    non_files = sorted(p.name for p in ANIMATED_MEDIA_DIR.iterdir() if not p.is_file())
+    if non_files:
+        raise RuntimeError(f"Unexpected non-file entries in ExerciseMediaAnimated: {non_files}")
+    actual_files = actual_entries
     if actual_files != expected_files:
         raise RuntimeError(
             f"Animated ExerciseMediaAnimated mismatch: extra={sorted(actual_files - expected_files)}, "
@@ -465,6 +571,23 @@ def check_offline() -> int:
     if len(expected_keys) != mapping_audit["summary"]["uniqueMediaKeys"]:
         print("error: uniqueMediaKeys mismatch between catalog and mapping audit", file=sys.stderr)
         return 1
+
+    for entry in mapping_audit.get("vitalstrideMappings", []):
+        match_class = entry.get("matchClass")
+        if match_class in ("A", "B"):
+            curated = VITALSTRIDE_CURATED_MAP.get(entry["nameEn"])
+            if curated is None:
+                print(f"error: mapping entry {entry['nameEn']!r} missing from VITALSTRIDE_CURATED_MAP", file=sys.stderr)
+                return 1
+            if (curated[0], curated[1], curated[2]) != (entry["upstreamId"], match_class, entry["rationale"]):
+                print(f"error: mapping audit out of sync with VITALSTRIDE_CURATED_MAP for {entry['nameEn']!r}", file=sys.stderr)
+                return 1
+            validate_rationale_matches_upstream(
+                entry["nameEn"],
+                match_class,
+                entry["rationale"],
+                entry["upstreamName"],
+            )
 
     static_stats = verify_static_directory(expected_keys)
     animated_stats = verify_animated_directory(expected_keys)

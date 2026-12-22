@@ -24,6 +24,8 @@ struct ExerciseAnimatedThumbnailView: View {
     let cornerRadius: CGFloat
     let fallbackSystemImage: String
     let fallbackTint: Color?
+    let bundle: Bundle
+    let syncCache: ExerciseThumbnailMemoryCache
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.theme) private var theme
@@ -39,13 +41,17 @@ struct ExerciseAnimatedThumbnailView: View {
         size: CGFloat = 180,
         cornerRadius: CGFloat = 20,
         fallbackSystemImage: String = "figure.strengthtraining.traditional",
-        fallbackTint: Color? = nil
+        fallbackTint: Color? = nil,
+        bundle: Bundle = .main,
+        syncCache: ExerciseThumbnailMemoryCache = .shared
     ) {
         self.mediaKey = mediaKey
         self.size = size
         self.cornerRadius = cornerRadius
         self.fallbackSystemImage = fallbackSystemImage
         self.fallbackTint = fallbackTint
+        self.bundle = bundle
+        self.syncCache = syncCache
     }
 
     private var isDarkAppearance: Bool {
@@ -63,7 +69,24 @@ struct ExerciseAnimatedThumbnailView: View {
         ) {
             return displayed
         }
-        return ExerciseThumbnailLoader.synchronousCachedImage(for: mediaKey)
+        return Self.resolveInitialStaticImage(
+            for: mediaKey,
+            bundle: bundle,
+            cache: syncCache
+        )
+    }
+
+    @MainActor
+    static func resolveInitialStaticImage(
+        for mediaKey: String?,
+        bundle: Bundle = .main,
+        cache: ExerciseThumbnailMemoryCache = .shared
+    ) -> CGImage? {
+        ExerciseThumbnailLoader.synchronousOrDecodedImage(
+            for: mediaKey,
+            bundle: bundle,
+            cache: cache
+        )
     }
 
     private var resolvedDisplayedImage: CGImage? {
@@ -210,7 +233,11 @@ struct ExerciseAnimatedThumbnailView: View {
             return
         }
 
-        if let syncHit = ExerciseThumbnailLoader.synchronousCachedImage(for: requestedKey) {
+        if let syncHit = Self.resolveInitialStaticImage(
+            for: requestedKey,
+            bundle: bundle,
+            cache: syncCache
+        ) {
             staticThumbnail = ExerciseThumbnailView.LoadedThumbnail(key: requestedKey, image: syncHit)
         } else if staticThumbnail?.key != requestedKey {
             if let cached = await ExerciseThumbnailLoader.shared.cachedImage(for: requestedKey) {
@@ -222,7 +249,7 @@ struct ExerciseAnimatedThumbnailView: View {
                 staticThumbnail = ExerciseThumbnailView.LoadedThumbnail(key: requestedKey, image: cached)
             } else {
                 staticThumbnail = nil
-                let decodedStatic = await ExerciseThumbnailLoader.shared.image(for: requestedKey)
+                let decodedStatic = await ExerciseThumbnailLoader.shared.image(for: requestedKey, bundle: bundle)
                 guard requestTracker.isCurrent(
                     token: request.token,
                     normalizedKey: requestedKey,
@@ -239,7 +266,7 @@ struct ExerciseAnimatedThumbnailView: View {
 
         guard !reduceMotion else { return }
 
-        let frames = await ExerciseAnimatedThumbnailLoader.shared.frames(for: requestedKey)
+        let frames = await ExerciseAnimatedThumbnailLoader.shared.frames(for: requestedKey, bundle: bundle)
         guard requestTracker.isCurrent(
             token: request.token,
             normalizedKey: requestedKey,
