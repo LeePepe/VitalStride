@@ -4,8 +4,67 @@ set -uo pipefail
 QUARANTINE="${APP_TARGET_QUARANTINE:-OverviewHealthSnapshotTests/loadAllMetrics}"
 PROJECT="${APP_TARGET_PROJECT:-VitalStride.xcodeproj}"
 SCHEME="${APP_TARGET_SCHEME:-VitalStride}"
-DESTINATION="${APP_TARGET_DESTINATION:-platform=iOS Simulator,name=iPhone 17}"
-LOG_PATH="${APP_TARGET_LOG_PATH:-/tmp/app-target-tests.log}"
+DERIVED_DATA="${APP_TARGET_DERIVED_DATA_PATH:-}"
+LOG_PATH="${APP_TARGET_LOG_PATH:-${RUNNER_TEMP:-/tmp}/app-target-tests.log}"
+
+resolve_destination() {
+  if [ -n "${APP_TARGET_DESTINATION:-}" ]; then
+    printf '%s\n' "$APP_TARGET_DESTINATION"
+    return 0
+  fi
+
+  # When running under APP_TARGET_RUNNER (unit-test harness), keep deterministic default.
+  if [ -n "${APP_TARGET_RUNNER:-}" ]; then
+    printf '%s\n' "platform=iOS Simulator,name=iPhone 17"
+    return 0
+  fi
+
+  if command -v xcrun >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
+    local resolved
+    resolved="$(xcrun simctl list devices available -j 2>/dev/null | python3 -c '
+import json, re, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit(0)
+devices_by_runtime = data.get("devices") or {}
+candidates = []
+for runtime, devices in devices_by_runtime.items():
+    if "SimRuntime.iOS-" not in runtime:
+        continue
+    m = re.search(r"SimRuntime\.iOS-(\d+(?:-\d+)*)", runtime)
+    ver = tuple(int(x) for x in m.group(1).split("-")) if m else (0,)
+    for dev in devices or []:
+        if not dev.get("isAvailable"):
+            continue
+        name = dev.get("name", "")
+        udid = dev.get("udid", "")
+        if not udid:
+            continue
+        # Prefer iPhone 17 first, then R3-VS-iPhone-16e, then any iPhone
+        if name == "iPhone 17":
+            prio = 3
+        elif name == "R3-VS-iPhone-16e":
+            prio = 2
+        elif "iPhone" in name:
+            prio = 1
+        else:
+            continue
+        candidates.append((prio, ver, udid))
+if candidates:
+    candidates.sort(reverse=True)
+    print(f"platform=iOS Simulator,id={candidates[0][2]}")
+' 2>/dev/null || true)"
+    if [ -n "$resolved" ]; then
+      printf '%s\n' "$resolved"
+      return 0
+    fi
+  fi
+
+  printf '%s\n' "platform=iOS Simulator,name=iPhone 17"
+}
+
+DESTINATION="$(resolve_destination)"
 
 cmd=(
   xcodebuild
@@ -16,6 +75,13 @@ cmd=(
   "$SCHEME"
   -destination
   "$DESTINATION"
+)
+
+if [ -n "$DERIVED_DATA" ]; then
+  cmd+=(-derivedDataPath "$DERIVED_DATA")
+fi
+
+cmd+=(
   -skipPackagePluginValidation
   "-skip-testing:VitalStrideTests/${QUARANTINE}"
 )

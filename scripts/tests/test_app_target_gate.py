@@ -201,10 +201,114 @@ class AppTargetGateRunnerTests(unittest.TestCase):
         end = text.index("\n  # ---- Job C (REQUIRED): lint + policy gates", start)
         app_block = text[start + len(marker):end]
         self.assertIn("name: App target", app_block)
+        self.assertIn("runs-on: [self-hosted, vitalstride-mac]", app_block)
+        self.assertIn(
+            "github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository",
+            app_block,
+        )
+        self.assertNotIn("sudo xcode-select", app_block)
+        self.assertIn("APP_TARGET_DERIVED_DATA_PATH:", app_block)
         self.assertEqual(1, app_block.count("bash scripts/ci/run-app-target-tests.sh"))
         self.assertNotIn("continue-on-error", app_block)
         self.assertNotIn("until [ \"$attempt\" -gt \"$max\" ]; do", app_block)
         self.assertNotIn("attempt=1", app_block)
+
+    def test_derived_data_path_and_simctl_destination_resolution(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            args = tmp / "args.txt"
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+
+            fake_xcrun = fake_bin / "xcrun"
+            fake_xcrun.write_text(
+                "#!/usr/bin/env bash\n"
+                "cat <<'EOF'\n"
+                "{\n"
+                '  "devices": {\n'
+                '    "com.apple.CoreSimulator.SimRuntime.iOS-26-0": [\n'
+                '      {"name": "iPhone 16", "udid": "UDID-26-16", "isAvailable": true}\n'
+                "    ],\n"
+                '    "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [\n'
+                '      {"name": "R3-VS-iPhone-16e", "udid": "UDID-27-16E", "isAvailable": true},\n'
+                '      {"name": "iPhone 17", "udid": "UDID-27-17", "isAvailable": true}\n'
+                "    ]\n"
+                "  }\n"
+                "}\n"
+                "EOF\n",
+                encoding="utf-8",
+            )
+            fake_xcrun.chmod(0o755)
+
+            fake_xcodebuild = fake_bin / "xcodebuild"
+            fake_xcodebuild.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' \"$@\" > \"${APP_TARGET_ARGS_FILE}\"\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_xcodebuild.chmod(0o755)
+
+            derived = tmp / "DerivedData"
+            log_file = tmp / "app-target.log"
+            env = os.environ.copy()
+            env.pop("APP_TARGET_RUNNER", None)
+            env.pop("APP_TARGET_DESTINATION", None)
+            env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+            env["APP_TARGET_ARGS_FILE"] = str(args)
+            env["APP_TARGET_DERIVED_DATA_PATH"] = str(derived)
+            env["APP_TARGET_LOG_PATH"] = str(log_file)
+
+            res = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=10,
+            )
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            recorded = args.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(
+                [
+                    "test",
+                    "-project",
+                    "VitalStride.xcodeproj",
+                    "-scheme",
+                    "VitalStride",
+                    "-destination",
+                    "platform=iOS Simulator,id=UDID-27-17",
+                    "-derivedDataPath",
+                    str(derived),
+                    "-skipPackagePluginValidation",
+                    "-skip-testing:VitalStrideTests/OverviewHealthSnapshotTests/loadAllMetrics",
+                ],
+                recorded,
+            )
+
+    def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("macos-26", text)
+        self.assertNotIn("sudo xcode-select", text)
+        self.assertNotIn("/Applications/Xcode_26", text)
+        self.assertEqual(3, text.count("runs-on: [self-hosted, vitalstride-mac]"))
+        self.assertEqual(
+            3,
+            text.count(
+                "if: ${{ github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository }}"
+            ),
+        )
+        for check_name in ("    name: SPM ${{ matrix.package }}\n", "    name: App target\n", "    name: Lint & policy\n"):
+            self.assertEqual(2, text.count(check_name))
+        self.assertEqual(
+            3,
+            text.count(
+                "if: ${{ github.event.pull_request != null && github.event.pull_request.head.repo.full_name != github.repository }}"
+            ),
+        )
+        self.assertEqual(3, text.count("runs-on: ubuntu-latest"))
+        for tool in ("xcodegen", "gitleaks", "swiftlint"):
+            self.assertIn(f"command -v {tool} >/dev/null 2>&1 || brew install {tool}", text)
 
 
 if __name__ == "__main__":

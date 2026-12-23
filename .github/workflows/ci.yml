@@ -22,45 +22,79 @@ jobs:
   # ---- Job A (REQUIRED): 6 SPM packages — swift build + test, seconds, no sim ----
   spm:
     name: SPM ${{ matrix.package }}
-    runs-on: macos-26
+    if: ${{ github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, vitalstride-mac]
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
         package: [VitalModels, HealthKitService, AIService, VitalUI, TelemetryKit, DesignKit]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.5.app
+      - name: Verify Xcode
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          echo "Using: $(xcode-select -p)"
+          xcodebuild -version
+          swift --version
       - name: swift build
         working-directory: Packages/${{ matrix.package }}
-        run: swift build
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          swift build --scratch-path "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}"
       - name: swift test
         working-directory: Packages/${{ matrix.package }}
-        run: swift test
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          swift test --scratch-path "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}"
+      - name: Clean SPM scratch directory
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}"
 
-  # ---- Job B (REQUIRED): app target — xcodegen + xcodebuild test on iPhone 17 ----
+  # ---- Job B (REQUIRED): app target — xcodegen + xcodebuild test on iOS Simulator ----
   # This is the sole enforcement point for the app-target full xcodebuild test.
   # pre-push deliberately no longer runs it, so merge protection lives here.
-  # Runs on macos-26 (Xcode 26.5) to match the local toolchain and preserves the
-  # current quarantine boundary while keeping the gate fail-closed.
+  # Runs on self-hosted `vitalstride-mac` (Mac Mini) while preserving the
+  # current quarantine boundary and keeping the gate fail-closed.
   app:
     name: App target
-    runs-on: macos-26
+    if: ${{ github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, vitalstride-mac]
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-      - name: Select Xcode
-        run: sudo xcode-select -s /Applications/Xcode_26.5.app
-      - name: Install XcodeGen
-        run: brew install xcodegen
+      - name: Verify Xcode
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          echo "Using: $(xcode-select -p)"
+          xcodebuild -version
+      - name: Ensure XcodeGen
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: Generate project
-        run: xcodegen generate
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          xcodegen generate
       - name: App target runner
-        run: bash scripts/ci/run-app-target-tests.sh
+        env:
+          APP_TARGET_DERIVED_DATA_PATH: ${{ runner.temp }}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}
+          APP_TARGET_LOG_PATH: ${{ runner.temp }}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          bash scripts/ci/run-app-target-tests.sh
+      - name: Clean DerivedData
+        if: always()
+        run: |
+          rm -rf "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" \
+                 "${RUNNER_TEMP}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
 
   # ---- Job C (REQUIRED): lint + policy gates (mirrors pre-push, server-side) ----
   policy:
     name: Lint & policy
-    runs-on: macos-26
+    if: ${{ github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, vitalstride-mac]
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -68,12 +102,18 @@ jobs:
       # Secret scan (required): block hardcoded API keys / tokens / passwords.
       # Real risk surface — Keychain + Zhipu API key handling. Test-fixture
       # fake keys are allowlisted in .gitleaks.toml (verified: no false red).
-      - name: Install gitleaks
-        run: brew install gitleaks
+      - name: Ensure gitleaks
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          command -v gitleaks >/dev/null 2>&1 || brew install gitleaks
       - name: gitleaks detect (required, full history)
-        run: gitleaks detect --no-banner --config .gitleaks.toml --redact
-      - name: Install SwiftLint
-        run: brew install swiftlint
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          gitleaks detect --no-banner --config .gitleaks.toml --redact
+      - name: Ensure SwiftLint
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          command -v swiftlint >/dev/null 2>&1 || brew install swiftlint
       # SwiftLint --strict is a REQUIRED blocking gate. The ~602 pre-existing
       # no_hardcoded_chinese violations (app-target i18n debt, tracked MY-1065)
       # are grandfathered via .swiftlint-baseline.json, so CI blocks only NEW
@@ -81,7 +121,9 @@ jobs:
       # paid: `swiftlint lint --write-baseline .swiftlint-baseline.json`.
       # Scopes come from .swiftlint.yml `included:` (app targets + Packages).
       - name: SwiftLint --strict (required, blocks on new violations)
-        run: swiftlint lint --strict --baseline .swiftlint-baseline.json
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          swiftlint lint --strict --baseline .swiftlint-baseline.json
       # HealthKit values must never reach logs (privacy compliance)
       - name: No HealthKit values in logs
         run: |
@@ -97,11 +139,20 @@ jobs:
       # RepoInfra owns policy/tooling and validates exhaustive layer coverage,
       # shell/Python syntax, and its tests without invoking app xcodebuild.
       - name: RepoInfra fast validation
-        run: bash scripts/test-repoinfra.sh
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          bash scripts/test-repoinfra.sh
       - name: Prototype layer build
-        run: swift build --package-path Prototype
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          swift build --package-path Prototype --scratch-path "${RUNNER_TEMP}/spm-Prototype-${{ github.run_id }}-${{ github.run_attempt }}"
+      - name: Clean Prototype scratch directory
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/spm-Prototype-${{ github.run_id }}-${{ github.run_attempt }}"
       - name: Exercise catalog muscle validation
-        run: python3 scripts/validate_exercise_muscles.py
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          python3 scripts/validate_exercise_muscles.py
       # Regression coverage for the shared review prompt (scripts/ci/review-prompt.md,
       # consumed by both the claude and codex review gates). Locks: the
       # imperative-vs-declarative distinction (so legitimate report fields like
@@ -110,23 +161,74 @@ jobs:
       # TEMP-PRELAUNCH controlled exception and its boundary, and that backtick
       # content survives rendering intact.
       - name: review prompt contract regression
-        run: bash scripts/ci/review-prompt.contract.test.sh
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          bash scripts/ci/review-prompt.contract.test.sh
       - name: review prompt transport contract
-        run: python3 scripts/ci/tests/test_review_prompt.py
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          python3 scripts/ci/tests/test_review_prompt.py
       # review CLI 必须有有界、非交互 stdin。codex 即使已拿到 prompt 位置
       # 参数仍会读 stdin;CI step 没有 EOF → 无限阻塞 → job timeout 后报
       # `cancelled`,日志上长得跟「正在认真审一个大 diff」一模一样。
       # PR #391 因此连挂两次、白等 40 分钟才定位。
       - name: review CLI stdin contract regression
-        run: bash scripts/ci/review-cli-stdin.contract.test.sh
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          bash scripts/ci/review-cli-stdin.contract.test.sh
       # Large diffs containing multi-byte text must be truncated on a valid
       # UTF-8 boundary so the required gate can render its prompt.
       - name: review UTF-8 truncation contract regression
-        run: bash scripts/ci/review-utf8-truncation.contract.test.sh
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          bash scripts/ci/review-utf8-truncation.contract.test.sh
       # spec 019 FR-017 / SC-007 ship-gate。Stage 6e 已把 RoutingSignalEntry 的
       # raw 调试字段与全部写入点清零,受控临时例外窗口就此关闭 —— 这道 enforce
       # 门是清零之后唯一的防回归护栏:任何 PR 重新引入 `TEMP-PRELAUNCH` 直接红。
       # 注意 testflight.yml 仍用 `audit`,那是两种「发布前」语义,不要一起改:
       # 见 scripts/ci/scan-temp-prelaunch.sh 头部注释与 docs/ci-gates.md。
       - name: TEMP-PRELAUNCH ship-gate (enforce)
-        run: bash scripts/ci/scan-temp-prelaunch.sh enforce
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          bash scripts/ci/scan-temp-prelaunch.sh enforce
+
+  # ---- Fail-closed fork mirrors on ubuntu-latest ----
+  # GitHub rulesets treat a `skipped` check run as neutral/passing when a job's
+  # `if:` evaluates to false without `needs:`. Mirror every required CI check
+  # name on `ubuntu-latest` for fork PRs (`head.repo.full_name != repository`)
+  # and exit 1 explicitly so fork PRs cannot satisfy `SPM <pkg>`, `App target`,
+  # or `Lint & policy` via skipped self-hosted jobs while untrusted fork code
+  # still never touches `vitalstride-mac`.
+  spm-fork:
+    name: SPM ${{ matrix.package }}
+    if: ${{ github.event.pull_request != null && github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [VitalModels, HealthKitService, AIService, VitalUI, TelemetryKit, DesignKit]
+    steps:
+      - name: Reject unverified fork PR
+        run: |
+          echo "::error::Fork pull requests cannot run required SPM checks on the self-hosted macOS runner; reopen from an in-repository branch."
+          exit 1
+
+  app-fork:
+    name: App target
+    if: ${{ github.event.pull_request != null && github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject unverified fork PR
+        run: |
+          echo "::error::Fork pull requests cannot run required App target checks on the self-hosted macOS runner; reopen from an in-repository branch."
+          exit 1
+
+  policy-fork:
+    name: Lint & policy
+    if: ${{ github.event.pull_request != null && github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject unverified fork PR
+        run: |
+          echo "::error::Fork pull requests cannot run required Lint & policy checks on the self-hosted macOS runner; reopen from an in-repository branch."
+          exit 1
