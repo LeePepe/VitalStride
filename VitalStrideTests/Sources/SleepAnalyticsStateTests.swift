@@ -2674,12 +2674,16 @@ struct SleepAnalyticsStateTests {
             #expect(liveState.reloadTrigger == 0)
 
             // Trigger Retry via the pure value-type `reloadTrigger` counter (`requestRetry()`) while delete still fails ->
-            // `.task(id: state.reloadTrigger)` executes pending-purge retry (`deleteAttempts` increments to 2) and stays `.error`:
+            // `.task(id: state.reloadTrigger)` executes pending-purge retry (`afterFailedRetryAttempts > beforeFailedRetryAttempts`)
+            // and stays fail-closed `.error`:
+            let beforeFailedRetryAttempts = await deallocPersistence.deleteAttempts
             liveState.requestRetry()
             #expect(liveState.reloadTrigger == 1)
-            for _ in 0..<80 where await deallocPersistence.deleteAttempts < 2 {
+            for _ in 0..<80 where await deallocPersistence.deleteAttempts <= beforeFailedRetryAttempts {
                 try? await Task.sleep(for: .milliseconds(15))
             }
+            let afterFailedRetryAttempts = await deallocPersistence.deleteAttempts
+            try #require(afterFailedRetryAttempts > beforeFailedRetryAttempts)
             for _ in 0..<80 where liveState.isRefreshing || liveState.loadState == .loading {
                 try? await Task.sleep(for: .milliseconds(15))
             }
@@ -2693,6 +2697,8 @@ struct SleepAnalyticsStateTests {
             for _ in 0..<80 where liveState.loadState != .populated {
                 try? await Task.sleep(for: .milliseconds(15))
             }
+            let afterRecoveryAttempts = await deallocPersistence.deleteAttempts
+            try #require(afterRecoveryAttempts > afterFailedRetryAttempts)
             #expect(liveState.loadState == .populated)
             #expect(liveState.hasIncompletePurge == false)
 

@@ -220,7 +220,7 @@ struct SleepDetailView: View {
             )
         }
         .task(id: windowLoadTrigger) {
-            guard autoLoadOnAppear else { return }
+            guard autoLoadOnAppear || windowLoadTrigger > 0 else { return }
             let shouldForceRefresh = forceNextWindowLoad
             forceNextWindowLoad = false
             await state.load(
@@ -371,20 +371,8 @@ struct SleepDetailView: View {
     private func triggerRefresh() {
         let targetWindow = state.failedWindow ?? state.selectedWindow
         requestedWindow = targetWindow
-        if autoLoadOnAppear {
-            forceNextWindowLoad = true
-            windowLoadTrigger &+= 1
-        } else {
-            Task { @MainActor in
-                await state.load(
-                    cache: cache,
-                    service: healthKitService,
-                    coordinator: revocationCoordinator,
-                    window: targetWindow,
-                    forceRefresh: true
-                )
-            }
-        }
+        forceNextWindowLoad = true
+        windowLoadTrigger &+= 1
     }
 
     private func windowFailureBanner(failedWindow: SleepAnalyticsWindow) -> some View {
