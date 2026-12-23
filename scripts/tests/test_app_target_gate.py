@@ -397,9 +397,26 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertEqual(37, res_locked_fail.returncode)
             self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
 
-            # (c) ci-heavy-lock absent + APP_TARGET_REQUIRE_HEAVY_LOCK=1 fails closed
-            fake_lock.unlink()
+            # (c) APP_TARGET_REQUIRE_HEAVY_LOCK=1 rejects APP_TARGET_RUNNER override even when ci-heavy-lock exists
             xcodebuild_count.unlink()
+            conflict_env = dict(base_env)
+            conflict_env["APP_TARGET_REQUIRE_HEAVY_LOCK"] = "1"
+            conflict_env["APP_TARGET_RUNNER"] = "/usr/bin/true"
+            conflict_env["APP_TARGET_LOG_PATH"] = str(tmp / "conflict-runner-lock.log")
+            res_conflict = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=conflict_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_conflict.returncode)
+            self.assertIn("APP_TARGET_RUNNER cannot be set when APP_TARGET_REQUIRE_HEAVY_LOCK=1", res_conflict.stderr)
+            self.assertFalse(xcodebuild_count.exists())
+
+            # (d) ci-heavy-lock absent + APP_TARGET_REQUIRE_HEAVY_LOCK=1 fails closed
+            fake_lock.unlink()
             req_env = dict(base_env)
             req_env["APP_TARGET_REQUIRE_HEAVY_LOCK"] = "1"
             req_env["APP_TARGET_LOG_PATH"] = str(tmp / "missing-required-lock.log")
@@ -415,7 +432,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK=1", res_missing_req.stderr)
             self.assertFalse(xcodebuild_count.exists())
 
-            # (d) ci-heavy-lock absent + portable invocation -> clean fallback to direct xcodebuild
+            # (e) ci-heavy-lock absent + portable invocation -> clean fallback to direct xcodebuild
             base_env["APP_TARGET_LOG_PATH"] = str(tmp / "without-lock.log")
             res_direct = subprocess.run(
                 ["bash", str(SCRIPT)],
