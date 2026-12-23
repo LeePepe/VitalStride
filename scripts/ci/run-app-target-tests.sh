@@ -88,11 +88,17 @@ cmd+=(
 
 if [ -n "${APP_TARGET_RUNNER:-}" ]; then
   run_cmd=("$APP_TARGET_RUNNER" "${cmd[@]}")
+  lock_status="custom runner (${APP_TARGET_RUNNER})"
+elif command -v ci-heavy-lock >/dev/null 2>&1; then
+  run_cmd=(ci-heavy-lock --pool sim --slots 1 -- "${cmd[@]}")
+  lock_status="enabled (ci-heavy-lock --pool sim --slots 1)"
 else
   run_cmd=("${cmd[@]}")
+  lock_status="unavailable (direct execution)"
 fi
 
 echo "🚦 Starting App target tests"
+echo "Lock: ${lock_status}"
 echo "Running: ${cmd[*]}"
 : > "$LOG_PATH"
 
