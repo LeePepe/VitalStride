@@ -209,7 +209,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             app_block,
         )
         self.assertNotIn("sudo xcode-select", app_block)
-        self.assertIn("APP_TARGET_DERIVED_DATA_PATH:", app_block)
+        self.assertIn("APP_TARGET_DERIVED_DATA_PATH=", app_block)
         self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK: \"1\"", app_block)
         self.assertIn('export CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}"', app_block)
         self.assertNotIn('CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}:${APP_TARGET_LOG_PATH}"', app_block)

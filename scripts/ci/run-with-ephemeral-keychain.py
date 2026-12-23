@@ -11,8 +11,6 @@ import sys
 import time
 import uuid
 
-TOKEN_ENV_KEY = "CI_INFLIGHT_TOKEN"
-
 
 def _pgid_alive(pgid: int, leader: subprocess.Popen[bytes] | None = None) -> bool:
     if leader is not None:
@@ -29,46 +27,32 @@ def _pgid_alive(pgid: int, leader: subprocess.Popen[bytes] | None = None) -> boo
 
 
 def _group_matches_token(pgid: int, token: str) -> bool | None:
-    """Return True if any live member of pgid carries CI_INFLIGHT_TOKEN=<token>, False if pgid is dead, None if live without token."""
+    """Return True if a live member of pgid carries --inflight-token=<token> in argv, False if pgid is dead, None if live without token."""
     if pgid <= 0 or not _pgid_alive(pgid):
         return False
     if not token:
         return None
-    pids_res = subprocess.run(
-        ["ps", "-g", str(pgid), "-o", "pid="],
+    res = subprocess.run(
+        ["ps", "-ww", "-g", str(pgid), "-o", "command="],
         capture_output=True,
         text=True,
         check=False,
     )
-    if pids_res.returncode != 0:
+    if res.returncode != 0:
         return False if not _pgid_alive(pgid) else None
-    pids = [p.strip() for p in pids_res.stdout.split() if p.strip().isdigit()]
-    if not pids:
-        return False if not _pgid_alive(pgid) else None
-    needle = f"{TOKEN_ENV_KEY}={token}"
-    for pid in pids:
-        env_res = subprocess.run(
-            ["ps", "-Eww", "-p", pid],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        if env_res.returncode == 0 and needle in env_res.stdout:
-            return True
+    needle = f"--inflight-token={token}"
+    if needle in res.stdout:
+        return True
     return False if not _pgid_alive(pgid) else None
 
 
-def _terminate_verified_pgid(
+def _terminate_own_pgid(
     pgid: int,
-    token: str,
     leader: subprocess.Popen[bytes] | None = None,
     grace_sec: float = 2.0,
 ) -> bool:
-    match = _group_matches_token(pgid, token)
-    if match is False:
+    if not _pgid_alive(pgid, leader):
         return True
-    if match is None:
-        return False
     try:
         os.killpg(pgid, signal.SIGTERM)
     except OSError:
@@ -88,15 +72,10 @@ def _terminate_verified_pgid(
         if kill_deadline is not None and now >= kill_deadline:
             return False
         if now >= next_kill:
-            if _group_matches_token(pgid, token) is True:
-                try:
-                    os.killpg(pgid, signal.SIGKILL)
-                except OSError:
-                    pass
-            elif not _pgid_alive(pgid, leader):
-                return True
-            else:
-                return False
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except OSError:
+                pass
             next_kill = now + 0.25
         if now >= next_log:
             print(
@@ -106,6 +85,22 @@ def _terminate_verified_pgid(
             next_log = now + 5.0
         time.sleep(0.05)
     return True
+
+
+def _terminate_verified_pgid(
+    pgid: int,
+    token: str,
+    leader: subprocess.Popen[bytes] | None = None,
+    grace_sec: float = 2.0,
+) -> bool:
+    if leader is not None:
+        return _terminate_own_pgid(pgid, leader, grace_sec=grace_sec)
+    match = _group_matches_token(pgid, token)
+    if match is False:
+        return True
+    if match is None:
+        return False
+    return _terminate_own_pgid(pgid, None, grace_sec=grace_sec)
 
 
 def _write_state_atomic(state_path: str, payload: dict[str, object]) -> None:
@@ -222,18 +217,58 @@ def _recover_prior_state_if_present(state_path: str) -> bool:
     return True
 
 
+def _other_pgid_members_alive(pgid: int, self_pids: set[int]) -> bool:
+    res = subprocess.run(
+        ["ps", "-g", str(pgid), "-o", "pid="],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return False
+    for tok in res.stdout.split():
+        if tok.isdigit() and int(tok) not in self_pids:
+            return True
+    return False
+
+
 def _run_child_worker() -> int:
-    kc_path = sys.argv[2]
-    kc_pass = sys.argv[3]
-    orig_json = sys.argv[4]
-    cmd = sys.argv[5:]
+    # argv: script --child-worker --inflight-token=<tok> <parent_pid> <kc_path> <kc_pass> <orig_json> <cmd...>
+    parent_pid = int(sys.argv[3])
+    kc_path = sys.argv[4]
+    kc_pass = sys.argv[5]
+    orig_json = sys.argv[6]
+    cmd = sys.argv[7:]
     orig_list = [str(x) for x in json.loads(orig_json)]
-    subprocess.run(["security", "create-keychain", "-p", kc_pass, kc_path], check=True)
-    subprocess.run(["security", "set-keychain-settings", kc_path], check=True)
-    subprocess.run(["security", "unlock-keychain", "-p", kc_pass, kc_path], check=True)
-    subprocess.run(["security", "list-keychains", "-d", "user", "-s", kc_path, *orig_list], check=True)
-    subprocess.run(["security", "default-keychain", "-d", "user", "-s", kc_path], check=True)
-    os.execvp(cmd[0], cmd)
+
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, signal.SIG_IGN)
+
+    def _restore_dfl() -> None:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_DFL)
+
+    for setup_cmd in (
+        ["security", "create-keychain", "-p", kc_pass, kc_path],
+        ["security", "set-keychain-settings", kc_path],
+        ["security", "unlock-keychain", "-p", kc_pass, kc_path],
+        ["security", "list-keychains", "-d", "user", "-s", kc_path, *orig_list],
+        ["security", "default-keychain", "-d", "user", "-s", kc_path],
+    ):
+        r = subprocess.run(setup_cmd, preexec_fn=_restore_dfl, check=False)
+        if r.returncode != 0:
+            return r.returncode
+
+    child = subprocess.Popen(cmd, preexec_fn=_restore_dfl)
+    rc = child.wait()
+    pgid = os.getpgrp()
+    # If the parent wrapper died (orphaned), keep this token-bearing leader alive as long as
+    # any descendant in pgid remains alive so recovery can always verify the group's token.
+    if os.getppid() != parent_pid:
+        self_pids = {os.getpid(), pgid}
+        while _other_pgid_members_alive(pgid, self_pids):
+            time.sleep(0.1)
+    return rc
 
 
 def main() -> int:
@@ -311,9 +346,6 @@ def main() -> int:
             os.setsid()
             signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGCONT])
 
-        child_env = os.environ.copy()
-        child_env[TOKEN_ENV_KEY] = token
-
         gated_cmd = [
             sys.executable,
             "-c",
@@ -321,10 +353,13 @@ def main() -> int:
                 "import os, signal, sys; "
                 "signal.sigwait([signal.SIGCONT]); "
                 "signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGCONT]); "
-                "os.execv(sys.executable, [sys.executable, *sys.argv[1:]])"
+                "os.execv(sys.executable, [sys.executable, *sys.argv[2:]])"
             ),
+            f"--inflight-token={token}",
             os.path.abspath(__file__),
             "--child-worker",
+            f"--inflight-token={token}",
+            str(os.getpid()),
             kc_path,
             kc_pass,
             json.dumps(orig_list),
@@ -332,7 +367,7 @@ def main() -> int:
         ]
 
         try:
-            proc = subprocess.Popen(gated_cmd, env=child_env, preexec_fn=_spawn_gated, close_fds=True)
+            proc = subprocess.Popen(gated_cmd, preexec_fn=_spawn_gated, close_fds=True)
             pgid = proc.pid
             _write_state_atomic(
                 state_path,

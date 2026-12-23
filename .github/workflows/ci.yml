@@ -110,8 +110,6 @@ jobs:
           xcodegen generate
       - name: App target runner
         env:
-          APP_TARGET_DERIVED_DATA_PATH: ${{ env.HOME }}/.cache/vitalstride-ci-scratch/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}
-          APP_TARGET_LOG_PATH: ${{ env.HOME }}/.cache/vitalstride-ci-scratch/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log
           APP_TARGET_REQUIRE_HEAVY_LOCK: "1"
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
