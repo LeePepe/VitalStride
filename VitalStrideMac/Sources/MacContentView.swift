@@ -327,6 +327,7 @@ struct MacContentView: View {
         }
         .environment(navigation)
         .environment(bodyCompositionState)
+        .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
         .onAppear {
             guard bodyCompWillPurgeToken == nil, bodyCompDidPurgeToken == nil, let revocationCoordinator else { return }
             bodyCompWillPurgeToken = revocationCoordinator.registerWillPurgeHandler { newEpoch in

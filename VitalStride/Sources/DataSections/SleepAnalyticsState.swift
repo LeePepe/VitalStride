@@ -1,7 +1,9 @@
 import Foundation
+import DesignKit
 import HealthKitService
 import Observation
 import OSLog
+import SwiftUI
 
 enum SleepAnalyticsWindow: Int, CaseIterable, Identifiable, Hashable, Sendable {
     case sevenDays = 7
@@ -20,6 +22,108 @@ enum SleepAnalyticsWindow: Int, CaseIterable, Identifiable, Hashable, Sendable {
         case .ninetyDays:
             String(localized: "sleep_window_90d", defaultValue: "90D", comment: "90-day sleep window")
         }
+    }
+
+    var trendSectionTitle: String {
+        switch self {
+        case .sevenDays:
+            String(localized: "sleep_trend_card_title_7d", defaultValue: "7D Sleep Trend & Debt", comment: "7-day sleep trend and debt card title")
+        case .thirtyDays:
+            String(localized: "sleep_trend_card_title_30d", defaultValue: "30D Sleep Trend & Debt", comment: "30-day sleep trend and debt card title")
+        case .ninetyDays:
+            String(localized: "sleep_trend_card_title_90d", defaultValue: "90D Sleep Trend & Debt", comment: "90-day sleep trend and debt card title")
+        }
+    }
+}
+
+enum SleepDetailSheet: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case stages
+    case trendAndDebt
+    case physiology
+    case consistency
+
+    var id: String { rawValue }
+}
+
+struct SleepHeartRatePoint: Identifiable, Equatable, Sendable {
+    let date: Date
+    let bpm: Double
+
+    var id: Date { date }
+}
+
+/// Dedicated 4-stage tonal scale engineered for high contrast and monotonic depth ordering
+/// on both Warm Basalt light (`#FFFFFF`) and dark (`#181C1C`) card surfaces.
+enum SleepStagePalette {
+    static func hex(for stage: SleepStageKind, isDark: Bool) -> String {
+        switch (stage, isDark) {
+        case (.deep, false): "#1B4F72"
+        case (.deep, true): "#4A89DC"
+        case (.core, false): "#0E7C82"
+        case (.core, true): "#2FA4AA"
+        case (.rem, false): "#38A3B8"
+        case (.rem, true): "#87CED2"
+        case (.awake, false): "#D97706"
+        case (.awake, true): "#F5B82E"
+        }
+    }
+
+    static func color(for stage: SleepStageKind, isDark: Bool) -> Color {
+        Color(hex: hex(for: stage, isDark: isDark))
+    }
+
+    static func trendHighlightGradient(isDark: Bool) -> LinearGradient {
+        let top = color(for: .rem, isDark: isDark)
+        let bottom = color(for: .core, isDark: isDark)
+        return LinearGradient(colors: [top, bottom], startPoint: .top, endPoint: .bottom)
+    }
+
+    static func trendMetBarColor(isDark: Bool) -> Color {
+        color(for: .core, isDark: isDark).opacity(0.32)
+    }
+}
+
+/// Pure 24-hour clock dial angle math for mapping bedtime and wake wall-clock minutes
+/// (`00:00` at top `-90°`, `06:00` at right `0°`, `12:00` at bottom `90°`, `18:00` at left `180°`).
+enum SleepClockDialMath {
+    static func normalizedMinutes(_ minutesFromMidnight: Double) -> Double {
+        let wrapped = minutesFromMidnight.truncatingRemainder(dividingBy: 1_440.0)
+        return wrapped < 0 ? wrapped + 1_440.0 : wrapped
+    }
+
+    static func angleDegrees(minutesFromMidnight: Double) -> Double {
+        let norm = normalizedMinutes(minutesFromMidnight)
+        return -90.0 + (norm / 1_440.0) * 360.0
+    }
+
+    static func sleepArcAngles(
+        bedtimeMinutesFromMidnight: Double,
+        wakeMinutesFromMidnight: Double
+    ) -> (startDegrees: Double, endDegrees: Double, sweepDegrees: Double, trimFraction: Double) {
+        let startNorm = normalizedMinutes(bedtimeMinutesFromMidnight)
+        let endNorm = normalizedMinutes(wakeMinutesFromMidnight)
+        var deltaMinutes = endNorm - startNorm
+        if deltaMinutes <= 0 {
+            deltaMinutes += 1_440.0
+        }
+        let clampedMinutes = min(1_440.0, max(0.0, deltaMinutes))
+        let startDeg = -90.0 + (startNorm / 1_440.0) * 360.0
+        let sweepDeg = (clampedMinutes / 1_440.0) * 360.0
+        let endDeg = startDeg + sweepDeg
+        return (
+            startDegrees: startDeg,
+            endDegrees: endDeg,
+            sweepDegrees: sweepDeg,
+            trimFraction: min(1.0, max(0.0, clampedMinutes / 1_440.0))
+        )
+    }
+
+    static func pointOnCircle(center: CGPoint, radius: CGFloat, angleDegrees: Double) -> CGPoint {
+        let radians = angleDegrees * .pi / 180.0
+        return CGPoint(
+            x: center.x + radius * CGFloat(Foundation.cos(radians)),
+            y: center.y + radius * CGFloat(Foundation.sin(radians))
+        )
     }
 }
 
@@ -49,6 +153,8 @@ final class SleepAnalyticsState {
     private(set) var failedWindow: SleepAnalyticsWindow?
     var selectedWindow: SleepAnalyticsWindow
     var selectedNightDate: Date?
+    var activeSheet: SleepDetailSheet?
+    private(set) var overnightHeartRateByNight: [Date: [SleepHeartRatePoint]] = [:]
     var onSilentRevocationPurged: (@MainActor () async -> Void)?
 
     private let calculator = SleepAnalyticsCalculator()
@@ -82,6 +188,11 @@ final class SleepAnalyticsState {
             return matched
         }
         return analytics.observedNights.last
+    }
+
+    var selectedNightHeartRateCurve: [SleepHeartRatePoint] {
+        guard let night = selectedNight else { return [] }
+        return overnightHeartRateByNight[night.nightDate] ?? []
     }
 
     var canStepToPreviousNight: Bool {
@@ -130,6 +241,8 @@ final class SleepAnalyticsState {
         loadedWindow = nil
         failedWindow = nil
         selectedNightDate = nil
+        activeSheet = nil
+        overnightHeartRateByNight = [:]
         if persistencePurgeSucceeded {
             hasUnpurgedSleepData = false
             lastObservedSleepDayInSession = nil
@@ -153,6 +266,8 @@ final class SleepAnalyticsState {
         loadedWindow = nil
         failedWindow = nil
         selectedNightDate = nil
+        activeSheet = nil
+        overnightHeartRateByNight = [:]
         loadState = .empty
     }
 
@@ -198,11 +313,17 @@ final class SleepAnalyticsState {
         }
         let effectiveRevalidating = revalidatingAuthorization || isForegroundRevalidationPending
         if effectiveRevalidating {
-            // Foreground/auth revalidation must never leave potentially revoked data on screen
-            // while live HealthKit authorization and fresh samples are being verified.
-            loadState = .loading
-            isRefreshing = false
             isRevalidatingInFlight = true
+            if hasPopulatedData {
+                // True Stale-While-Revalidate: keep currently populated analytics visible while
+                // background authorization & sample revalidation runs so foreground transitions
+                // never flash a blank loading screen. Any revocation, indeterminate status,
+                // `willPurge`, or revalidation error immediately purges state and closes sheets.
+                isRefreshing = true
+            } else {
+                loadState = .loading
+                isRefreshing = false
+            }
         } else if hasPopulatedData {
             isRefreshing = true
         } else {
@@ -237,21 +358,17 @@ final class SleepAnalyticsState {
                 return
             case .indeterminate(let error):
                 isRefreshing = false
+                isForegroundRevalidationPending = false
                 logger.error("auth_check_indeterminate window_days=\(activeWindow.days)")
-                if effectiveRevalidating {
-                    let retryWindow = pendingRevalidationWindow ?? activeWindow
-                    pendingRevalidationWindow = nil
-                    selectedWindow = retryWindow
-                    loadedWindow = nil
-                    selectedNightDate = nil
-                    failedWindow = retryWindow
-                    loadState = .error
-                } else if !hasPopulatedData {
-                    failedWindow = activeWindow
-                    loadState = .error
-                } else {
-                    failedWindow = activeWindow
-                }
+                let retryWindow = pendingRevalidationWindow ?? activeWindow
+                pendingRevalidationWindow = nil
+                selectedWindow = retryWindow
+                loadedWindow = nil
+                selectedNightDate = nil
+                activeSheet = nil
+                overnightHeartRateByNight = [:]
+                failedWindow = retryWindow
+                loadState = .error
                 _ = error
                 return
             }
@@ -358,6 +475,8 @@ final class SleepAnalyticsState {
             if !hasWindowOrDebtData {
                 loadedWindow = activeWindow
                 selectedNightDate = nil
+                activeSheet = nil
+                overnightHeartRateByNight = [:]
                 loadState = .empty
             } else {
                 // Record the actual sample startDate's local calendar day rather than the 18:00
@@ -388,6 +507,12 @@ final class SleepAnalyticsState {
                 else { return }
                 loadedWindow = activeWindow
                 hasUnpurgedSleepData = true
+                overnightHeartRateByNight = isOverviewMode
+                    ? [:]
+                    : Self.extractOvernightHeartRateCurves(
+                        nights: analytics.observedNights,
+                        heartRatePoints: heartRatePoints
+                    )
                 if let currentSelected = selectedNightDate,
                    analytics.observedNights.contains(where: { $0.nightDate == currentSelected }) {
                     selectedNightDate = currentSelected
@@ -438,6 +563,8 @@ final class SleepAnalyticsState {
                 selectedWindow = retryWindow
                 loadedWindow = nil
                 selectedNightDate = nil
+                activeSheet = nil
+                overnightHeartRateByNight = [:]
                 failedWindow = retryWindow
                 loadState = .error
             } else if hasPopulatedData, let loadedWindow, loadedWindow != activeWindow {
@@ -534,6 +661,49 @@ final class SleepAnalyticsState {
             return []
         }
     }
+
+    nonisolated static func extractOvernightHeartRateCurves(
+        nights: [SleepNightAnalytics],
+        heartRatePoints: [HealthDataPoint],
+        maxPointsPerNight: Int = 24
+    ) -> [Date: [SleepHeartRatePoint]] {
+        guard !nights.isEmpty, !heartRatePoints.isEmpty else { return [:] }
+        let validHR = heartRatePoints
+            .filter { $0.sampleType == .heartRate && $0.value > 0 && $0.value.isFinite }
+            .sorted { $0.startDate < $1.startDate }
+        guard !validHR.isEmpty else { return [:] }
+
+        var result: [Date: [SleepHeartRatePoint]] = [:]
+        for night in nights {
+            guard let onset = night.sleepOnset, let wake = night.finalWake, wake > onset else {
+                continue
+            }
+            let windowSamples = validHR
+                .filter { $0.startDate >= onset && $0.startDate <= wake }
+                .map { SleepHeartRatePoint(date: $0.startDate, bpm: $0.value) }
+            guard !windowSamples.isEmpty else { continue }
+            if windowSamples.count <= maxPointsPerNight {
+                result[night.nightDate] = windowSamples
+            } else {
+                let nadir = windowSamples.min(by: { $0.bpm < $1.bpm })
+                let strideStep = Double(windowSamples.count - 1) / Double(max(1, maxPointsPerNight - 1))
+                var sampled: [SleepHeartRatePoint] = []
+                for index in 0..<maxPointsPerNight {
+                    let sourceIndex = min(windowSamples.count - 1, Int((Double(index) * strideStep).rounded()))
+                    let candidate = windowSamples[sourceIndex]
+                    if sampled.last?.date != candidate.date {
+                        sampled.append(candidate)
+                    }
+                }
+                if let nadir, !sampled.contains(where: { $0.date == nadir.date }) {
+                    sampled.append(nadir)
+                    sampled.sort { $0.date < $1.date }
+                }
+                result[night.nightDate] = sampled
+            }
+        }
+        return result
+    }
 }
 
 // MARK: - Formatting Helpers
@@ -572,6 +742,58 @@ enum SleepAnalyticsFormatter {
             defaultValue: "-\(formatted)h",
             comment: "Negative sleep debt in hours"
         )
+    }
+
+    static func compactUnsignedDebt(_ debtSeconds: TimeInterval) -> String {
+        let clamped = max(0, Int(debtSeconds.rounded()))
+        if clamped < 60 {
+            return String(localized: "sleep_debt_zero_short", defaultValue: "0m", comment: "Zero sleep debt compact")
+        }
+        return duration(TimeInterval(clamped))
+    }
+
+    static func signedTrendDelta(
+        current: TimeInterval,
+        average: TimeInterval,
+        observedCount: Int
+    ) -> String? {
+        guard observedCount >= 2, average > 0 else { return nil }
+        let deltaMinutes = Int(((current - average) / 60.0).rounded())
+        if deltaMinutes == 0 {
+            return "→ 0m"
+        }
+        let absSeconds = TimeInterval(abs(deltaMinutes) * 60)
+        let formattedMagnitude = abs(deltaMinutes) < 60 ? "\(abs(deltaMinutes))m" : duration(absSeconds)
+        return deltaMinutes > 0 ? "↗ +\(formattedMagnitude)" : "↘ -\(formattedMagnitude)"
+    }
+
+    static func sleepWindowText(_ night: SleepNightAnalytics, spaced: Bool = false, calendar: Calendar = .current) -> String? {
+        guard let onset = night.sleepOnset, let wake = night.finalWake else { return nil }
+        let separator = spaced ? " – " : "–"
+        return "\(timeOfDay(onset, calendar: calendar))\(separator)\(timeOfDay(wake, calendar: calendar))"
+    }
+
+    static func targetHoursShort(_ targetSeconds: TimeInterval) -> String {
+        let hours = max(0, targetSeconds / 3_600.0)
+        if abs(hours.rounded() - hours) < 0.05 {
+            return "\(Int(hours.rounded()))h"
+        }
+        return String(format: "%.1fh", hours)
+    }
+
+    static func regularityStatusLabel(stdDevMinutes: Double?, socialJetlagMinutes: Double?) -> String {
+        guard stdDevMinutes != nil || socialJetlagMinutes != nil else {
+            return String(localized: "sleep_regularity_building", defaultValue: "Building baseline", comment: "Regularity status while baseline is building")
+        }
+        let std = stdDevMinutes ?? 0
+        let jetlag = socialJetlagMinutes ?? 0
+        if std <= 25 && jetlag <= 45 {
+            return String(localized: "sleep_regularity_steady", defaultValue: "Steady rhythm", comment: "Steady sleep rhythm status")
+        } else if std <= 45 && jetlag <= 75 {
+            return String(localized: "sleep_regularity_moderate", defaultValue: "Mild drift", comment: "Mild sleep drift status")
+        } else {
+            return String(localized: "sleep_regularity_irregular", defaultValue: "Irregular", comment: "Irregular sleep rhythm status")
+        }
     }
 
     static func axisHours(_ hours: Int) -> String {
@@ -735,19 +957,20 @@ extension SleepAnalyticsState {
                 value: 1, unit: "stage", sleepStage: .asleepCore, sourceName: "Apple Watch"
             ))
 
-            hrPoints.append(HealthDataPoint(
-                id: UUID(), sampleType: .heartRate, startDate: onset.addingTimeInterval(3_600),
-                endDate: onset.addingTimeInterval(3_600), value: 49, unit: "count/min",
-                sleepStage: nil, sourceName: "Apple Watch"
-            ))
-            hrPoints.append(HealthDataPoint(
-                id: UUID(), sampleType: .heartRate, startDate: onset.addingTimeInterval(10_800),
-                endDate: onset.addingTimeInterval(10_800), value: 54, unit: "count/min",
-                sleepStage: nil, sourceName: "Apple Watch"
-            ))
+            let hrCurveValues: [Double] = [58, 55, 52, 49, 51, 54, 55, 57]
+            let sleepSpan = max(3_600, finalWake.timeIntervalSince(onset))
+            for (sampleIdx, bpm) in hrCurveValues.enumerated() {
+                let fraction = Double(sampleIdx + 1) / Double(hrCurveValues.count + 1)
+                let sampleTime = onset.addingTimeInterval(sleepSpan * fraction)
+                hrPoints.append(HealthDataPoint(
+                    id: UUID(), sampleType: .heartRate, startDate: sampleTime,
+                    endDate: sampleTime, value: bpm, unit: "count/min",
+                    sleepStage: nil, sourceName: "Apple Watch"
+                ))
+            }
             hrvPoints.append(HealthDataPoint(
                 id: UUID(), sampleType: .heartRateVariabilitySDNN, startDate: onset.addingTimeInterval(7_200),
-                endDate: onset.addingTimeInterval(7_260), value: 64, unit: "ms",
+                endDate: onset.addingTimeInterval(7_260), value: 68, unit: "ms",
                 sleepStage: nil, sourceName: "Apple Watch"
             ))
         }
@@ -761,6 +984,10 @@ extension SleepAnalyticsState {
             calendar: calendar
         )
         state.selectedNightDate = analytics.observedNights.last?.nightDate
+        state.overnightHeartRateByNight = extractOvernightHeartRateCurves(
+            nights: analytics.observedNights,
+            heartRatePoints: hrPoints
+        )
         state.loadState = .populated(analytics)
         return state
     }

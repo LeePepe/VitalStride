@@ -383,6 +383,10 @@ struct Compact7DayTrendSummary: Equatable, Sendable {
     let maximumFormatted: String
 
     init(values: [Double]) {
+        self.init(values: values, valueFormatter: nil)
+    }
+
+    init(values: [Double], valueFormatter: ((Double) -> String)?) {
         let cleaned = values.filter { $0.isFinite && $0 >= 0 }
         let slice = cleaned.isEmpty ? [0] : Array(cleaned.prefix(7))
         let minVal = slice.min() ?? 0
@@ -399,9 +403,10 @@ struct Compact7DayTrendSummary: Equatable, Sendable {
         self.average = avgVal
         self.minimum = minVal
         self.maximum = maxVal
-        self.averageFormatted = FourLayerCopy.number(avgVal)
-        self.minimumFormatted = FourLayerCopy.number(minVal)
-        self.maximumFormatted = FourLayerCopy.number(maxVal)
+        let format = valueFormatter ?? { FourLayerCopy.number($0) }
+        self.averageFormatted = format(avgVal)
+        self.minimumFormatted = format(minVal)
+        self.maximumFormatted = format(maxVal)
     }
 }
 
@@ -414,10 +419,10 @@ struct PlatformHealthDetailActionButton: View {
     @State private var showFallback = false
     @State private var showTrend = false
 
-    init(title: String, trend: [Double]) {
+    init(title: String, trend: [Double], valueFormatter: ((Double) -> String)? = nil) {
         self.title = title
         self.trend = trend
-        self.summary = Compact7DayTrendSummary(values: trend)
+        self.summary = Compact7DayTrendSummary(values: trend, valueFormatter: valueFormatter)
     }
 
     var body: some View {

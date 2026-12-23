@@ -3,6 +3,7 @@ import Foundation
 import HealthKit
 import HealthKitService
 import SwiftData
+import SwiftUI
 import Testing
 import VitalModels
 @testable import VitalStride
@@ -873,6 +874,332 @@ struct SleepAnalyticsStateTests {
         #expect(a11y.contains(staleDate))
         #expect(a11y.contains(primaryText))
     }
+
+    @Test("SleepStagePalette enforces exact light and dark 4-stage tonal hexes")
+    func sleepStagePaletteExactHexes() {
+        #expect(SleepStagePalette.hex(for: .deep, isDark: false) == "#1B4F72")
+        #expect(SleepStagePalette.hex(for: .core, isDark: false) == "#0E7C82")
+        #expect(SleepStagePalette.hex(for: .rem, isDark: false) == "#38A3B8")
+        #expect(SleepStagePalette.hex(for: .awake, isDark: false) == "#D97706")
+
+        #expect(SleepStagePalette.hex(for: .deep, isDark: true) == "#4A89DC")
+        #expect(SleepStagePalette.hex(for: .core, isDark: true) == "#2FA4AA")
+        #expect(SleepStagePalette.hex(for: .rem, isDark: true) == "#87CED2")
+        #expect(SleepStagePalette.hex(for: .awake, isDark: true) == "#F5B82E")
+    }
+
+    @MainActor
+    @Test("L1 O3-A card and L2 Push detail enforce barless/ringless/boxless contracts and Dynamic Type reflow")
+    func sleepThreeTierLayoutAndAccessibilityContracts() throws {
+        let repoRoot = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+
+        let overviewSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("VitalStride/Sources/Overview/SleepOverviewCard.swift"),
+            encoding: .utf8
+        )
+        #expect(!overviewSource.contains("SleepGapPreservingMiniBars"))
+        #expect(!overviewSource.contains("RingGauge"))
+        #expect(!overviewSource.contains("Sparkline"))
+        #expect(!overviewSource.contains("CardInner"))
+        #expect(!overviewSource.contains("Divider()"))
+        #expect(overviewSource.contains("1.0 / max(1.0, displayScale)"))
+        #expect(overviewSource.contains("NavigationLink"))
+        #expect(overviewSource.contains("SleepDetailView()"))
+
+        let detailSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("VitalStride/Sources/DataSections/SleepDetailView.swift"),
+            encoding: .utf8
+        )
+        #expect(!detailSource.contains("DesignSegmentedBar"))
+        #expect(!detailSource.contains("CardInner"))
+        #expect(detailSource.contains(".glassEffect(.regular, in: Capsule())"))
+        #expect(detailSource.contains("accessibilityReduceTransparency"))
+        #expect(detailSource.contains(".presentationDragIndicator(.visible)"))
+        #expect(detailSource.contains(".presentationDetents([.large])"))
+
+        let macRootSource = try String(
+            contentsOf: repoRoot.appendingPathComponent("VitalStrideMac/Sources/MacContentView.swift"),
+            encoding: .utf8
+        )
+        #expect(macRootSource.contains(".designTheme(seed: .poolsidePlay, neutral: .warmBasalt)"))
+
+        for standardSize in [DynamicTypeSize.xSmall, .medium, .large, .xxxLarge] {
+            #expect(SleepOverviewCard.usesVerticalAccessibilityStack(for: standardSize) == false)
+            #expect(SleepDetailView.usesSingleColumnBottomCards(for: standardSize) == false)
+        }
+        for a11ySize in [DynamicTypeSize.accessibility1, .accessibility3, .accessibility5] {
+            #expect(SleepOverviewCard.usesVerticalAccessibilityStack(for: a11ySize) == true)
+            #expect(SleepDetailView.usesSingleColumnBottomCards(for: a11ySize) == true)
+        }
+    }
+
+    @MainActor
+    @Test("True SWR foreground revalidation keeps populated data on screen without flashing .loading")
+    func trueSWRForegroundRefreshDoesNotFlashLoading() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let initialPoints = sampleSleepNights(days: [17, 18, 19], calendar: calendar)
+        let updatedPoints = sampleSleepNights(days: [16, 17, 18, 19], calendar: calendar)
+
+        let mockStore = MockHealthStore()
+        mockStore.authorizationRequestStatus = .unnecessary
+        let provider = ControlledSleepDataProvider { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            return initialPoints
+        }
+        let defaults = UserDefaults(suiteName: "SleepSWRForeground_\(UUID().uuidString)") ?? .standard
+        let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
+        let service = HealthKitService(healthStore: mockStore, anchorStore: anchors, deviceIdentifier: "test")
+        let cache = HealthDataCache(dataProvider: provider)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+
+        await state.load(cache: cache, service: service, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.windowAnalytics?.observedCount == 3)
+        #expect(state.isRefreshing == false)
+
+        await provider.updateHandler { type, _ in
+            guard type == .sleepAnalysis else { return [] }
+            try await Task.sleep(for: .milliseconds(60))
+            return updatedPoints
+        }
+
+        let swrTask = Task {
+            await state.revalidateOnForeground(
+                cache: cache,
+                service: service,
+                window: .sevenDays,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+
+        try? await Task.sleep(for: .milliseconds(15))
+        #expect(state.loadState != .loading)
+        #expect(state.windowAnalytics?.observedCount == 3)
+        #expect(state.isRefreshing == true)
+
+        await swrTask.value
+        #expect(state.windowAnalytics?.observedCount == 4)
+        #expect(state.isRefreshing == false)
+    }
+
+    @MainActor
+    @Test("willPurge, revoked, and indeterminate states immediately clear sleep data and dismiss open L3 sheets")
+    func revocationWillPurgeAndIndeterminateDismissSheetsAndPurgeData() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let sleepPoints = sampleSleepNights(days: [18, 19], calendar: calendar)
+        let onset19 = makeDate(year: 2026, month: 12, day: 19, hour: 23, minute: 30, calendar: calendar)
+        let hrPoint = HealthDataPoint(
+            id: UUID(),
+            sampleType: .heartRate,
+            startDate: onset19,
+            endDate: onset19,
+            value: 49,
+            unit: "count/min",
+            sleepStage: nil,
+            sourceName: "Watch"
+        )
+
+        // 1. Synchronous willPurge clears data and closes sheet BEFORE slow disk deletion completes
+        let slowPersistence = SlowDeletePersistenceActor()
+        let provider = ControlledSleepDataProvider { type, _ in
+            switch type {
+            case .sleepAnalysis: sleepPoints
+            case .heartRate: [hrPoint]
+            default: []
+            }
+        }
+        let cache = HealthDataCache(dataProvider: provider, persistence: slowPersistence)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        let token = coordinator.registerWillPurgeHandler { _ in
+            state.resetForAuthorizationRevoked()
+        }
+        defer { coordinator.unregisterHandler(token) }
+
+        await state.load(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
+        state.activeSheet = .stages
+        #expect(state.windowAnalytics != nil)
+        #expect(!state.overnightHeartRateByNight.isEmpty)
+        #expect(state.activeSheet == .stages)
+
+        let revokeTask = Task {
+            await coordinator.triggerRevocation(cache: cache, service: nil, reason: "unit_test_will_purge")
+        }
+        try? await Task.sleep(for: .milliseconds(10))
+        #expect(coordinator.isPurgeInFlight == true)
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(state.overnightHeartRateByNight.isEmpty)
+        #expect(state.activeSheet == nil)
+        _ = await revokeTask.value
+
+        // 2. Explicit .revoked during foreground revalidation clears state and closes sheet
+        let mockStore = MockHealthStore()
+        mockStore.authorizationRequestStatus = .unnecessary
+        let defaults = UserDefaults(suiteName: "SleepRevokeSheet_\(UUID().uuidString)") ?? .standard
+        let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
+        let service = HealthKitService(healthStore: mockStore, anchorStore: anchors, deviceIdentifier: "test")
+
+        await state.load(cache: cache, service: service, window: .sevenDays, asOf: asOf, calendar: calendar)
+        state.activeSheet = .physiology
+        #expect(state.windowAnalytics != nil)
+
+        mockStore.authorizationRequestStatus = .shouldRequest
+        await state.revalidateOnForeground(cache: cache, service: service, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(state.overnightHeartRateByNight.isEmpty)
+        #expect(state.activeSheet == nil)
+
+        // 3. .indeterminate probe error clears stale in-memory state and closes sheet without false cache purge
+        mockStore.authorizationRequestStatus = .unnecessary
+        mockStore.queryError = nil
+        await state.load(cache: cache, service: service, window: .sevenDays, asOf: asOf, calendar: calendar)
+        state.activeSheet = .trendAndDebt
+        #expect(state.windowAnalytics != nil)
+
+        mockStore.queryError = SleepTestFailure.simulatedError
+        await state.revalidateOnForeground(cache: cache, service: service, window: .sevenDays, asOf: asOf, calendar: calendar)
+        #expect(state.loadState == .error)
+        #expect(state.windowAnalytics == nil)
+        #expect(state.overnightHeartRateByNight.isEmpty)
+        #expect(state.activeSheet == nil)
+    }
+
+    @Test("SleepClockDialMath maps 24-hour bedtime and wake angles accurately across midnight")
+    func sleepClockDial24HourAngleMapping() {
+        #expect(abs(SleepClockDialMath.angleDegrees(minutesFromMidnight: 0) - (-90.0)) < 1e-6)
+        #expect(abs(SleepClockDialMath.angleDegrees(minutesFromMidnight: 360) - 0.0) < 1e-6)
+        #expect(abs(SleepClockDialMath.angleDegrees(minutesFromMidnight: 720) - 90.0) < 1e-6)
+        #expect(abs(SleepClockDialMath.angleDegrees(minutesFromMidnight: 1_080) - 180.0) < 1e-6)
+
+        // 23:24 (-36m or 1404m) -> 06:48 (408m) == 444m == 7h 24m == 111 degrees sweep
+        let negativeBedArc = SleepClockDialMath.sleepArcAngles(
+            bedtimeMinutesFromMidnight: -36.0,
+            wakeMinutesFromMidnight: 408.0
+        )
+        let wrappedBedArc = SleepClockDialMath.sleepArcAngles(
+            bedtimeMinutesFromMidnight: 1_404.0,
+            wakeMinutesFromMidnight: 408.0
+        )
+        #expect(abs(negativeBedArc.startDegrees - 261.0) < 1e-6)
+        #expect(abs(negativeBedArc.sweepDegrees - 111.0) < 1e-6)
+        #expect(abs(negativeBedArc.endDegrees - 372.0) < 1e-6)
+        #expect(abs(negativeBedArc.trimFraction - (111.0 / 360.0)) < 1e-6)
+        #expect(abs(wrappedBedArc.startDegrees - negativeBedArc.startDegrees) < 1e-6)
+        #expect(abs(wrappedBedArc.sweepDegrees - negativeBedArc.sweepDegrees) < 1e-6)
+
+        let center = CGPoint(x: 50, y: 50)
+        let midnightPoint = SleepClockDialMath.pointOnCircle(center: center, radius: 20, angleDegrees: -90)
+        let sixAMPoint = SleepClockDialMath.pointOnCircle(center: center, radius: 20, angleDegrees: 0)
+        #expect(abs(midnightPoint.x - 50) < 1e-5)
+        #expect(abs(midnightPoint.y - 30) < 1e-5)
+        #expect(abs(sixAMPoint.x - 70) < 1e-5)
+        #expect(abs(sixAMPoint.y - 50) < 1e-5)
+    }
+
+    @MainActor
+    @Test("macOS sleep 7-day trend summary formats durations instead of raw seconds")
+    func macOSSleepTrendSummaryFormatsHoursAndMinutes() {
+        let sleepDurationsSeconds: [Double] = [27_120, 25_200, 28_800] // 7h 32m, 7h 0m, 8h 0m
+        let summary = Compact7DayTrendSummary(
+            values: sleepDurationsSeconds,
+            valueFormatter: SleepAnalyticsFormatter.duration
+        )
+        let expectedMin = SleepAnalyticsFormatter.duration(25_200)
+        let expectedMax = SleepAnalyticsFormatter.duration(28_800)
+        let expectedAvg = SleepAnalyticsFormatter.duration(27_040)
+
+        #expect(summary.minimumFormatted == expectedMin)
+        #expect(summary.maximumFormatted == expectedMax)
+        #expect(summary.averageFormatted == expectedAvg)
+        #expect(!summary.minimumFormatted.contains("25200"))
+        #expect(!summary.maximumFormatted.contains("28800"))
+        #expect(!summary.averageFormatted.contains("27040"))
+    }
+
+    @Test("Overnight heart rate curve extraction filters strictly inside sleep window and preserves nadir")
+    func overnightHeartRateCurveFiltersSleepWindowAndPreservesNadir() {
+        let calendar = makeCalendar()
+        let nightDate = makeDate(year: 2026, month: 12, day: 19, hour: 0, minute: 0, calendar: calendar)
+        let onset = makeDate(year: 2026, month: 12, day: 19, hour: 23, minute: 0, calendar: calendar)
+        let wake = onset.addingTimeInterval(8 * 3_600)
+
+        let night = SleepNightAnalytics(
+            nightDate: nightDate,
+            bedtimeStart: onset.addingTimeInterval(-900),
+            sleepOnset: onset,
+            finalWake: wake,
+            intervals: [],
+            deepDuration: 1.5 * 3_600,
+            coreDuration: 4.0 * 3_600,
+            remDuration: 2.0 * 3_600,
+            awakeDuration: 1_800,
+            totalSleepDuration: 7.5 * 3_600,
+            inBedDuration: 8 * 3_600 + 900,
+            sleepEfficiency: 0.92,
+            sleepOnsetLatency: 900,
+            wakeCount: 1,
+            minSleepHeartRate: 46,
+            avgSleepHeartRate: 54,
+            sleepHRV: 68
+        )
+
+        var hrSamples: [HealthDataPoint] = [
+            HealthDataPoint(
+                id: UUID(),
+                sampleType: .heartRate,
+                startDate: onset.addingTimeInterval(-1_800),
+                endDate: onset.addingTimeInterval(-1_800),
+                value: 82,
+                unit: "count/min",
+                sleepStage: nil,
+                sourceName: "Watch"
+            ),
+            HealthDataPoint(
+                id: UUID(),
+                sampleType: .heartRate,
+                startDate: wake.addingTimeInterval(1_800),
+                endDate: wake.addingTimeInterval(1_800),
+                value: 88,
+                unit: "count/min",
+                sleepStage: nil,
+                sourceName: "Watch"
+            )
+        ]
+        for step in 0..<40 {
+            let sampleDate = onset.addingTimeInterval(Double(step + 1) * 600)
+            let bpm = step == 17 ? 46.0 : 54.0 + Double(step % 4)
+            hrSamples.append(
+                HealthDataPoint(
+                    id: UUID(),
+                    sampleType: .heartRate,
+                    startDate: sampleDate,
+                    endDate: sampleDate,
+                    value: bpm,
+                    unit: "count/min",
+                    sleepStage: nil,
+                    sourceName: "Watch"
+                )
+            )
+        }
+
+        let curves = SleepAnalyticsState.extractOvernightHeartRateCurves(
+            nights: [night],
+            heartRatePoints: hrSamples,
+            maxPointsPerNight: 12
+        )
+        let curve = curves[nightDate] ?? []
+        #expect(!curve.isEmpty)
+        #expect(curve.allSatisfy { $0.date >= onset && $0.date <= wake })
+        #expect(curve.contains(where: { $0.bpm == 46.0 }))
+        #expect(!curve.contains(where: { $0.bpm >= 80.0 }))
+    }
 }
 
 private actor RevocationFlagActor {
@@ -900,6 +1227,18 @@ private actor FailingDeletePersistenceActor: HealthCachePersisting {
         if shouldFailDelete {
             throw DeleteFailure()
         }
+    }
+    func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
+    func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
+    func deleteAvailableTypes() async throws {}
+}
+
+private actor SlowDeletePersistenceActor: HealthCachePersisting {
+    func loadAll() async throws -> [PersistedCacheEntry] { [] }
+    func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
+    func upsert(_ entry: PersistedCacheEntry) async throws {}
+    func deleteAll() async throws {
+        try? await Task.sleep(for: .milliseconds(60))
     }
     func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
     func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}

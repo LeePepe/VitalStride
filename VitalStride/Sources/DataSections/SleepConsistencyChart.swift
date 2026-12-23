@@ -5,8 +5,11 @@ import SwiftUI
 
 struct SleepConsistencyChart: View {
     let analytics: SleepWindowAnalytics
+    var showsHeader: Bool = true
 
     @Environment(\.theme) private var theme
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private struct NightCorridorPoint: Identifiable {
         let id: Date
@@ -58,10 +61,12 @@ struct SleepConsistencyChart: View {
 
     var body: some View {
         Card {
-            SectionHeader(
-                String(localized: "sleep_consistency_title", defaultValue: "Schedule & Rhythm", comment: "Sleep consistency section title"),
-                icon: "clock.arrow.2.circlepath"
-            )
+            if showsHeader {
+                SectionHeader(
+                    String(localized: "sleep_consistency_title", defaultValue: "Schedule & Rhythm", comment: "Sleep consistency section title"),
+                    icon: "clock.arrow.2.circlepath"
+                )
+            }
 
             if corridorPoints.isEmpty {
                 Text(
@@ -93,7 +98,11 @@ struct SleepConsistencyChart: View {
                             yStart: .value("Bedtime", point.onsetHourFromMidnight),
                             yEnd: .value("Wake", point.wakeHourFromMidnight)
                         )
-                        .foregroundStyle(point.isAfterMidnight ? theme.warning : theme.accent)
+                        .foregroundStyle(
+                            point.isAfterMidnight
+                                ? SleepStagePalette.color(for: .awake, isDark: theme.isDark)
+                                : SleepStagePalette.color(for: .core, isDark: theme.isDark)
+                        )
                         .cornerRadius(4)
                     }
                 }
@@ -119,10 +128,16 @@ struct SleepConsistencyChart: View {
                 .frame(height: 176)
             }
 
+            Rectangle()
+                .fill(theme.border)
+                .frame(height: 1.0 / max(1.0, displayScale))
+                .accessibilityHidden(true)
+
             consistencySummaryRow
         }
     }
 
+    @ViewBuilder
     private var consistencySummaryRow: some View {
         let metrics = analytics.consistency
         let bedtimeText = metrics.averageBedtimeMinutesFromMidnight.map {
@@ -131,55 +146,106 @@ struct SleepConsistencyChart: View {
         let wakeText = metrics.averageWakeMinutesFromMidnight.map {
             SleepAnalyticsFormatter.wallClockFromMidnightMinutes($0)
         } ?? "--"
-        let variabilityText = formatVariability(metrics)
+        let stdDevText = metrics.bedtimeStdDevMinutes.map {
+            SleepAnalyticsFormatter.plusMinusMinutes($0)
+        } ?? "--"
+        let jetlagText = metrics.socialJetlagMinutes.map {
+            SleepAnalyticsFormatter.minutesShort($0)
+        } ?? "--"
+        let hairline = 1.0 / max(1.0, displayScale)
 
-        return HStack(spacing: Space.xs) {
-            consistencyCell(
-                title: String(localized: "sleep_avg_bedtime", defaultValue: "Avg Bedtime", comment: "Average bedtime label"),
-                value: bedtimeText
-            )
-            consistencyCell(
-                title: String(localized: "sleep_avg_wake", defaultValue: "Avg Wake", comment: "Average wake label"),
-                value: wakeText
-            )
-            consistencyCell(
-                title: String(localized: "sleep_bedtime_variability", defaultValue: "Drift / Jetlag", comment: "Bedtime variability or social jetlag label"),
-                value: variabilityText
-            )
+        if dynamicTypeSize.isAccessibilitySize {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                consistencyMetricRow(
+                    title: String(localized: "sleep_avg_bedtime", defaultValue: "Avg Bedtime", comment: "Average bedtime label"),
+                    value: bedtimeText
+                )
+                consistencyMetricRow(
+                    title: String(localized: "sleep_avg_wake", defaultValue: "Avg Wake", comment: "Average wake label"),
+                    value: wakeText
+                )
+                consistencyMetricRow(
+                    title: String(localized: "sleep_bedtime_stddev_label", defaultValue: "Bedtime Drift", comment: "Bedtime standard deviation label"),
+                    value: stdDevText
+                )
+                consistencyMetricRow(
+                    title: String(localized: "sleep_social_jetlag_label", defaultValue: "Social Jetlag", comment: "Social jetlag label"),
+                    value: jetlagText
+                )
+            }
+        } else {
+            VStack(spacing: 0) {
+                HStack(spacing: 0) {
+                    consistencyCell(
+                        title: String(localized: "sleep_avg_bedtime", defaultValue: "Avg Bedtime", comment: "Average bedtime label"),
+                        value: bedtimeText
+                    )
+                    Rectangle()
+                        .fill(theme.border)
+                        .frame(width: hairline)
+                        .padding(.vertical, 2)
+                        .accessibilityHidden(true)
+                    consistencyCell(
+                        title: String(localized: "sleep_avg_wake", defaultValue: "Avg Wake", comment: "Average wake label"),
+                        value: wakeText
+                    )
+                    .padding(.leading, Space.md)
+                }
+                .padding(.bottom, Space.sm)
+
+                Rectangle()
+                    .fill(theme.border)
+                    .frame(height: hairline)
+                    .accessibilityHidden(true)
+
+                HStack(spacing: 0) {
+                    consistencyCell(
+                        title: String(localized: "sleep_bedtime_stddev_label", defaultValue: "Bedtime Drift", comment: "Bedtime standard deviation label"),
+                        value: stdDevText
+                    )
+                    Rectangle()
+                        .fill(theme.border)
+                        .frame(width: hairline)
+                        .padding(.vertical, 2)
+                        .accessibilityHidden(true)
+                    consistencyCell(
+                        title: String(localized: "sleep_social_jetlag_label", defaultValue: "Social Jetlag", comment: "Social jetlag label"),
+                        value: jetlagText
+                    )
+                    .padding(.leading, Space.md)
+                }
+                .padding(.top, Space.sm)
+            }
         }
     }
 
     private func consistencyCell(title: String, value: String) -> some View {
-        CardInner {
-            VStack(alignment: .leading, spacing: Space.xxs) {
-                Text(title)
-                    .font(TypeScale.meta)
-                    .foregroundStyle(theme.neutrals.text2)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-                Text(value)
-                    .font(TypeScale.title.monospacedDigit())
-                    .foregroundStyle(theme.neutrals.text1)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
+        VStack(alignment: .leading, spacing: Space.xxs) {
+            Text(title)
+                .font(.caption)
+                .foregroundStyle(theme.neutrals.text2)
+                .lineLimit(1)
+            Text(value)
+                .font(.system(.title3, weight: .semibold).monospacedDigit())
+                .foregroundStyle(theme.neutrals.text1)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
     }
 
-    private func formatVariability(_ metrics: SleepConsistencyMetrics) -> String {
-        let stdDev = metrics.bedtimeStdDevMinutes.map { SleepAnalyticsFormatter.plusMinusMinutes($0) }
-        let jetlag = metrics.socialJetlagMinutes.map { SleepAnalyticsFormatter.minutesShort($0) }
-        switch (stdDev, jetlag) {
-        case (let s?, let j?):
-            return "\(s) / \(j)"
-        case (let s?, nil):
-            return s
-        case (nil, let j?):
-            return j
-        case (nil, nil):
-            return "--"
+    private func consistencyMetricRow(title: String, value: String) -> some View {
+        HStack {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(theme.neutrals.text2)
+            Spacer()
+            Text(value)
+                .font(.headline.monospacedDigit())
+                .foregroundStyle(theme.neutrals.text1)
         }
+        .accessibilityElement(children: .combine)
     }
 
     /// Computes wall-clock onset and wake Y-axis hours relative to the midnight separating
@@ -246,7 +312,7 @@ struct SleepConsistencyChart: View {
             SleepConsistencyChart(analytics: analytics)
                 .padding()
         }
-        .designThemePreview()
+        .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
     }
 }
 
@@ -257,7 +323,7 @@ struct SleepConsistencyChart: View {
             SleepConsistencyChart(analytics: analytics)
                 .padding()
         }
-        .designThemePreview()
+        .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
         .preferredColorScheme(.dark)
     }
 }

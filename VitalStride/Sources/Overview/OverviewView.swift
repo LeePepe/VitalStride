@@ -208,6 +208,7 @@ struct OverviewView: View {
                 dynamicState.signalStore = signalStore
                 if willPurgeToken == nil {
                     willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
+                        sleepOverviewState.resetForAuthorizationRevoked()
                         trainingOverviewState.handleHealthKitRevocation(newEpoch: newEpoch)
                     }
                 }
