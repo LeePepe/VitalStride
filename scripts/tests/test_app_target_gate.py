@@ -450,6 +450,63 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 xcodebuild_args.read_text(encoding="utf-8").splitlines(),
             )
 
+    def test_ephemeral_keychain_helper_acquires_flock_and_restores_state(self):
+        helper = ROOT / "scripts" / "ci" / "run-with-ephemeral-keychain.py"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            orig_kc = tmp / "orig-login.keychain-db"
+            orig_kc.write_text("orig", encoding="utf-8")
+            sec_log = tmp / "security-calls.log"
+
+            fake_security = fake_bin / "security"
+            fake_security.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' \"$*\" >> \"${FAKE_SECURITY_LOG}\"\n"
+                "case \"$1\" in\n"
+                "  default-keychain)\n"
+                "    if [ \"${3:-}\" = \"-s\" ]; then exit 0; fi\n"
+                "    printf '    \"%s\"\\n' \"${FAKE_ORIG_KC}\"\n"
+                "    ;;\n"
+                "  list-keychains)\n"
+                "    if [ \"${3:-}\" = \"-s\" ]; then exit 0; fi\n"
+                "    printf '    \"%s\"\\n' \"${FAKE_ORIG_KC}\"\n"
+                "    ;;\n"
+                "  create-keychain)\n"
+                "    touch \"$4\"\n"
+                "    ;;\n"
+                "  delete-keychain)\n"
+                "    rm -f \"$2\"\n"
+                "    ;;\n"
+                "esac\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_security.chmod(0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+            env["CI_HEAVY_LOCK_DIR"] = str(tmp / "locks")
+            env["FAKE_SECURITY_LOG"] = str(sec_log)
+            env["FAKE_ORIG_KC"] = str(orig_kc)
+
+            runner_temp = tmp / "runner-temp"
+            res = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 7"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=10,
+            )
+            self.assertEqual(7, res.returncode)
+            self.assertTrue((tmp / "locks" / "user-keychain.flock").exists())
+            self.assertEqual([], list(runner_temp.glob("*.keychain-db")))
+            calls = sec_log.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any(c.startswith(f"list-keychains -d user -s {orig_kc}") for c in calls[-3:]))
+            self.assertTrue(any(c == f"default-keychain -d user -s {orig_kc}" for c in calls[-3:]))
+
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("macos-26", text)
