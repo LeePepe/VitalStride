@@ -466,11 +466,19 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 "printf '%s\\n' \"$*\" >> \"${FAKE_SECURITY_LOG}\"\n"
                 "case \"$1\" in\n"
                 "  default-keychain)\n"
-                "    if [ \"${3:-}\" = \"-s\" ]; then exit 0; fi\n"
+                "    if [ \"${FAKE_FAIL_SNAPSHOT:-0}\" = \"1\" ] && [ \"${4:-}\" != \"-s\" ]; then exit 1; fi\n"
+                "    if [ \"${4:-}\" = \"-s\" ]; then\n"
+                "      if [ \"${FAKE_FAIL_RESTORE:-0}\" = \"1\" ] && [ \"${5:-}\" = \"${FAKE_ORIG_KC}\" ]; then exit 1; fi\n"
+                "      exit 0\n"
+                "    fi\n"
                 "    printf '    \"%s\"\\n' \"${FAKE_ORIG_KC}\"\n"
                 "    ;;\n"
                 "  list-keychains)\n"
-                "    if [ \"${3:-}\" = \"-s\" ]; then exit 0; fi\n"
+                "    if [ \"${FAKE_FAIL_SNAPSHOT:-0}\" = \"1\" ] && [ \"${4:-}\" != \"-s\" ]; then exit 1; fi\n"
+                "    if [ \"${4:-}\" = \"-s\" ]; then\n"
+                "      if [ \"${FAKE_FAIL_RESTORE:-0}\" = \"1\" ] && [ \"${5:-}\" = \"${FAKE_ORIG_KC}\" ]; then exit 1; fi\n"
+                "      exit 0\n"
+                "    fi\n"
                 "    printf '    \"%s\"\\n' \"${FAKE_ORIG_KC}\"\n"
                 "    ;;\n"
                 "  create-keychain)\n"
@@ -506,6 +514,32 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             calls = sec_log.read_text(encoding="utf-8").splitlines()
             self.assertTrue(any(c.startswith(f"list-keychains -d user -s {orig_kc}") for c in calls[-3:]))
             self.assertTrue(any(c == f"default-keychain -d user -s {orig_kc}" for c in calls[-3:]))
+
+            # Snapshot failure refuses to mutate and exits non-zero
+            sec_log.write_text("", encoding="utf-8")
+            snap_env = dict(env, FAKE_FAIL_SNAPSHOT="1")
+            res_snap = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=snap_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_snap.returncode)
+            self.assertNotIn("create-keychain", sec_log.read_text(encoding="utf-8"))
+
+            # Restoration failure fails closed even when child command exits 0
+            restore_env = dict(env, FAKE_FAIL_RESTORE="1")
+            res_restore = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=restore_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_restore.returncode)
 
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")

@@ -1,11 +1,48 @@
 #!/usr/bin/env python3
 """Run a command with an unlocked ephemeral user keychain protected by a host flock."""
+import errno
 import fcntl
 import os
 import signal
 import subprocess
 import sys
+import time
 import uuid
+
+
+def _pgid_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError as exc:
+        return exc.errno != errno.ESRCH
+
+
+def _terminate_pgid(pgid: int, grace_sec: float = 5.0) -> None:
+    if not _pgid_alive(pgid):
+        return
+    try:
+        os.killpg(pgid, signal.SIGTERM)
+    except OSError:
+        pass
+    deadline = time.monotonic() + grace_sec
+    while time.monotonic() < deadline:
+        if not _pgid_alive(pgid):
+            return
+        time.sleep(0.05)
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except OSError:
+        pass
+    kill_deadline = time.monotonic() + 2.0
+    while time.monotonic() < kill_deadline:
+        if not _pgid_alive(pgid):
+            return
+        time.sleep(0.05)
 
 
 def main() -> int:
@@ -22,28 +59,45 @@ def main() -> int:
     fd = os.open(os.path.join(lock_dir, "user-keychain.flock"), os.O_CREAT | os.O_RDWR, 0o600)
     fcntl.flock(fd, fcntl.LOCK_EX)
 
+    default_res = subprocess.run(
+        ["security", "default-keychain", "-d", "user"],
+        capture_output=True,
+        text=True,
+    )
+    list_res = subprocess.run(
+        ["security", "list-keychains", "-d", "user"],
+        capture_output=True,
+        text=True,
+    )
+    orig_default = default_res.stdout.strip().strip('"')
+    orig_list = [line.strip().strip('"') for line in list_res.stdout.splitlines() if line.strip()]
+    if (
+        default_res.returncode != 0
+        or list_res.returncode != 0
+        or not orig_default
+        or not os.path.exists(orig_default)
+        or not orig_list
+    ):
+        print(
+            "run-with-ephemeral-keychain: failed to snapshot existing user keychain settings; refusing to mutate",
+            file=sys.stderr,
+        )
+        return 1
+
     kc_path = os.path.join(runner_temp, f"ci-ephemeral-{uuid.uuid4().hex}.keychain-db")
     kc_pass = uuid.uuid4().hex
 
-    orig_default = (
-        subprocess.run(["security", "default-keychain", "-d", "user"], capture_output=True, text=True)
-        .stdout.strip()
-        .strip('"')
-    )
-    orig_list = [
-        line.strip().strip('"')
-        for line in subprocess.run(["security", "list-keychains", "-d", "user"], capture_output=True, text=True).stdout.splitlines()
-        if line.strip()
-    ]
-
     proc: subprocess.Popen[bytes] | None = None
+    pgid: int | None = None
+    rc = 1
+    mutated = False
 
     def _forward_signal(signum: int, _frame: object) -> None:
-        if proc is not None and proc.poll() is None:
+        if pgid is not None:
             try:
-                os.killpg(proc.pid, signum)
+                os.killpg(pgid, signum)
             except OSError:
-                proc.terminate()
+                pass
         raise KeyboardInterrupt
 
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
@@ -53,31 +107,43 @@ def main() -> int:
         subprocess.run(["security", "create-keychain", "-p", kc_pass, kc_path], check=True)
         subprocess.run(["security", "set-keychain-settings", kc_path], check=True)
         subprocess.run(["security", "unlock-keychain", "-p", kc_pass, kc_path], check=True)
+        mutated = True
         subprocess.run(["security", "list-keychains", "-d", "user", "-s", kc_path, *orig_list], check=True)
         subprocess.run(["security", "default-keychain", "-d", "user", "-s", kc_path], check=True)
 
         proc = subprocess.Popen(cmd, start_new_session=True)
-        return proc.wait()
+        pgid = proc.pid
+        rc = proc.wait()
     except KeyboardInterrupt:
-        if proc is not None:
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                try:
-                    os.killpg(proc.pid, signal.SIGKILL)
-                except OSError:
-                    proc.kill()
-        return 130
+        rc = 130
     finally:
-        if orig_list:
-            subprocess.run(["security", "list-keychains", "-d", "user", "-s", *orig_list], check=False)
-        if orig_default and os.path.exists(orig_default):
-            subprocess.run(["security", "default-keychain", "-d", "user", "-s", orig_default], check=False)
-        if subprocess.run(["security", "delete-keychain", kc_path], check=False).returncode != 0:
+        if pgid is not None:
+            _terminate_pgid(pgid)
+        if proc is not None and proc.poll() is None:
             try:
-                os.remove(kc_path)
-            except OSError:
+                proc.wait(timeout=2)
+            except subprocess.TimeoutExpired:
                 pass
+
+        restore_failed = False
+        if mutated:
+            r_list = subprocess.run(["security", "list-keychains", "-d", "user", "-s", *orig_list], check=False)
+            r_def = subprocess.run(["security", "default-keychain", "-d", "user", "-s", orig_default], check=False)
+            if r_list.returncode != 0 or r_def.returncode != 0:
+                print("run-with-ephemeral-keychain: failed to restore original user keychain settings", file=sys.stderr)
+                restore_failed = True
+
+        if os.path.exists(kc_path):
+            if subprocess.run(["security", "delete-keychain", kc_path], check=False).returncode != 0:
+                try:
+                    os.remove(kc_path)
+                except OSError:
+                    restore_failed = True
+
+        if restore_failed and rc == 0:
+            rc = 1
+
+    return rc
 
 
 if __name__ == "__main__":
