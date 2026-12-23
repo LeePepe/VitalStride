@@ -55,7 +55,12 @@ jobs:
           fi
       - name: Clean SPM scratch directory
         if: always()
-        run: rm -rf "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}" "${RUNNER_TEMP}"/ci-ephemeral-*.keychain-db "Packages/${{ matrix.package }}/.build"
+        run: |
+          if [ "${{ matrix.package }}" = "AIService" ] && [ -f "/tmp/ci-heavy-locks/user-keychain.undrained-pgid" ]; then
+            echo "::warning::Skipping SPM scratch/keychain cleanup while undrained AIService process group is recorded"
+            exit 0
+          fi
+          rm -rf "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}" "${RUNNER_TEMP}"/ci-ephemeral-*.keychain-db "Packages/${{ matrix.package }}/.build"
 
   # ---- Job B (REQUIRED): app target — xcodegen + xcodebuild test on iOS Simulator ----
   # This is the sole enforcement point for the app-target full xcodebuild test.
@@ -92,7 +97,12 @@ jobs:
           bash scripts/ci/run-app-target-tests.sh
       - name: Clean DerivedData
         if: always()
-        run: rm -rf "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" "${RUNNER_TEMP}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log" "${RUNNER_TEMP}"/DerivedData*
+        run: |
+          if [ -f "/tmp/ci-heavy-locks/sim.undrained-pgid" ]; then
+            echo "::warning::Skipping DerivedData cleanup while undrained simulator process group is recorded"
+            exit 0
+          fi
+          rm -rf "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" "${RUNNER_TEMP}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log" "${RUNNER_TEMP}"/DerivedData*
 
   # ---- Job C (REQUIRED): lint + policy gates (mirrors pre-push, server-side) ----
   policy:

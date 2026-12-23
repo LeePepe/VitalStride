@@ -578,6 +578,51 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertTrue(any(c.startswith(f"list-keychains -d user -s {orig_kc}") for c in calls_cancel[-3:]))
             self.assertTrue(any(c == f"default-keychain -d user -s {orig_kc}" for c in calls_cancel[-3:]))
 
+            # Drain-timeout path skips keychain restore/delete, writes undrained poison marker, and next caller drains it
+            sec_log.write_text("", encoding="utf-8")
+            sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("ephemeral_kc", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            orig_term = mod._terminate_pgid_until_exit
+            orig_alive = mod._pgid_alive
+            try:
+                mod._terminate_pgid_until_exit = lambda pgid, leader=None, grace_sec=2.0: False
+                old_argv = sys.argv[:]
+                old_env = os.environ.copy()
+                try:
+                    os.environ.update(env)
+                    sys.argv = [str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"]
+                    rc_undrained = mod.main()
+                finally:
+                    sys.argv = old_argv
+                    os.environ.clear()
+                    os.environ.update(old_env)
+                self.assertEqual(1, rc_undrained)
+                poison_file = tmp / "locks" / "user-keychain.undrained-pgid"
+                self.assertTrue(poison_file.exists())
+                # Ephemeral keychain must NOT be deleted or restored while undrained
+                self.assertEqual(1, len(list(runner_temp.glob("*.keychain-db"))))
+                undrained_calls = sec_log.read_text(encoding="utf-8").splitlines()
+                self.assertFalse(any("delete-keychain" in c for c in undrained_calls))
+                # Clean up leftover ephemeral file and verify next caller clears stale poison marker
+                for leftover in runner_temp.glob("*.keychain-db"):
+                    leftover.unlink()
+            finally:
+                mod._terminate_pgid_until_exit = orig_term
+                mod._pgid_alive = orig_alive
+            res_recover = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=10,
+            )
+            self.assertEqual(0, res_recover.returncode, res_recover.stderr)
+            self.assertFalse((tmp / "locks" / "user-keychain.undrained-pgid").exists())
+
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("macos-26", text)
