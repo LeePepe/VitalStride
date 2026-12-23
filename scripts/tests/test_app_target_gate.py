@@ -793,6 +793,33 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 self.assertIn("must be inside", res_trav.stderr)
                 self.assertTrue(sentinel.exists())
 
+            # Intermediate symlink inside scratch root pointing outside + `..` or child path is rejected
+            outside_dir = tmp / "outside-victim-dir"
+            outside_dir.mkdir(exist_ok=True)
+            victim_file = outside_dir / "victim.txt"
+            victim_file.write_text("do-not-delete", encoding="utf-8")
+            nested_link_parent = runner_temp / "a" / "b"
+            nested_link_parent.mkdir(parents=True, exist_ok=True)
+            escape_link = nested_link_parent / "escape-link"
+            escape_link.symlink_to(outside_dir)
+            for sym_escape in (
+                f"{escape_link}/victim.txt",
+                f"{escape_link}/../outside-victim-dir/victim.txt",
+                f"{escape_link}/..",
+            ):
+                sym_escape_env = dict(state_env, CI_EPHEMERAL_CLEANUP_PATHS=sym_escape)
+                res_sym_esc = subprocess.run(
+                    [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    env=sym_escape_env,
+                    timeout=10,
+                )
+                self.assertEqual(1, res_sym_esc.returncode)
+                self.assertIn("must be inside", res_sym_esc.stderr)
+                self.assertTrue(victim_file.exists())
+
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("macos-26", text)

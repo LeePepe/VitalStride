@@ -40,23 +40,31 @@ def _ensure_private_dir(path: str) -> str:
     return str(target.resolve())
 
 
-def _is_within_root(candidate: str, allowed_root: str) -> bool:
+def _validated_scratch_target(candidate: str, allowed_root: str) -> str | None:
     try:
-        name = os.path.basename(candidate)
+        raw = candidate.strip()
+        if not raw or not os.path.isabs(raw) or raw.endswith(os.sep):
+            return None
+        segments = [seg for seg in raw.split(os.sep) if seg != ""]
+        if not segments or any(seg in (".", "..") for seg in segments):
+            return None
+        name = os.path.basename(raw)
         if not name or name in (".", ".."):
-            return False
+            return None
         root_resolved = pathlib.Path(allowed_root).resolve()
-        parent_resolved = pathlib.Path(os.path.dirname(os.path.abspath(candidate))).resolve()
+        parent_resolved = pathlib.Path(os.path.dirname(raw)).resolve()
         if parent_resolved != root_resolved and root_resolved not in parent_resolved.parents:
-            return False
+            return None
         cand = parent_resolved / name
+        if cand == root_resolved or root_resolved not in cand.parents:
+            return None
         if os.path.lexists(cand) and not os.path.islink(cand):
             real_cand = cand.resolve()
             if real_cand == root_resolved or root_resolved not in real_cand.parents:
-                return False
-        return cand != root_resolved and (root_resolved in cand.parents)
+                return None
+        return str(cand)
     except OSError:
-        return False
+        return None
 
 
 def _pgid_alive(pgid: int, leader: subprocess.Popen[bytes] | None = None) -> bool:
@@ -165,23 +173,23 @@ def _write_state_atomic(state_path: str, payload: dict[str, object]) -> None:
 def _cleanup_paths(paths: list[str], allowed_root: str) -> bool:
     ok = True
     for raw in paths:
-        target = raw.strip()
-        if not target:
+        if not raw.strip():
             continue
-        if not _is_within_root(target, allowed_root):
-            print(f"run-with-ephemeral-keychain: refusing cleanup outside scratch root: {target}", file=sys.stderr)
+        validated = _validated_scratch_target(raw, allowed_root)
+        if validated is None:
+            print(f"run-with-ephemeral-keychain: refusing cleanup outside scratch root: {raw}", file=sys.stderr)
             ok = False
             continue
-        if not os.path.lexists(target):
+        if not os.path.lexists(validated):
             continue
-        if os.path.islink(target) or not os.path.isdir(target):
+        if os.path.islink(validated) or not os.path.isdir(validated):
             try:
-                os.unlink(target)
+                os.unlink(validated)
             except OSError:
                 ok = False
         else:
-            shutil.rmtree(target, ignore_errors=True)
-            if os.path.lexists(target):
+            shutil.rmtree(validated, ignore_errors=True)
+            if os.path.lexists(validated):
                 ok = False
     return ok
 
@@ -241,18 +249,19 @@ def _restore_and_delete(
         ok = False
 
     if kc_path:
-        if not _is_within_root(kc_path, allowed_root):
+        validated_kc = _validated_scratch_target(kc_path, allowed_root)
+        if validated_kc is None:
             print(f"run-with-ephemeral-keychain: refusing to delete keychain outside scratch root: {kc_path}", file=sys.stderr)
             ok = False
-        elif os.path.lexists(kc_path):
-            if os.path.islink(kc_path):
+        elif os.path.lexists(validated_kc):
+            if os.path.islink(validated_kc):
                 try:
-                    os.unlink(kc_path)
+                    os.unlink(validated_kc)
                 except OSError:
                     ok = False
-            elif subprocess.run(["security", "delete-keychain", kc_path], close_fds=False, check=False).returncode != 0:
+            elif subprocess.run(["security", "delete-keychain", validated_kc], close_fds=False, check=False).returncode != 0:
                 try:
-                    os.remove(kc_path)
+                    os.remove(validated_kc)
                 except OSError:
                     ok = False
     if not _cleanup_paths(cleanup_paths, allowed_root):
@@ -415,11 +424,14 @@ def main() -> int:
         return 1
 
     raw_cleanup = os.environ.get("CI_EPHEMERAL_CLEANUP_PATHS", "")
-    cleanup_paths = [p.strip() for p in raw_cleanup.split(os.pathsep) if p.strip()] if raw_cleanup else []
-    for cp in cleanup_paths:
-        if not _is_within_root(cp, kc_dir):
+    raw_items = [p.strip() for p in raw_cleanup.split(os.pathsep) if p.strip()] if raw_cleanup else []
+    cleanup_paths: list[str] = []
+    for cp in raw_items:
+        validated_cp = _validated_scratch_target(cp, kc_dir)
+        if validated_cp is None:
             print(f"run-with-ephemeral-keychain: cleanup path {cp} must be inside {kc_dir}", file=sys.stderr)
             return 1
+        cleanup_paths.append(validated_cp)
 
     state_path = os.path.join(lock_dir, "user-keychain.inflight.json")
     orig_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
