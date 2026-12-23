@@ -86,13 +86,27 @@ cmd+=(
   "-skip-testing:VitalStrideTests/${QUARANTINE}"
 )
 
-if [ -n "${APP_TARGET_RUNNER:-}" ]; then
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+if [ "${APP_TARGET_REQUIRE_HEAVY_LOCK:-0}" = "1" ] && [ -n "${APP_TARGET_RUNNER:-}" ]; then
+  echo "❌ APP_TARGET_RUNNER cannot be set when APP_TARGET_REQUIRE_HEAVY_LOCK=1" >&2
+  exit 1
+elif [ -n "${APP_TARGET_RUNNER:-}" ]; then
   run_cmd=("$APP_TARGET_RUNNER" "${cmd[@]}")
+  lock_status="custom runner (${APP_TARGET_RUNNER})"
+elif command -v ci-heavy-lock >/dev/null 2>&1; then
+  run_cmd=(python3 "${SCRIPT_DIR}/run-with-heavy-lock.py" sim 1 "${cmd[@]}")
+  lock_status="enabled (flock + ci-heavy-lock --pool sim --slots 1)"
+elif [ "${APP_TARGET_REQUIRE_HEAVY_LOCK:-0}" = "1" ]; then
+  echo "❌ APP_TARGET_REQUIRE_HEAVY_LOCK=1 but ci-heavy-lock is missing on PATH" >&2
+  exit 1
 else
   run_cmd=("${cmd[@]}")
+  lock_status="unavailable (direct execution)"
 fi
 
 echo "🚦 Starting App target tests"
+echo "Lock: ${lock_status}"
 echo "Running: ${cmd[*]}"
 : > "$LOG_PATH"
 

@@ -2,7 +2,9 @@ import os
 import pathlib
 import re
 import select
+import signal
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -201,13 +203,17 @@ class AppTargetGateRunnerTests(unittest.TestCase):
         end = text.index("\n  # ---- Job C (REQUIRED): lint + policy gates", start)
         app_block = text[start + len(marker):end]
         self.assertIn("name: App target", app_block)
-        self.assertIn("runs-on: [self-hosted, vitalstride-mac]", app_block)
+        self.assertIn("runs-on: [self-hosted, xcode-heavy, sim-heavy]", app_block)
         self.assertIn(
             "github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository",
             app_block,
         )
         self.assertNotIn("sudo xcode-select", app_block)
-        self.assertIn("APP_TARGET_DERIVED_DATA_PATH:", app_block)
+        self.assertIn("APP_TARGET_DERIVED_DATA_PATH=", app_block)
+        self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK: \"1\"", app_block)
+        self.assertIn('export CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}"', app_block)
+        self.assertNotIn('CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}:${APP_TARGET_LOG_PATH}"', app_block)
+        self.assertIn("${RUNNER_TEMP}/DerivedData", app_block)
         self.assertEqual(1, app_block.count("bash scripts/ci/run-app-target-tests.sh"))
         self.assertNotIn("continue-on-error", app_block)
         self.assertNotIn("until [ \"$attempt\" -gt \"$max\" ]; do", app_block)
@@ -219,6 +225,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             args = tmp / "args.txt"
             fake_bin = tmp / "bin"
             fake_bin.mkdir()
+            (fake_bin / "python3").symlink_to(sys.executable)
 
             fake_xcrun = fake_bin / "xcrun"
             fake_xcrun.write_text(
@@ -254,7 +261,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             env = os.environ.copy()
             env.pop("APP_TARGET_RUNNER", None)
             env.pop("APP_TARGET_DESTINATION", None)
-            env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+            env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
             env["APP_TARGET_ARGS_FILE"] = str(args)
             env["APP_TARGET_DERIVED_DATA_PATH"] = str(derived)
             env["APP_TARGET_LOG_PATH"] = str(log_file)
@@ -286,12 +293,542 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 recorded,
             )
 
+    def test_ci_heavy_lock_wrapping_and_direct_fallback(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            (fake_bin / "python3").symlink_to(sys.executable)
+
+            fake_xcrun = fake_bin / "xcrun"
+            fake_xcrun.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' '{\"devices\": {\"com.apple.CoreSimulator.SimRuntime.iOS-27-0\": "
+                "[{\"name\": \"iPhone 17\", \"udid\": \"UDID-LOCK-17\", \"isAvailable\": true}]}}'\n",
+                encoding="utf-8",
+            )
+            fake_xcrun.chmod(0o755)
+
+            xcodebuild_args = tmp / "xcodebuild-args.txt"
+            xcodebuild_count = tmp / "xcodebuild-count.txt"
+            fake_xcodebuild = fake_bin / "xcodebuild"
+            fake_xcodebuild.write_text(
+                "#!/usr/bin/env bash\n"
+                "count_file=\"${APP_TARGET_XCODEBUILD_COUNT_FILE}\"\n"
+                "if [ -f \"$count_file\" ]; then current=$(cat \"$count_file\"); else current=0; fi\n"
+                "printf '%s\\n' \"$((current + 1))\" > \"$count_file\"\n"
+                "printf '%s\\n' \"$@\" > \"${APP_TARGET_XCODEBUILD_ARGS_FILE}\"\n"
+                "if [ \"${APP_TARGET_XCODEBUILD_EXIT:-0}\" != \"0\" ]; then echo 'Testing failed: synthetic lock failure'; fi\n"
+                "exit \"${APP_TARGET_XCODEBUILD_EXIT:-0}\"\n",
+                encoding="utf-8",
+            )
+            fake_xcodebuild.chmod(0o755)
+
+            lock_args = tmp / "lock-args.txt"
+            fake_lock = fake_bin / "ci-heavy-lock"
+            fake_lock.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' \"$@\" > \"${APP_TARGET_LOCK_ARGS_FILE}\"\n"
+                "while [ $# -gt 0 ]; do\n"
+                "  if [ \"$1\" = \"--\" ]; then shift; break; fi\n"
+                "  shift\n"
+                "done\n"
+                "exec \"$@\"\n",
+                encoding="utf-8",
+            )
+            fake_lock.chmod(0o755)
+
+            base_env = os.environ.copy()
+            base_env.pop("APP_TARGET_RUNNER", None)
+            base_env.pop("APP_TARGET_DESTINATION", None)
+            base_env.pop("APP_TARGET_DERIVED_DATA_PATH", None)
+            base_env.pop("APP_TARGET_REQUIRE_HEAVY_LOCK", None)
+            base_env["CI_HEAVY_LOCK_DIR"] = str(tmp / "locks")
+            base_env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+            base_env["APP_TARGET_LOCK_ARGS_FILE"] = str(lock_args)
+            base_env["APP_TARGET_XCODEBUILD_ARGS_FILE"] = str(xcodebuild_args)
+            base_env["APP_TARGET_XCODEBUILD_COUNT_FILE"] = str(xcodebuild_count)
+            base_env["APP_TARGET_LOG_PATH"] = str(tmp / "with-lock.log")
+
+            expected_xcodebuild = [
+                "xcodebuild",
+                "test",
+                "-project",
+                "VitalStride.xcodeproj",
+                "-scheme",
+                "VitalStride",
+                "-destination",
+                "platform=iOS Simulator,id=UDID-LOCK-17",
+                "-skipPackagePluginValidation",
+                "-skip-testing:VitalStrideTests/OverviewHealthSnapshotTests/loadAllMetrics",
+            ]
+
+            # (a) Fake ci-heavy-lock present on PATH forwards to xcodebuild once and returns 0
+            res_locked = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=base_env,
+                timeout=10,
+            )
+            self.assertEqual(0, res_locked.returncode, res_locked.stdout + res_locked.stderr)
+            self.assertIn("Lock: enabled (flock + ci-heavy-lock --pool sim --slots 1)", res_locked.stdout)
+            self.assertEqual(
+                ["--pool", "sim", "--slots", "1", "--", *expected_xcodebuild],
+                lock_args.read_text(encoding="utf-8").splitlines(),
+            )
+            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertEqual(
+                expected_xcodebuild[1:],
+                xcodebuild_args.read_text(encoding="utf-8").splitlines(),
+            )
+            self.assertTrue((tmp / "locks" / "sim.flock").exists())
+
+            # (b) Nonzero exit under ci-heavy-lock executes once, cleans DerivedData, and preserves failure summary from log
+            xcodebuild_count.unlink()
+            scratch_root = tmp / "managed-scratch"
+            scratch_root.mkdir(mode=0o700)
+            derived_cleanup_dir = scratch_root / "DerivedData-cleanup"
+            derived_cleanup_dir.mkdir()
+            (derived_cleanup_dir / "marker").write_text("x", encoding="utf-8")
+            fail_env = dict(base_env)
+            fail_env["APP_TARGET_XCODEBUILD_EXIT"] = "37"
+            fail_env["APP_TARGET_LOG_PATH"] = str(tmp / "with-lock-fail.log")
+            fail_env["CI_LOCK_MANAGED_SCRATCH_DIR"] = str(scratch_root)
+            fail_env["CI_HEAVY_LOCK_CLEANUP_PATHS"] = str(derived_cleanup_dir)
+            res_locked_fail = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=fail_env,
+                timeout=10,
+            )
+            self.assertEqual(37, res_locked_fail.returncode)
+            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertFalse(derived_cleanup_dir.exists())
+            self.assertIn("Testing failed: synthetic lock failure", res_locked_fail.stdout)
+
+            # (c) APP_TARGET_REQUIRE_HEAVY_LOCK=1 rejects APP_TARGET_RUNNER override even when ci-heavy-lock exists
+            xcodebuild_count.unlink()
+            conflict_env = dict(base_env)
+            conflict_env["APP_TARGET_REQUIRE_HEAVY_LOCK"] = "1"
+            conflict_env["APP_TARGET_RUNNER"] = "/usr/bin/true"
+            conflict_env["APP_TARGET_LOG_PATH"] = str(tmp / "conflict-runner-lock.log")
+            res_conflict = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=conflict_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_conflict.returncode)
+            self.assertIn("APP_TARGET_RUNNER cannot be set when APP_TARGET_REQUIRE_HEAVY_LOCK=1", res_conflict.stderr)
+            self.assertFalse(xcodebuild_count.exists())
+
+            # (d) ci-heavy-lock absent + APP_TARGET_REQUIRE_HEAVY_LOCK=1 fails closed
+            fake_lock.unlink()
+            req_env = dict(base_env)
+            req_env["APP_TARGET_REQUIRE_HEAVY_LOCK"] = "1"
+            req_env["APP_TARGET_LOG_PATH"] = str(tmp / "missing-required-lock.log")
+            res_missing_req = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=req_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_missing_req.returncode)
+            self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK=1", res_missing_req.stderr)
+            self.assertFalse(xcodebuild_count.exists())
+
+            # (e) ci-heavy-lock absent + portable invocation -> clean fallback to direct xcodebuild
+            base_env["APP_TARGET_LOG_PATH"] = str(tmp / "without-lock.log")
+            res_direct = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=base_env,
+                timeout=10,
+            )
+            self.assertEqual(0, res_direct.returncode, res_direct.stdout + res_direct.stderr)
+            self.assertIn("Lock: unavailable (direct execution)", res_direct.stdout)
+            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertEqual(
+                expected_xcodebuild[1:],
+                xcodebuild_args.read_text(encoding="utf-8").splitlines(),
+            )
+
+    def test_ephemeral_keychain_helper_acquires_flock_and_restores_state(self):
+        helper = ROOT / "scripts" / "ci" / "run-with-ephemeral-keychain.py"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            orig_kc = tmp / "orig-login.keychain-db"
+            orig_kc.write_text("orig", encoding="utf-8")
+            sec_log = tmp / "security-calls.log"
+
+            fake_security = fake_bin / "security"
+            fake_security.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' \"$*\" >> \"${FAKE_SECURITY_LOG}\"\n"
+                "case \"$1\" in\n"
+                "  default-keychain)\n"
+                "    if [ \"${FAKE_FAIL_SNAPSHOT:-0}\" = \"1\" ] && [ \"${4:-}\" != \"-s\" ]; then exit 1; fi\n"
+                "    if [ \"${4:-}\" = \"-s\" ]; then\n"
+                "      if [ \"${FAKE_FAIL_RESTORE:-0}\" = \"1\" ] && [ \"${5:-}\" = \"${FAKE_ORIG_KC}\" ]; then exit 1; fi\n"
+                "      exit 0\n"
+                "    fi\n"
+                "    printf '    \"%s\"\\n' \"${FAKE_ORIG_KC}\"\n"
+                "    ;;\n"
+                "  list-keychains)\n"
+                "    if [ \"${FAKE_FAIL_SNAPSHOT:-0}\" = \"1\" ] && [ \"${4:-}\" != \"-s\" ]; then exit 1; fi\n"
+                "    if [ \"${4:-}\" = \"-s\" ]; then\n"
+                "      if [ \"${FAKE_FAIL_RESTORE:-0}\" = \"1\" ] && [ \"${5:-}\" = \"${FAKE_ORIG_KC}\" ]; then exit 1; fi\n"
+                "      exit 0\n"
+                "    fi\n"
+                "    printf '    \"%s\"\\n' \"${FAKE_ORIG_KC}\"\n"
+                "    ;;\n"
+                "  create-keychain)\n"
+                "    touch \"$4\"\n"
+                "    ;;\n"
+                "  delete-keychain)\n"
+                "    rm -f \"$2\"\n"
+                "    ;;\n"
+                "esac\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_security.chmod(0o755)
+
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+            env["CI_HEAVY_LOCK_DIR"] = str(tmp / "locks")
+            env["FAKE_SECURITY_LOG"] = str(sec_log)
+            env["FAKE_ORIG_KC"] = str(orig_kc)
+
+            runner_temp = tmp / "runner-temp"
+            res = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 7"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=10,
+            )
+            self.assertEqual(7, res.returncode)
+            self.assertTrue((tmp / "locks" / "user-keychain.flock").exists())
+            self.assertEqual([], list(runner_temp.glob("*.keychain-db")))
+            calls = sec_log.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any(c.startswith(f"list-keychains -d user -s {orig_kc}") for c in calls[-3:]))
+            self.assertTrue(any(c == f"default-keychain -d user -s {orig_kc}" for c in calls[-3:]))
+
+            # Snapshot failure refuses to mutate and exits non-zero
+            sec_log.write_text("", encoding="utf-8")
+            snap_env = dict(env, FAKE_FAIL_SNAPSHOT="1")
+            res_snap = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=snap_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_snap.returncode)
+            self.assertNotIn("create-keychain", sec_log.read_text(encoding="utf-8"))
+
+            # Restoration failure fails closed even when child command exits 0
+            restore_env = dict(env, FAKE_FAIL_RESTORE="1")
+            res_restore = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=restore_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_restore.returncode)
+
+            # Repeated SIGTERM cancellation kills grandchild process group and still restores keychain
+            sec_log.write_text("", encoding="utf-8")
+            grandchild_pid_file = tmp / "grandchild.pid"
+            child_script = tmp / "spawn-grandchild.py"
+            child_script.write_text(
+                "import os, pathlib, signal, subprocess, sys, time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "gc = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
+                f"pathlib.Path({str(grandchild_pid_file)!r}).write_text(str(gc.pid), encoding='utf-8')\n"
+                "time.sleep(60)\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.Popen(
+                [sys.executable, str(helper), str(runner_temp), sys.executable, str(child_script)],
+                cwd=ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+            deadline = time.monotonic() + 5.0
+            while not grandchild_pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(grandchild_pid_file.exists())
+            gc_pid = int(grandchild_pid_file.read_text(encoding="utf-8").strip())
+            proc.send_signal(signal.SIGTERM)
+            time.sleep(0.2)
+            proc.send_signal(signal.SIGTERM)
+            _, stderr_out = proc.communicate(timeout=15)
+            self.assertNotEqual(0, proc.returncode, stderr_out)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(gc_pid, 0)
+            calls_cancel = sec_log.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any(c.startswith(f"list-keychains -d user -s {orig_kc}") for c in calls_cancel[-3:]))
+            self.assertTrue(any(c == f"default-keychain -d user -s {orig_kc}" for c in calls_cancel[-3:]))
+
+            # Drain-timeout path preserves inflight state (orig_default, orig_list, kc_path, pgid)
+            # without deleting/restoring prematurely; next caller restores original keychain BEFORE snapshot
+            current_kc_file = tmp / "current-default.txt"
+            current_kc_file.write_text(str(orig_kc), encoding="utf-8")
+            fake_security.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' \"$*\" >> \"${FAKE_SECURITY_LOG}\"\n"
+                "case \"$1\" in\n"
+                "  default-keychain)\n"
+                "    if [ \"${4:-}\" = \"-s\" ]; then\n"
+                "      printf '%s' \"${5}\" > \"${FAKE_CURRENT_KC_FILE}\"\n"
+                "      exit 0\n"
+                "    fi\n"
+                "    printf '    \"%s\"\\n' \"$(cat \"${FAKE_CURRENT_KC_FILE}\")\"\n"
+                "    ;;\n"
+                "  list-keychains)\n"
+                "    if [ \"${4:-}\" = \"-s\" ]; then exit 0; fi\n"
+                "    printf '    \"%s\"\\n' \"$(cat \"${FAKE_CURRENT_KC_FILE}\")\"\n"
+                "    ;;\n"
+                "  create-keychain)\n"
+                "    touch \"$4\"\n"
+                "    ;;\n"
+                "  delete-keychain)\n"
+                "    rm -f \"$2\"\n"
+                "    ;;\n"
+                "esac\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_security.chmod(0o755)
+            state_env = dict(env, FAKE_CURRENT_KC_FILE=str(current_kc_file))
+
+            sec_log.write_text("", encoding="utf-8")
+            sys.path.insert(0, str(ROOT / "scripts" / "ci"))
+            import importlib.util
+            spec = importlib.util.spec_from_file_location("ephemeral_kc", helper)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            orig_term = mod._terminate_verified_pgid
+            try:
+                mod._terminate_verified_pgid = lambda pgid, token, leader=None, grace_sec=2.0: False
+                old_argv = sys.argv[:]
+                old_env = os.environ.copy()
+                try:
+                    os.environ.update(state_env)
+                    sys.argv = [str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"]
+                    rc_undrained = mod.main()
+                finally:
+                    sys.argv = old_argv
+                    os.environ.clear()
+                    os.environ.update(old_env)
+                self.assertEqual(1, rc_undrained)
+                inflight_file = tmp / "locks" / "user-keychain.inflight.json"
+                self.assertTrue(inflight_file.exists())
+                # Ephemeral keychain is still current default and on disk while undrained
+                abandoned_kcs = list(runner_temp.glob("*.keychain-db"))
+                self.assertEqual(1, len(abandoned_kcs))
+                self.assertEqual(str(abandoned_kcs[0].resolve()), str(pathlib.Path(current_kc_file.read_text(encoding="utf-8")).resolve()))
+                undrained_calls = sec_log.read_text(encoding="utf-8").splitlines()
+                self.assertFalse(any("delete-keychain" in c for c in undrained_calls))
+            finally:
+                mod._terminate_verified_pgid = orig_term
+
+            # Next caller drains/cleans abandoned keychain and restores orig_kc instead of adopting abandoned kc
+            res_recover = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=state_env,
+                timeout=10,
+            )
+            self.assertEqual(0, res_recover.returncode, res_recover.stderr)
+            self.assertFalse((tmp / "locks" / "user-keychain.inflight.json").exists())
+            self.assertEqual(str(orig_kc), current_kc_file.read_text(encoding="utf-8"))
+            self.assertEqual([], list(runner_temp.glob("*.keychain-db")))
+
+            # Unrelated live PGID reuse refuses recovery without signaling the unrelated process group
+            unrelated = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(60)"],
+                start_new_session=True,
+            )
+            try:
+                import json
+                (tmp / "locks" / "user-keychain.inflight.json").write_text(
+                    json.dumps(
+                        {
+                            "orig_default": str(orig_kc),
+                            "orig_list": [str(orig_kc)],
+                            "kc_path": str(runner_temp / "stale.keychain-db"),
+                            "pgid": unrelated.pid,
+                            "token": "mismatched-token",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                res_reused = subprocess.run(
+                    [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    env=state_env,
+                    timeout=10,
+                )
+                self.assertEqual(1, res_reused.returncode)
+                self.assertIn("cannot verify identity of live PGID", res_reused.stderr)
+                self.assertIsNone(unrelated.poll())
+            finally:
+                unrelated.terminate()
+                try:
+                    unrelated.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    unrelated.kill()
+                    unrelated.wait(timeout=3)
+
+            # Real orphan-recovery regression: immediate command exits immediately after spawning a
+            # background grandchild; wrapper is SIGKILLed while worker still holds the group token;
+            # subsequent run verifies the live PGID token, kills the orphan, and cleans up.
+            (tmp / "locks" / "user-keychain.inflight.json").unlink(missing_ok=True)
+            orphan_pid_file = tmp / "real-orphan.pid"
+            orphan_spawner = tmp / "spawn-early-exit.py"
+            orphan_spawner.write_text(
+                "import pathlib, subprocess, sys\n"
+                "gc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                f"pathlib.Path({str(orphan_pid_file)!r}).write_text(str(gc.pid), encoding='utf-8')\n"
+                "sys.exit(0)\n",
+                encoding="utf-8",
+            )
+            killed_wrapper = subprocess.Popen(
+                [sys.executable, str(helper), str(runner_temp), sys.executable, str(orphan_spawner)],
+                cwd=ROOT,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=state_env,
+            )
+            wait_end = time.monotonic() + 5.0
+            while not orphan_pid_file.exists() and time.monotonic() < wait_end:
+                time.sleep(0.05)
+            self.assertTrue(orphan_pid_file.exists())
+            time.sleep(0.2)  # spawner has exited, grandchild + token-bearing worker remain alive
+            orphan_pid = int(orphan_pid_file.read_text(encoding="utf-8").strip())
+            killed_wrapper.kill()
+            killed_wrapper.wait(timeout=5)
+            os.kill(orphan_pid, 0)  # confirm orphan is still alive after wrapper SIGKILL
+
+            res_orphan_recover = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=state_env,
+                timeout=15,
+            )
+            self.assertEqual(0, res_orphan_recover.returncode, res_orphan_recover.stderr)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(orphan_pid, 0)
+            self.assertFalse((tmp / "locks" / "user-keychain.inflight.json").exists())
+
+            # Symlinked lock dir and out-of-root cleanup path are rejected
+            sym_lock_dir = tmp / "symlink-locks"
+            sym_lock_dir.symlink_to(tmp / "locks")
+            sym_env = dict(state_env, CI_HEAVY_LOCK_DIR=str(sym_lock_dir))
+            res_sym = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=sym_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_sym.returncode)
+            self.assertIn("refusing symlinked directory", res_sym.stderr)
+
+            outside_env = dict(state_env, CI_EPHEMERAL_CLEANUP_PATHS=str(tmp / "outside-target"))
+            res_outside = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=outside_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_outside.returncode)
+            self.assertIn("must be inside", res_outside.stderr)
+
+            # Parent traversal paths ending in `..` or `sub/..` are rejected without deleting sibling files
+            sentinel = tmp / "keep-alive.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+            (runner_temp / "sub").mkdir(exist_ok=True)
+            for dotdot_path in (f"{runner_temp}/..", f"{runner_temp}/sub/..", f"{runner_temp}/sub/../.."):
+                traversal_env = dict(state_env, CI_EPHEMERAL_CLEANUP_PATHS=dotdot_path)
+                res_trav = subprocess.run(
+                    [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    env=traversal_env,
+                    timeout=10,
+                )
+                self.assertEqual(1, res_trav.returncode)
+                self.assertIn("must be inside", res_trav.stderr)
+                self.assertTrue(sentinel.exists())
+
+            # Intermediate symlink inside scratch root pointing outside + `..` or child path is rejected
+            outside_dir = tmp / "outside-victim-dir"
+            outside_dir.mkdir(exist_ok=True)
+            victim_file = outside_dir / "victim.txt"
+            victim_file.write_text("do-not-delete", encoding="utf-8")
+            nested_link_parent = runner_temp / "a" / "b"
+            nested_link_parent.mkdir(parents=True, exist_ok=True)
+            escape_link = nested_link_parent / "escape-link"
+            escape_link.symlink_to(outside_dir)
+            for sym_escape in (
+                f"{escape_link}/victim.txt",
+                f"{escape_link}/../outside-victim-dir/victim.txt",
+                f"{escape_link}/..",
+            ):
+                sym_escape_env = dict(state_env, CI_EPHEMERAL_CLEANUP_PATHS=sym_escape)
+                res_sym_esc = subprocess.run(
+                    [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    env=sym_escape_env,
+                    timeout=10,
+                )
+                self.assertEqual(1, res_sym_esc.returncode)
+                self.assertIn("must be inside", res_sym_esc.stderr)
+                self.assertTrue(victim_file.exists())
+
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("macos-26", text)
         self.assertNotIn("sudo xcode-select", text)
         self.assertNotIn("/Applications/Xcode_26", text)
-        self.assertEqual(3, text.count("runs-on: [self-hosted, vitalstride-mac]"))
+        self.assertEqual(2, text.count("runs-on: [self-hosted, ci-light]"))
+        self.assertEqual(1, text.count("runs-on: [self-hosted, xcode-heavy, sim-heavy]"))
+        self.assertNotIn("runs-on: [self-hosted, vitalstride-mac]", text)
+        self.assertIn("${RUNNER_TEMP}/DerivedData", text)
         self.assertEqual(
             3,
             text.count(
