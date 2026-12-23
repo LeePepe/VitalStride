@@ -2,6 +2,7 @@
 """Run a command under a host flock + ci-heavy-lock, blocking teardown until full process-group exit."""
 import errno
 import fcntl
+import json
 import os
 import shutil
 import signal
@@ -65,11 +66,17 @@ def _terminate_pgid_until_exit(
     return True
 
 
-def _cleanup_paths() -> None:
-    raw = os.environ.get("CI_HEAVY_LOCK_CLEANUP_PATHS", "")
-    if not raw:
-        return
-    for entry in raw.split(os.pathsep):
+def _write_state_atomic(state_path: str, payload: dict[str, object]) -> None:
+    tmp_path = f"{state_path}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp_path, state_path)
+
+
+def _cleanup_list(paths: list[str]) -> None:
+    for entry in paths:
         target = entry.strip()
         if not target or not os.path.exists(target):
             continue
@@ -93,38 +100,61 @@ def main() -> int:
     lock_dir = os.environ.get("CI_HEAVY_LOCK_DIR", "/tmp/ci-heavy-locks")
     os.makedirs(lock_dir, exist_ok=True)
 
-    poison_path = os.path.join(lock_dir, f"{pool}.undrained-pgid")
+    raw_cleanup = os.environ.get("CI_HEAVY_LOCK_CLEANUP_PATHS", "")
+    cleanup_paths = [p.strip() for p in raw_cleanup.split(os.pathsep) if p.strip()] if raw_cleanup else []
+
+    state_path = os.path.join(lock_dir, f"{pool}.inflight.json")
     orig_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     fd = os.open(os.path.join(lock_dir, f"{pool}.flock"), os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        if os.path.exists(poison_path):
+        if os.path.exists(state_path):
             try:
-                with open(poison_path, "r", encoding="utf-8") as pf:
-                    stale_pgid = int(pf.read().strip())
+                with open(state_path, "r", encoding="utf-8") as fh:
+                    prior = json.load(fh)
             except (OSError, ValueError):
-                stale_pgid = 0
+                print("run-with-heavy-lock: corrupt in-flight state file; refusing to proceed", file=sys.stderr)
+                return 1
+            stale_pgid = int(prior.get("pgid") or 0)
             if stale_pgid > 0 and _pgid_alive(stale_pgid):
                 print(
-                    f"run-with-heavy-lock: prior undrained process group {stale_pgid} still alive; blocking until exit",
+                    f"run-with-heavy-lock: prior in-flight process group {stale_pgid} still alive; blocking until exit",
                     file=sys.stderr,
                 )
                 if not _terminate_pgid_until_exit(stale_pgid):
                     print(
-                        f"run-with-heavy-lock: undrained process group {stale_pgid} refused to exit",
+                        f"run-with-heavy-lock: prior process group {stale_pgid} refused to exit",
                         file=sys.stderr,
                     )
                     return 1
+            prior_cleanup = prior.get("cleanup_paths")
+            if isinstance(prior_cleanup, list):
+                _cleanup_list([str(x) for x in prior_cleanup])
             try:
-                os.remove(poison_path)
+                os.remove(state_path)
             except OSError:
-                pass
+                return 1
 
-        proc = subprocess.Popen(
-            ["ci-heavy-lock", "--pool", pool, "--slots", slots, "--", *cmd],
-            start_new_session=True,
-        )
+        def _spawn_gated() -> None:
+            os.setsid()
+            signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGCONT])
+
+        gated_cmd = [
+            sys.executable,
+            "-c",
+            "import os, signal, sys; signal.sigwait([signal.SIGCONT]); signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGCONT]); os.execvp(sys.argv[1], sys.argv[1:])",
+            "ci-heavy-lock",
+            "--pool",
+            pool,
+            "--slots",
+            slots,
+            "--",
+            *cmd,
+        ]
+        proc = subprocess.Popen(gated_cmd, preexec_fn=_spawn_gated)
         pgid = proc.pid
+        _write_state_atomic(state_path, {"pgid": pgid, "cleanup_paths": cleanup_paths})
+        os.killpg(pgid, signal.SIGCONT)
 
         def _forward_signal(signum: int, _frame: object) -> None:
             try:
@@ -148,18 +178,17 @@ def main() -> int:
             if proc.poll() is None:
                 drained = False
             if not drained:
-                try:
-                    with open(poison_path, "w", encoding="utf-8") as pf:
-                        pf.write(f"{pgid}\n")
-                except OSError:
-                    pass
                 print(
-                    f"run-with-heavy-lock: process group {pgid} still alive; skipping scratch cleanup and poisoning lock",
+                    f"run-with-heavy-lock: process group {pgid} still alive; preserving {state_path}",
                     file=sys.stderr,
                 )
                 rc = 1
             else:
-                _cleanup_paths()
+                _cleanup_list(cleanup_paths)
+                try:
+                    os.remove(state_path)
+                except OSError:
+                    rc = 1
         return rc
     finally:
         for sig, handler in orig_handlers.items():

@@ -48,7 +48,8 @@ jobs:
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           SCRATCH_PATH="${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}"
           if [ "${{ matrix.package }}" = "AIService" ]; then
-            python3 ../../scripts/ci/run-with-ephemeral-keychain.py "${RUNNER_TEMP}" \
+            CI_EPHEMERAL_KEYCHAIN_NAME="ci-ephemeral-${{ github.run_id }}-${{ github.run_attempt }}.keychain-db" \
+              python3 ../../scripts/ci/run-with-ephemeral-keychain.py "${RUNNER_TEMP}" \
               swift test --scratch-path "$SCRATCH_PATH"
           else
             swift test --scratch-path "$SCRATCH_PATH"
@@ -56,11 +57,15 @@ jobs:
       - name: Clean SPM scratch directory
         if: always()
         run: |
-          if [ "${{ matrix.package }}" = "AIService" ] && [ -f "/tmp/ci-heavy-locks/user-keychain.undrained-pgid" ]; then
-            echo "::warning::Skipping SPM scratch/keychain cleanup while undrained AIService process group is recorded"
+          LOCK_DIR="${CI_HEAVY_LOCK_DIR:-/tmp/ci-heavy-locks}"
+          if [ "${{ matrix.package }}" = "AIService" ] && [ -f "${LOCK_DIR}/user-keychain.inflight.json" ]; then
+            echo "::warning::Skipping AIService scratch/keychain cleanup while in-flight AIService state is recorded"
             exit 0
           fi
-          rm -rf "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}" "${RUNNER_TEMP}"/ci-ephemeral-*.keychain-db "Packages/${{ matrix.package }}/.build"
+          rm -rf "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}" "Packages/${{ matrix.package }}/.build"
+          if [ "${{ matrix.package }}" = "AIService" ]; then
+            rm -f "${RUNNER_TEMP}/ci-ephemeral-${{ github.run_id }}-${{ github.run_attempt }}.keychain-db"
+          fi
 
   # ---- Job B (REQUIRED): app target — xcodegen + xcodebuild test on iOS Simulator ----
   # This is the sole enforcement point for the app-target full xcodebuild test.
@@ -98,8 +103,9 @@ jobs:
       - name: Clean DerivedData
         if: always()
         run: |
-          if [ -f "/tmp/ci-heavy-locks/sim.undrained-pgid" ]; then
-            echo "::warning::Skipping DerivedData cleanup while undrained simulator process group is recorded"
+          LOCK_DIR="${CI_HEAVY_LOCK_DIR:-/tmp/ci-heavy-locks}"
+          if [ -f "${LOCK_DIR}/sim.inflight.json" ]; then
+            echo "::warning::Skipping DerivedData cleanup while in-flight simulator state is recorded"
             exit 0
           fi
           rm -rf "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" "${RUNNER_TEMP}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log" "${RUNNER_TEMP}"/DerivedData*

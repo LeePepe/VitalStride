@@ -2,6 +2,7 @@
 """Run a command with an unlocked ephemeral user keychain protected by a host flock."""
 import errno
 import fcntl
+import json
 import os
 import signal
 import subprocess
@@ -65,29 +66,78 @@ def _terminate_pgid_until_exit(
     return True
 
 
-def _drain_poison_if_present(poison_path: str) -> bool:
-    if not os.path.exists(poison_path):
+def _write_state_atomic(state_path: str, payload: dict[str, object]) -> None:
+    tmp_path = f"{state_path}.tmp.{os.getpid()}"
+    with open(tmp_path, "w", encoding="utf-8") as fh:
+        json.dump(payload, fh)
+        fh.flush()
+        os.fsync(fh.fileno())
+    os.replace(tmp_path, state_path)
+
+
+def _restore_and_delete(orig_list: list[str], orig_default: str, kc_path: str) -> bool:
+    ok = True
+    if orig_list:
+        r_list = subprocess.run(["security", "list-keychains", "-d", "user", "-s", *orig_list], check=False)
+        if r_list.returncode != 0:
+            ok = False
+    if orig_default and os.path.exists(orig_default):
+        r_def = subprocess.run(["security", "default-keychain", "-d", "user", "-s", orig_default], check=False)
+        if r_def.returncode != 0:
+            ok = False
+    else:
+        ok = False
+
+    if kc_path and os.path.exists(kc_path):
+        if subprocess.run(["security", "delete-keychain", kc_path], check=False).returncode != 0:
+            try:
+                os.remove(kc_path)
+            except OSError:
+                ok = False
+    return ok
+
+
+def _recover_prior_state_if_present(state_path: str) -> bool:
+    if not os.path.exists(state_path):
         return True
     try:
-        with open(poison_path, "r", encoding="utf-8") as pf:
-            stale_pgid = int(pf.read().strip())
+        with open(state_path, "r", encoding="utf-8") as fh:
+            prior = json.load(fh)
     except (OSError, ValueError):
-        stale_pgid = 0
+        print(
+            "run-with-ephemeral-keychain: corrupt in-flight state file; refusing to mutate keychain",
+            file=sys.stderr,
+        )
+        return False
+
+    stale_pgid = int(prior.get("pgid") or 0)
     if stale_pgid > 0 and _pgid_alive(stale_pgid):
         print(
-            f"run-with-ephemeral-keychain: prior undrained process group {stale_pgid} still alive; blocking until exit",
+            f"run-with-ephemeral-keychain: prior in-flight process group {stale_pgid} still alive; blocking until exit",
             file=sys.stderr,
         )
         if not _terminate_pgid_until_exit(stale_pgid):
             print(
-                f"run-with-ephemeral-keychain: undrained process group {stale_pgid} refused to exit",
+                f"run-with-ephemeral-keychain: prior process group {stale_pgid} refused to exit",
                 file=sys.stderr,
             )
             return False
+
+    orig_default = str(prior.get("orig_default") or "")
+    raw_list = prior.get("orig_list")
+    orig_list = [str(x) for x in raw_list] if isinstance(raw_list, list) else []
+    kc_path = str(prior.get("kc_path") or "")
+    if not _restore_and_delete(orig_list, orig_default, kc_path):
+        print(
+            "run-with-ephemeral-keychain: failed to restore prior abandoned keychain state",
+            file=sys.stderr,
+        )
+        return False
+
     try:
-        os.remove(poison_path)
+        os.remove(state_path)
     except OSError:
-        pass
+        return False
     return True
 
 
@@ -102,12 +152,12 @@ def main() -> int:
     os.makedirs(lock_dir, exist_ok=True)
     os.makedirs(runner_temp, exist_ok=True)
 
-    poison_path = os.path.join(lock_dir, "user-keychain.undrained-pgid")
+    state_path = os.path.join(lock_dir, "user-keychain.inflight.json")
     orig_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     fd = os.open(os.path.join(lock_dir, "user-keychain.flock"), os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        if not _drain_poison_if_present(poison_path):
+        if not _recover_prior_state_if_present(state_path):
             return 1
 
         default_res = subprocess.run(
@@ -135,13 +185,13 @@ def main() -> int:
             )
             return 1
 
-        kc_path = os.path.join(runner_temp, f"ci-ephemeral-{uuid.uuid4().hex}.keychain-db")
+        kc_name = os.environ.get("CI_EPHEMERAL_KEYCHAIN_NAME") or f"ci-ephemeral-{uuid.uuid4().hex}.keychain-db"
+        kc_path = os.path.join(runner_temp, kc_name)
         kc_pass = uuid.uuid4().hex
 
         proc: subprocess.Popen[bytes] | None = None
         pgid: int | None = None
         rc = 1
-        mutated = False
 
         def _forward_signal(signum: int, _frame: object) -> None:
             if pgid is not None:
@@ -154,16 +204,38 @@ def main() -> int:
         for sig in orig_handlers:
             signal.signal(sig, _forward_signal)
 
+        state_payload: dict[str, object] = {
+            "orig_default": orig_default,
+            "orig_list": orig_list,
+            "kc_path": kc_path,
+            "pgid": 0,
+        }
+        # Persist original keychain settings BEFORE mutating user keychain state
+        _write_state_atomic(state_path, state_payload)
+
+        def _spawn_gated() -> None:
+            os.setsid()
+            signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGCONT])
+
         try:
             subprocess.run(["security", "create-keychain", "-p", kc_pass, kc_path], check=True)
             subprocess.run(["security", "set-keychain-settings", kc_path], check=True)
             subprocess.run(["security", "unlock-keychain", "-p", kc_pass, kc_path], check=True)
-            mutated = True
             subprocess.run(["security", "list-keychains", "-d", "user", "-s", kc_path, *orig_list], check=True)
             subprocess.run(["security", "default-keychain", "-d", "user", "-s", kc_path], check=True)
 
-            proc = subprocess.Popen(cmd, start_new_session=True)
+            # Gate child in Python wrapper until pgid is persisted to state_path
+            gated_cmd = [
+                sys.executable,
+                "-c",
+                "import os, signal, sys; signal.sigwait([signal.SIGCONT]); signal.pthread_sigmask(signal.SIG_UNBLOCK, [signal.SIGCONT]); os.execvp(sys.argv[1], sys.argv[1:])",
+                *cmd,
+            ]
+            proc = subprocess.Popen(gated_cmd, preexec_fn=_spawn_gated)
             pgid = proc.pid
+            state_payload["pgid"] = pgid
+            _write_state_atomic(state_path, state_payload)
+            os.killpg(pgid, signal.SIGCONT)
             rc = proc.wait()
         except KeyboardInterrupt:
             rc = 130
@@ -178,38 +250,23 @@ def main() -> int:
                 group_exited = False
 
             if not group_exited:
-                if pgid is not None:
-                    try:
-                        with open(poison_path, "w", encoding="utf-8") as pf:
-                            pf.write(f"{pgid}\n")
-                    except OSError:
-                        pass
                 print(
-                    f"run-with-ephemeral-keychain: process group {pgid} still alive; skipping keychain teardown and poisoning lock",
+                    f"run-with-ephemeral-keychain: process group {pgid} still alive; preserving {state_path}",
                     file=sys.stderr,
                 )
                 rc = 1
             else:
-                restore_failed = False
-                if mutated:
-                    r_list = subprocess.run(["security", "list-keychains", "-d", "user", "-s", *orig_list], check=False)
-                    r_def = subprocess.run(["security", "default-keychain", "-d", "user", "-s", orig_default], check=False)
-                    if r_list.returncode != 0 or r_def.returncode != 0:
-                        print(
-                            "run-with-ephemeral-keychain: failed to restore original user keychain settings",
-                            file=sys.stderr,
-                        )
-                        restore_failed = True
-
-                if os.path.exists(kc_path):
-                    if subprocess.run(["security", "delete-keychain", kc_path], check=False).returncode != 0:
-                        try:
-                            os.remove(kc_path)
-                        except OSError:
-                            restore_failed = True
-
-                if restore_failed and rc == 0:
+                if not _restore_and_delete(orig_list, orig_default, kc_path):
+                    print(
+                        "run-with-ephemeral-keychain: failed to restore original user keychain settings",
+                        file=sys.stderr,
+                    )
                     rc = 1
+                else:
+                    try:
+                        os.remove(state_path)
+                    except OSError:
+                        rc = 1
         return rc
     finally:
         for sig, handler in orig_handlers.items():

@@ -578,7 +578,38 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertTrue(any(c.startswith(f"list-keychains -d user -s {orig_kc}") for c in calls_cancel[-3:]))
             self.assertTrue(any(c == f"default-keychain -d user -s {orig_kc}" for c in calls_cancel[-3:]))
 
-            # Drain-timeout path skips keychain restore/delete, writes undrained poison marker, and next caller drains it
+            # Drain-timeout path preserves inflight state (orig_default, orig_list, kc_path, pgid)
+            # without deleting/restoring prematurely; next caller restores original keychain BEFORE snapshot
+            current_kc_file = tmp / "current-default.txt"
+            current_kc_file.write_text(str(orig_kc), encoding="utf-8")
+            fake_security.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' \"$*\" >> \"${FAKE_SECURITY_LOG}\"\n"
+                "case \"$1\" in\n"
+                "  default-keychain)\n"
+                "    if [ \"${4:-}\" = \"-s\" ]; then\n"
+                "      printf '%s' \"${5}\" > \"${FAKE_CURRENT_KC_FILE}\"\n"
+                "      exit 0\n"
+                "    fi\n"
+                "    printf '    \"%s\"\\n' \"$(cat \"${FAKE_CURRENT_KC_FILE}\")\"\n"
+                "    ;;\n"
+                "  list-keychains)\n"
+                "    if [ \"${4:-}\" = \"-s\" ]; then exit 0; fi\n"
+                "    printf '    \"%s\"\\n' \"$(cat \"${FAKE_CURRENT_KC_FILE}\")\"\n"
+                "    ;;\n"
+                "  create-keychain)\n"
+                "    touch \"$4\"\n"
+                "    ;;\n"
+                "  delete-keychain)\n"
+                "    rm -f \"$2\"\n"
+                "    ;;\n"
+                "esac\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_security.chmod(0o755)
+            state_env = dict(env, FAKE_CURRENT_KC_FILE=str(current_kc_file))
+
             sec_log.write_text("", encoding="utf-8")
             sys.path.insert(0, str(ROOT / "scripts" / "ci"))
             import importlib.util
@@ -586,13 +617,12 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
             orig_term = mod._terminate_pgid_until_exit
-            orig_alive = mod._pgid_alive
             try:
                 mod._terminate_pgid_until_exit = lambda pgid, leader=None, grace_sec=2.0: False
                 old_argv = sys.argv[:]
                 old_env = os.environ.copy()
                 try:
-                    os.environ.update(env)
+                    os.environ.update(state_env)
                     sys.argv = [str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"]
                     rc_undrained = mod.main()
                 finally:
@@ -600,28 +630,30 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                     os.environ.clear()
                     os.environ.update(old_env)
                 self.assertEqual(1, rc_undrained)
-                poison_file = tmp / "locks" / "user-keychain.undrained-pgid"
-                self.assertTrue(poison_file.exists())
-                # Ephemeral keychain must NOT be deleted or restored while undrained
-                self.assertEqual(1, len(list(runner_temp.glob("*.keychain-db"))))
+                inflight_file = tmp / "locks" / "user-keychain.inflight.json"
+                self.assertTrue(inflight_file.exists())
+                # Ephemeral keychain is still current default and on disk while undrained
+                abandoned_kcs = list(runner_temp.glob("*.keychain-db"))
+                self.assertEqual(1, len(abandoned_kcs))
+                self.assertEqual(str(abandoned_kcs[0]), current_kc_file.read_text(encoding="utf-8"))
                 undrained_calls = sec_log.read_text(encoding="utf-8").splitlines()
                 self.assertFalse(any("delete-keychain" in c for c in undrained_calls))
-                # Clean up leftover ephemeral file and verify next caller clears stale poison marker
-                for leftover in runner_temp.glob("*.keychain-db"):
-                    leftover.unlink()
             finally:
                 mod._terminate_pgid_until_exit = orig_term
-                mod._pgid_alive = orig_alive
+
+            # Next caller drains/cleans abandoned keychain and restores orig_kc instead of adopting abandoned kc
             res_recover = subprocess.run(
                 [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
                 cwd=ROOT,
                 capture_output=True,
                 text=True,
-                env=env,
+                env=state_env,
                 timeout=10,
             )
             self.assertEqual(0, res_recover.returncode, res_recover.stderr)
-            self.assertFalse((tmp / "locks" / "user-keychain.undrained-pgid").exists())
+            self.assertFalse((tmp / "locks" / "user-keychain.inflight.json").exists())
+            self.assertEqual(str(orig_kc), current_kc_file.read_text(encoding="utf-8"))
+            self.assertEqual([], list(runner_temp.glob("*.keychain-db")))
 
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")
