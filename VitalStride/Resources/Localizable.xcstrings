@@ -7573,7 +7573,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "平均起床"
+            "value": "\u5e73\u5747\u9192\u6765"
           }
         }
       }
@@ -7743,7 +7743,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%1$lld小时 %2$lld分"
+            "value": "%1$lldh %2$lldm"
           }
         }
       }
@@ -7760,7 +7760,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld分"
+            "value": "%lldm"
           }
         }
       }
@@ -8117,7 +8117,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "睡中生理"
+            "value": "\u591c\u95f4\u751f\u7406"
           }
         }
       }
@@ -8185,7 +8185,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "浅睡"
+            "value": "\u6838\u5fc3"
           }
         }
       }
@@ -8236,7 +8236,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "夜醒 (WASO)"
+            "value": "\u4e2d\u9014\u6e05\u9192"
           }
         }
       }
@@ -8298,13 +8298,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "On target"
+            "value": "Well rested"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "达标"
+            "value": "\u6062\u590d\u5145\u8db3"
           }
         }
       }
@@ -21269,7 +21269,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld 次/分"
+            "value": "%lld bpm"
           }
         }
       }
@@ -21285,7 +21285,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld 毫秒"
+            "value": "%lld ms"
           }
         }
       }
@@ -21295,13 +21295,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "±%lldm"
+            "value": "\u00b1%lldm"
           }
         },
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "±%lld分"
+            "value": "\u00b1%lldm"
           }
         }
       }
@@ -21317,7 +21317,7 @@
         "zh-Hans": {
           "stringUnit": {
             "state": "translated",
-            "value": "%lld分"
+            "value": "%lldm"
           }
         }
       }
@@ -24844,6 +24844,533 @@
           "stringUnit": {
             "state": "translated",
             "value": "\u52a0\u8f7d %@ \u7a97\u53e3\u5931\u8d25\uff0c\u5df2\u4fdd\u7559\u4e0a\u4e00\u7a97\u53e3\u6570\u636e\u3002"
+          }
+        }
+      }
+    },
+    "sleep_trend_card_title_7d": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7D Sleep Trend & Debt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "7\u5929\u7761\u7720\u8d8b\u52bf\u4e0e\u503a"
+          }
+        }
+      }
+    },
+    "sleep_trend_card_title_30d": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30D Sleep Trend & Debt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "30\u5929\u7761\u7720\u8d8b\u52bf\u4e0e\u503a"
+          }
+        }
+      }
+    },
+    "sleep_trend_card_title_90d": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "90D Sleep Trend & Debt"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "90\u5929\u7761\u7720\u8d8b\u52bf\u4e0e\u503a"
+          }
+        }
+      }
+    },
+    "sleep_debt_zero_short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0m"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "0m"
+          }
+        }
+      }
+    },
+    "sleep_regularity_building": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Building baseline"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u5efa\u7acb\u57fa\u7ebf\u4e2d"
+          }
+        }
+      }
+    },
+    "sleep_regularity_steady": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Steady rhythm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u8282\u5f8b\u7a33\u5b9a"
+          }
+        }
+      }
+    },
+    "sleep_regularity_moderate": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Mild drift"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u8f7b\u5ea6\u6ce2\u52a8"
+          }
+        }
+      }
+    },
+    "sleep_regularity_irregular": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Irregular"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u8282\u5f8b\u504f\u6563"
+          }
+        }
+      }
+    },
+    "sleep_efficiency_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sleep efficiency"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u7761\u7720\u6548\u7387"
+          }
+        }
+      }
+    },
+    "sleep_last_night_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last night"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u6628\u665a"
+          }
+        }
+      }
+    },
+    "sleep_stage_awake_short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Awake"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u9192"
+          }
+        }
+      }
+    },
+    "sleep_bedtime_stddev_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Bedtime Drift"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u5165\u7761\u6ce2\u52a8"
+          }
+        }
+      }
+    },
+    "sleep_social_jetlag_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Social Jetlag"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u793e\u4ea4\u65f6\u5dee"
+          }
+        }
+      }
+    },
+    "sleep_current_period_a11y": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Current window %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u5f53\u524d\u5468\u671f %@"
+          }
+        }
+      }
+    },
+    "sleep_efficiency_percent_short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Eff. %lld%%"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u6548\u7387 %lld%%"
+          }
+        }
+      }
+    },
+    "sleep_trend_card_meta_avg_debt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avg %1$@ \u00b7 Debt %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u5747 %1$@ \u00b7 \u6b20 %2$@"
+          }
+        }
+      }
+    },
+    "sleep_physio_card_bottom_meta": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HRV %1$@ \u00b7 Avg %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "HRV %1$@ \u00b7 \u5747 %2$@"
+          }
+        }
+      }
+    },
+    "sleep_unit_bpm_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "bpm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "bpm"
+          }
+        }
+      }
+    },
+    "sleep_regularity_card_bottom_meta": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ \u00b7 Jetlag %2$@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ \u00b7 \u65f6\u5dee %2$@"
+          }
+        }
+      }
+    },
+    "sleep_regularity_card_title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Schedule Rhythm"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u4f5c\u606f\u8282\u5f8b"
+          }
+        }
+      }
+    },
+    "sleep_unit_minute_suffix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "m"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "m"
+          }
+        }
+      }
+    },
+    "sleep_stage_details_pill": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Stage details"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u9636\u6bb5\u8be6\u60c5"
+          }
+        }
+      }
+    },
+    "sleep_sheet_close": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Close"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u5173\u95ed"
+          }
+        }
+      }
+    },
+    "sleep_regularity_sheet_subtitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "24-hour sleep window anchor across observed nights"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u57fa\u4e8e\u89c2\u6d4b\u591c\u665a\u8ba1\u7b97\u7684 24 \u5c0f\u65f6\u7761\u7720\u7a97\u53e3\u951a\u70b9"
+          }
+        }
+      }
+    },
+    "sleep_avg_hr_sublabel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Avg %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u5e73\u5747 %@"
+          }
+        }
+      }
+    },
+    "sleep_hrv_window_sublabel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sleep window SDNN"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u7761\u7720\u7a97\u53e3 SDNN"
+          }
+        }
+      }
+    },
+    "sleep_bedtime_start_sublabel": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "In bed %@"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u4e0a\u5e8a %@"
+          }
+        }
+      }
+    },
+    "sleep_in_bed_duration_label": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Time in Bed"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u5728\u5e8a\u65f6\u957f"
+          }
+        }
+      }
+    },
+    "sleep_weekday_last_night_short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Last"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u6628"
+          }
+        }
+      }
+    },
+    "sleep_dial_asleep_short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sleep"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u5165\u7761"
+          }
+        }
+      }
+    },
+    "sleep_dial_wake_short": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Wake"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "\u9192\u6765"
           }
         }
       }

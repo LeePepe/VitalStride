@@ -7,6 +7,12 @@ struct SleepOverviewCard: View {
     let onRetry: () -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+
+    static func usesVerticalAccessibilityStack(for dynamicTypeSize: DynamicTypeSize) -> Bool {
+        dynamicTypeSize.isAccessibilitySize
+    }
 
     var body: some View {
         switch state.loadState {
@@ -31,13 +37,16 @@ struct SleepOverviewCard: View {
         }
     }
 
-    // MARK: - Populated Card (Option B: Full-Width Dual-Metric)
+    // MARK: - Populated Card (O3-A: Pure Typographic Dual-Metric + 1px Vertical Hairline)
 
     private func populatedCard(analytics: SleepWindowAnalytics) -> some View {
         let lastNight = analytics.calendarDays.last?.night
         let fallbackNight = analytics.observedNights.last
         let displayNight = lastNight ?? fallbackNight
         let primaryText = displayNight.map { SleepAnalyticsFormatter.duration($0.totalSleepDuration) } ?? "--"
+        let efficiencyText = displayNight.map {
+            "\(Int(($0.sleepEfficiency * 100.0).rounded()))%"
+        } ?? "--"
         let badge = lastNight.map {
             SleepAnalyticsFormatter.statusBadge(
                 totalSleep: $0.totalSleepDuration,
@@ -59,57 +68,88 @@ struct SleepOverviewCard: View {
         } else {
             nil
         }
+        let windowLabel = displayNight.flatMap { SleepAnalyticsFormatter.sleepWindowText($0, spaced: false) }
+        let trendDelta = displayNight.flatMap {
+            SleepAnalyticsFormatter.signedTrendDelta(
+                current: $0.totalSleepDuration,
+                average: analytics.averageTotalSleep,
+                observedCount: analytics.observedCount
+            )
+        }
+        let hairlineWidth = 1.0 / max(1.0, displayScale)
 
         return Card {
             HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sleep overview card title"),
-                    icon: "moon.fill"
-                )
+                overviewTitleHeader
                 Spacer(minLength: Space.xs)
-                if let badge {
-                    StatusPill(badge.label, tone: pillTone(badge.tone))
-                } else if lastNight == nil {
-                    StatusPill(
-                        String(
-                            localized: "sleep_overview_missing_last_night_badge",
-                            defaultValue: "Last night missing",
-                            comment: "Badge shown when last night has no recorded sleep"
-                        ),
-                        tone: .warning
-                    )
-                }
+                headerTrailingStatus(badge: badge, lastNightMissing: lastNight == nil)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.neutrals.text3)
                     .accessibilityHidden(true)
             }
 
-            HStack(alignment: .bottom, spacing: Space.md) {
-                VStack(alignment: .leading, spacing: Space.xxs) {
-                    if let staleRecordDateLabel {
-                        Text(staleRecordDateLabel)
-                            .font(TypeScale.meta)
-                            .foregroundStyle(theme.neutrals.text2)
-                            .lineLimit(1)
-                    }
-                    Text(primaryText)
-                        .font(TypeScale.display)
-                        .foregroundStyle(theme.neutrals.text1)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
+            if Self.usesVerticalAccessibilityStack(for: dynamicTypeSize) {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    primarySleepMetricBlock(
+                        primaryText: primaryText,
+                        windowLabel: windowLabel,
+                        trendDelta: trendDelta,
+                        staleRecordDateLabel: staleRecordDateLabel,
+                        analytics: analytics
+                    )
 
-                    Text(secondarySummary(for: analytics))
-                        .font(TypeScale.meta.monospacedDigit())
+                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                        Text(efficiencyText)
+                            .font(.system(.title3, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(theme.neutrals.text1)
+                        Text(
+                            String(
+                                localized: "sleep_efficiency_label",
+                                defaultValue: "Sleep efficiency",
+                                comment: "Sleep efficiency subtitle label"
+                            )
+                        )
+                        .font(.subheadline)
                         .foregroundStyle(theme.neutrals.text2)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
+            } else {
+                HStack(alignment: .center, spacing: Space.md) {
+                    primarySleepMetricBlock(
+                        primaryText: primaryText,
+                        windowLabel: windowLabel,
+                        trendDelta: trendDelta,
+                        staleRecordDateLabel: staleRecordDateLabel,
+                        analytics: analytics
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
 
-                sevenDayMiniTrend(for: analytics)
-                    .frame(width: 112, height: 40)
-                    .accessibilityHidden(true)
+                    Rectangle()
+                        .fill(theme.border)
+                        .frame(width: hairlineWidth, height: 42)
+                        .accessibilityHidden(true)
+
+                    VStack(alignment: .trailing, spacing: Space.xxs) {
+                        Text(efficiencyText)
+                            .font(.system(.title2, weight: .semibold).monospacedDigit())
+                            .foregroundStyle(theme.neutrals.text1)
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.85)
+
+                        Text(
+                            String(
+                                localized: "sleep_efficiency_label",
+                                defaultValue: "Sleep efficiency",
+                                comment: "Sleep efficiency subtitle label"
+                            )
+                        )
+                        .font(.caption)
+                        .foregroundStyle(theme.neutrals.text2)
+                        .lineLimit(1)
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
             }
         }
         .frame(minHeight: Space.minTapTarget)
@@ -120,7 +160,10 @@ struct SleepOverviewCard: View {
                 analytics: analytics,
                 primaryText: primaryText,
                 badge: badge,
-                staleRecordDateLabel: staleRecordDateLabel
+                staleRecordDateLabel: staleRecordDateLabel,
+                windowLabel: windowLabel,
+                trendDelta: trendDelta,
+                efficiencyText: efficiencyText
             )
         )
         .accessibilityHint(
@@ -132,17 +175,104 @@ struct SleepOverviewCard: View {
         )
     }
 
+    private var overviewTitleHeader: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "moon.fill")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(theme.accent)
+                .accessibilityHidden(true)
+            Text(String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sleep overview card title"))
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.neutrals.text1)
+        }
+    }
+
     @ViewBuilder
-    private func sevenDayMiniTrend(for analytics: SleepWindowAnalytics) -> some View {
-        let slots = Array(analytics.calendarDays.suffix(7))
-        let values = slots.compactMap { $0.night?.totalSleepDuration }.map { $0 / 3_600.0 }
-        if analytics.missingCount == 0, values.count >= 2 {
-            Sparkline(data: values, color: theme.accent)
-        } else {
-            SleepGapPreservingMiniBars(
-                slots: slots,
-                targetHours: max(1.0, analytics.debt.targetDuration / 3_600.0)
+    private func headerTrailingStatus(
+        badge: (label: String, tone: SleepPillCategory)?,
+        lastNightMissing: Bool
+    ) -> some View {
+        if let badge {
+            let lastNightPrefix = String(
+                localized: "sleep_last_night_label",
+                defaultValue: "Last night",
+                comment: "Short label for last night"
             )
+            HStack(spacing: 4) {
+                Text("\(lastNightPrefix) ·")
+                    .foregroundStyle(theme.neutrals.text2)
+                Text(badge.label)
+                    .fontWeight(.medium)
+                    .foregroundStyle(statusTextColor(badge.tone))
+            }
+            .font(.caption)
+            .lineLimit(1)
+        } else if lastNightMissing {
+            Text(
+                String(
+                    localized: "sleep_overview_missing_last_night_badge",
+                    defaultValue: "Last night missing",
+                    comment: "Badge shown when last night has no recorded sleep"
+                )
+            )
+            .font(.caption.weight(.medium))
+            .foregroundStyle(theme.warning)
+            .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private func primarySleepMetricBlock(
+        primaryText: String,
+        windowLabel: String?,
+        trendDelta: String?,
+        staleRecordDateLabel: String?,
+        analytics: SleepWindowAnalytics
+    ) -> some View {
+        VStack(alignment: .leading, spacing: Space.xxs) {
+            Text(primaryText)
+                .font(.system(.title, weight: .semibold).monospacedDigit())
+                .foregroundStyle(theme.neutrals.text1)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+
+            if let staleRecordDateLabel {
+                Text(staleRecordDateLabel)
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(theme.neutrals.text2)
+                    .fixedSize(horizontal: false, vertical: true)
+            } else if windowLabel != nil || trendDelta != nil {
+                HStack(spacing: 4) {
+                    if let windowLabel {
+                        Text(windowLabel)
+                            .foregroundStyle(theme.neutrals.text2)
+                    }
+                    if windowLabel != nil && trendDelta != nil {
+                        Text("·")
+                            .foregroundStyle(theme.neutrals.text3)
+                    }
+                    if let trendDelta {
+                        Text(trendDelta)
+                            .fontWeight(.medium)
+                            .foregroundStyle(theme.accent)
+                    }
+                }
+                .font(.caption.monospacedDigit())
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            } else {
+                Text(secondarySummary(for: analytics))
+                    .font(.caption.monospacedDigit())
+                    .foregroundStyle(theme.neutrals.text2)
+                    .lineLimit(2)
+            }
+        }
+    }
+
+    private func statusTextColor(_ tone: SleepPillCategory) -> Color {
+        switch tone {
+        case .success, .primary: theme.accent
+        case .warning: theme.warning
+        case .danger: theme.danger
         }
     }
 
@@ -178,9 +308,28 @@ struct SleepOverviewCard: View {
         analytics: SleepWindowAnalytics,
         primaryText: String,
         badge: (label: String, tone: SleepPillCategory)?,
-        staleRecordDateLabel: String?
+        staleRecordDateLabel: String?,
+        windowLabel: String? = nil,
+        trendDelta: String? = nil,
+        efficiencyText: String? = nil,
+        calendar: Calendar = .current
     ) -> String {
-        let lastNightMissing = analytics.calendarDays.last?.night == nil
+        let lastNight = analytics.calendarDays.last?.night
+        let displayNight = lastNight ?? analytics.observedNights.last
+        let lastNightMissing = lastNight == nil
+        let resolvedWindowLabel = windowLabel
+            ?? displayNight.flatMap { SleepAnalyticsFormatter.sleepWindowText($0, spaced: false, calendar: calendar) }
+        let resolvedTrendDelta = trendDelta
+            ?? displayNight.flatMap {
+                SleepAnalyticsFormatter.signedTrendDelta(
+                    current: $0.totalSleepDuration,
+                    average: analytics.averageTotalSleep,
+                    observedCount: analytics.observedCount
+                )
+            }
+        let resolvedEfficiency = efficiencyText
+            ?? displayNight.map { "\(Int(($0.sleepEfficiency * 100.0).rounded()))%" }
+
         var parts: [String] = [
             String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sleep overview card title")
         ]
@@ -192,13 +341,35 @@ struct SleepOverviewCard: View {
                     comment: "Badge shown when last night has no recorded sleep"
                 )
             )
+        } else {
+            parts.append(
+                String(
+                    localized: "sleep_last_night_label",
+                    defaultValue: "Last night",
+                    comment: "Short label for last night"
+                )
+            )
         }
         if let staleRecordDateLabel {
             parts.append(staleRecordDateLabel)
         }
-        parts.append(primaryText)
         if let badge {
             parts.append(badge.label)
+        }
+        parts.append(primaryText)
+        if let resolvedWindowLabel, !resolvedWindowLabel.isEmpty {
+            parts.append(resolvedWindowLabel)
+        }
+        if let resolvedTrendDelta, !resolvedTrendDelta.isEmpty {
+            parts.append(resolvedTrendDelta)
+        }
+        if let resolvedEfficiency, resolvedEfficiency != "--" {
+            let efficiencyLabel = String(
+                localized: "sleep_efficiency_label",
+                defaultValue: "Sleep efficiency",
+                comment: "Sleep efficiency subtitle label"
+            )
+            parts.append("\(efficiencyLabel) \(resolvedEfficiency)")
         }
         parts.append(secondarySummaryText(for: analytics))
         return parts.joined(separator: ", ")
@@ -209,10 +380,7 @@ struct SleepOverviewCard: View {
     private var emptyCard: some View {
         Card {
             HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sleep overview card title"),
-                    icon: "moon.fill"
-                )
+                overviewTitleHeader
                 Spacer(minLength: Space.xs)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -254,10 +422,7 @@ struct SleepOverviewCard: View {
     private var loadingPlaceholderCard: some View {
         Card {
             HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sleep overview card title"),
-                    icon: "moon.fill"
-                )
+                overviewTitleHeader
                 Spacer(minLength: Space.xs)
             }
             HStack(alignment: .bottom, spacing: Space.md) {
@@ -272,7 +437,7 @@ struct SleepOverviewCard: View {
                 Spacer(minLength: Space.xs)
                 RoundedRectangle(cornerRadius: Radius.badge)
                     .fill(theme.neutrals.inner)
-                    .frame(width: 112, height: 36)
+                    .frame(width: 64, height: 32)
             }
         }
         .accessibilityHidden(true)
@@ -281,10 +446,7 @@ struct SleepOverviewCard: View {
     private var errorCard: some View {
         Card {
             HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sleep overview card title"),
-                    icon: "moon.fill"
-                )
+                overviewTitleHeader
                 Spacer(minLength: Space.xs)
                 StatusPill(
                     String(localized: "sleep_error_badge", defaultValue: "Unavailable", comment: "Sleep error badge"),
@@ -311,60 +473,11 @@ struct SleepOverviewCard: View {
                         .font(TypeScale.meta.weight(.semibold))
                         .foregroundStyle(theme.primary.primary)
                         .padding(.horizontal, Space.sm)
-                        .frame(minHeight: Space.minTapTarget)
+                        .frame(minWidth: Space.minTapTarget, minHeight: Space.minTapTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
-        }
-    }
-
-    private func pillTone(_ category: SleepPillCategory) -> PillTone {
-        switch category {
-        case .success: .success
-        case .primary: .primary
-        case .warning: .warning
-        case .danger: .danger
-        }
-    }
-}
-
-// MARK: - Gap-Preserving 7-Slot Mini Trend
-
-private struct SleepGapPreservingMiniBars: View {
-    let slots: [SleepCalendarDaySlot]
-    let targetHours: Double
-
-    @Environment(\.theme) private var theme
-
-    private var maxHours: Double {
-        let observedMax = slots.compactMap { $0.night?.totalSleepDuration }.map { $0 / 3_600.0 }.max() ?? 8.0
-        return max(observedMax, targetHours, 8.0)
-    }
-
-    var body: some View {
-        GeometryReader { geometry in
-            let barHeight = max(12, geometry.size.height - 6)
-            HStack(alignment: .bottom, spacing: 5) {
-                ForEach(slots) { slot in
-                    if let night = slot.night {
-                        let hours = night.totalSleepDuration / 3_600.0
-                        let ratio = min(1.0, max(0.14, hours / maxHours))
-                        RoundedRectangle(cornerRadius: 3)
-                            .fill(hours >= targetHours * 0.98 ? theme.accent : theme.primary.primary.opacity(0.65))
-                            .frame(maxWidth: .infinity)
-                            .frame(height: max(6, barHeight * ratio))
-                    } else {
-                        RoundedRectangle(cornerRadius: 2)
-                            .strokeBorder(
-                                theme.neutrals.border,
-                                style: StrokeStyle(lineWidth: 1, dash: [2, 2])
-                            )
-                            .frame(maxWidth: .infinity)
-                            .frame(height: 5)
-                    }
-                }
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
         }
     }
 }
@@ -377,7 +490,7 @@ private struct SleepGapPreservingMiniBars: View {
         }
         .padding()
     }
-    .designThemePreview()
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
 }
 
 #Preview("SleepOverviewCard — Empty & Error Dark") {
@@ -388,6 +501,6 @@ private struct SleepGapPreservingMiniBars: View {
         }
         .padding()
     }
-    .designThemePreview()
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
     .preferredColorScheme(.dark)
 }

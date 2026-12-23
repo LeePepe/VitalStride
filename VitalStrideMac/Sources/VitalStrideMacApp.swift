@@ -127,6 +127,7 @@ struct VitalStrideMacApp: App {
                     .padding(Space.lg)
                 }
             }
+            .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
         }
     }
 }

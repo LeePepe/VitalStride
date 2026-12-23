@@ -383,7 +383,25 @@ struct Compact7DayTrendSummary: Equatable, Sendable {
     let maximumFormatted: String
 
     init(values: [Double]) {
+        self.init(values: values, valueFormatter: nil, emptyPlaceholder: nil)
+    }
+
+    init(
+        values: [Double],
+        valueFormatter: ((Double) -> String)?,
+        emptyPlaceholder: String? = nil
+    ) {
         let cleaned = values.filter { $0.isFinite && $0 >= 0 }
+        if cleaned.isEmpty, let emptyPlaceholder {
+            self.points = []
+            self.average = 0
+            self.minimum = 0
+            self.maximum = 0
+            self.averageFormatted = emptyPlaceholder
+            self.minimumFormatted = emptyPlaceholder
+            self.maximumFormatted = emptyPlaceholder
+            return
+        }
         let slice = cleaned.isEmpty ? [0] : Array(cleaned.prefix(7))
         let minVal = slice.min() ?? 0
         let maxVal = slice.max() ?? 0
@@ -399,9 +417,10 @@ struct Compact7DayTrendSummary: Equatable, Sendable {
         self.average = avgVal
         self.minimum = minVal
         self.maximum = maxVal
-        self.averageFormatted = FourLayerCopy.number(avgVal)
-        self.minimumFormatted = FourLayerCopy.number(minVal)
-        self.maximumFormatted = FourLayerCopy.number(maxVal)
+        let format = valueFormatter ?? { FourLayerCopy.number($0) }
+        self.averageFormatted = format(avgVal)
+        self.minimumFormatted = format(minVal)
+        self.maximumFormatted = format(maxVal)
     }
 }
 
@@ -414,10 +433,25 @@ struct PlatformHealthDetailActionButton: View {
     @State private var showFallback = false
     @State private var showTrend = false
 
-    init(title: String, trend: [Double]) {
+    init(
+        title: String,
+        trend: [Double],
+        valueFormatter: ((Double) -> String)? = nil,
+        emptyPlaceholder: String? = nil
+    ) {
         self.title = title
         self.trend = trend
-        self.summary = Compact7DayTrendSummary(values: trend)
+        self.summary = Compact7DayTrendSummary(
+            values: trend,
+            valueFormatter: valueFormatter,
+            emptyPlaceholder: emptyPlaceholder
+        )
+    }
+
+    func macTrendPopoverContent() -> MacTrendPopoverPresentationView {
+        MacTrendPopoverPresentationView(
+            popover: Compact7DayTrendPopover(summary: summary)
+        )
     }
 
     var body: some View {
@@ -433,7 +467,13 @@ struct PlatformHealthDetailActionButton: View {
             Label(title, systemImage: "arrow.up.right.square")
                 .font(TypeScale.meta.weight(.semibold))
                 .foregroundStyle(theme.accent)
-                .frame(maxWidth: .infinity, minHeight: Space.minTapTarget, alignment: .leading)
+                .frame(
+                    minWidth: Space.minTapTarget,
+                    maxWidth: .infinity,
+                    minHeight: Space.minTapTarget,
+                    alignment: .leading
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .alert(FourLayerCopy.healthUnavailable, isPresented: $showFallback) {
@@ -448,15 +488,47 @@ struct PlatformHealthDetailActionButton: View {
             Label(FourLayerCopy.macTrendAction, systemImage: "chart.bar.xaxis")
                 .font(TypeScale.meta.weight(.semibold))
                 .foregroundStyle(theme.accent)
-                .frame(maxWidth: .infinity, minHeight: Space.minTapTarget, alignment: .leading)
+                .frame(
+                    minWidth: Space.minTapTarget,
+                    maxWidth: .infinity,
+                    minHeight: Space.minTapTarget,
+                    alignment: .leading
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showTrend) {
-            Compact7DayTrendPopover(summary: summary)
-                .padding(Space.md)
-                .frame(width: 320, height: 260)
+            macTrendPopoverContent()
         }
         #endif
+    }
+}
+
+struct MacTrendPopoverPresentationView: View, Equatable {
+    static let width: CGFloat = 320
+    static let height: CGFloat = 260
+
+    let popover: Compact7DayTrendPopover
+
+    nonisolated static func == (
+        lhs: MacTrendPopoverPresentationView,
+        rhs: MacTrendPopoverPresentationView
+    ) -> Bool {
+        lhs.popover == rhs.popover
+    }
+
+    var body: some View {
+        popover
+            .padding(Space.md)
+            .frame(width: Self.width, height: Self.height)
+    }
+}
+
+struct MacTrendRenderedStatValuesKey: PreferenceKey {
+    static let defaultValue: [String] = []
+
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value.append(contentsOf: nextValue())
     }
 }
 
@@ -480,18 +552,28 @@ struct Compact7DayTrendPopover: View, Equatable {
         let barAreaHeight: CGFloat = 96
         VStack(alignment: .leading, spacing: Space.sm) {
             SectionHeader(FourLayerCopy.trendTitle, icon: "chart.bar.xaxis")
-            HStack(alignment: .bottom, spacing: Space.xxs) {
-                ForEach(summary.points) { point in
-                    Capsule()
-                        .fill(theme.chart(0))
-                        .frame(
-                            maxWidth: .infinity,
-                            minHeight: 4,
-                            maxHeight: max(4, barAreaHeight * point.normalizedHeight)
-                        )
+            if summary.points.isEmpty {
+                VStack {
+                    Spacer(minLength: 0)
+                    Rectangle()
+                        .fill(theme.border)
+                        .frame(height: 1)
                 }
+                .frame(height: barAreaHeight)
+            } else {
+                HStack(alignment: .bottom, spacing: Space.xxs) {
+                    ForEach(summary.points) { point in
+                        Capsule()
+                            .fill(theme.chart(0))
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: 4,
+                                maxHeight: max(4, barAreaHeight * point.normalizedHeight)
+                            )
+                    }
+                }
+                .frame(height: barAreaHeight, alignment: .bottom)
             }
-            .frame(height: barAreaHeight, alignment: .bottom)
             HStack(spacing: Space.sm) {
                 trendStat(FourLayerCopy.average, summary.averageFormatted)
                 trendStat(FourLayerCopy.minimum, summary.minimumFormatted)
@@ -509,8 +591,12 @@ struct Compact7DayTrendPopover: View, Equatable {
             Text(formattedValue)
                 .font(TypeScale.num)
                 .metricIntegrity()
+                .preference(key: MacTrendRenderedStatValuesKey.self, value: [formattedValue])
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title) \(formattedValue)")
+        .accessibilityValue(formattedValue)
     }
 }
 

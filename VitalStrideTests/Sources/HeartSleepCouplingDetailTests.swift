@@ -22,11 +22,11 @@ struct HeartSleepCouplingDetailTests {
         #expect(state.loadState == .empty)
         state.markLoading()
         #expect(state.loadState == .loading)
-        var retried = false
-        state.markError { retried = true }
+        state.markError()
         #expect(state.loadState == .error)
-        state.onRetry?()
-        #expect(retried)
+        #expect(state.reloadTrigger == 0)
+        state.requestRetry()
+        #expect(state.reloadTrigger == 1)
     }
 
     @Test("Heart corridor, recovery, zones, and sleep formatting remain numeric-safe")
@@ -71,6 +71,7 @@ struct HeartSleepCouplingDetailTests {
         #expect(!source.contains("@unchecked Sendable"))
         #expect(!source.contains("nonisolated(unsafe)"))
         #expect(!source.contains("try!"))
+        #expect(!source.contains("var onRetry"))
 
         let summarySource = try String(contentsOf: URL(fileURLWithPath: Self.sourcePath("../Overview/FourLayerSummaryComponents.swift")), encoding: .utf8)
         #expect(summarySource.contains("PlatformHealthDetailActionButton"))

@@ -194,10 +194,10 @@ enum SleepStageInfo: String, CaseIterable, Identifiable {
 
     func color(theme: Theme) -> Color {
         switch self {
-        case .deep: theme.chart(3)
-        case .core: theme.chart(0)
-        case .rem: theme.chart(2)
-        case .awake: theme.secondaryForeground
+        case .deep: SleepStagePalette.color(for: .deep, isDark: theme.isDark)
+        case .core: SleepStagePalette.color(for: .core, isDark: theme.isDark)
+        case .rem: SleepStagePalette.color(for: .rem, isDark: theme.isDark)
+        case .awake: SleepStagePalette.color(for: .awake, isDark: theme.isDark)
         }
     }
 
@@ -497,14 +497,17 @@ struct SleepChartView: View {
 // MARK: - Apple Health Action Helper
 
 @MainActor
-func sleepDetailAppleHealthAction(trend: [Double]) -> some View {
-    PlatformHealthDetailActionButton(
+func sleepDetailAppleHealthAction(trend: [Double]) -> PlatformHealthDetailActionButton {
+    let recentSlice = Array(trend.filter { $0.isFinite && $0 > 0 }.suffix(7))
+    return PlatformHealthDetailActionButton(
         title: String(
             localized: "four_layer_health_detail",
             defaultValue: "View details in Apple Health ↗",
             comment: "Open sleep details in Apple Health"
         ),
-        trend: trend
+        trend: recentSlice,
+        valueFormatter: { SleepAnalyticsFormatter.duration($0) },
+        emptyPlaceholder: "--"
     )
 }
 

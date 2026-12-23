@@ -209,6 +209,7 @@ struct VitalStrideApp: App {
             // to drive the @Query refresh test (T4).
             .modifier(ExercisePickerTestHarnessModifier(container: container))
             .modifier(MicroRSIScreenshotHarnessModifier(flightStore: flightStore))
+            .modifier(SleepScreenshotHarnessModifier())
             #endif
         }
 
@@ -562,6 +563,91 @@ private struct MicroRSIScreenshotHarnessModifier: ViewModifier {
                 )
             }
         }
+    }
+}
+
+private enum SleepScreenshotScene: String {
+    case overview = "overview"
+    case detail = "detail"
+    case sheetStages = "sheet-stages"
+    case sheetTrend = "sheet-trend"
+    case sheetPhysio = "sheet-physio"
+    case sheetConsistency = "sheet-consistency"
+
+    static func fromLaunchArguments() -> SleepScreenshotScene? {
+        let args = ProcessInfo.processInfo.arguments
+        guard let idx = args.firstIndex(of: "-SleepScreenshotScene"),
+              idx + 1 < args.count else { return nil }
+        return SleepScreenshotScene(rawValue: args[idx + 1])
+    }
+}
+
+private struct SleepScreenshotHarnessModifier: ViewModifier {
+    @State private var scene: SleepScreenshotScene? = SleepScreenshotScene.fromLaunchArguments()
+    @State private var detailState: SleepAnalyticsState?
+
+    func body(content: Content) -> some View {
+        #if os(iOS)
+        if let scene {
+            NavigationStack {
+                screenshotView(for: scene)
+            }
+            .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
+        } else {
+            content
+        }
+        #else
+        content
+        #endif
+    }
+
+    @ViewBuilder
+    private func screenshotView(for scene: SleepScreenshotScene) -> some View {
+        switch scene {
+        case .overview:
+            ScrollView {
+                VStack(spacing: Space.md) {
+                    SleepOverviewCard(state: .previewPopulated(includeMissingGap: false), onRetry: {})
+                    SleepOverviewCard(state: .previewPopulated(includeMissingGap: true), onRetry: {})
+                }
+                .padding(Space.md)
+            }
+            .navigationTitle(String(localized: "overview_title", defaultValue: "Overview"))
+
+        case .detail:
+            SleepDetailView(state: resolvedState(includeMissingGap: false), autoLoadOnAppear: false)
+
+        case .sheetStages:
+            sheetHostView(targetSheet: .stages, includeMissingGap: false)
+
+        case .sheetTrend:
+            sheetHostView(targetSheet: .trendAndDebt, includeMissingGap: true)
+
+        case .sheetPhysio:
+            sheetHostView(targetSheet: .physiology, includeMissingGap: false)
+
+        case .sheetConsistency:
+            sheetHostView(targetSheet: .consistency, includeMissingGap: false)
+        }
+    }
+
+    private func resolvedState(includeMissingGap: Bool) -> SleepAnalyticsState {
+        if let detailState {
+            return detailState
+        }
+        return SleepAnalyticsState.previewPopulated(includeMissingGap: includeMissingGap)
+    }
+
+    private func sheetHostView(targetSheet: SleepDetailSheet, includeMissingGap: Bool) -> some View {
+        let hostState = detailState ?? SleepAnalyticsState.previewPopulated(includeMissingGap: includeMissingGap)
+        return SleepDetailView(state: hostState, autoLoadOnAppear: false)
+            .task {
+                if detailState == nil {
+                    detailState = hostState
+                }
+                try? await Task.sleep(for: .milliseconds(350))
+                hostState.activeSheet = targetSheet
+            }
     }
 }
 
