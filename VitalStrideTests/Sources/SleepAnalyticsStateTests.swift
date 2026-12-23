@@ -2398,8 +2398,10 @@ struct SleepAnalyticsStateTests {
         #expect(retryCouplingState.loadState == .populated)
         isPhysiologyActive = false
 
-        // 4. P1 #5: `OverviewView.reconcileRevokedSleepOverview` enforces generation/epoch/cancellation fences
-        //    across `await cache.isPersistencePurgePending` so a stale unauthorized refresh never overwrites a newer authorized load.
+        // 4. P1 #5 + Outer-Await Ownership Fence: `OverviewView.reconcileRevokedSleepOverview` captures refresh ownership
+        //    BEFORE the outer `snapshotState.load` `await` and enforces pre-scrub + post-inner-`await` fences
+        //    so neither a newer authorized load completed during the outer `await` (including `coordinator == nil`
+        //    and loads already in flight before capture) nor a load completed during the inner `await` is ever cleared.
         let overviewCoordinator = HealthRevocationCoordinator(initiallyVerified: true)
         let overviewCache = HealthDataCache(
             dataProvider: ControlledSleepDataProvider { type, _ in
@@ -2407,14 +2409,79 @@ struct SleepAnalyticsStateTests {
             }
         )
         let overviewSleep = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+
+        // 4a. Uncoordinated (`coordinator == nil`) outer-await race:
+        //     Capture ownership BEFORE outer snapshot `await`; while outer `await` is suspended,
+        //     a newer authorized `overviewSleep.load` completes to `.populated`. Resuming the stale
+        //     outer unauthorized branch MUST NOT scrub or clear the newer verified load.
+        let preOuterUncoordinatedOwnership = overviewSleep.captureRefreshOwnership(coordinator: nil)
+        await overviewSleep.load(
+            cache: overviewCache,
+            coordinator: nil,
+            window: .sevenDays,
+            forceRefresh: true,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(overviewSleep.windowAnalytics?.observedCount == 2)
+        #expect(overviewSleep.isAccessVerified == true)
+        let didScrubNewerUncoordinatedLoad = await OverviewView.reconcileRevokedSleepOverview(
+            sleepState: overviewSleep,
+            cache: overviewCache,
+            coordinator: nil,
+            ownership: preOuterUncoordinatedOwnership,
+            isStillUnauthorized: { true }
+        )
+        #expect(didScrubNewerUncoordinatedLoad == false)
+        #expect(overviewSleep.windowAnalytics?.observedCount == 2)
+        #expect(overviewSleep.isAccessVerified == true)
+
+        // 4b. In-flight load started BEFORE ownership capture that commits `.populated` DURING outer `await`:
+        let inFlightCommitSleep = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+        let inFlightCommitGate = AsyncGateActor()
+        inFlightCommitSleep.onDidReadTerminalCacheEpochForTesting = {
+            await inFlightCommitGate.enterAndWait()
+        }
+        let inFlightAuthorizedTask = Task {
+            await inFlightCommitSleep.load(
+                cache: overviewCache,
+                coordinator: nil,
+                window: .sevenDays,
+                forceRefresh: true,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+        await inFlightCommitGate.waitUntilEntered()
+        // Capture ownership while `inFlightAuthorizedTask` is already in flight (invocationID/readGen/verifyGen already set),
+        // then let it commit `.populated` during the simulated outer snapshot `await`:
+        let midFlightOwnership = inFlightCommitSleep.captureRefreshOwnership(coordinator: nil)
+        inFlightCommitSleep.onDidReadTerminalCacheEpochForTesting = nil
+        await inFlightCommitGate.release()
+        await inFlightAuthorizedTask.value
+        #expect(inFlightCommitSleep.windowAnalytics?.observedCount == 2)
+        let didScrubCommittedInFlightLoad = await OverviewView.reconcileRevokedSleepOverview(
+            sleepState: inFlightCommitSleep,
+            cache: overviewCache,
+            coordinator: nil,
+            ownership: midFlightOwnership,
+            isStillUnauthorized: { true }
+        )
+        #expect(didScrubCommittedInFlightLoad == false)
+        #expect(inFlightCommitSleep.windowAnalytics?.observedCount == 2)
+        #expect(inFlightCommitSleep.isAccessVerified == true)
+
+        // 4c. Inner-await race (`await cache.isPersistencePurgePending`):
+        let innerRaceSleep = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+        let innerRaceOwnership = innerRaceSleep.captureRefreshOwnership(coordinator: overviewCoordinator)
         let overviewCheckGate = AsyncGateActor()
         var stillUnauthorized = true
         let staleOverviewReconcile = Task {
             await OverviewView.reconcileRevokedSleepOverview(
-                sleepState: overviewSleep,
+                sleepState: innerRaceSleep,
                 cache: overviewCache,
                 coordinator: overviewCoordinator,
-                startEpoch: 0,
+                ownership: innerRaceOwnership,
                 isStillUnauthorized: { stillUnauthorized },
                 onDidCheckPendingPurgeForTesting: {
                     await overviewCheckGate.enterAndWait()
@@ -2424,7 +2491,7 @@ struct SleepAnalyticsStateTests {
         await overviewCheckGate.waitUntilEntered()
 
         // Simulate user re-authorizing and loading fresh sleep analytics while the older unauthorized check is suspended:
-        await overviewSleep.load(
+        await innerRaceSleep.load(
             cache: overviewCache,
             coordinator: overviewCoordinator,
             window: .sevenDays,
@@ -2432,27 +2499,87 @@ struct SleepAnalyticsStateTests {
             asOf: asOf,
             calendar: calendar
         )
-        #expect(overviewSleep.windowAnalytics?.observedCount == 2)
-        #expect(overviewSleep.isAccessVerified == true)
+        #expect(innerRaceSleep.windowAnalytics?.observedCount == 2)
+        #expect(innerRaceSleep.isAccessVerified == true)
 
         await overviewCheckGate.release()
         let didApplyStaleReconcile = await staleOverviewReconcile.value
         #expect(didApplyStaleReconcile == false)
-        #expect(overviewSleep.windowAnalytics?.observedCount == 2)
-        #expect(overviewSleep.isAccessVerified == true)
+        #expect(innerRaceSleep.windowAnalytics?.observedCount == 2)
+        #expect(innerRaceSleep.isAccessVerified == true)
 
-        // Also verify `coordinator == nil` in `OverviewView.reconcileRevokedSleepOverview` lands on `.error` (never `.empty`):
+        // 4d. Genuine uncoordinated (`coordinator == nil`) revocation with unchanged ownership scrubs and lands on `.error`:
         stillUnauthorized = true
         let uncoordinatedOverviewSleep = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+        await uncoordinatedOverviewSleep.load(
+            cache: overviewCache,
+            coordinator: nil,
+            window: .sevenDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(uncoordinatedOverviewSleep.windowAnalytics?.observedCount == 2)
+        let validUncoordinatedOwnership = uncoordinatedOverviewSleep.captureRefreshOwnership(coordinator: nil)
         let didApplyUncoordinated = await OverviewView.reconcileRevokedSleepOverview(
             sleepState: uncoordinatedOverviewSleep,
             cache: overviewCache,
             coordinator: nil,
-            startEpoch: nil,
+            ownership: validUncoordinatedOwnership,
             isStillUnauthorized: { stillUnauthorized }
         )
         #expect(didApplyUncoordinated == true)
         #expect(uncoordinatedOverviewSleep.loadState == .error)
+        #expect(uncoordinatedOverviewSleep.windowAnalytics == nil)
+
+        // 5. Verify `HeartSleepCouplingDetailView` creates zero `state <-> closure <-> View` retain cycle
+        //    when leaving the standalone screen on the failed-purge `.error` path.
+        #if canImport(UIKit)
+        weak var weakCouplingState: HeartSleepCouplingState?
+        let deallocPersistence = FailingDeletePersistenceActor()
+        await deallocPersistence.setShouldFailDelete(true)
+        let deallocCache = HealthDataCache(
+            dataProvider: ControlledSleepDataProvider { _, _ in [] },
+            persistence: deallocPersistence
+        )
+        let deallocCoordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        if let window = try? overviewSnapshotWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844)) {
+            do {
+                let scopedState = HeartSleepCouplingState.preview()
+                weakCouplingState = scopedState
+                let root = HeartSleepCouplingDetailView(state: scopedState)
+                    .environment(\.healthDataCache, deallocCache)
+                    .environment(\.healthRevocationCoordinator, deallocCoordinator)
+                    .environment(\.theme, Theme(seed: .poolsidePlay, neutral: .warmBasalt, isDark: false))
+                let controller = UIHostingController(rootView: root)
+                window.rootViewController = controller
+                window.makeKeyAndVisible()
+                controller.view.frame = window.bounds
+                controller.view.setNeedsLayout()
+                controller.view.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(20))
+
+                let purgeResult = await deallocCoordinator.triggerRevocation(
+                    cache: deallocCache,
+                    service: nil,
+                    reason: "test_coupling_view_dealloc_on_failed_purge"
+                )
+                #expect(purgeResult == false)
+                #expect(scopedState.loadState == .error)
+                #expect(scopedState.hasIncompletePurge == true)
+                #expect(scopedState.onRetry == nil)
+
+                window.rootViewController = UIViewController()
+                window.layoutIfNeeded()
+                try? await Task.sleep(for: .milliseconds(50))
+                window.isHidden = true
+                window.rootViewController = nil
+            }
+            for _ in 0..<5 where weakCouplingState != nil {
+                try? await Task.sleep(for: .milliseconds(20))
+            }
+            #expect(weakCouplingState == nil)
+        }
+        #endif
     }
 
     #if canImport(UIKit)

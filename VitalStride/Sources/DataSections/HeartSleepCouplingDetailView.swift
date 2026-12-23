@@ -120,6 +120,11 @@ final class HeartSleepCouplingState {
         clearDerivedPayloadAndInvalidate()
     }
 
+    func clearViewScopedRetryClosures() {
+        onRetry = nil
+        defaultRetryAction = nil
+    }
+
     private func hideStaleDataWhilePurgeInFlight(newEpoch: UInt64?) {
         if let newEpoch {
             revocationEpoch = max(revocationEpoch, newEpoch)
@@ -150,6 +155,7 @@ final class HeartSleepCouplingState {
         heart = Self.emptyHeart
         sleep = Self.emptySleep
         onRetry = nil
+        defaultRetryAction = nil
         loadState = .empty
         hasLoaded = false
     }
@@ -267,7 +273,7 @@ final class HeartSleepCouplingState {
             coordinator: coordinator
         ) else { return }
 
-        let retryClosure: () -> Void = { [weak self] in
+        let retryClosure: () -> Void = { [weak self, weak service, weak coordinator] in
             guard let self else { return }
             Task { @MainActor in
                 await self.load(
@@ -294,7 +300,7 @@ final class HeartSleepCouplingState {
         workouts: [Workout] = [],
         generatedAt: Date = Date()
     ) async {
-        let retryClosure: () -> Void = { [weak self] in
+        let retryClosure: () -> Void = { [weak self, weak service, weak coordinator] in
             guard let self else { return }
             Task { @MainActor in
                 await self.load(
@@ -852,7 +858,9 @@ enum HeartSleepFormatting {
 
 struct HeartSleepCouplingDetailView: View {
     @State private var state: HeartSleepCouplingState
+    private let ownsState: Bool
     private let isContextActive: (@MainActor () -> Bool)?
+    @State private var reloadTrigger: UInt64 = 0
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @Query(sort: \Workout.startDate, order: .reverse) private var workouts: [Workout]
@@ -866,6 +874,7 @@ struct HeartSleepCouplingDetailView: View {
         state: HeartSleepCouplingState? = nil,
         isContextActive: (@MainActor () -> Bool)? = nil
     ) {
+        self.ownsState = state == nil
         _state = State(initialValue: state ?? HeartSleepCouplingState())
         self.isContextActive = isContextActive
     }
@@ -890,8 +899,8 @@ struct HeartSleepCouplingDetailView: View {
         }
         .background(theme.canvas)
         .navigationTitle(HeartSleepCopy.detailTitle)
-        .task {
-            guard !state.hasLoaded else { return }
+        .task(id: reloadTrigger) {
+            guard reloadTrigger > 0 || !state.hasLoaded else { return }
             await state.load(
                 cache: cache,
                 service: healthKitService,
@@ -901,17 +910,18 @@ struct HeartSleepCouplingDetailView: View {
             )
         }
         .onAppear {
+            let targetState = state
+            let coordinator = revocationCoordinator
             if willPurgeToken == nil {
-                willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
-                    state.resetForAuthorizationRevoked(newEpoch: newEpoch)
+                willPurgeToken = coordinator?.registerWillPurgeHandler { [weak targetState] newEpoch in
+                    targetState?.resetForAuthorizationRevoked(newEpoch: newEpoch)
                 }
             }
             if revocationToken == nil {
-                revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
-                    state.applyCompletedPurgeOutcome(
-                        newEpoch: revocationCoordinator?.revocationEpoch,
-                        persistencePurgeSucceeded: revocationCoordinator != nil && persistencePurgeSucceeded,
-                        onRetry: { triggerDirectReload() }
+                revocationToken = coordinator?.registerHandler { [weak targetState, weak coordinator] persistencePurgeSucceeded in
+                    targetState?.applyCompletedPurgeOutcome(
+                        newEpoch: coordinator?.revocationEpoch,
+                        persistencePurgeSucceeded: coordinator != nil && persistencePurgeSucceeded
                     )
                 }
             }
@@ -925,6 +935,9 @@ struct HeartSleepCouplingDetailView: View {
                 revocationCoordinator?.unregisterHandler(token)
                 revocationToken = nil
             }
+            if ownsState {
+                state.clearViewScopedRetryClosures()
+            }
         }
     }
 
@@ -932,19 +945,7 @@ struct HeartSleepCouplingDetailView: View {
         if let onRetry = state.onRetry {
             onRetry()
         } else {
-            triggerDirectReload()
-        }
-    }
-
-    private func triggerDirectReload() {
-        Task { @MainActor in
-            await state.load(
-                cache: cache,
-                service: healthKitService,
-                coordinator: revocationCoordinator,
-                isContextActive: isContextActive,
-                workouts: workouts
-            )
+            reloadTrigger &+= 1
         }
     }
 

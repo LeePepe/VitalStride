@@ -56,14 +56,14 @@ struct SleepDetailView: View {
         isCouplingContextActive: (@MainActor () -> Bool)? = nil
     ) -> (willPurge: HealthRevocationCoordinator.CleanupToken, didPurge: HealthRevocationCoordinator.CleanupToken)? {
         guard let coordinator else { return nil }
-        let willPurge = coordinator.registerWillPurgeHandler { newEpoch in
-            state.resetForAuthorizationRevoked(newEpoch: newEpoch)
-            couplingState.resetForAuthorizationRevoked(newEpoch: newEpoch)
+        let willPurge = coordinator.registerWillPurgeHandler { [weak state, weak couplingState] newEpoch in
+            state?.resetForAuthorizationRevoked(newEpoch: newEpoch)
+            couplingState?.resetForAuthorizationRevoked(newEpoch: newEpoch)
         }
-        let didPurge = coordinator.registerHandler { [weak coordinator] persistencePurgeSucceeded in
+        let didPurge = coordinator.registerHandler { [weak state, weak couplingState, weak coordinator, weak service] persistencePurgeSucceeded in
             let epoch = coordinator?.revocationEpoch
             let succeeded = coordinator != nil && persistencePurgeSucceeded
-            state.applyCompletedPurgeOutcome(
+            state?.applyCompletedPurgeOutcome(
                 newEpoch: epoch,
                 persistencePurgeSucceeded: succeeded
             )
@@ -82,7 +82,7 @@ struct SleepDetailView: View {
             } else {
                 nil
             }
-            couplingState.applyCompletedPurgeOutcome(
+            couplingState?.applyCompletedPurgeOutcome(
                 newEpoch: epoch,
                 persistencePurgeSucceeded: succeeded,
                 onRetry: couplingRetry
@@ -273,14 +273,15 @@ struct SleepDetailView: View {
             authCheckRevision &+= 1
         }
         .onAppear {
+            let sleepState = state
             if willPurgeToken == nil, revocationToken == nil,
                let tokens = Self.registerRevocationHandlers(
-                state: state,
+                state: sleepState,
                 couplingState: couplingState,
                 on: revocationCoordinator,
                 cache: cache,
                 service: healthKitService,
-                isCouplingContextActive: { state.activeSheet == .physiology }
+                isCouplingContextActive: { [weak sleepState] in sleepState?.activeSheet == .physiology }
                ) {
                 willPurgeToken = tokens.willPurge
                 revocationToken = tokens.didPurge
@@ -956,10 +957,11 @@ struct SleepDetailView: View {
             AIDataAnalysisSection(sampleType: .sleepAnalysis)
 
             Card {
+                let sleepState = state
                 NavigationLink {
                     HeartSleepCouplingDetailView(
                         state: couplingState,
-                        isContextActive: { state.activeSheet == .physiology }
+                        isContextActive: { [weak sleepState] in sleepState?.activeSheet == .physiology }
                     )
                 } label: {
                     HStack(spacing: Space.xs) {

@@ -175,8 +175,18 @@ final class SleepAnalyticsState {
     private var activeVerificationGeneration: UInt64?
     private var verifiedRevocationEpoch: UInt64?
     private(set) var loadInvocationID: UInt64 = 0
+    private(set) var commitGeneration: UInt64 = 0
     private var lastRevocationMutationReadGen: UInt64?
     private var lastRevocationMutationVerifyGen: UInt64?
+
+    struct RefreshOwnership: Equatable, Sendable {
+        let invocationID: UInt64
+        let readGeneration: UInt64
+        let verificationGeneration: UInt64
+        let commitGeneration: UInt64
+        let revocationEpoch: UInt64
+        let coordinatorEpoch: UInt64?
+    }
 
     init(
         selectedWindow: SleepAnalyticsWindow = .sevenDays,
@@ -361,6 +371,54 @@ final class SleepAnalyticsState {
 
     private func currentEffectiveRevocationEpoch(coordinator: HealthRevocationCoordinator?) -> UInt64 {
         max(revocationEpoch, coordinator?.revocationEpoch ?? 0)
+    }
+
+    func captureRefreshOwnership(coordinator: HealthRevocationCoordinator?) -> RefreshOwnership {
+        RefreshOwnership(
+            invocationID: loadInvocationID,
+            readGeneration: readGeneration,
+            verificationGeneration: verificationGeneration,
+            commitGeneration: commitGeneration,
+            revocationEpoch: revocationEpoch,
+            coordinatorEpoch: coordinator?.revocationEpoch
+        )
+    }
+
+    /// Validates that an outer async refresh (e.g. `OverviewView` awaiting `snapshotState.load`)
+    /// still owns `self` before scrubbing or mutating sleep state, preventing a stale outer refresh
+    /// from wiping out a newer authorized `load` that started or committed while suspended.
+    func isStillOwnedByOuterRefresh(
+        _ ownership: RefreshOwnership,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        guard loadInvocationID == ownership.invocationID,
+              commitGeneration == ownership.commitGeneration,
+              activeVerificationGeneration == nil,
+              coordinator?.isPurgeInFlight != true
+        else {
+            return false
+        }
+        let unchangedSinceCapture = readGeneration == ownership.readGeneration
+            && verificationGeneration == ownership.verificationGeneration
+            && revocationEpoch == ownership.revocationEpoch
+        if unchangedSinceCapture {
+            if let coordinator, let startCoordEpoch = ownership.coordinatorEpoch {
+                return coordinator.revocationEpoch == startCoordEpoch
+                    || coordinator.revocationEpoch == startCoordEpoch &+ 1
+            }
+            return true
+        }
+        guard let coordinator,
+              let startCoordEpoch = ownership.coordinatorEpoch,
+              !isAccessVerified,
+              coordinator.revocationEpoch == startCoordEpoch &+ 1,
+              revocationEpoch == coordinator.revocationEpoch,
+              readGeneration == lastRevocationMutationReadGen,
+              verificationGeneration == lastRevocationMutationVerifyGen
+        else {
+            return false
+        }
+        return true
     }
 
     private func isReadStillCurrent(
@@ -826,6 +884,7 @@ final class SleepAnalyticsState {
                 selectedNightDate = nil
                 activeSheet = nil
                 overnightHeartRateByNight = [:]
+                commitGeneration &+= 1
                 loadState = .empty
             } else {
                 // Record the actual sample startDate's local calendar day rather than the 18:00
@@ -892,6 +951,7 @@ final class SleepAnalyticsState {
                 } else {
                     selectedNightDate = analytics.observedNights.last?.nightDate
                 }
+                commitGeneration &+= 1
                 loadState = .populated(analytics)
             }
             if effectiveRevalidating {

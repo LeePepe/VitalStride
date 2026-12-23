@@ -109,6 +109,9 @@ struct OverviewView: View {
             .refreshable {
                 let refreshAuthRevision = authCheckRevision
                 let startEpoch = revocationCoordinator?.revocationEpoch
+                let sleepRefreshOwnership = sleepOverviewState.captureRefreshOwnership(
+                    coordinator: revocationCoordinator
+                )
                 await snapshotState.load(
                     cache: healthDataCache,
                     service: healthKitService,
@@ -126,7 +129,7 @@ struct OverviewView: View {
                             sleepState: sleepOverviewState,
                             cache: healthDataCache,
                             coordinator: revocationCoordinator,
-                            startEpoch: startEpoch,
+                            ownership: sleepRefreshOwnership,
                             isStillUnauthorized: {
                                 !Task.isCancelled
                                     && authCheckRevision == refreshAuthRevision
@@ -136,7 +139,12 @@ struct OverviewView: View {
                         guard stillUnauthorized else { return }
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
-                        sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
+                        if sleepOverviewState.isStillOwnedByOuterRefresh(
+                            sleepRefreshOwnership,
+                            coordinator: revocationCoordinator
+                        ) {
+                            sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
+                        }
                     }
                     heartOverviewState.resetForAuthorizationRevoked(
                         newEpoch: revocationCoordinator?.revocationEpoch,
@@ -311,6 +319,9 @@ struct OverviewView: View {
                 }
                 let taskAuthRevision = authCheckRevision
                 let isForegroundRevalidation = taskAuthRevision > 0
+                let sleepRefreshOwnership = sleepOverviewState.captureRefreshOwnership(
+                    coordinator: revocationCoordinator
+                )
                 await trainingOverviewState.load(
                     container: modelContext.container,
                     service: nil,
@@ -336,7 +347,7 @@ struct OverviewView: View {
                             sleepState: sleepOverviewState,
                             cache: healthDataCache,
                             coordinator: revocationCoordinator,
-                            startEpoch: startEpoch,
+                            ownership: sleepRefreshOwnership,
                             isStillUnauthorized: {
                                 !Task.isCancelled
                                     && authCheckRevision == taskAuthRevision
@@ -346,7 +357,12 @@ struct OverviewView: View {
                         guard stillUnauthorized else { return }
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
-                        sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
+                        if sleepOverviewState.isStillOwnedByOuterRefresh(
+                            sleepRefreshOwnership,
+                            coordinator: revocationCoordinator
+                        ) {
+                            sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
+                        }
                     }
                     heartOverviewState.resetForAuthorizationRevoked(
                         newEpoch: revocationCoordinator?.revocationEpoch,
@@ -808,12 +824,14 @@ struct OverviewView: View {
         sleepState: SleepAnalyticsState,
         cache: HealthDataCache,
         coordinator: HealthRevocationCoordinator?,
-        startEpoch: UInt64? = nil,
+        ownership: SleepAnalyticsState.RefreshOwnership,
         isStillUnauthorized: @MainActor () -> Bool,
         onDidCheckPendingPurgeForTesting: (@MainActor () async -> Void)? = nil
     ) async -> Bool {
-        guard !Task.isCancelled, isStillUnauthorized() else { return false }
-        if let startEpoch, sleepState.isAccessVerified, sleepState.revocationEpoch > startEpoch {
+        guard !Task.isCancelled,
+              isStillUnauthorized(),
+              sleepState.isStillOwnedByOuterRefresh(ownership, coordinator: coordinator)
+        else {
             return false
         }
         if !sleepState.isAccessVerified || coordinator == nil {
@@ -823,6 +841,7 @@ struct OverviewView: View {
         let preAwaitInvocationID = sleepState.loadInvocationID
         let preAwaitReadGen = sleepState.readGeneration
         let preAwaitVerifyGen = sleepState.verificationGeneration
+        let preAwaitCommitGen = sleepState.commitGeneration
         let preAwaitStateEpoch = sleepState.revocationEpoch
         let preAwaitCoordinatorEpoch = coordinator?.revocationEpoch
 
@@ -837,6 +856,7 @@ struct OverviewView: View {
               sleepState.loadInvocationID == preAwaitInvocationID,
               sleepState.readGeneration == preAwaitReadGen,
               sleepState.verificationGeneration == preAwaitVerifyGen,
+              sleepState.commitGeneration == preAwaitCommitGen,
               sleepState.revocationEpoch == preAwaitStateEpoch,
               coordinator?.isPurgeInFlight != true,
               coordinator?.revocationEpoch == preAwaitCoordinatorEpoch
