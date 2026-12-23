@@ -119,19 +119,19 @@ jobs:
           mkdir -p -m 700 "$SCRATCH_ROOT"
           export APP_TARGET_DERIVED_DATA_PATH="${SCRATCH_ROOT}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}"
           export APP_TARGET_LOG_PATH="${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
-          export CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}:${APP_TARGET_LOG_PATH}"
+          export CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}"
           bash scripts/ci/run-app-target-tests.sh
       - name: Clean DerivedData
         if: always()
         run: |
           LOCK_DIR="${CI_HEAVY_LOCK_DIR:-/tmp/ci-heavy-locks}"
           SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
+          rm -f "${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
           if [ -f "${LOCK_DIR}/sim.inflight.json" ]; then
             echo "::warning::Skipping DerivedData cleanup while in-flight simulator state is recorded"
             exit 0
           fi
           rm -rf "${SCRATCH_ROOT}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" \
-                 "${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log" \
                  "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" \
                  "${RUNNER_TEMP}"/DerivedData*
 

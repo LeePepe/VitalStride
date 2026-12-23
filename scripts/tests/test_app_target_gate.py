@@ -211,6 +211,8 @@ class AppTargetGateRunnerTests(unittest.TestCase):
         self.assertNotIn("sudo xcode-select", app_block)
         self.assertIn("APP_TARGET_DERIVED_DATA_PATH:", app_block)
         self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK: \"1\"", app_block)
+        self.assertIn('export CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}"', app_block)
+        self.assertNotIn('CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}:${APP_TARGET_LOG_PATH}"', app_block)
         self.assertIn("${RUNNER_TEMP}/DerivedData", app_block)
         self.assertEqual(1, app_block.count("bash scripts/ci/run-app-target-tests.sh"))
         self.assertNotIn("continue-on-error", app_block)
@@ -316,6 +318,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 "if [ -f \"$count_file\" ]; then current=$(cat \"$count_file\"); else current=0; fi\n"
                 "printf '%s\\n' \"$((current + 1))\" > \"$count_file\"\n"
                 "printf '%s\\n' \"$@\" > \"${APP_TARGET_XCODEBUILD_ARGS_FILE}\"\n"
+                "if [ \"${APP_TARGET_XCODEBUILD_EXIT:-0}\" != \"0\" ]; then echo 'Testing failed: synthetic lock failure'; fi\n"
                 "exit \"${APP_TARGET_XCODEBUILD_EXIT:-0}\"\n",
                 encoding="utf-8",
             )
@@ -382,11 +385,15 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             )
             self.assertTrue((tmp / "locks" / "sim.flock").exists())
 
-            # (b) Nonzero exit under ci-heavy-lock executes once and propagates exit code
+            # (b) Nonzero exit under ci-heavy-lock executes once, cleans DerivedData, and preserves failure summary from log
             xcodebuild_count.unlink()
+            derived_cleanup_dir = tmp / "DerivedData-cleanup"
+            derived_cleanup_dir.mkdir()
+            (derived_cleanup_dir / "marker").write_text("x", encoding="utf-8")
             fail_env = dict(base_env)
             fail_env["APP_TARGET_XCODEBUILD_EXIT"] = "37"
             fail_env["APP_TARGET_LOG_PATH"] = str(tmp / "with-lock-fail.log")
+            fail_env["CI_HEAVY_LOCK_CLEANUP_PATHS"] = str(derived_cleanup_dir)
             res_locked_fail = subprocess.run(
                 ["bash", str(SCRIPT)],
                 cwd=ROOT,
@@ -397,6 +404,8 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             )
             self.assertEqual(37, res_locked_fail.returncode)
             self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertFalse(derived_cleanup_dir.exists())
+            self.assertIn("Testing failed: synthetic lock failure", res_locked_fail.stdout)
 
             # (c) APP_TARGET_REQUIRE_HEAVY_LOCK=1 rejects APP_TARGET_RUNNER override even when ci-heavy-lock exists
             xcodebuild_count.unlink()
