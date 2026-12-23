@@ -109,18 +109,26 @@ def _write_state_atomic(state_path: str, payload: dict[str, object]) -> None:
 def _restore_and_delete(orig_list: list[str], orig_default: str, kc_path: str) -> bool:
     ok = True
     if orig_list:
-        r_list = subprocess.run(["security", "list-keychains", "-d", "user", "-s", *orig_list], check=False)
+        r_list = subprocess.run(
+            ["security", "list-keychains", "-d", "user", "-s", *orig_list],
+            close_fds=False,
+            check=False,
+        )
         if r_list.returncode != 0:
             ok = False
     if orig_default and os.path.exists(orig_default):
-        r_def = subprocess.run(["security", "default-keychain", "-d", "user", "-s", orig_default], check=False)
+        r_def = subprocess.run(
+            ["security", "default-keychain", "-d", "user", "-s", orig_default],
+            close_fds=False,
+            check=False,
+        )
         if r_def.returncode != 0:
             ok = False
     else:
         ok = False
 
     if kc_path and os.path.exists(kc_path):
-        if subprocess.run(["security", "delete-keychain", kc_path], check=False).returncode != 0:
+        if subprocess.run(["security", "delete-keychain", kc_path], close_fds=False, check=False).returncode != 0:
             try:
                 os.remove(kc_path)
             except OSError:
@@ -212,6 +220,7 @@ def main() -> int:
     state_path = os.path.join(lock_dir, "user-keychain.inflight.json")
     orig_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
     fd = os.open(os.path.join(lock_dir, "user-keychain.flock"), os.O_CREAT | os.O_RDWR, 0o600)
+    os.set_inheritable(fd, True)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         if not _recover_prior_state_if_present(state_path):
@@ -269,8 +278,6 @@ def main() -> int:
         child_env = os.environ.copy()
         child_env[TOKEN_ENV_KEY] = token
 
-        # Run ALL security setup mutations + test command inside the single gated PGID
-        # so pgid + token are persisted in state_path BEFORE any security mutation starts!
         gated_cmd = [
             sys.executable,
             "-c",
@@ -289,7 +296,7 @@ def main() -> int:
         ]
 
         try:
-            proc = subprocess.Popen(gated_cmd, env=child_env, preexec_fn=_spawn_gated)
+            proc = subprocess.Popen(gated_cmd, env=child_env, preexec_fn=_spawn_gated, close_fds=True)
             pgid = proc.pid
             _write_state_atomic(
                 state_path,
