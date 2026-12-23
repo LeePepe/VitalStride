@@ -293,14 +293,17 @@ jobs:
           if [ -z "${KEYCHAIN_PASSWORD:-}" ]; then
             echo "::error::KEYCHAIN_PASSWORD secret 未设置（gh secret set KEYCHAIN_PASSWORD）"; exit 1
           fi
-          KC="$HOME/Library/Keychains/login.keychain-db"
-          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KC"
-          security set-keychain-settings "$KC"
-          EXISTING=$(security list-keychains -d user | sed -e 's/^[[:space:]]*"//' -e 's/"$//')
-          # shellcheck disable=SC2086,SC2046
-          security list-keychains -d user -s $(printf '%s\n' "$KC" $EXISTING | awk '!seen[$0]++')
-          security set-key-partition-list -S apple-tool:,apple:,codesign: \
-            -s -k "$KEYCHAIN_PASSWORD" "$KC" >/dev/null 2>&1 || true
+          python3 scripts/ci/run-with-ephemeral-keychain.py --with-lock-only /bin/bash -c '
+            set -euo pipefail
+            KC="$HOME/Library/Keychains/login.keychain-db"
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KC"
+            security set-keychain-settings "$KC"
+            EXISTING=$(security list-keychains -d user | sed -e "s/^[[:space:]]*\"//" -e "s/\"$//")
+            # shellcheck disable=SC2086,SC2046
+            security list-keychains -d user -s $(printf "%s\n" "$KC" $EXISTING | awk "!seen[\$0]++")
+            security set-key-partition-list -S apple-tool:,apple:,codesign: \
+              -s -k "$KEYCHAIN_PASSWORD" "$KC" >/dev/null 2>&1 || true
+          '
 
       - name: Audit — TEMP-PRELAUNCH exceptions (non-blocking for internal TestFlight)
         if: steps.gate.outputs.release == 'true'
