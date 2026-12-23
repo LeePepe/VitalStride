@@ -775,6 +775,24 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertEqual(1, res_outside.returncode)
             self.assertIn("must be inside", res_outside.stderr)
 
+            # Parent traversal paths ending in `..` or `sub/..` are rejected without deleting sibling files
+            sentinel = tmp / "keep-alive.txt"
+            sentinel.write_text("keep", encoding="utf-8")
+            (runner_temp / "sub").mkdir(exist_ok=True)
+            for dotdot_path in (f"{runner_temp}/..", f"{runner_temp}/sub/..", f"{runner_temp}/sub/../.."):
+                traversal_env = dict(state_env, CI_EPHEMERAL_CLEANUP_PATHS=dotdot_path)
+                res_trav = subprocess.run(
+                    [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    env=traversal_env,
+                    timeout=10,
+                )
+                self.assertEqual(1, res_trav.returncode)
+                self.assertIn("must be inside", res_trav.stderr)
+                self.assertTrue(sentinel.exists())
+
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("macos-26", text)

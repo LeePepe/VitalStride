@@ -42,9 +42,18 @@ def _ensure_private_dir(path: str) -> str:
 
 def _is_within_root(candidate: str, allowed_root: str) -> bool:
     try:
-        cand_parent = pathlib.Path(candidate).parent.resolve()
+        name = os.path.basename(candidate)
+        if not name or name in (".", ".."):
+            return False
         root_resolved = pathlib.Path(allowed_root).resolve()
-        cand = cand_parent / pathlib.Path(candidate).name
+        parent_resolved = pathlib.Path(os.path.dirname(os.path.abspath(candidate))).resolve()
+        if parent_resolved != root_resolved and root_resolved not in parent_resolved.parents:
+            return False
+        cand = parent_resolved / name
+        if os.path.lexists(cand) and not os.path.islink(cand):
+            real_cand = cand.resolve()
+            if real_cand == root_resolved or root_resolved not in real_cand.parents:
+                return False
         return cand != root_resolved and (root_resolved in cand.parents)
     except OSError:
         return False
