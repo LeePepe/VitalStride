@@ -461,7 +461,13 @@ struct PlatformHealthDetailActionButton: View {
             Label(title, systemImage: "arrow.up.right.square")
                 .font(TypeScale.meta.weight(.semibold))
                 .foregroundStyle(theme.accent)
-                .frame(maxWidth: .infinity, minHeight: Space.minTapTarget, alignment: .leading)
+                .frame(
+                    minWidth: Space.minTapTarget,
+                    maxWidth: .infinity,
+                    minHeight: Space.minTapTarget,
+                    alignment: .leading
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .alert(FourLayerCopy.healthUnavailable, isPresented: $showFallback) {
@@ -476,7 +482,13 @@ struct PlatformHealthDetailActionButton: View {
             Label(FourLayerCopy.macTrendAction, systemImage: "chart.bar.xaxis")
                 .font(TypeScale.meta.weight(.semibold))
                 .foregroundStyle(theme.accent)
-                .frame(maxWidth: .infinity, minHeight: Space.minTapTarget, alignment: .leading)
+                .frame(
+                    minWidth: Space.minTapTarget,
+                    maxWidth: .infinity,
+                    minHeight: Space.minTapTarget,
+                    alignment: .leading
+                )
+                .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showTrend) {

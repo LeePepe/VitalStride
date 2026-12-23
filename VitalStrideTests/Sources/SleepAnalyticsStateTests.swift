@@ -1,4 +1,5 @@
 import AIService
+import DesignKit
 import Foundation
 import HealthKit
 import HealthKitService
@@ -6,6 +7,9 @@ import SwiftData
 import SwiftUI
 import Testing
 import VitalModels
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import VitalStride
 
 private actor ControlledSleepDataProvider: HealthDataProviding {
@@ -1282,6 +1286,261 @@ struct SleepAnalyticsStateTests {
         #expect(couplingState.loadState == .empty)
         #expect(couplingState.snapshot == nil)
         #expect(couplingState.report == nil)
+
+        // Verify terminal MainActor guard AFTER final cache-epoch await in BOTH SleepAnalyticsState
+        // and HeartSleepCouplingState: cache.currentPurgeEpoch has ALREADY returned 0 (== capturedCacheEpoch),
+        // and willPurge / revocationEpoch increments before resuming on MainActor.
+        let terminalSleepEpochGate = AsyncGateActor()
+        let terminalCouplingEpochGate = AsyncGateActor()
+        let unpurgedTerminalSleepCache = HealthDataCache(
+            dataProvider: ControlledSleepDataProvider { type, _ in
+                type == .sleepAnalysis ? sleepPoints : []
+            }
+        )
+        let unpurgedTerminalCouplingCache = HealthDataCache(
+            dataProvider: ControlledSleepDataProvider { type, _ in
+                switch type {
+                case .restingHeartRate: [rhrPoint]
+                case .sleepAnalysis: sleepPoints
+                default: []
+                }
+            }
+        )
+        let separatePurgeCache = HealthDataCache(dataProvider: ControlledSleepDataProvider { _, _ in [] })
+        state.activeSheet = .physiology
+        state.onDidReadTerminalCacheEpochForTesting = {
+            await terminalSleepEpochGate.enterAndWait()
+        }
+        couplingState.onDidReadTerminalCacheEpochForTesting = {
+            await terminalCouplingEpochGate.enterAndWait()
+        }
+        defer {
+            state.onDidReadTerminalCacheEpochForTesting = nil
+            couplingState.onDidReadTerminalCacheEpochForTesting = nil
+        }
+
+        let terminalSleepTask = Task {
+            await state.load(
+                cache: unpurgedTerminalSleepCache,
+                coordinator: coordinator,
+                window: .sevenDays,
+                forceRefresh: true,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+        let terminalCouplingTask = Task {
+            await couplingState.load(
+                cache: unpurgedTerminalCouplingCache,
+                coordinator: coordinator,
+                isContextActive: { state.activeSheet == .physiology },
+                generatedAt: asOf
+            )
+        }
+
+        await terminalSleepEpochGate.waitUntilEntered()
+        await terminalCouplingEpochGate.waitUntilEntered()
+        #expect(await unpurgedTerminalSleepCache.currentPurgeEpoch == 0)
+        #expect(await unpurgedTerminalCouplingCache.currentPurgeEpoch == 0)
+
+        _ = await coordinator.triggerRevocation(
+            cache: separatePurgeCache,
+            service: nil,
+            reason: "test_terminal_await_epoch_bump"
+        )
+        #expect(state.activeSheet == nil)
+
+        await terminalSleepEpochGate.release()
+        await terminalCouplingEpochGate.release()
+        await terminalSleepTask.value
+        await terminalCouplingTask.value
+
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(state.isAccessVerified == false)
+        #expect(couplingState.loadState == .empty)
+        #expect(couplingState.snapshot == nil)
+        #expect(couplingState.report == nil)
+        #expect(couplingState.isAccessVerified == false)
+    }
+
+    @MainActor
+    @Test("Optional HR/HRV explicit authorization denial triggers global purge while undetermined probes and failed purges fail closed to .error")
+    func optionalPhysiologyDenialUndeterminedProbeAndFailedPurgeContracts() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let sleepPoints = sampleSleepNights(days: [18, 19], calendar: calendar)
+
+        // 1. Optional nocturnal HR / HRV explicit HKError.errorAuthorizationDenied triggers global purge
+        for deniedOptionalType in [HealthSampleType.heartRate, .heartRateVariabilitySDNN] {
+            let persistence = FailingDeletePersistenceActor()
+            let provider = ControlledSleepDataProvider { type, _ in
+                if type == .sleepAnalysis {
+                    return sleepPoints
+                }
+                if type == deniedOptionalType {
+                    throw HealthKitServiceError.queryFailed(
+                        underlying: NSError(
+                            domain: HKErrorDomain,
+                            code: HKError.Code.errorAuthorizationDenied.rawValue
+                        )
+                    )
+                }
+                return []
+            }
+            let cache = HealthDataCache(dataProvider: provider, persistence: persistence)
+            let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+            let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+            let couplingState = HeartSleepCouplingState()
+            let tokens = SleepDetailView.registerRevocationHandlers(
+                state: state,
+                couplingState: couplingState,
+                on: coordinator
+            )
+            defer {
+                SleepDetailView.unregisterRevocationHandlers(
+                    willPurgeToken: tokens?.willPurge,
+                    didPurgeToken: tokens?.didPurge,
+                    from: coordinator
+                )
+            }
+
+            state.activeSheet = .physiology
+            await state.load(
+                cache: cache,
+                coordinator: coordinator,
+                window: .sevenDays,
+                forceRefresh: true,
+                asOf: asOf,
+                calendar: calendar
+            )
+            #expect(coordinator.revocationEpoch == 1)
+            #expect(await persistence.deleteAttempts == 1)
+            #expect(state.loadState == .empty)
+            #expect(state.windowAnalytics == nil)
+            #expect(state.activeSheet == nil)
+            #expect(state.isAccessVerified == false)
+        }
+
+        // 2. Undetermined authorizationStatus (.shouldRequest / .unknown) and HKError.errorAuthorizationNotDetermined
+        //    hide stale data and enter retryable .error WITHOUT triggering global coordinator purge
+        let mockStore = MockHealthStore()
+        let defaults = UserDefaults(suiteName: "SleepUndeterminedProbe_\(UUID().uuidString)") ?? .standard
+        let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
+        let service = HealthKitService(healthStore: mockStore, anchorStore: anchors, deviceIdentifier: "test")
+        let persistence = FailingDeletePersistenceActor()
+        let cache = HealthDataCache(
+            dataProvider: ControlledSleepDataProvider { type, _ in
+                type == .sleepAnalysis ? sleepPoints : []
+            },
+            persistence: persistence
+        )
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        let couplingState = HeartSleepCouplingState()
+        let tokens = SleepDetailView.registerRevocationHandlers(
+            state: state,
+            couplingState: couplingState,
+            on: coordinator
+        )
+        defer {
+            SleepDetailView.unregisterRevocationHandlers(
+                willPurgeToken: tokens?.willPurge,
+                didPurgeToken: tokens?.didPurge,
+                from: coordinator
+            )
+        }
+
+        for undeterminedStatus in [HKAuthorizationRequestStatus.shouldRequest, .unknown] {
+            mockStore.authorizationRequestStatus = .unnecessary
+            mockStore.queryError = nil
+            await state.load(cache: cache, service: service, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
+            state.activeSheet = .stages
+            #expect(state.windowAnalytics != nil)
+            let epochBefore = coordinator.revocationEpoch
+
+            mockStore.authorizationRequestStatus = undeterminedStatus
+            await state.revalidateOnForeground(
+                cache: cache,
+                service: service,
+                coordinator: coordinator,
+                window: .sevenDays,
+                asOf: asOf,
+                calendar: calendar
+            )
+            #expect(state.loadState == .error)
+            #expect(state.windowAnalytics == nil)
+            #expect(state.activeSheet == nil)
+            #expect(state.isAccessVerified == false)
+            #expect(coordinator.revocationEpoch == epochBefore)
+            #expect(await persistence.deleteAttempts == 0)
+        }
+
+        mockStore.authorizationRequestStatus = .unnecessary
+        mockStore.queryError = nil
+        await state.load(cache: cache, service: service, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
+        state.activeSheet = .stages
+        #expect(state.windowAnalytics != nil)
+        mockStore.queryError = NSError(
+            domain: HKErrorDomain,
+            code: HKError.Code.errorAuthorizationNotDetermined.rawValue
+        )
+        await state.revalidateOnForeground(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            window: .sevenDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.loadState == .error)
+        #expect(state.windowAnalytics == nil)
+        #expect(state.activeSheet == nil)
+        #expect(coordinator.revocationEpoch == 0)
+        #expect(await persistence.deleteAttempts == 0)
+
+        // 3. Failed persistence purge (isPersistencePurgePending retry & didPurge(false)) NEVER degrades to .empty;
+        //    it stays fail-closed in retryable .error until deleteAll succeeds.
+        mockStore.queryError = nil
+        await persistence.setShouldFailDelete(true)
+        let purgeOk = await coordinator.triggerRevocation(
+            cache: cache,
+            service: service,
+            reason: "test_failed_purge_fail_closed"
+        )
+        #expect(purgeOk == false)
+        #expect(await cache.isPersistencePurgePending == true)
+        #expect(state.loadState == .error)
+        #expect(state.hasUnpurgedSleepData == true)
+        #expect(state.failedWindow == .sevenDays)
+
+        // Retrying load while persistence delete still fails MUST remain .error, never .empty
+        await state.load(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            window: .sevenDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.loadState == .error)
+        #expect(state.hasUnpurgedSleepData == true)
+        #expect(await cache.lastObservedDay(for: .sleepAnalysis) == nil)
+
+        // Once persistence delete succeeds, pending purge clears and load recovers cleanly
+        await persistence.setShouldFailDelete(false)
+        await state.load(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            window: .sevenDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(await cache.isPersistencePurgePending == false)
+        #expect(state.hasUnpurgedSleepData == true)
+        #expect(state.windowAnalytics?.observedCount == 2)
+        #expect(await cache.lastObservedDay(for: .sleepAnalysis) != nil)
     }
 
     @Test("SleepClockDialMath maps 24-hour bedtime and wake angles accurately across midnight")
@@ -1318,12 +1577,33 @@ struct SleepAnalyticsStateTests {
 
     @MainActor
     @Test("macOS sleep 7-day trend summary formats durations instead of raw seconds")
-    func macOSSleepTrendSummaryFormatsHoursAndMinutes() {
-        let sleepDurationsSeconds: [Double] = [27_120, 25_200, 28_800] // 7h 32m, 7h 0m, 8h 0m
-        let summary = Compact7DayTrendSummary(
-            values: sleepDurationsSeconds,
-            valueFormatter: SleepAnalyticsFormatter.duration
+    func macOSSleepTrendSummaryFormatsHoursAndMinutes() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let d17 = makeDate(year: 2026, month: 12, day: 17, hour: 23, minute: 0, calendar: calendar)
+        let d18 = makeDate(year: 2026, month: 12, day: 18, hour: 23, minute: 0, calendar: calendar)
+        let d19 = makeDate(year: 2026, month: 12, day: 19, hour: 23, minute: 0, calendar: calendar)
+        let points: [HealthDataPoint] = [
+            HealthDataPoint(id: UUID(), sampleType: .sleepAnalysis, startDate: d17, endDate: d17.addingTimeInterval(27_120), value: 1, unit: "stage", sleepStage: .asleepCore, sourceName: "Watch"),
+            HealthDataPoint(id: UUID(), sampleType: .sleepAnalysis, startDate: d18, endDate: d18.addingTimeInterval(25_200), value: 1, unit: "stage", sleepStage: .asleepCore, sourceName: "Watch"),
+            HealthDataPoint(id: UUID(), sampleType: .sleepAnalysis, startDate: d19, endDate: d19.addingTimeInterval(28_800), value: 1, unit: "stage", sleepStage: .asleepCore, sourceName: "Watch")
+        ]
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        await state.load(
+            cache: HealthDataCache(dataProvider: ControlledSleepDataProvider { type, _ in
+                type == .sleepAnalysis ? points : []
+            }),
+            window: .sevenDays,
+            asOf: asOf,
+            calendar: calendar
         )
+        guard let analytics = state.windowAnalytics else {
+            Issue.record("Expected populated 7D sleep analytics")
+            return
+        }
+        let actionButton = SleepDetailView.physiologyAppleHealthAction(for: analytics)
+        let popover = Compact7DayTrendPopover(summary: actionButton.summary)
+        let summary = popover.summary
         let expectedMin = SleepAnalyticsFormatter.duration(25_200)
         let expectedMax = SleepAnalyticsFormatter.duration(28_800)
         let expectedAvg = SleepAnalyticsFormatter.duration(27_040)
@@ -1359,7 +1639,9 @@ struct SleepAnalyticsStateTests {
             return
         }
         #expect(SleepDetailView.recentWindowObservedSleepDurations(for: empty7DAnalytics).isEmpty)
-        let emptySummary = SleepDetailView.macOSTrendSummary(for: empty7DAnalytics)
+        let emptyActionButton = SleepDetailView.physiologyAppleHealthAction(for: empty7DAnalytics)
+        let emptyPopover = Compact7DayTrendPopover(summary: emptyActionButton.summary)
+        let emptySummary = emptyPopover.summary
         #expect(emptySummary.points.isEmpty)
         #expect(emptySummary.averageFormatted == "--")
         #expect(emptySummary.minimumFormatted == "--")
@@ -1395,7 +1677,8 @@ struct SleepAnalyticsStateTests {
         }
         #expect(ninetyAnalytics.observedCount == 1)
         #expect(SleepDetailView.recentWindowObservedSleepDurations(for: ninetyAnalytics).isEmpty)
-        let ninetyTrailingSummary = SleepDetailView.macOSTrendSummary(for: ninetyAnalytics)
+        let ninetyActionButton = SleepDetailView.physiologyAppleHealthAction(for: ninetyAnalytics)
+        let ninetyTrailingSummary = Compact7DayTrendPopover(summary: ninetyActionButton.summary).summary
         #expect(ninetyTrailingSummary.averageFormatted == "--")
     }
 
@@ -1439,8 +1722,63 @@ struct SleepAnalyticsStateTests {
 
     @MainActor
     @Test("SleepOverviewCard VoiceOver announces complete O3-A metrics and period switcher meets 44pt tap target")
-    func sleepOverviewVoiceOverAnnouncesFullO3AMetricsAndTapTargetMeets44pt() async {
+    func sleepOverviewVoiceOverAnnouncesFullO3AMetricsAndTapTargetMeets44pt() async throws {
         #expect(SleepDetailView.periodSwitcherMinTapSize >= 44)
+        #if canImport(UIKit)
+        // Directly host FourLayerSummaryComponents.PlatformHealthDetailActionButton over an underlying
+        // UIKit probe view and verify the real >= 44x44pt hit-test region (including empty top/bottom
+        // and far-trailing areas of the .plain button label, with a control point below the button).
+        let underlyingProbeView = UIView()
+        underlyingProbeView.isUserInteractionEnabled = true
+        let hitTestRoot = ZStack(alignment: .topLeading) {
+            PassThroughHitProbeRepresentable(probeView: underlyingProbeView)
+                .frame(width: 320, height: 110)
+            PlatformHealthDetailActionButton(title: "Go", trend: [27_000])
+                .frame(width: 320, alignment: .leading)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .environment(\.theme, Theme(seed: .poolsidePlay, neutral: .warmBasalt, isDark: false))
+        .frame(width: 320, height: 110, alignment: .topLeading)
+
+        let hostingController = UIHostingController(rootView: hitTestRoot)
+        let window = try overviewSnapshotWindow(frame: CGRect(x: 0, y: 0, width: 320, height: 110))
+        window.rootViewController = hostingController
+        window.makeKeyAndVisible()
+        hostingController.view.frame = window.bounds
+        hostingController.view.setNeedsLayout()
+        hostingController.view.layoutIfNeeded()
+        defer {
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let standaloneButtonController = UIHostingController(
+            rootView: PlatformHealthDetailActionButton(title: "Go", trend: [27_000])
+                .environment(\.theme, Theme(seed: .poolsidePlay, neutral: .warmBasalt, isDark: false))
+        )
+        let buttonIntrinsicSize = standaloneButtonController.sizeThatFits(
+            in: CGSize(width: 320, height: UIView.layoutFittingCompressedSize.height)
+        )
+        #expect(buttonIntrinsicSize.width >= 44)
+        #expect(buttonIntrinsicSize.height >= 44)
+
+        // Inside the >= 44x44pt button bounds: leading glyph area, top/bottom padding, and empty trailing area
+        // must ALL be claimed by PlatformHealthDetailActionButton (never falling through to underlyingProbeView).
+        for tappablePoint in [
+            CGPoint(x: 20, y: 22),
+            CGPoint(x: 20, y: 6),
+            CGPoint(x: 20, y: 38),
+            CGPoint(x: 280, y: 22),
+            CGPoint(x: 280, y: 38)
+        ] {
+            let hitView = window.hitTest(tappablePoint, with: nil)
+            #expect(hitView != nil)
+            #expect(hitView !== underlyingProbeView)
+        }
+        // Control check below the 44pt button: hits pass through to underlyingProbeView.
+        let controlHit = window.hitTest(CGPoint(x: 280, y: 95), with: nil)
+        #expect(controlHit === underlyingProbeView)
+        #endif
 
         let calendar = makeCalendar()
         let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
@@ -1638,6 +1976,18 @@ private actor FailingDeletePersistenceActor: HealthCachePersisting {
     func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}
     func deleteAvailableTypes() async throws {}
 }
+
+#if canImport(UIKit)
+private struct PassThroughHitProbeRepresentable: UIViewRepresentable {
+    let probeView: UIView
+
+    func makeUIView(context: Context) -> UIView {
+        probeView
+    }
+
+    func updateUIView(_ uiView: UIView, context: Context) {}
+}
+#endif
 
 private actor AsyncGateActor {
     private var hasEntered = false

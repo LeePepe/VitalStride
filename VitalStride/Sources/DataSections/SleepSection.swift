@@ -497,7 +497,7 @@ struct SleepChartView: View {
 // MARK: - Apple Health Action Helper
 
 @MainActor
-func sleepDetailAppleHealthAction(trend: [Double]) -> some View {
+func sleepDetailAppleHealthAction(trend: [Double]) -> PlatformHealthDetailActionButton {
     let recentSlice = Array(trend.filter { $0.isFinite && $0 > 0 }.suffix(7))
     return PlatformHealthDetailActionButton(
         title: String(

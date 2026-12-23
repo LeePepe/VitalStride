@@ -19,9 +19,14 @@ final class HeartSleepCouplingState {
     private(set) var heart: VitalModels.HeartDomainSnapshot
     private(set) var sleep: VitalModels.SleepDomainSnapshot
     private(set) var isRefreshing: Bool = false
-    private(set) var loadGeneration: UInt64 = 0
+    private(set) var readGeneration: UInt64 = 0
+    var loadGeneration: UInt64 { readGeneration }
+    private(set) var verificationGeneration: UInt64 = 0
     private(set) var revocationEpoch: UInt64 = 0
+    private(set) var isAccessVerified: Bool = false
+    private var verifiedRevocationEpoch: UInt64?
     var onRetry: (() -> Void)?
+    var onDidReadTerminalCacheEpochForTesting: (@MainActor () async -> Void)?
     private(set) var hasLoaded: Bool
 
     init(
@@ -53,7 +58,10 @@ final class HeartSleepCouplingState {
     }
 
     private func clearDerivedPayloadAndInvalidate() {
-        loadGeneration &+= 1
+        readGeneration &+= 1
+        verificationGeneration &+= 1
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
         isRefreshing = false
         snapshot = nil
         report = nil
@@ -68,21 +76,34 @@ final class HeartSleepCouplingState {
         max(revocationEpoch, coordinator?.revocationEpoch ?? 0)
     }
 
-    private func isLoadStillCurrent(
-        generation: UInt64,
+    private func isReadStillCurrentAndVerified(
+        readGen: UInt64,
+        capturedVerificationGen: UInt64,
         capturedEpoch: UInt64,
         coordinator: HealthRevocationCoordinator?,
         isContextActive: (@MainActor () -> Bool)?
     ) -> Bool {
         !Task.isCancelled
-            && generation == loadGeneration
+            && readGen == readGeneration
+            && capturedVerificationGen == verificationGeneration
             && currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedEpoch
             && coordinator?.isPurgeInFlight != true
+            && isAccessVerified
+            && verifiedRevocationEpoch == capturedEpoch
             && (isContextActive?() ?? true)
+    }
+
+    private func readTerminalCachePurgeEpoch(_ cache: HealthDataCache) async -> UInt64 {
+        let epoch = await cache.currentPurgeEpoch
+        if let hook = onDidReadTerminalCacheEpochForTesting {
+            await hook()
+        }
+        return epoch
     }
 
     func load(
         cache: HealthDataCache,
+        service: HealthKitService? = nil,
         coordinator: HealthRevocationCoordinator? = nil,
         isContextActive: (@MainActor () -> Bool)? = nil,
         workouts: [Workout] = [],
@@ -99,12 +120,12 @@ final class HeartSleepCouplingState {
             return
         }
 
-        loadGeneration &+= 1
-        let generation = loadGeneration
+        readGeneration &+= 1
+        let readGen = readGeneration
         let capturedEpoch = currentEffectiveRevocationEpoch(coordinator: coordinator)
         isRefreshing = true
         defer {
-            if generation == loadGeneration {
+            if readGen == readGeneration {
                 isRefreshing = false
             }
         }
@@ -113,12 +134,74 @@ final class HeartSleepCouplingState {
         hasLoaded = false
         onRetry = nil
         let capturedCacheEpoch = await cache.currentPurgeEpoch
-        guard isLoadStillCurrent(
-            generation: generation,
-            capturedEpoch: capturedEpoch,
-            coordinator: coordinator,
-            isContextActive: isContextActive
-        ) else { return }
+        guard !Task.isCancelled,
+              readGen == readGeneration,
+              currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedEpoch,
+              coordinator?.isPurgeInFlight != true,
+              isContextActive?() ?? true
+        else { return }
+
+        verificationGeneration &+= 1
+        let capturedVerificationGen = verificationGeneration
+        if let service {
+            do {
+                let status = try await service.authorizationStatus()
+                let postAuthCacheEpoch = await cache.currentPurgeEpoch
+                guard postAuthCacheEpoch == capturedCacheEpoch,
+                      !Task.isCancelled,
+                      readGen == readGeneration,
+                      capturedVerificationGen == verificationGeneration,
+                      currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedEpoch,
+                      coordinator?.isPurgeInFlight != true,
+                      isContextActive?() ?? true
+                else { return }
+                if status != .unnecessary {
+                    isAccessVerified = false
+                    verifiedRevocationEpoch = nil
+                    snapshot = nil
+                    report = nil
+                    heart = Self.emptyHeart
+                    sleep = Self.emptySleep
+                    loadState = .error
+                    hasLoaded = true
+                    return
+                }
+            } catch is CancellationError {
+                return
+            } catch {
+                let postAuthErrEpoch = await cache.currentPurgeEpoch
+                guard postAuthErrEpoch == capturedCacheEpoch,
+                      !Task.isCancelled,
+                      readGen == readGeneration,
+                      capturedVerificationGen == verificationGeneration,
+                      currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedEpoch,
+                      coordinator?.isPurgeInFlight != true,
+                      isContextActive?() ?? true
+                else { return }
+                if SleepAnalyticsState.isExplicitHealthKitAuthorizationDenial(error) {
+                    if let coordinator {
+                        _ = await coordinator.triggerRevocation(
+                            cache: cache,
+                            service: service,
+                            reason: "heart_sleep_coupling_auth_denied"
+                        )
+                    }
+                    resetForAuthorizationRevoked(newEpoch: coordinator?.revocationEpoch)
+                    return
+                }
+                isAccessVerified = false
+                verifiedRevocationEpoch = nil
+                snapshot = nil
+                report = nil
+                heart = Self.emptyHeart
+                sleep = Self.emptySleep
+                loadState = .error
+                hasLoaded = true
+                return
+            }
+        }
+        isAccessVerified = true
+        verifiedRevocationEpoch = capturedEpoch
 
         let interval = HolisticDashboardState.canonicalQueryInterval(for: generatedAt)
         let requested: Set<HealthSampleType> = [
@@ -127,30 +210,61 @@ final class HeartSleepCouplingState {
         ]
         var points: [HealthDataPoint] = []
         for type in requested {
-            guard isLoadStillCurrent(
-                generation: generation,
+            guard isReadStillCurrentAndVerified(
+                readGen: readGen,
+                capturedVerificationGen: capturedVerificationGen,
                 capturedEpoch: capturedEpoch,
                 coordinator: coordinator,
                 isContextActive: isContextActive
             ) else { return }
-            if let values = try? await cache.data(for: type, in: interval) { points.append(contentsOf: values) }
-            guard isLoadStillCurrent(
-                generation: generation,
-                capturedEpoch: capturedEpoch,
-                coordinator: coordinator,
-                isContextActive: isContextActive
-            ),
-            await cache.currentPurgeEpoch == capturedCacheEpoch
+            do {
+                let values = try await cache.data(for: type, in: interval)
+                points.append(contentsOf: values)
+            } catch {
+                if SleepAnalyticsState.isExplicitHealthKitAuthorizationDenial(error) {
+                    let errEpoch = await cache.currentPurgeEpoch
+                    guard errEpoch == capturedCacheEpoch,
+                          !Task.isCancelled,
+                          readGen == readGeneration,
+                          capturedVerificationGen == verificationGeneration,
+                          currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedEpoch,
+                          coordinator?.isPurgeInFlight != true
+                    else { return }
+                    if let coordinator {
+                        _ = await coordinator.triggerRevocation(
+                            cache: cache,
+                            service: service,
+                            reason: "heart_sleep_coupling_sample_auth_denied"
+                        )
+                    }
+                    resetForAuthorizationRevoked(newEpoch: coordinator?.revocationEpoch)
+                    return
+                }
+                if error is CancellationError, Task.isCancelled {
+                    return
+                }
+            }
+            let postTypeCacheEpoch = await cache.currentPurgeEpoch
+            guard postTypeCacheEpoch == capturedCacheEpoch,
+                  isReadStillCurrentAndVerified(
+                      readGen: readGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedEpoch: capturedEpoch,
+                      coordinator: coordinator,
+                      isContextActive: isContextActive
+                  )
             else { return }
         }
         let healthWorkouts = (try? await cache.workoutData(in: interval)) ?? []
-        guard isLoadStillCurrent(
-            generation: generation,
-            capturedEpoch: capturedEpoch,
-            coordinator: coordinator,
-            isContextActive: isContextActive
-        ),
-        await cache.currentPurgeEpoch == capturedCacheEpoch
+        let postWorkoutsCacheEpoch = await cache.currentPurgeEpoch
+        guard postWorkoutsCacheEpoch == capturedCacheEpoch,
+              isReadStillCurrentAndVerified(
+                  readGen: readGen,
+                  capturedVerificationGen: capturedVerificationGen,
+                  capturedEpoch: capturedEpoch,
+                  coordinator: coordinator,
+                  isContextActive: isContextActive
+              )
         else { return }
 
         let strengthWorkouts = workouts.compactMap(\.strengthSummaryInput)
@@ -160,13 +274,15 @@ final class HeartSleepCouplingState {
             strengthWorkouts: strengthWorkouts,
             generatedAt: generatedAt
         )
-        guard isLoadStillCurrent(
-            generation: generation,
-            capturedEpoch: capturedEpoch,
-            coordinator: coordinator,
-            isContextActive: isContextActive
-        ),
-        await cache.currentPurgeEpoch == capturedCacheEpoch
+        let postSynthCacheEpoch = await readTerminalCachePurgeEpoch(cache)
+        guard postSynthCacheEpoch == capturedCacheEpoch,
+              isReadStillCurrentAndVerified(
+                  readGen: readGen,
+                  capturedVerificationGen: capturedVerificationGen,
+                  capturedEpoch: capturedEpoch,
+                  coordinator: coordinator,
+                  isContextActive: isContextActive
+              )
         else { return }
 
         guard let (vitalSnapshot, aiSnapshot) = synthesized else {
@@ -182,13 +298,15 @@ final class HeartSleepCouplingState {
         let configuration = HolisticDashboardState.resolveConfiguration()
         if configuration.provider == .deterministicFallback || !isConfigured(configuration) {
             let generatedReport = await FourLayerAdviceEngine().generate(snapshot: aiSnapshot, model: configuration.modelID)
-            guard isLoadStillCurrent(
-                generation: generation,
-                capturedEpoch: capturedEpoch,
-                coordinator: coordinator,
-                isContextActive: isContextActive
-            ),
-            await cache.currentPurgeEpoch == capturedCacheEpoch
+            let finalFallbackCacheEpoch = await readTerminalCachePurgeEpoch(cache)
+            guard finalFallbackCacheEpoch == capturedCacheEpoch,
+                  isReadStillCurrentAndVerified(
+                      readGen: readGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedEpoch: capturedEpoch,
+                      coordinator: coordinator,
+                      isContextActive: isContextActive
+                  )
             else { return }
             snapshot = vitalSnapshot
             heart = vitalSnapshot.heart
@@ -202,13 +320,15 @@ final class HeartSleepCouplingState {
 
         do {
             let generatedReport = try await FourLayerAdviceEngine(provider: configuration.makeProvider()).generateCancellable(snapshot: aiSnapshot, model: configuration.modelID)
-            guard isLoadStillCurrent(
-                generation: generation,
-                capturedEpoch: capturedEpoch,
-                coordinator: coordinator,
-                isContextActive: isContextActive
-            ),
-            await cache.currentPurgeEpoch == capturedCacheEpoch
+            let finalProviderCacheEpoch = await readTerminalCachePurgeEpoch(cache)
+            guard finalProviderCacheEpoch == capturedCacheEpoch,
+                  isReadStillCurrentAndVerified(
+                      readGen: readGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedEpoch: capturedEpoch,
+                      coordinator: coordinator,
+                      isContextActive: isContextActive
+                  )
             else { return }
             snapshot = vitalSnapshot
             heart = vitalSnapshot.heart
@@ -220,13 +340,15 @@ final class HeartSleepCouplingState {
         } catch {
             if error is CancellationError || Task.isCancelled { return }
             let fallbackReport = await FourLayerAdviceEngine().generate(snapshot: aiSnapshot, model: configuration.modelID)
-            guard isLoadStillCurrent(
-                generation: generation,
-                capturedEpoch: capturedEpoch,
-                coordinator: coordinator,
-                isContextActive: isContextActive
-            ),
-            await cache.currentPurgeEpoch == capturedCacheEpoch
+            let finalErrorCacheEpoch = await readTerminalCachePurgeEpoch(cache)
+            guard finalErrorCacheEpoch == capturedCacheEpoch,
+                  isReadStillCurrentAndVerified(
+                      readGen: readGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedEpoch: capturedEpoch,
+                      coordinator: coordinator,
+                      isContextActive: isContextActive
+                  )
             else { return }
             snapshot = vitalSnapshot
             heart = vitalSnapshot.heart
@@ -240,6 +362,7 @@ final class HeartSleepCouplingState {
                 Task { @MainActor in
                     await self.load(
                         cache: cache,
+                        service: service,
                         coordinator: coordinator,
                         isContextActive: isContextActive,
                         workouts: workouts
@@ -276,7 +399,9 @@ final class HeartSleepCouplingState {
     }
 
     func markEmpty() {
-        loadGeneration &+= 1
+        readGeneration &+= 1
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
         snapshot = nil
         heart = Self.emptyHeart
         sleep = Self.emptySleep
@@ -287,7 +412,7 @@ final class HeartSleepCouplingState {
     }
 
     func markLoading() {
-        loadGeneration &+= 1
+        readGeneration &+= 1
         report = nil
         onRetry = nil
         loadState = .loading
@@ -295,7 +420,9 @@ final class HeartSleepCouplingState {
     }
 
     func markError(onRetry: (() -> Void)? = nil) {
-        loadGeneration &+= 1
+        readGeneration &+= 1
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
         report = nil
         loadState = .error
         hasLoaded = true
@@ -447,6 +574,7 @@ struct HeartSleepCouplingDetailView: View {
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @Query(sort: \Workout.startDate, order: .reverse) private var workouts: [Workout]
     @Environment(\.healthDataCache) private var cache
+    @Environment(\.healthKitService) private var healthKitService
     @Environment(\.healthRevocationCoordinator) private var revocationCoordinator
     @Environment(AppNavigation.self) private var navigation: AppNavigation?
     @Environment(\.theme) private var theme
@@ -483,6 +611,7 @@ struct HeartSleepCouplingDetailView: View {
             guard !state.hasLoaded else { return }
             await state.load(
                 cache: cache,
+                service: healthKitService,
                 coordinator: revocationCoordinator,
                 isContextActive: isContextActive,
                 workouts: workouts

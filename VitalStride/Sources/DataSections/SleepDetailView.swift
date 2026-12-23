@@ -57,10 +57,16 @@ struct SleepDetailView: View {
             couplingState.resetForAuthorizationRevoked(newEpoch: newEpoch)
         }
         let didPurge = coordinator.registerHandler { persistencePurgeSucceeded in
-            state.resetForAuthorizationRevoked(
-                newEpoch: coordinator.revocationEpoch,
-                persistencePurgeSucceeded: persistencePurgeSucceeded
-            )
+            if persistencePurgeSucceeded {
+                state.resetForAuthorizationRevoked(
+                    newEpoch: coordinator.revocationEpoch,
+                    persistencePurgeSucceeded: true
+                )
+            } else {
+                state.failClosedForIncompletePurge(
+                    newEpoch: coordinator.revocationEpoch
+                )
+            }
             couplingState.resetForAuthorizationRevoked(newEpoch: coordinator.revocationEpoch)
         }
         return (willPurge, didPurge)
@@ -100,12 +106,16 @@ struct SleepDetailView: View {
             .filter { $0.isFinite && $0 > 0 }
     }
 
-    static func macOSTrendSummary(for analytics: SleepWindowAnalytics) -> Compact7DayTrendSummary {
-        Compact7DayTrendSummary(
-            values: recentWindowObservedSleepDurations(for: analytics),
-            valueFormatter: SleepAnalyticsFormatter.duration,
-            emptyPlaceholder: "--"
+    @MainActor
+    static func physiologyAppleHealthAction(for analytics: SleepWindowAnalytics) -> PlatformHealthDetailActionButton {
+        sleepDetailAppleHealthAction(
+            trend: recentWindowObservedSleepDurations(for: analytics)
         )
+    }
+
+    @MainActor
+    static func macOSTrendSummary(for analytics: SleepWindowAnalytics) -> Compact7DayTrendSummary {
+        physiologyAppleHealthAction(for: analytics).summary
     }
 
     static func heartRateDipVisualMode(
@@ -944,9 +954,7 @@ struct SleepDetailView: View {
                     .frame(height: 1.0 / max(1.0, displayScale))
                     .accessibilityHidden(true)
 
-                sleepDetailAppleHealthAction(
-                    trend: Self.recentWindowObservedSleepDurations(for: analytics)
-                )
+                Self.physiologyAppleHealthAction(for: analytics)
             }
         }
     }
