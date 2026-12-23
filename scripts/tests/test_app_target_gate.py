@@ -387,12 +387,15 @@ class AppTargetGateRunnerTests(unittest.TestCase):
 
             # (b) Nonzero exit under ci-heavy-lock executes once, cleans DerivedData, and preserves failure summary from log
             xcodebuild_count.unlink()
-            derived_cleanup_dir = tmp / "DerivedData-cleanup"
+            scratch_root = tmp / "managed-scratch"
+            scratch_root.mkdir(mode=0o700)
+            derived_cleanup_dir = scratch_root / "DerivedData-cleanup"
             derived_cleanup_dir.mkdir()
             (derived_cleanup_dir / "marker").write_text("x", encoding="utf-8")
             fail_env = dict(base_env)
             fail_env["APP_TARGET_XCODEBUILD_EXIT"] = "37"
             fail_env["APP_TARGET_LOG_PATH"] = str(tmp / "with-lock-fail.log")
+            fail_env["CI_LOCK_MANAGED_SCRATCH_DIR"] = str(scratch_root)
             fail_env["CI_HEAVY_LOCK_CLEANUP_PATHS"] = str(derived_cleanup_dir)
             res_locked_fail = subprocess.run(
                 ["bash", str(SCRIPT)],
@@ -644,7 +647,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 # Ephemeral keychain is still current default and on disk while undrained
                 abandoned_kcs = list(runner_temp.glob("*.keychain-db"))
                 self.assertEqual(1, len(abandoned_kcs))
-                self.assertEqual(str(abandoned_kcs[0]), current_kc_file.read_text(encoding="utf-8"))
+                self.assertEqual(str(abandoned_kcs[0].resolve()), str(pathlib.Path(current_kc_file.read_text(encoding="utf-8")).resolve()))
                 undrained_calls = sec_log.read_text(encoding="utf-8").splitlines()
                 self.assertFalse(any("delete-keychain" in c for c in undrained_calls))
             finally:
@@ -701,6 +704,76 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 except subprocess.TimeoutExpired:
                     unrelated.kill()
                     unrelated.wait(timeout=3)
+
+            # Real orphan-recovery regression: immediate command exits immediately after spawning a
+            # background grandchild; wrapper is SIGKILLed while worker still holds the group token;
+            # subsequent run verifies the live PGID token, kills the orphan, and cleans up.
+            (tmp / "locks" / "user-keychain.inflight.json").unlink(missing_ok=True)
+            orphan_pid_file = tmp / "real-orphan.pid"
+            orphan_spawner = tmp / "spawn-early-exit.py"
+            orphan_spawner.write_text(
+                "import pathlib, subprocess, sys\n"
+                "gc = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'])\n"
+                f"pathlib.Path({str(orphan_pid_file)!r}).write_text(str(gc.pid), encoding='utf-8')\n"
+                "sys.exit(0)\n",
+                encoding="utf-8",
+            )
+            killed_wrapper = subprocess.Popen(
+                [sys.executable, str(helper), str(runner_temp), sys.executable, str(orphan_spawner)],
+                cwd=ROOT,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                env=state_env,
+            )
+            wait_end = time.monotonic() + 5.0
+            while not orphan_pid_file.exists() and time.monotonic() < wait_end:
+                time.sleep(0.05)
+            self.assertTrue(orphan_pid_file.exists())
+            time.sleep(0.2)  # spawner has exited, grandchild + token-bearing worker remain alive
+            orphan_pid = int(orphan_pid_file.read_text(encoding="utf-8").strip())
+            killed_wrapper.kill()
+            killed_wrapper.wait(timeout=5)
+            os.kill(orphan_pid, 0)  # confirm orphan is still alive after wrapper SIGKILL
+
+            res_orphan_recover = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=state_env,
+                timeout=15,
+            )
+            self.assertEqual(0, res_orphan_recover.returncode, res_orphan_recover.stderr)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(orphan_pid, 0)
+            self.assertFalse((tmp / "locks" / "user-keychain.inflight.json").exists())
+
+            # Symlinked lock dir and out-of-root cleanup path are rejected
+            sym_lock_dir = tmp / "symlink-locks"
+            sym_lock_dir.symlink_to(tmp / "locks")
+            sym_env = dict(state_env, CI_HEAVY_LOCK_DIR=str(sym_lock_dir))
+            res_sym = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=sym_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_sym.returncode)
+            self.assertIn("refusing symlinked directory", res_sym.stderr)
+
+            outside_env = dict(state_env, CI_EPHEMERAL_CLEANUP_PATHS=str(tmp / "outside-target"))
+            res_outside = subprocess.run(
+                [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=outside_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_outside.returncode)
+            self.assertIn("must be inside", res_outside.stderr)
 
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")
