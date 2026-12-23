@@ -9,6 +9,9 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
+
+TOKEN_ENV_KEY = "CI_INFLIGHT_TOKEN"
 
 
 def _pgid_alive(pgid: int, leader: subprocess.Popen[bytes] | None = None) -> bool:
@@ -25,13 +28,37 @@ def _pgid_alive(pgid: int, leader: subprocess.Popen[bytes] | None = None) -> boo
         return exc.errno != errno.ESRCH
 
 
-def _terminate_pgid_until_exit(
+def _group_matches_token(pgid: int, token: str) -> bool | None:
+    """Return True if any live member of pgid carries CI_INFLIGHT_TOKEN=<token>, False if pgid is dead, None if live without token."""
+    if pgid <= 0 or not _pgid_alive(pgid):
+        return False
+    if not token:
+        return None
+    res = subprocess.run(
+        ["ps", "eww", "-g", str(pgid)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if res.returncode != 0:
+        return False if not _pgid_alive(pgid) else None
+    needle = f"{TOKEN_ENV_KEY}={token}"
+    if needle in res.stdout:
+        return True
+    return False if not _pgid_alive(pgid) else None
+
+
+def _terminate_verified_pgid(
     pgid: int,
+    token: str,
     leader: subprocess.Popen[bytes] | None = None,
     grace_sec: float = 2.0,
 ) -> bool:
-    if not _pgid_alive(pgid, leader):
+    match = _group_matches_token(pgid, token)
+    if match is False:
         return True
+    if match is None:
+        return False
     try:
         os.killpg(pgid, signal.SIGTERM)
     except OSError:
@@ -51,10 +78,15 @@ def _terminate_pgid_until_exit(
         if kill_deadline is not None and now >= kill_deadline:
             return False
         if now >= next_kill:
-            try:
-                os.killpg(pgid, signal.SIGKILL)
-            except OSError:
-                pass
+            if _group_matches_token(pgid, token) is True:
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except OSError:
+                    pass
+            elif not _pgid_alive(pgid, leader):
+                return True
+            else:
+                return False
             next_kill = now + 0.25
         if now >= next_log:
             print(
@@ -116,17 +148,26 @@ def main() -> int:
                 print("run-with-heavy-lock: corrupt in-flight state file; refusing to proceed", file=sys.stderr)
                 return 1
             stale_pgid = int(prior.get("pgid") or 0)
-            if stale_pgid > 0 and _pgid_alive(stale_pgid):
-                print(
-                    f"run-with-heavy-lock: prior in-flight process group {stale_pgid} still alive; blocking until exit",
-                    file=sys.stderr,
-                )
-                if not _terminate_pgid_until_exit(stale_pgid):
+            stale_token = str(prior.get("token") or "")
+            if stale_pgid > 0:
+                match = _group_matches_token(stale_pgid, stale_token)
+                if match is None:
                     print(
-                        f"run-with-heavy-lock: prior process group {stale_pgid} refused to exit",
+                        f"run-with-heavy-lock: cannot verify identity of live PGID {stale_pgid}; refusing to signal or proceed",
                         file=sys.stderr,
                     )
                     return 1
+                if match is True:
+                    print(
+                        f"run-with-heavy-lock: prior verified process group {stale_pgid} still alive; blocking until exit",
+                        file=sys.stderr,
+                    )
+                    if not _terminate_verified_pgid(stale_pgid, stale_token):
+                        print(
+                            f"run-with-heavy-lock: prior process group {stale_pgid} refused to exit",
+                            file=sys.stderr,
+                        )
+                        return 1
             prior_cleanup = prior.get("cleanup_paths")
             if isinstance(prior_cleanup, list):
                 _cleanup_list([str(x) for x in prior_cleanup])
@@ -138,6 +179,10 @@ def main() -> int:
         def _spawn_gated() -> None:
             os.setsid()
             signal.pthread_sigmask(signal.SIG_BLOCK, [signal.SIGCONT])
+
+        token = uuid.uuid4().hex
+        child_env = os.environ.copy()
+        child_env[TOKEN_ENV_KEY] = token
 
         gated_cmd = [
             sys.executable,
@@ -151,9 +196,12 @@ def main() -> int:
             "--",
             *cmd,
         ]
-        proc = subprocess.Popen(gated_cmd, preexec_fn=_spawn_gated)
+        proc = subprocess.Popen(gated_cmd, env=child_env, preexec_fn=_spawn_gated)
         pgid = proc.pid
-        _write_state_atomic(state_path, {"pgid": pgid, "cleanup_paths": cleanup_paths})
+        _write_state_atomic(
+            state_path,
+            {"pgid": pgid, "token": token, "cleanup_paths": cleanup_paths},
+        )
         os.killpg(pgid, signal.SIGCONT)
 
         def _forward_signal(signum: int, _frame: object) -> None:
@@ -174,7 +222,7 @@ def main() -> int:
         finally:
             for sig in orig_handlers:
                 signal.signal(sig, signal.SIG_IGN)
-            drained = _terminate_pgid_until_exit(pgid, proc)
+            drained = _terminate_verified_pgid(pgid, token, proc)
             if proc.poll() is None:
                 drained = False
             if not drained:
@@ -186,7 +234,8 @@ def main() -> int:
             else:
                 _cleanup_list(cleanup_paths)
                 try:
-                    os.remove(state_path)
+                    if os.path.exists(state_path):
+                        os.remove(state_path)
                 except OSError:
                     rc = 1
         return rc

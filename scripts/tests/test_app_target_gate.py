@@ -616,9 +616,9 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             spec = importlib.util.spec_from_file_location("ephemeral_kc", helper)
             mod = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(mod)
-            orig_term = mod._terminate_pgid_until_exit
+            orig_term = mod._terminate_verified_pgid
             try:
-                mod._terminate_pgid_until_exit = lambda pgid, leader=None, grace_sec=2.0: False
+                mod._terminate_verified_pgid = lambda pgid, token, leader=None, grace_sec=2.0: False
                 old_argv = sys.argv[:]
                 old_env = os.environ.copy()
                 try:
@@ -639,7 +639,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 undrained_calls = sec_log.read_text(encoding="utf-8").splitlines()
                 self.assertFalse(any("delete-keychain" in c for c in undrained_calls))
             finally:
-                mod._terminate_pgid_until_exit = orig_term
+                mod._terminate_verified_pgid = orig_term
 
             # Next caller drains/cleans abandoned keychain and restores orig_kc instead of adopting abandoned kc
             res_recover = subprocess.run(
@@ -654,6 +654,44 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertFalse((tmp / "locks" / "user-keychain.inflight.json").exists())
             self.assertEqual(str(orig_kc), current_kc_file.read_text(encoding="utf-8"))
             self.assertEqual([], list(runner_temp.glob("*.keychain-db")))
+
+            # Unrelated live PGID reuse refuses recovery without signaling the unrelated process group
+            unrelated = subprocess.Popen(
+                [sys.executable, "-c", "import time; time.sleep(60)"],
+                start_new_session=True,
+            )
+            try:
+                import json
+                (tmp / "locks" / "user-keychain.inflight.json").write_text(
+                    json.dumps(
+                        {
+                            "orig_default": str(orig_kc),
+                            "orig_list": [str(orig_kc)],
+                            "kc_path": str(runner_temp / "stale.keychain-db"),
+                            "pgid": unrelated.pid,
+                            "token": "mismatched-token",
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+                res_reused = subprocess.run(
+                    [sys.executable, str(helper), str(runner_temp), "/bin/sh", "-c", "exit 0"],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                    env=state_env,
+                    timeout=10,
+                )
+                self.assertEqual(1, res_reused.returncode)
+                self.assertIn("cannot verify identity of live PGID", res_reused.stderr)
+                self.assertIsNone(unrelated.poll())
+            finally:
+                unrelated.terminate()
+                try:
+                    unrelated.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    unrelated.kill()
+                    unrelated.wait(timeout=3)
 
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")
