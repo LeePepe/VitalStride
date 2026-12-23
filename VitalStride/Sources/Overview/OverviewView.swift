@@ -120,10 +120,11 @@ struct OverviewView: View {
                         if hasWorkoutData {
                             dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                         }
+                        sleepOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
+                        sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
                     }
-                    sleepOverviewState.resetForAuthorizationRevoked()
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
@@ -208,7 +209,7 @@ struct OverviewView: View {
                 dynamicState.signalStore = signalStore
                 if willPurgeToken == nil {
                     willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
-                        sleepOverviewState.resetForAuthorizationRevoked()
+                        sleepOverviewState.resetForAuthorizationRevoked(newEpoch: newEpoch)
                         trainingOverviewState.handleHealthKitRevocation(newEpoch: newEpoch)
                     }
                 }
@@ -220,6 +221,7 @@ struct OverviewView: View {
                             dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                         }
                         sleepOverviewState.resetForAuthorizationRevoked(
+                            newEpoch: revocationCoordinator?.revocationEpoch,
                             persistencePurgeSucceeded: persistencePurgeSucceeded
                         )
                         heartOverviewState.resetForAuthorizationRevoked(
@@ -249,7 +251,7 @@ struct OverviewView: View {
                     if hasWorkoutData {
                         dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                     }
-                    sleepOverviewState.resetForAuthorizationRevoked()
+                    sleepOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
@@ -260,7 +262,7 @@ struct OverviewView: View {
                     if hasWorkoutData {
                         dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                     }
-                    sleepOverviewState.resetForAuthorizationRevoked()
+                    sleepOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
@@ -285,10 +287,11 @@ struct OverviewView: View {
                         if hasWorkoutData {
                             dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                         }
+                        sleepOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
+                        sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
                     }
-                    sleepOverviewState.resetForAuthorizationRevoked()
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)

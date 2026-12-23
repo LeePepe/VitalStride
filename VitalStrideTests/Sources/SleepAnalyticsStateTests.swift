@@ -987,7 +987,7 @@ struct SleepAnalyticsStateTests {
     }
 
     @MainActor
-    @Test("willPurge, revoked, and indeterminate states immediately clear sleep data and dismiss open L3 sheets")
+    @Test("Production-wired revocation handlers, explicit HKError denial, and indeterminate errors enforce privacy and sheet dismissal")
     func revocationWillPurgeAndIndeterminateDismissSheetsAndPurgeData() async {
         let calendar = makeCalendar()
         let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
@@ -1003,72 +1003,285 @@ struct SleepAnalyticsStateTests {
             sleepStage: nil,
             sourceName: "Watch"
         )
+        let rhrPoint = HealthDataPoint(
+            id: UUID(),
+            sampleType: .restingHeartRate,
+            startDate: asOf.addingTimeInterval(-3_600),
+            endDate: asOf.addingTimeInterval(-3_600),
+            value: 52,
+            unit: "count/min",
+            sleepStage: nil,
+            sourceName: "Watch"
+        )
+        let hrvPoint = HealthDataPoint(
+            id: UUID(),
+            sampleType: .heartRateVariabilitySDNN,
+            startDate: onset19.addingTimeInterval(3_600),
+            endDate: onset19.addingTimeInterval(3_660),
+            value: 68,
+            unit: "ms",
+            sleepStage: nil,
+            sourceName: "Watch"
+        )
 
-        // 1. Synchronous willPurge clears data and closes sheet BEFORE slow disk deletion completes
-        let slowPersistence = SlowDeletePersistenceActor()
+        let deleteGate = AsyncGateActor()
+        let gatedPersistence = GatedDeletePersistenceActor(gate: deleteGate)
         let provider = ControlledSleepDataProvider { type, _ in
             switch type {
             case .sleepAnalysis: sleepPoints
             case .heartRate: [hrPoint]
+            case .restingHeartRate: [rhrPoint]
+            case .heartRateVariabilitySDNN: [hrvPoint]
             default: []
             }
         }
-        let cache = HealthDataCache(dataProvider: provider, persistence: slowPersistence)
+        let cache = HealthDataCache(dataProvider: provider, persistence: gatedPersistence)
         let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
         let state = SleepAnalyticsState(selectedWindow: .sevenDays)
-        let token = coordinator.registerWillPurgeHandler { _ in
-            state.resetForAuthorizationRevoked()
+        let couplingState = HeartSleepCouplingState()
+        let tokens = SleepDetailView.registerRevocationHandlers(
+            state: state,
+            couplingState: couplingState,
+            on: coordinator
+        )
+        defer {
+            SleepDetailView.unregisterRevocationHandlers(
+                willPurgeToken: tokens?.willPurge,
+                didPurgeToken: tokens?.didPurge,
+                from: coordinator
+            )
         }
-        defer { coordinator.unregisterHandler(token) }
 
         await state.load(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         state.activeSheet = .stages
+        await couplingState.load(cache: cache, coordinator: coordinator, generatedAt: asOf)
         #expect(state.windowAnalytics != nil)
         #expect(!state.overnightHeartRateByNight.isEmpty)
         #expect(state.activeSheet == .stages)
+        #expect(couplingState.loadState == .populated)
+        #expect(couplingState.snapshot != nil)
+        #expect(couplingState.report != nil)
 
+        // 1. Synchronous willPurge clears both sleep state and couplingState BEFORE persistence delete finishes
+        await gatedPersistence.setPaused(true)
         let revokeTask = Task {
             await coordinator.triggerRevocation(cache: cache, service: nil, reason: "unit_test_will_purge")
         }
-        try? await Task.sleep(for: .milliseconds(10))
+        await deleteGate.waitUntilEntered()
         #expect(coordinator.isPurgeInFlight == true)
         #expect(state.loadState == .empty)
         #expect(state.windowAnalytics == nil)
         #expect(state.overnightHeartRateByNight.isEmpty)
         #expect(state.activeSheet == nil)
+        #expect(couplingState.loadState == .empty)
+        #expect(couplingState.snapshot == nil)
+        #expect(couplingState.report == nil)
+        await deleteGate.release()
         _ = await revokeTask.value
+        await gatedPersistence.setPaused(false)
+        #expect(await gatedPersistence.deleteAttempts == 1)
 
-        // 2. Explicit .revoked during foreground revalidation clears state and closes sheet
+        // 2. Explicit HKError.errorAuthorizationDenied when status == .unnecessary triggers global coordinator purge
         let mockStore = MockHealthStore()
         mockStore.authorizationRequestStatus = .unnecessary
         let defaults = UserDefaults(suiteName: "SleepRevokeSheet_\(UUID().uuidString)") ?? .standard
         let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
         let service = HealthKitService(healthStore: mockStore, anchorStore: anchors, deviceIdentifier: "test")
 
-        await state.load(cache: cache, service: service, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.load(cache: cache, service: service, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         state.activeSheet = .physiology
+        await couplingState.load(
+            cache: cache,
+            coordinator: coordinator,
+            isContextActive: { state.activeSheet == .physiology },
+            generatedAt: asOf
+        )
         #expect(state.windowAnalytics != nil)
+        #expect(couplingState.loadState == .populated)
+        let epochBeforeExplicitDenial = coordinator.revocationEpoch
 
-        mockStore.authorizationRequestStatus = .shouldRequest
-        await state.revalidateOnForeground(cache: cache, service: service, window: .sevenDays, asOf: asOf, calendar: calendar)
+        mockStore.queryError = NSError(
+            domain: HKErrorDomain,
+            code: HKError.Code.errorAuthorizationDenied.rawValue
+        )
+        await state.revalidateOnForeground(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            window: .sevenDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(coordinator.revocationEpoch == epochBeforeExplicitDenial + 1)
+        #expect(await gatedPersistence.deleteAttempts == 2)
         #expect(state.loadState == .empty)
         #expect(state.windowAnalytics == nil)
         #expect(state.overnightHeartRateByNight.isEmpty)
         #expect(state.activeSheet == nil)
+        #expect(couplingState.loadState == .empty)
+        #expect(couplingState.snapshot == nil)
+        #expect(couplingState.report == nil)
 
-        // 3. .indeterminate probe error clears stale in-memory state and closes sheet without false cache purge
+        // 3. .indeterminate probe error hides stale health data and closes sheet WITHOUT triggering global purge
         mockStore.authorizationRequestStatus = .unnecessary
         mockStore.queryError = nil
-        await state.load(cache: cache, service: service, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.load(cache: cache, service: service, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         state.activeSheet = .trendAndDebt
         #expect(state.windowAnalytics != nil)
+        let epochBeforeIndeterminate = coordinator.revocationEpoch
+        let deleteCountBeforeIndeterminate = await gatedPersistence.deleteAttempts
 
         mockStore.queryError = SleepTestFailure.simulatedError
-        await state.revalidateOnForeground(cache: cache, service: service, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.revalidateOnForeground(
+            cache: cache,
+            service: service,
+            coordinator: coordinator,
+            window: .sevenDays,
+            asOf: asOf,
+            calendar: calendar
+        )
         #expect(state.loadState == .error)
         #expect(state.windowAnalytics == nil)
         #expect(state.overnightHeartRateByNight.isEmpty)
         #expect(state.activeSheet == nil)
+        #expect(coordinator.revocationEpoch == epochBeforeIndeterminate)
+        #expect(await gatedPersistence.deleteAttempts == deleteCountBeforeIndeterminate)
+    }
+
+    @MainActor
+    @Test("purge-in-flight and sheet dismissal deterministically block late await writebacks in SleepAnalyticsState and HeartSleepCouplingState")
+    func purgeInFlightAndSheetDismissalBlockLateWritebacks() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let sleepPoints = sampleSleepNights(days: [18, 19], calendar: calendar)
+        let rhrPoint = HealthDataPoint(
+            id: UUID(),
+            sampleType: .restingHeartRate,
+            startDate: asOf.addingTimeInterval(-3_600),
+            endDate: asOf.addingTimeInterval(-3_600),
+            value: 52,
+            unit: "count/min",
+            sleepStage: nil,
+            sourceName: "Watch"
+        )
+
+        let sleepFetchGate = AsyncGateActor()
+        let couplingFetchGate = AsyncGateActor()
+        let deleteGate = AsyncGateActor()
+        let gatedPersistence = GatedDeletePersistenceActor(gate: deleteGate)
+        await gatedPersistence.setPaused(true)
+
+        let sleepProvider = ControlledSleepDataProvider { type, _ in
+            if type == .sleepAnalysis {
+                await sleepFetchGate.enterAndWait()
+                return sleepPoints
+            }
+            return []
+        }
+        let couplingProvider = ControlledSleepDataProvider { type, _ in
+            if type == .restingHeartRate {
+                await couplingFetchGate.enterAndWait()
+                return [rhrPoint]
+            }
+            if type == .sleepAnalysis {
+                return sleepPoints
+            }
+            return []
+        }
+
+        let sleepCache = HealthDataCache(dataProvider: sleepProvider, persistence: gatedPersistence)
+        let couplingCache = HealthDataCache(dataProvider: couplingProvider)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays)
+        let couplingState = HeartSleepCouplingState()
+        state.activeSheet = .physiology
+
+        let tokens = SleepDetailView.registerRevocationHandlers(
+            state: state,
+            couplingState: couplingState,
+            on: coordinator
+        )
+        defer {
+            SleepDetailView.unregisterRevocationHandlers(
+                willPurgeToken: tokens?.willPurge,
+                didPurgeToken: tokens?.didPurge,
+                from: coordinator
+            )
+        }
+
+        let inFlightSleep = Task {
+            await state.load(
+                cache: sleepCache,
+                coordinator: coordinator,
+                window: .sevenDays,
+                forceRefresh: true,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+        let inFlightCoupling = Task {
+            await couplingState.load(
+                cache: couplingCache,
+                coordinator: coordinator,
+                isContextActive: { state.activeSheet == .physiology },
+                generatedAt: asOf
+            )
+        }
+
+        await sleepFetchGate.waitUntilEntered()
+        await couplingFetchGate.waitUntilEntered()
+
+        // Start global revocation purge and pause while isPurgeInFlight == true
+        let purgeTask = Task {
+            await coordinator.triggerRevocation(cache: sleepCache, service: nil, reason: "test_purge_in_flight")
+        }
+        await deleteGate.waitUntilEntered()
+        #expect(coordinator.isPurgeInFlight == true)
+        #expect(state.activeSheet == nil)
+
+        // Resume both suspended fetches while purge is still in flight — neither may commit stale data
+        await sleepFetchGate.release()
+        await couplingFetchGate.release()
+        await inFlightSleep.value
+        await inFlightCoupling.value
+
+        #expect(state.loadState == .empty)
+        #expect(state.windowAnalytics == nil)
+        #expect(couplingState.loadState == .empty)
+        #expect(couplingState.snapshot == nil)
+        #expect(couplingState.report == nil)
+
+        await deleteGate.release()
+        _ = await purgeTask.value
+
+        // Verify dismissing Sheet 3 synchronously resets couplingState and blocks in-flight writeback
+        let dismissGate = AsyncGateActor()
+        let dismissProvider = ControlledSleepDataProvider { type, _ in
+            if type == .restingHeartRate {
+                await dismissGate.enterAndWait()
+                return [rhrPoint]
+            }
+            return type == .sleepAnalysis ? sleepPoints : []
+        }
+        let dismissCouplingCache = HealthDataCache(dataProvider: dismissProvider)
+        state.activeSheet = .physiology
+        let sheetCouplingTask = Task {
+            await couplingState.load(
+                cache: dismissCouplingCache,
+                coordinator: coordinator,
+                isContextActive: { state.activeSheet == .physiology },
+                generatedAt: asOf
+            )
+        }
+        await dismissGate.waitUntilEntered()
+        state.activeSheet = nil
+        SleepDetailView.handleActiveSheetChange(newSheet: nil, couplingState: couplingState)
+        await dismissGate.release()
+        await sheetCouplingTask.value
+
+        #expect(couplingState.loadState == .empty)
+        #expect(couplingState.snapshot == nil)
+        #expect(couplingState.report == nil)
     }
 
     @Test("SleepClockDialMath maps 24-hour bedtime and wake angles accurately across midnight")
@@ -1121,6 +1334,199 @@ struct SleepAnalyticsStateTests {
         #expect(!summary.minimumFormatted.contains("25200"))
         #expect(!summary.maximumFormatted.contains("28800"))
         #expect(!summary.averageFormatted.contains("27040"))
+    }
+
+    @MainActor
+    @Test("macOS sleep window summary scopes to active window trailing 7 days and displays placeholder instead of 0m when empty")
+    func macOSSleepWindowSummaryPreventsCrossWindowMixAndZeroMinutePlaceholder() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+
+        // 1. 7D window has 0 observed nights while 14D debt keeps .populated -> summary must be "--", never "0m"
+        let debtOnlyPoints = sampleSleepNights(days: [8, 9, 10], calendar: calendar)
+        let debtOnlyProvider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? debtOnlyPoints : []
+        }
+        let debtOnlyState = SleepAnalyticsState(selectedWindow: .sevenDays)
+        await debtOnlyState.load(
+            cache: HealthDataCache(dataProvider: debtOnlyProvider),
+            window: .sevenDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+        guard let empty7DAnalytics = debtOnlyState.windowAnalytics else {
+            Issue.record("Expected populated analytics from 14D sleep debt")
+            return
+        }
+        #expect(SleepDetailView.recentWindowObservedSleepDurations(for: empty7DAnalytics).isEmpty)
+        let emptySummary = SleepDetailView.macOSTrendSummary(for: empty7DAnalytics)
+        #expect(emptySummary.points.isEmpty)
+        #expect(emptySummary.averageFormatted == "--")
+        #expect(emptySummary.minimumFormatted == "--")
+        #expect(emptySummary.maximumFormatted == "--")
+
+        // 2. 90D window where only nights >20 days ago exist and trailing 7 calendar days are empty -> no cross-window mix
+        let novemberNightOnset = makeDate(year: 2026, month: 11, day: 15, hour: 23, minute: 0, calendar: calendar)
+        let oldPoints = [
+            HealthDataPoint(
+                id: UUID(),
+                sampleType: .sleepAnalysis,
+                startDate: novemberNightOnset,
+                endDate: novemberNightOnset.addingTimeInterval(7.5 * 3_600),
+                value: 1,
+                unit: "stage",
+                sleepStage: .asleepCore,
+                sourceName: "Watch"
+            )
+        ]
+        let oldProvider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? oldPoints : []
+        }
+        let ninetyDayState = SleepAnalyticsState(selectedWindow: .ninetyDays)
+        await ninetyDayState.load(
+            cache: HealthDataCache(dataProvider: oldProvider),
+            window: .ninetyDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+        guard let ninetyAnalytics = ninetyDayState.windowAnalytics else {
+            Issue.record("Expected populated 90D analytics")
+            return
+        }
+        #expect(ninetyAnalytics.observedCount == 1)
+        #expect(SleepDetailView.recentWindowObservedSleepDurations(for: ninetyAnalytics).isEmpty)
+        let ninetyTrailingSummary = SleepDetailView.macOSTrendSummary(for: ninetyAnalytics)
+        #expect(ninetyTrailingSummary.averageFormatted == "--")
+    }
+
+    @MainActor
+    @Test("Sparse or scalar-only nocturnal heart rate never fabricates waveform or fake nadir timestamp")
+    func sparseHeartRateDoesNotFabricateWaveformOrNadirTimestamp() {
+        let t0 = Date(timeIntervalSince1970: 1_766_185_200)
+        let oneSample = [SleepHeartRatePoint(date: t0, bpm: 49)]
+        let twoSamples = [
+            SleepHeartRatePoint(date: t0, bpm: 56),
+            SleepHeartRatePoint(date: t0.addingTimeInterval(3_600), bpm: 49)
+        ]
+        let fourSamples = [
+            SleepHeartRatePoint(date: t0, bpm: 57),
+            SleepHeartRatePoint(date: t0.addingTimeInterval(3_600), bpm: 52),
+            SleepHeartRatePoint(date: t0.addingTimeInterval(7_200), bpm: 47),
+            SleepHeartRatePoint(date: t0.addingTimeInterval(10_800), bpm: 54)
+        ]
+
+        #expect(
+            SleepDetailView.heartRateDipVisualMode(samples: [], minHeartRate: 49, avgHeartRate: 54)
+                == .scalarRangeBand(minBPM: 49, avgBPM: 54)
+        )
+        #expect(
+            SleepDetailView.heartRateDipVisualMode(samples: oneSample, minHeartRate: 49, avgHeartRate: 54)
+                == .scalarRangeBand(minBPM: 49, avgBPM: 54)
+        )
+        #expect(
+            SleepDetailView.heartRateDipVisualMode(samples: twoSamples, minHeartRate: 49, avgHeartRate: 54)
+                == .scalarRangeBand(minBPM: 49, avgBPM: 54)
+        )
+        #expect(
+            SleepDetailView.heartRateDipVisualMode(samples: [], minHeartRate: nil, avgHeartRate: nil)
+                == .scalarBaseline(hasReference: false)
+        )
+        #expect(
+            SleepDetailView.heartRateDipVisualMode(samples: fourSamples, minHeartRate: 47, avgHeartRate: 53)
+                == .waveform(nadirIndex: 2)
+        )
+    }
+
+    @MainActor
+    @Test("SleepOverviewCard VoiceOver announces complete O3-A metrics and period switcher meets 44pt tap target")
+    func sleepOverviewVoiceOverAnnouncesFullO3AMetricsAndTapTargetMeets44pt() async {
+        #expect(SleepDetailView.periodSwitcherMinTapSize >= 44)
+
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let night18Onset = makeDate(year: 2026, month: 12, day: 18, hour: 23, minute: 30, calendar: calendar)
+        let night19Onset = makeDate(year: 2026, month: 12, day: 19, hour: 23, minute: 0, calendar: calendar)
+        let points: [HealthDataPoint] = [
+            HealthDataPoint(
+                id: UUID(),
+                sampleType: .sleepAnalysis,
+                startDate: night18Onset,
+                endDate: night18Onset.addingTimeInterval(7 * 3_600),
+                value: 1,
+                unit: "stage",
+                sleepStage: .asleepCore,
+                sourceName: "Watch"
+            ),
+            HealthDataPoint(
+                id: UUID(),
+                sampleType: .sleepAnalysis,
+                startDate: night19Onset,
+                endDate: night19Onset.addingTimeInterval(8 * 3_600),
+                value: 1,
+                unit: "stage",
+                sleepStage: .inBed,
+                sourceName: "Watch"
+            ),
+            HealthDataPoint(
+                id: UUID(),
+                sampleType: .sleepAnalysis,
+                startDate: night19Onset,
+                endDate: night19Onset.addingTimeInterval(7.5 * 3_600),
+                value: 1,
+                unit: "stage",
+                sleepStage: .asleepCore,
+                sourceName: "Watch"
+            ),
+            HealthDataPoint(
+                id: UUID(),
+                sampleType: .sleepAnalysis,
+                startDate: night19Onset.addingTimeInterval(7.5 * 3_600),
+                endDate: night19Onset.addingTimeInterval(8 * 3_600),
+                value: 1,
+                unit: "stage",
+                sleepStage: .awake,
+                sourceName: "Watch"
+            )
+        ]
+        let provider = ControlledSleepDataProvider { type, _ in
+            type == .sleepAnalysis ? points : []
+        }
+        let state = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+        await state.load(cache: HealthDataCache(dataProvider: provider), window: .sevenDays, asOf: asOf, calendar: calendar)
+        guard let analytics = state.windowAnalytics,
+              let lastNight = analytics.calendarDays.last?.night else {
+            Issue.record("Expected populated last night analytics")
+            return
+        }
+
+        let primaryText = SleepAnalyticsFormatter.duration(lastNight.totalSleepDuration)
+        let expectedWindow = SleepAnalyticsFormatter.sleepWindowText(lastNight, spaced: false, calendar: calendar)
+        let expectedDelta = SleepAnalyticsFormatter.signedTrendDelta(
+            current: lastNight.totalSleepDuration,
+            average: analytics.averageTotalSleep,
+            observedCount: analytics.observedCount
+        )
+        let expectedEfficiency = "\(Int((lastNight.sleepEfficiency * 100.0).rounded()))%"
+        let badge = SleepAnalyticsFormatter.statusBadge(
+            totalSleep: lastNight.totalSleepDuration,
+            target: analytics.debt.targetDuration
+        )
+
+        let label = SleepOverviewCard.populatedAccessibilityLabel(
+            analytics: analytics,
+            primaryText: primaryText,
+            badge: badge,
+            staleRecordDateLabel: nil,
+            calendar: calendar
+        )
+        #expect(label.contains(primaryText))
+        if let expectedWindow {
+            #expect(label.contains(expectedWindow))
+        }
+        if let expectedDelta {
+            #expect(label.contains(expectedDelta))
+        }
+        #expect(label.contains(expectedEfficiency))
     }
 
     @Test("Overnight heart rate curve extraction filters strictly inside sleep window and preserves nadir")
@@ -1233,12 +1639,67 @@ private actor FailingDeletePersistenceActor: HealthCachePersisting {
     func deleteAvailableTypes() async throws {}
 }
 
-private actor SlowDeletePersistenceActor: HealthCachePersisting {
+private actor AsyncGateActor {
+    private var hasEntered = false
+    private var isReleased = false
+    private var enterWaiters: [CheckedContinuation<Void, Never>] = []
+    private var releaseWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func enterAndWait() async {
+        hasEntered = true
+        let waiters = enterWaiters
+        enterWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+        if isReleased {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            releaseWaiters.append(continuation)
+        }
+    }
+
+    func waitUntilEntered() async {
+        if hasEntered {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            enterWaiters.append(continuation)
+        }
+    }
+
+    func release() {
+        isReleased = true
+        let waiters = releaseWaiters
+        releaseWaiters.removeAll()
+        for waiter in waiters {
+            waiter.resume()
+        }
+    }
+}
+
+private actor GatedDeletePersistenceActor: HealthCachePersisting {
+    private let gate: AsyncGateActor
+    private var isPaused = false
+    private(set) var deleteAttempts = 0
+
+    init(gate: AsyncGateActor) {
+        self.gate = gate
+    }
+
+    func setPaused(_ paused: Bool) {
+        isPaused = paused
+    }
+
     func loadAll() async throws -> [PersistedCacheEntry] { [] }
     func load(sampleType: String) async throws -> PersistedCacheEntry? { nil }
     func upsert(_ entry: PersistedCacheEntry) async throws {}
     func deleteAll() async throws {
-        try? await Task.sleep(for: .milliseconds(60))
+        deleteAttempts += 1
+        if isPaused {
+            await gate.enterAndWait()
+        }
     }
     func loadAvailableTypes() async throws -> PersistedAvailableTypes? { nil }
     func saveAvailableTypes(_ entry: PersistedAvailableTypes) async throws {}

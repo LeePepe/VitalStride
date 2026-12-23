@@ -498,7 +498,7 @@ struct SleepChartView: View {
 
 @MainActor
 func sleepDetailAppleHealthAction(trend: [Double]) -> some View {
-    let recentSlice = Array(trend.suffix(7))
+    let recentSlice = Array(trend.filter { $0.isFinite && $0 > 0 }.suffix(7))
     return PlatformHealthDetailActionButton(
         title: String(
             localized: "four_layer_health_detail",
@@ -506,7 +506,8 @@ func sleepDetailAppleHealthAction(trend: [Double]) -> some View {
             comment: "Open sleep details in Apple Health"
         ),
         trend: recentSlice,
-        valueFormatter: { SleepAnalyticsFormatter.duration($0) }
+        valueFormatter: { SleepAnalyticsFormatter.duration($0) },
+        emptyPlaceholder: "--"
     )
 }
 

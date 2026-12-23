@@ -160,7 +160,10 @@ struct SleepOverviewCard: View {
                 analytics: analytics,
                 primaryText: primaryText,
                 badge: badge,
-                staleRecordDateLabel: staleRecordDateLabel
+                staleRecordDateLabel: staleRecordDateLabel,
+                windowLabel: windowLabel,
+                trendDelta: trendDelta,
+                efficiencyText: efficiencyText
             )
         )
         .accessibilityHint(
@@ -305,9 +308,28 @@ struct SleepOverviewCard: View {
         analytics: SleepWindowAnalytics,
         primaryText: String,
         badge: (label: String, tone: SleepPillCategory)?,
-        staleRecordDateLabel: String?
+        staleRecordDateLabel: String?,
+        windowLabel: String? = nil,
+        trendDelta: String? = nil,
+        efficiencyText: String? = nil,
+        calendar: Calendar = .current
     ) -> String {
-        let lastNightMissing = analytics.calendarDays.last?.night == nil
+        let lastNight = analytics.calendarDays.last?.night
+        let displayNight = lastNight ?? analytics.observedNights.last
+        let lastNightMissing = lastNight == nil
+        let resolvedWindowLabel = windowLabel
+            ?? displayNight.flatMap { SleepAnalyticsFormatter.sleepWindowText($0, spaced: false, calendar: calendar) }
+        let resolvedTrendDelta = trendDelta
+            ?? displayNight.flatMap {
+                SleepAnalyticsFormatter.signedTrendDelta(
+                    current: $0.totalSleepDuration,
+                    average: analytics.averageTotalSleep,
+                    observedCount: analytics.observedCount
+                )
+            }
+        let resolvedEfficiency = efficiencyText
+            ?? displayNight.map { "\(Int(($0.sleepEfficiency * 100.0).rounded()))%" }
+
         var parts: [String] = [
             String(localized: "sleep_card_title", defaultValue: "Sleep", comment: "Sleep overview card title")
         ]
@@ -319,13 +341,35 @@ struct SleepOverviewCard: View {
                     comment: "Badge shown when last night has no recorded sleep"
                 )
             )
+        } else {
+            parts.append(
+                String(
+                    localized: "sleep_last_night_label",
+                    defaultValue: "Last night",
+                    comment: "Short label for last night"
+                )
+            )
         }
         if let staleRecordDateLabel {
             parts.append(staleRecordDateLabel)
         }
-        parts.append(primaryText)
         if let badge {
             parts.append(badge.label)
+        }
+        parts.append(primaryText)
+        if let resolvedWindowLabel, !resolvedWindowLabel.isEmpty {
+            parts.append(resolvedWindowLabel)
+        }
+        if let resolvedTrendDelta, !resolvedTrendDelta.isEmpty {
+            parts.append(resolvedTrendDelta)
+        }
+        if let resolvedEfficiency, resolvedEfficiency != "--" {
+            let efficiencyLabel = String(
+                localized: "sleep_efficiency_label",
+                defaultValue: "Sleep efficiency",
+                comment: "Sleep efficiency subtitle label"
+            )
+            parts.append("\(efficiencyLabel) \(resolvedEfficiency)")
         }
         parts.append(secondarySummaryText(for: analytics))
         return parts.joined(separator: ", ")
@@ -429,7 +473,8 @@ struct SleepOverviewCard: View {
                         .font(TypeScale.meta.weight(.semibold))
                         .foregroundStyle(theme.primary.primary)
                         .padding(.horizontal, Space.sm)
-                        .frame(minHeight: Space.minTapTarget)
+                        .frame(minWidth: Space.minTapTarget, minHeight: Space.minTapTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }

@@ -4,7 +4,15 @@ import HealthKitService
 import OSLog
 import SwiftUI
 
+enum SleepHeartRateDipVisualMode: Equatable, Sendable {
+    case waveform(nadirIndex: Int)
+    case scalarRangeBand(minBPM: Double, avgBPM: Double)
+    case scalarBaseline(hasReference: Bool)
+}
+
 struct SleepDetailView: View {
+    static let periodSwitcherMinTapSize: CGFloat = Space.minTapTarget
+
     @State private var state: SleepAnalyticsState
     @State private var couplingState = HeartSleepCouplingState()
     @State private var chartSelectionDate: Date?
@@ -35,6 +43,81 @@ struct SleepDetailView: View {
 
     static func usesSingleColumnBottomCards(for dynamicTypeSize: DynamicTypeSize) -> Bool {
         dynamicTypeSize.isAccessibilitySize
+    }
+
+    @MainActor
+    static func registerRevocationHandlers(
+        state: SleepAnalyticsState,
+        couplingState: HeartSleepCouplingState,
+        on coordinator: HealthRevocationCoordinator?
+    ) -> (willPurge: HealthRevocationCoordinator.CleanupToken, didPurge: HealthRevocationCoordinator.CleanupToken)? {
+        guard let coordinator else { return nil }
+        let willPurge = coordinator.registerWillPurgeHandler { newEpoch in
+            state.resetForAuthorizationRevoked(newEpoch: newEpoch)
+            couplingState.resetForAuthorizationRevoked(newEpoch: newEpoch)
+        }
+        let didPurge = coordinator.registerHandler { persistencePurgeSucceeded in
+            state.resetForAuthorizationRevoked(
+                newEpoch: coordinator.revocationEpoch,
+                persistencePurgeSucceeded: persistencePurgeSucceeded
+            )
+            couplingState.resetForAuthorizationRevoked(newEpoch: coordinator.revocationEpoch)
+        }
+        return (willPurge, didPurge)
+    }
+
+    @MainActor
+    static func unregisterRevocationHandlers(
+        willPurgeToken: HealthRevocationCoordinator.CleanupToken?,
+        didPurgeToken: HealthRevocationCoordinator.CleanupToken?,
+        from coordinator: HealthRevocationCoordinator?
+    ) {
+        if let willPurgeToken {
+            coordinator?.unregisterHandler(willPurgeToken)
+        }
+        if let didPurgeToken {
+            coordinator?.unregisterHandler(didPurgeToken)
+        }
+    }
+
+    static func handleActiveSheetChange(
+        newSheet: SleepDetailSheet?,
+        couplingState: HeartSleepCouplingState
+    ) {
+        if newSheet != .physiology {
+            couplingState.resetForSheetDismissed()
+        }
+    }
+
+    /// Extracts strictly valid observed sleep durations (`> 0`) scoped to the active window's
+    /// trailing 7 calendar days so the macOS 7-day trend popover never mixes nights from earlier
+    /// weeks in 30D/90D windows or synthesizes `0m` when the active window has no observations.
+    static func recentWindowObservedSleepDurations(for analytics: SleepWindowAnalytics) -> [Double] {
+        let trailingDaysCount = min(7, max(1, analytics.windowDays))
+        return analytics.calendarDays
+            .suffix(trailingDaysCount)
+            .compactMap { $0.night?.totalSleepDuration }
+            .filter { $0.isFinite && $0 > 0 }
+    }
+
+    static func macOSTrendSummary(for analytics: SleepWindowAnalytics) -> Compact7DayTrendSummary {
+        Compact7DayTrendSummary(
+            values: recentWindowObservedSleepDurations(for: analytics),
+            valueFormatter: SleepAnalyticsFormatter.duration,
+            emptyPlaceholder: "--"
+        )
+    }
+
+    static func heartRateDipVisualMode(
+        samples: [SleepHeartRatePoint],
+        minHeartRate: Double?,
+        avgHeartRate: Double?
+    ) -> SleepHeartRateDipVisualMode {
+        SleepNocturnalHeartDipWave.visualMode(
+            samples: samples,
+            minHeartRate: minHeartRate,
+            avgHeartRate: avgHeartRate
+        )
     }
 
     var body: some View {
@@ -149,32 +232,34 @@ struct SleepDetailView: View {
                 authCheckRevision &+= 1
             }
         }
+        .onChange(of: state.activeSheet) { _, newSheet in
+            Self.handleActiveSheetChange(newSheet: newSheet, couplingState: couplingState)
+        }
         .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
-            state.resetForAuthorizationRevoked()
+            state.hideStaleDataForIndeterminate(targetLoadState: .loading)
+            couplingState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
             authCheckRevision &+= 1
         }
         .onAppear {
-            if willPurgeToken == nil {
-                willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { _ in
-                    state.resetForAuthorizationRevoked()
-                }
-            }
-            if revocationToken == nil {
-                revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
-                    state.resetForAuthorizationRevoked(persistencePurgeSucceeded: persistencePurgeSucceeded)
-                }
+            if willPurgeToken == nil, revocationToken == nil,
+               let tokens = Self.registerRevocationHandlers(
+                state: state,
+                couplingState: couplingState,
+                on: revocationCoordinator
+               ) {
+                willPurgeToken = tokens.willPurge
+                revocationToken = tokens.didPurge
             }
             logger.info("sleep_detail_opened window_days=\(state.selectedWindow.days)")
         }
         .onDisappear {
-            if let token = willPurgeToken {
-                revocationCoordinator?.unregisterHandler(token)
-                willPurgeToken = nil
-            }
-            if let token = revocationToken {
-                revocationCoordinator?.unregisterHandler(token)
-                revocationToken = nil
-            }
+            Self.unregisterRevocationHandlers(
+                willPurgeToken: willPurgeToken,
+                didPurgeToken: revocationToken,
+                from: revocationCoordinator
+            )
+            willPurgeToken = nil
+            revocationToken = nil
         }
     }
 
@@ -249,14 +334,18 @@ struct SleepDetailView: View {
                                         .fill(theme.interactiveFill)
                                 }
                             }
-                            .contentShape(Capsule())
+                            .frame(
+                                minWidth: Self.periodSwitcherMinTapSize,
+                                minHeight: Self.periodSwitcherMinTapSize
+                            )
+                            .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
-                    .frame(minHeight: 38)
                     .accessibilityAddTraits(isSelected ? .isSelected : [])
                 }
             }
-            .padding(4)
+            .padding(.horizontal, 4)
+            .padding(.vertical, 2)
             .modifier(SleepFloatingGlassCapsuleModifier(theme: theme))
         }
     }
@@ -296,7 +385,9 @@ struct SleepDetailView: View {
                     Text(String(localized: "sleep_retry_action", defaultValue: "Retry", comment: "Retry loading sleep data"))
                         .font(TypeScale.meta.weight(.semibold))
                         .foregroundStyle(theme.primary.primary)
-                        .frame(minHeight: Space.minTapTarget)
+                        .padding(.horizontal, Space.xs)
+                        .frame(minWidth: Space.minTapTarget, minHeight: Space.minTapTarget)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
@@ -822,10 +913,10 @@ struct SleepDetailView: View {
 
             Card {
                 NavigationLink {
-                    HeartSleepCouplingDetailView(state: couplingState)
-                        .task {
-                            await couplingState.load(cache: cache)
-                        }
+                    HeartSleepCouplingDetailView(
+                        state: couplingState,
+                        isContextActive: { state.activeSheet == .physiology }
+                    )
                 } label: {
                     HStack(spacing: Space.xs) {
                         Label(
@@ -854,7 +945,7 @@ struct SleepDetailView: View {
                     .accessibilityHidden(true)
 
                 sleepDetailAppleHealthAction(
-                    trend: analytics.observedNights.map(\.totalSleepDuration)
+                    trend: Self.recentWindowObservedSleepDurations(for: analytics)
                 )
             }
         }
@@ -1517,15 +1608,43 @@ private struct SleepMonochromeTrendBars: View {
 
 // MARK: - Oura-Style Soft Glow Heart-Rate Dip Wave
 
-private struct SleepNocturnalHeartDipWave: View {
+struct SleepNocturnalHeartDipWave: View {
     let samples: [SleepHeartRatePoint]
     let minHeartRate: Double?
     let avgHeartRate: Double?
 
     @Environment(\.theme) private var theme
 
+    static func visualMode(
+        samples: [SleepHeartRatePoint],
+        minHeartRate: Double?,
+        avgHeartRate: Double?
+    ) -> SleepHeartRateDipVisualMode {
+        let validSamples = samples.filter { $0.bpm.isFinite && $0.bpm > 0 }
+        if validSamples.count >= 3,
+           let firstDate = validSamples.first?.date,
+           let lastDate = validSamples.last?.date,
+           lastDate > firstDate,
+           let nadirIdx = validSamples.enumerated().min(by: { $0.element.bpm < $1.element.bpm })?.offset {
+            return .waveform(nadirIndex: nadirIdx)
+        }
+        if let minBPM = minHeartRate, minBPM.isFinite, minBPM > 0,
+           let avgBPM = avgHeartRate, avgBPM.isFinite, avgBPM > 0 {
+            return .scalarRangeBand(minBPM: min(minBPM, avgBPM), avgBPM: max(minBPM, avgBPM))
+        }
+        let hasReference = (minHeartRate.map { $0.isFinite && $0 > 0 } ?? false)
+            || (avgHeartRate.map { $0.isFinite && $0 > 0 } ?? false)
+        return .scalarBaseline(hasReference: hasReference)
+    }
+
     var body: some View {
         let coral = theme.heartIcon
+        let validSamples = samples.filter { $0.bpm.isFinite && $0.bpm > 0 }
+        let mode = Self.visualMode(
+            samples: validSamples,
+            minHeartRate: minHeartRate,
+            avgHeartRate: avgHeartRate
+        )
         Canvas { context, size in
             let width = max(1.0, size.width)
             let height = max(1.0, size.height)
@@ -1533,13 +1652,14 @@ private struct SleepNocturnalHeartDipWave: View {
             let bottomPad: CGFloat = 7
             let usableH = max(8.0, height - topPad - bottomPad)
 
-            if samples.count >= 2 {
-                let values = samples.map(\.bpm)
+            switch mode {
+            case .waveform(let nadirIdx):
+                let values = validSamples.map(\.bpm)
                 let minVal = min(values.min() ?? 48, minHeartRate ?? 200)
                 let maxVal = max(values.max() ?? 62, avgHeartRate ?? 0, minVal + 4)
                 let span = max(4.0, maxVal - minVal)
-                let startT = samples.first?.date.timeIntervalSince1970 ?? 0
-                let endT = samples.last?.date.timeIntervalSince1970 ?? (startT + 1)
+                let startT = validSamples.first?.date.timeIntervalSince1970 ?? 0
+                let endT = validSamples.last?.date.timeIntervalSince1970 ?? (startT + 1)
                 let timeSpan = max(1.0, endT - startT)
 
                 func mapPoint(_ sample: SleepHeartRatePoint) -> CGPoint {
@@ -1564,7 +1684,7 @@ private struct SleepNocturnalHeartDipWave: View {
                     )
                 }
 
-                let pts = samples.map(mapPoint)
+                let pts = validSamples.map(mapPoint)
                 let linePath = Self.smoothCubicPath(through: pts)
 
                 var areaPath = linePath
@@ -1588,30 +1708,54 @@ private struct SleepNocturnalHeartDipWave: View {
                     style: StrokeStyle(lineWidth: 2.0, lineCap: .round, lineJoin: .round)
                 )
 
-                if let nadirIdx = samples.enumerated().min(by: { $0.element.bpm < $1.element.bpm })?.offset {
+                if pts.indices.contains(nadirIdx) {
                     let nadirPt = pts[nadirIdx]
                     let haloRect = CGRect(x: nadirPt.x - 6, y: nadirPt.y - 6, width: 12, height: 12)
                     let coreRect = CGRect(x: nadirPt.x - 3, y: nadirPt.y - 3, width: 6, height: 6)
                     context.fill(Path(ellipseIn: haloRect), with: .color(coral.opacity(0.26)))
                     context.fill(Path(ellipseIn: coreRect), with: .color(coral))
                 }
-            } else {
+            case .scalarRangeBand(let minBPM, let avgBPM):
+                // Honest scalar min-to-average band across full width: zero fabricated waveform
+                // and zero fake timestamp nadir position when sample series has fewer than 3 points.
+                let avgY = topPad + usableH * 0.28
+                let spreadRatio = min(1.0, max(0.22, (avgBPM - minBPM) / 14.0))
+                let minY = min(height - bottomPad, avgY + usableH * 0.56 * CGFloat(spreadRatio))
+                let bandRect = CGRect(x: 0, y: avgY, width: width, height: max(2.0, minY - avgY))
+                context.fill(
+                    Path(roundedRect: bandRect, cornerRadius: 3),
+                    with: .linearGradient(
+                        Gradient(colors: [coral.opacity(0.10), coral.opacity(0.22)]),
+                        startPoint: CGPoint(x: width * 0.5, y: avgY),
+                        endPoint: CGPoint(x: width * 0.5, y: minY)
+                    )
+                )
+                var avgRule = Path()
+                avgRule.move(to: CGPoint(x: 0, y: avgY))
+                avgRule.addLine(to: CGPoint(x: width, y: avgY))
+                context.stroke(
+                    avgRule,
+                    with: .color(theme.neutrals.border.opacity(0.9)),
+                    style: StrokeStyle(lineWidth: 1, dash: [3, 3])
+                )
+                var minRule = Path()
+                minRule.move(to: CGPoint(x: 0, y: minY))
+                minRule.addLine(to: CGPoint(x: width, y: minY))
+                context.stroke(
+                    minRule,
+                    with: .color(coral.opacity(0.82)),
+                    style: StrokeStyle(lineWidth: 1.8, lineCap: .round)
+                )
+            case .scalarBaseline(let hasReference):
                 let midY = height * 0.52
                 var baseline = Path()
                 baseline.move(to: CGPoint(x: 0, y: midY))
                 baseline.addLine(to: CGPoint(x: width, y: midY))
                 context.stroke(
                     baseline,
-                    with: .color(theme.neutrals.border),
+                    with: .color(hasReference ? coral.opacity(0.55) : theme.neutrals.border),
                     style: StrokeStyle(lineWidth: 1, dash: [3, 3])
                 )
-                if minHeartRate != nil {
-                    let nadirPt = CGPoint(x: width * 0.46, y: midY + 5)
-                    let haloRect = CGRect(x: nadirPt.x - 6, y: nadirPt.y - 6, width: 12, height: 12)
-                    let coreRect = CGRect(x: nadirPt.x - 3, y: nadirPt.y - 3, width: 6, height: 6)
-                    context.fill(Path(ellipseIn: haloRect), with: .color(coral.opacity(0.24)))
-                    context.fill(Path(ellipseIn: coreRect), with: .color(coral))
-                }
             }
         }
     }

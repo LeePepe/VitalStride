@@ -383,11 +383,25 @@ struct Compact7DayTrendSummary: Equatable, Sendable {
     let maximumFormatted: String
 
     init(values: [Double]) {
-        self.init(values: values, valueFormatter: nil)
+        self.init(values: values, valueFormatter: nil, emptyPlaceholder: nil)
     }
 
-    init(values: [Double], valueFormatter: ((Double) -> String)?) {
+    init(
+        values: [Double],
+        valueFormatter: ((Double) -> String)?,
+        emptyPlaceholder: String? = nil
+    ) {
         let cleaned = values.filter { $0.isFinite && $0 >= 0 }
+        if cleaned.isEmpty, let emptyPlaceholder {
+            self.points = []
+            self.average = 0
+            self.minimum = 0
+            self.maximum = 0
+            self.averageFormatted = emptyPlaceholder
+            self.minimumFormatted = emptyPlaceholder
+            self.maximumFormatted = emptyPlaceholder
+            return
+        }
         let slice = cleaned.isEmpty ? [0] : Array(cleaned.prefix(7))
         let minVal = slice.min() ?? 0
         let maxVal = slice.max() ?? 0
@@ -419,10 +433,19 @@ struct PlatformHealthDetailActionButton: View {
     @State private var showFallback = false
     @State private var showTrend = false
 
-    init(title: String, trend: [Double], valueFormatter: ((Double) -> String)? = nil) {
+    init(
+        title: String,
+        trend: [Double],
+        valueFormatter: ((Double) -> String)? = nil,
+        emptyPlaceholder: String? = nil
+    ) {
         self.title = title
         self.trend = trend
-        self.summary = Compact7DayTrendSummary(values: trend, valueFormatter: valueFormatter)
+        self.summary = Compact7DayTrendSummary(
+            values: trend,
+            valueFormatter: valueFormatter,
+            emptyPlaceholder: emptyPlaceholder
+        )
     }
 
     var body: some View {
@@ -485,18 +508,28 @@ struct Compact7DayTrendPopover: View, Equatable {
         let barAreaHeight: CGFloat = 96
         VStack(alignment: .leading, spacing: Space.sm) {
             SectionHeader(FourLayerCopy.trendTitle, icon: "chart.bar.xaxis")
-            HStack(alignment: .bottom, spacing: Space.xxs) {
-                ForEach(summary.points) { point in
-                    Capsule()
-                        .fill(theme.chart(0))
-                        .frame(
-                            maxWidth: .infinity,
-                            minHeight: 4,
-                            maxHeight: max(4, barAreaHeight * point.normalizedHeight)
-                        )
+            if summary.points.isEmpty {
+                VStack {
+                    Spacer(minLength: 0)
+                    Rectangle()
+                        .fill(theme.border)
+                        .frame(height: 1)
                 }
+                .frame(height: barAreaHeight)
+            } else {
+                HStack(alignment: .bottom, spacing: Space.xxs) {
+                    ForEach(summary.points) { point in
+                        Capsule()
+                            .fill(theme.chart(0))
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: 4,
+                                maxHeight: max(4, barAreaHeight * point.normalizedHeight)
+                            )
+                    }
+                }
+                .frame(height: barAreaHeight, alignment: .bottom)
             }
-            .frame(height: barAreaHeight, alignment: .bottom)
             HStack(spacing: Space.sm) {
                 trendStat(FourLayerCopy.average, summary.averageFormatted)
                 trendStat(FourLayerCopy.minimum, summary.minimumFormatted)
