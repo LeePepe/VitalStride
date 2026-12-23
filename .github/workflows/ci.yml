@@ -41,30 +41,46 @@ jobs:
         working-directory: Packages/${{ matrix.package }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-          swift build --scratch-path "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          if [ "${{ matrix.package }}" = "AIService" ]; then
+            SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
+            mkdir -p -m 700 "$SCRATCH_ROOT"
+            SCRATCH_PATH="${SCRATCH_ROOT}/spm-AIService-${{ github.run_id }}-${{ github.run_attempt }}"
+          else
+            SCRATCH_PATH="${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}"
+          fi
+          swift build --scratch-path "$SCRATCH_PATH"
       - name: swift test
         working-directory: Packages/${{ matrix.package }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-          SCRATCH_PATH="${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}"
           if [ "${{ matrix.package }}" = "AIService" ]; then
+            SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
+            mkdir -p -m 700 "$SCRATCH_ROOT"
+            SCRATCH_PATH="${SCRATCH_ROOT}/spm-AIService-${{ github.run_id }}-${{ github.run_attempt }}"
             CI_EPHEMERAL_KEYCHAIN_NAME="ci-ephemeral-${{ github.run_id }}-${{ github.run_attempt }}.keychain-db" \
-              python3 ../../scripts/ci/run-with-ephemeral-keychain.py "${RUNNER_TEMP}" \
+              CI_EPHEMERAL_CLEANUP_PATHS="${SCRATCH_PATH}" \
+              python3 ../../scripts/ci/run-with-ephemeral-keychain.py "${SCRATCH_ROOT}" \
               swift test --scratch-path "$SCRATCH_PATH"
           else
+            SCRATCH_PATH="${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}"
             swift test --scratch-path "$SCRATCH_PATH"
           fi
       - name: Clean SPM scratch directory
         if: always()
         run: |
           LOCK_DIR="${CI_HEAVY_LOCK_DIR:-/tmp/ci-heavy-locks}"
-          if [ "${{ matrix.package }}" = "AIService" ] && [ -f "${LOCK_DIR}/user-keychain.inflight.json" ]; then
-            echo "::warning::Skipping AIService scratch/keychain cleanup while in-flight AIService state is recorded"
-            exit 0
-          fi
-          rm -rf "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}" "Packages/${{ matrix.package }}/.build"
+          SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
           if [ "${{ matrix.package }}" = "AIService" ]; then
-            rm -f "${RUNNER_TEMP}/ci-ephemeral-${{ github.run_id }}-${{ github.run_attempt }}.keychain-db"
+            if [ -f "${LOCK_DIR}/user-keychain.inflight.json" ]; then
+              echo "::warning::Skipping AIService scratch/keychain cleanup while in-flight AIService state is recorded"
+              exit 0
+            fi
+            rm -rf "${SCRATCH_ROOT}/spm-AIService-${{ github.run_id }}-${{ github.run_attempt }}" \
+                   "${SCRATCH_ROOT}/ci-ephemeral-${{ github.run_id }}-${{ github.run_attempt }}.keychain-db" \
+                   "Packages/${{ matrix.package }}/.build"
+          else
+            rm -rf "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}" \
+                   "Packages/${{ matrix.package }}/.build"
           fi
 
   # ---- Job B (REQUIRED): app target — xcodegen + xcodebuild test on iOS Simulator ----
@@ -94,21 +110,30 @@ jobs:
           xcodegen generate
       - name: App target runner
         env:
-          APP_TARGET_DERIVED_DATA_PATH: ${{ runner.temp }}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}
-          APP_TARGET_LOG_PATH: ${{ runner.temp }}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log
+          APP_TARGET_DERIVED_DATA_PATH: ${{ env.HOME }}/.cache/vitalstride-ci-scratch/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}
+          APP_TARGET_LOG_PATH: ${{ env.HOME }}/.cache/vitalstride-ci-scratch/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log
           APP_TARGET_REQUIRE_HEAVY_LOCK: "1"
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
+          mkdir -p -m 700 "$SCRATCH_ROOT"
+          export APP_TARGET_DERIVED_DATA_PATH="${SCRATCH_ROOT}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}"
+          export APP_TARGET_LOG_PATH="${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
+          export CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}:${APP_TARGET_LOG_PATH}"
           bash scripts/ci/run-app-target-tests.sh
       - name: Clean DerivedData
         if: always()
         run: |
           LOCK_DIR="${CI_HEAVY_LOCK_DIR:-/tmp/ci-heavy-locks}"
+          SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
           if [ -f "${LOCK_DIR}/sim.inflight.json" ]; then
             echo "::warning::Skipping DerivedData cleanup while in-flight simulator state is recorded"
             exit 0
           fi
-          rm -rf "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" "${RUNNER_TEMP}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log" "${RUNNER_TEMP}"/DerivedData*
+          rm -rf "${SCRATCH_ROOT}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" \
+                 "${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log" \
+                 "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" \
+                 "${RUNNER_TEMP}"/DerivedData*
 
   # ---- Job C (REQUIRED): lint + policy gates (mirrors pre-push, server-side) ----
   policy:

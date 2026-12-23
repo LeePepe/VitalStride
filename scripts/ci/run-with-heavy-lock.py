@@ -34,17 +34,27 @@ def _group_matches_token(pgid: int, token: str) -> bool | None:
         return False
     if not token:
         return None
-    res = subprocess.run(
-        ["ps", "eww", "-g", str(pgid)],
+    pids_res = subprocess.run(
+        ["ps", "-g", str(pgid), "-o", "pid="],
         capture_output=True,
         text=True,
         check=False,
     )
-    if res.returncode != 0:
+    if pids_res.returncode != 0:
+        return False if not _pgid_alive(pgid) else None
+    pids = [p.strip() for p in pids_res.stdout.split() if p.strip().isdigit()]
+    if not pids:
         return False if not _pgid_alive(pgid) else None
     needle = f"{TOKEN_ENV_KEY}={token}"
-    if needle in res.stdout:
-        return True
+    for pid in pids:
+        env_res = subprocess.run(
+            ["ps", "-Eww", "-p", pid],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if env_res.returncode == 0 and needle in env_res.stdout:
+            return True
     return False if not _pgid_alive(pgid) else None
 
 
@@ -107,18 +117,22 @@ def _write_state_atomic(state_path: str, payload: dict[str, object]) -> None:
     os.replace(tmp_path, state_path)
 
 
-def _cleanup_list(paths: list[str]) -> None:
+def _cleanup_list(paths: list[str]) -> bool:
+    ok = True
     for entry in paths:
         target = entry.strip()
         if not target or not os.path.exists(target):
             continue
         if os.path.isdir(target) and not os.path.islink(target):
             shutil.rmtree(target, ignore_errors=True)
+            if os.path.exists(target):
+                ok = False
         else:
             try:
                 os.remove(target)
             except OSError:
-                pass
+                ok = False
+    return ok
 
 
 def main() -> int:
@@ -134,6 +148,10 @@ def main() -> int:
 
     raw_cleanup = os.environ.get("CI_HEAVY_LOCK_CLEANUP_PATHS", "")
     cleanup_paths = [p.strip() for p in raw_cleanup.split(os.pathsep) if p.strip()] if raw_cleanup else []
+    for p in cleanup_paths:
+        parent = os.path.dirname(p)
+        if parent:
+            os.makedirs(parent, mode=0o700, exist_ok=True)
 
     state_path = os.path.join(lock_dir, f"{pool}.inflight.json")
     orig_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
@@ -170,7 +188,8 @@ def main() -> int:
                         return 1
             prior_cleanup = prior.get("cleanup_paths")
             if isinstance(prior_cleanup, list):
-                _cleanup_list([str(x) for x in prior_cleanup])
+                if not _cleanup_list([str(x) for x in prior_cleanup]):
+                    return 1
             try:
                 os.remove(state_path)
             except OSError:
@@ -196,7 +215,7 @@ def main() -> int:
             "--",
             *cmd,
         ]
-        proc = subprocess.Popen(gated_cmd, env=child_env, preexec_fn=_spawn_gated)
+        proc = subprocess.Popen(gated_cmd, env=child_env, preexec_fn=_spawn_gated, close_fds=True)
         pgid = proc.pid
         _write_state_atomic(
             state_path,
@@ -232,12 +251,14 @@ def main() -> int:
                 )
                 rc = 1
             else:
-                _cleanup_list(cleanup_paths)
-                try:
-                    if os.path.exists(state_path):
-                        os.remove(state_path)
-                except OSError:
+                if not _cleanup_list(cleanup_paths):
                     rc = 1
+                else:
+                    try:
+                        if os.path.exists(state_path):
+                            os.remove(state_path)
+                    except OSError:
+                        rc = 1
         return rc
     finally:
         for sig, handler in orig_handlers.items():

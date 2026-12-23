@@ -4,6 +4,7 @@ import errno
 import fcntl
 import json
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -33,17 +34,27 @@ def _group_matches_token(pgid: int, token: str) -> bool | None:
         return False
     if not token:
         return None
-    res = subprocess.run(
-        ["ps", "eww", "-g", str(pgid)],
+    pids_res = subprocess.run(
+        ["ps", "-g", str(pgid), "-o", "pid="],
         capture_output=True,
         text=True,
         check=False,
     )
-    if res.returncode != 0:
+    if pids_res.returncode != 0:
+        return False if not _pgid_alive(pgid) else None
+    pids = [p.strip() for p in pids_res.stdout.split() if p.strip().isdigit()]
+    if not pids:
         return False if not _pgid_alive(pgid) else None
     needle = f"{TOKEN_ENV_KEY}={token}"
-    if needle in res.stdout:
-        return True
+    for pid in pids:
+        env_res = subprocess.run(
+            ["ps", "-Eww", "-p", pid],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if env_res.returncode == 0 and needle in env_res.stdout:
+            return True
     return False if not _pgid_alive(pgid) else None
 
 
@@ -106,7 +117,25 @@ def _write_state_atomic(state_path: str, payload: dict[str, object]) -> None:
     os.replace(tmp_path, state_path)
 
 
-def _restore_and_delete(orig_list: list[str], orig_default: str, kc_path: str) -> bool:
+def _cleanup_paths(paths: list[str]) -> bool:
+    ok = True
+    for raw in paths:
+        target = raw.strip()
+        if not target or not os.path.exists(target):
+            continue
+        if os.path.isdir(target) and not os.path.islink(target):
+            shutil.rmtree(target, ignore_errors=True)
+            if os.path.exists(target):
+                ok = False
+        else:
+            try:
+                os.remove(target)
+            except OSError:
+                ok = False
+    return ok
+
+
+def _restore_and_delete(orig_list: list[str], orig_default: str, kc_path: str, cleanup_paths: list[str]) -> bool:
     ok = True
     if orig_list:
         r_list = subprocess.run(
@@ -133,6 +162,8 @@ def _restore_and_delete(orig_list: list[str], orig_default: str, kc_path: str) -
                 os.remove(kc_path)
             except OSError:
                 ok = False
+    if not _cleanup_paths(cleanup_paths):
+        ok = False
     return ok
 
 
@@ -175,7 +206,9 @@ def _recover_prior_state_if_present(state_path: str) -> bool:
     raw_list = prior.get("orig_list")
     orig_list = [str(x) for x in raw_list] if isinstance(raw_list, list) else []
     kc_path = str(prior.get("kc_path") or "")
-    if not _restore_and_delete(orig_list, orig_default, kc_path):
+    raw_cleanup = prior.get("cleanup_paths")
+    cleanup_paths = [str(x) for x in raw_cleanup] if isinstance(raw_cleanup, list) else []
+    if not _restore_and_delete(orig_list, orig_default, kc_path, cleanup_paths):
         print(
             "run-with-ephemeral-keychain: failed to restore prior abandoned keychain state",
             file=sys.stderr,
@@ -208,14 +241,17 @@ def main() -> int:
         return _run_child_worker()
 
     if len(sys.argv) < 3:
-        print("usage: run-with-ephemeral-keychain.py <runner-temp> <command...>", file=sys.stderr)
+        print("usage: run-with-ephemeral-keychain.py <keychain-dir> <command...>", file=sys.stderr)
         return 2
 
-    runner_temp = sys.argv[1]
+    kc_dir = sys.argv[1]
     cmd = sys.argv[2:]
     lock_dir = os.environ.get("CI_HEAVY_LOCK_DIR", "/tmp/ci-heavy-locks")
     os.makedirs(lock_dir, exist_ok=True)
-    os.makedirs(runner_temp, exist_ok=True)
+    os.makedirs(kc_dir, mode=0o700, exist_ok=True)
+
+    raw_cleanup = os.environ.get("CI_EPHEMERAL_CLEANUP_PATHS", "")
+    cleanup_paths = [p.strip() for p in raw_cleanup.split(os.pathsep) if p.strip()] if raw_cleanup else []
 
     state_path = os.path.join(lock_dir, "user-keychain.inflight.json")
     orig_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
@@ -252,7 +288,7 @@ def main() -> int:
             return 1
 
         kc_name = os.environ.get("CI_EPHEMERAL_KEYCHAIN_NAME") or f"ci-ephemeral-{uuid.uuid4().hex}.keychain-db"
-        kc_path = os.path.join(runner_temp, kc_name)
+        kc_path = os.path.join(kc_dir, kc_name)
         kc_pass = uuid.uuid4().hex
         token = uuid.uuid4().hex
 
@@ -304,6 +340,7 @@ def main() -> int:
                     "orig_default": orig_default,
                     "orig_list": orig_list,
                     "kc_path": kc_path,
+                    "cleanup_paths": cleanup_paths,
                     "pgid": pgid,
                     "token": token,
                 },
@@ -329,7 +366,7 @@ def main() -> int:
                 )
                 rc = 1
             else:
-                if not _restore_and_delete(orig_list, orig_default, kc_path):
+                if not _restore_and_delete(orig_list, orig_default, kc_path, cleanup_paths):
                     print(
                         "run-with-ephemeral-keychain: failed to restore original user keychain settings",
                         file=sys.stderr,
