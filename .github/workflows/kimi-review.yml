@@ -20,7 +20,7 @@ concurrency:
 jobs:
   kimi-review:
     if: github.event.pull_request.head.repo.full_name == github.repository && !github.event.pull_request.draft
-    runs-on: [self-hosted, vitalstride-mac]
+    runs-on: [self-hosted, ci-light]
     timeout-minutes: 12
     steps:
       - name: Checkout base (trusted script source)

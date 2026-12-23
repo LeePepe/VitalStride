@@ -19,7 +19,7 @@ concurrency:
 jobs:
   codex-review-target:
     if: github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: [self-hosted, vitalstride-mac]
+    runs-on: [self-hosted, ci-light]
     timeout-minutes: 25
     steps:
       - name: Checkout base (trusted script source)
