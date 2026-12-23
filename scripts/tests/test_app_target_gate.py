@@ -298,8 +298,15 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 "if: ${{ github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository }}"
             ),
         )
-        for check_name in ("name: SPM ${{ matrix.package }}", "name: App target", "name: Lint & policy"):
-            self.assertIn(check_name, text)
+        for check_name in ("    name: SPM ${{ matrix.package }}\n", "    name: App target\n", "    name: Lint & policy\n"):
+            self.assertEqual(2, text.count(check_name))
+        self.assertEqual(
+            3,
+            text.count(
+                "if: ${{ github.event.pull_request != null && github.event.pull_request.head.repo.full_name != github.repository }}"
+            ),
+        )
+        self.assertEqual(3, text.count("runs-on: ubuntu-latest"))
         for tool in ("xcodegen", "gitleaks", "swiftlint"):
             self.assertIn(f"command -v {tool} >/dev/null 2>&1 || brew install {tool}", text)
 

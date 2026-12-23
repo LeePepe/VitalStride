@@ -191,3 +191,44 @@ jobs:
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           bash scripts/ci/scan-temp-prelaunch.sh enforce
+
+  # ---- Fail-closed fork mirrors on ubuntu-latest ----
+  # GitHub rulesets treat a `skipped` check run as neutral/passing when a job's
+  # `if:` evaluates to false without `needs:`. Mirror every required CI check
+  # name on `ubuntu-latest` for fork PRs (`head.repo.full_name != repository`)
+  # and exit 1 explicitly so fork PRs cannot satisfy `SPM <pkg>`, `App target`,
+  # or `Lint & policy` via skipped self-hosted jobs while untrusted fork code
+  # still never touches `vitalstride-mac`.
+  spm-fork:
+    name: SPM ${{ matrix.package }}
+    if: ${{ github.event.pull_request != null && github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        package: [VitalModels, HealthKitService, AIService, VitalUI, TelemetryKit, DesignKit]
+    steps:
+      - name: Reject unverified fork PR
+        run: |
+          echo "::error::Fork pull requests cannot run required SPM checks on the self-hosted macOS runner; reopen from an in-repository branch."
+          exit 1
+
+  app-fork:
+    name: App target
+    if: ${{ github.event.pull_request != null && github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject unverified fork PR
+        run: |
+          echo "::error::Fork pull requests cannot run required App target checks on the self-hosted macOS runner; reopen from an in-repository branch."
+          exit 1
+
+  policy-fork:
+    name: Lint & policy
+    if: ${{ github.event.pull_request != null && github.event.pull_request.head.repo.full_name != github.repository }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reject unverified fork PR
+        run: |
+          echo "::error::Fork pull requests cannot run required Lint & policy checks on the self-hosted macOS runner; reopen from an in-repository branch."
+          exit 1
