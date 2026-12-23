@@ -80,6 +80,7 @@ jobs:
         env:
           APP_TARGET_DERIVED_DATA_PATH: ${{ runner.temp }}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}
           APP_TARGET_LOG_PATH: ${{ runner.temp }}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log
+          APP_TARGET_REQUIRE_HEAVY_LOCK: "1"
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           bash scripts/ci/run-app-target-tests.sh

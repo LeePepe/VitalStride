@@ -209,6 +209,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
         )
         self.assertNotIn("sudo xcode-select", app_block)
         self.assertIn("APP_TARGET_DERIVED_DATA_PATH:", app_block)
+        self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK: \"1\"", app_block)
         self.assertIn("${RUNNER_TEMP}/DerivedData", app_block)
         self.assertEqual(1, app_block.count("bash scripts/ci/run-app-target-tests.sh"))
         self.assertNotIn("continue-on-error", app_block)
@@ -306,11 +307,15 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             fake_xcrun.chmod(0o755)
 
             xcodebuild_args = tmp / "xcodebuild-args.txt"
+            xcodebuild_count = tmp / "xcodebuild-count.txt"
             fake_xcodebuild = fake_bin / "xcodebuild"
             fake_xcodebuild.write_text(
                 "#!/usr/bin/env bash\n"
+                "count_file=\"${APP_TARGET_XCODEBUILD_COUNT_FILE}\"\n"
+                "if [ -f \"$count_file\" ]; then current=$(cat \"$count_file\"); else current=0; fi\n"
+                "printf '%s\\n' \"$((current + 1))\" > \"$count_file\"\n"
                 "printf '%s\\n' \"$@\" > \"${APP_TARGET_XCODEBUILD_ARGS_FILE}\"\n"
-                "exit 0\n",
+                "exit \"${APP_TARGET_XCODEBUILD_EXIT:-0}\"\n",
                 encoding="utf-8",
             )
             fake_xcodebuild.chmod(0o755)
@@ -320,7 +325,11 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             fake_lock.write_text(
                 "#!/usr/bin/env bash\n"
                 "printf '%s\\n' \"$@\" > \"${APP_TARGET_LOCK_ARGS_FILE}\"\n"
-                "exit 0\n",
+                "while [ $# -gt 0 ]; do\n"
+                "  if [ \"$1\" = \"--\" ]; then shift; break; fi\n"
+                "  shift\n"
+                "done\n"
+                "exec \"$@\"\n",
                 encoding="utf-8",
             )
             fake_lock.chmod(0o755)
@@ -329,9 +338,12 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             base_env.pop("APP_TARGET_RUNNER", None)
             base_env.pop("APP_TARGET_DESTINATION", None)
             base_env.pop("APP_TARGET_DERIVED_DATA_PATH", None)
+            base_env.pop("APP_TARGET_REQUIRE_HEAVY_LOCK", None)
+            base_env["CI_HEAVY_LOCK_DIR"] = str(tmp / "locks")
             base_env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
             base_env["APP_TARGET_LOCK_ARGS_FILE"] = str(lock_args)
             base_env["APP_TARGET_XCODEBUILD_ARGS_FILE"] = str(xcodebuild_args)
+            base_env["APP_TARGET_XCODEBUILD_COUNT_FILE"] = str(xcodebuild_count)
             base_env["APP_TARGET_LOG_PATH"] = str(tmp / "with-lock.log")
 
             expected_xcodebuild = [
@@ -347,7 +359,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 "-skip-testing:VitalStrideTests/OverviewHealthSnapshotTests/loadAllMetrics",
             ]
 
-            # (a) Fake ci-heavy-lock present on PATH and APP_TARGET_RUNNER unset
+            # (a) Fake ci-heavy-lock present on PATH forwards to xcodebuild once and returns 0
             res_locked = subprocess.run(
                 ["bash", str(SCRIPT)],
                 cwd=ROOT,
@@ -357,15 +369,53 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(0, res_locked.returncode, res_locked.stdout + res_locked.stderr)
-            self.assertIn("Lock: enabled (ci-heavy-lock --pool sim --slots 1)", res_locked.stdout)
+            self.assertIn("Lock: enabled (flock + ci-heavy-lock --pool sim --slots 1)", res_locked.stdout)
             self.assertEqual(
                 ["--pool", "sim", "--slots", "1", "--", *expected_xcodebuild],
                 lock_args.read_text(encoding="utf-8").splitlines(),
             )
-            self.assertFalse(xcodebuild_args.exists())
+            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertEqual(
+                expected_xcodebuild[1:],
+                xcodebuild_args.read_text(encoding="utf-8").splitlines(),
+            )
+            self.assertTrue((tmp / "locks" / "sim.flock").exists())
 
-            # (b) ci-heavy-lock absent from PATH -> clean fallback to direct xcodebuild
+            # (b) Nonzero exit under ci-heavy-lock executes once and propagates exit code
+            xcodebuild_count.unlink()
+            fail_env = dict(base_env)
+            fail_env["APP_TARGET_XCODEBUILD_EXIT"] = "37"
+            fail_env["APP_TARGET_LOG_PATH"] = str(tmp / "with-lock-fail.log")
+            res_locked_fail = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=fail_env,
+                timeout=10,
+            )
+            self.assertEqual(37, res_locked_fail.returncode)
+            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+
+            # (c) ci-heavy-lock absent + APP_TARGET_REQUIRE_HEAVY_LOCK=1 fails closed
             fake_lock.unlink()
+            xcodebuild_count.unlink()
+            req_env = dict(base_env)
+            req_env["APP_TARGET_REQUIRE_HEAVY_LOCK"] = "1"
+            req_env["APP_TARGET_LOG_PATH"] = str(tmp / "missing-required-lock.log")
+            res_missing_req = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=req_env,
+                timeout=10,
+            )
+            self.assertEqual(1, res_missing_req.returncode)
+            self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK=1", res_missing_req.stderr)
+            self.assertFalse(xcodebuild_count.exists())
+
+            # (d) ci-heavy-lock absent + portable invocation -> clean fallback to direct xcodebuild
             base_env["APP_TARGET_LOG_PATH"] = str(tmp / "without-lock.log")
             res_direct = subprocess.run(
                 ["bash", str(SCRIPT)],
@@ -377,6 +427,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             )
             self.assertEqual(0, res_direct.returncode, res_direct.stdout + res_direct.stderr)
             self.assertIn("Lock: unavailable (direct execution)", res_direct.stdout)
+            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
             self.assertEqual(
                 expected_xcodebuild[1:],
                 xcodebuild_args.read_text(encoding="utf-8").splitlines(),
