@@ -203,6 +203,15 @@ assert_rendered_contains "XcodeGen: pbxproj-only change is a blocker" \
 assert_rendered_contains "XcodeGen: project.yml-only change must NOT be a blocker" \
     "绝不可报为 blocker"
 
+# (e7b) 自托管 Mac Mini CI 受控例外 —— 两侧边界都要在:同仓 + fork guard + 不暴露发布 secrets
+# 不判信任边界 blocker;未加 fork guard 的 self-hosted 或暴露发布 secrets 仍是 blocker。
+assert_rendered_contains "self-hosted CI exception: names vitalstride-mac" \
+    'vitalstride-mac'
+assert_rendered_contains "self-hosted CI exception: fork guard expression" \
+    'github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository'
+assert_rendered_contains "self-hosted CI exception: boundary — unguarded self-hosted still blocks" \
+    "未加 job 级 fork guard"
+
 # (e8) 所有占位符都已被替换 —— 渲染产物里不残留模板标记,stub 值真的注入了。
 for ph in CHANGED TRUNCATED DIFF; do
     if grep -qF -- "{{$ph}}" "$RENDER_OUT"; then
