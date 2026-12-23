@@ -42,14 +42,44 @@ jobs:
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           swift build --scratch-path "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}"
+      - name: Prepare ephemeral CI keychain (AIService)
+        if: matrix.package == 'AIService'
+        run: |
+          export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          ORIG_DEFAULT="$(security default-keychain -d user 2>/dev/null | tr -d '[:space:]"' || true)"
+          ORIG_LIST="$(security list-keychains -d user 2>/dev/null | sed -e 's/^[[:space:]]*"//' -e 's/"$//' | tr '\n' ' ' || true)"
+          KC_PATH="${RUNNER_TEMP}/ci-spm-aiservice-${{ github.run_id }}-${{ github.run_attempt }}.keychain-db"
+          KC_PASS="$(uuidgen)"
+          security create-keychain -p "$KC_PASS" "$KC_PATH"
+          security set-keychain-settings "$KC_PATH"
+          security unlock-keychain -p "$KC_PASS" "$KC_PATH"
+          # shellcheck disable=SC2086
+          security list-keychains -d user -s "$KC_PATH" $ORIG_LIST
+          security default-keychain -d user -s "$KC_PATH"
+          {
+            echo "CI_EPHEMERAL_KEYCHAIN_PATH=${KC_PATH}"
+            echo "CI_ORIG_DEFAULT_KEYCHAIN=${ORIG_DEFAULT}"
+            echo "CI_ORIG_KEYCHAIN_LIST=${ORIG_LIST}"
+          } >> "$GITHUB_ENV"
       - name: swift test
         working-directory: Packages/${{ matrix.package }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           swift test --scratch-path "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}"
-      - name: Clean SPM scratch directory
+      - name: Restore keychain and clean SPM scratch directory
         if: always()
-        run: rm -rf "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}" "Packages/${{ matrix.package }}/.build"
+        run: |
+          if [ -n "${CI_EPHEMERAL_KEYCHAIN_PATH:-}" ]; then
+            if [ -n "${CI_ORIG_KEYCHAIN_LIST:-}" ]; then
+              # shellcheck disable=SC2086
+              security list-keychains -d user -s ${CI_ORIG_KEYCHAIN_LIST} 2>/dev/null || true
+            fi
+            if [ -n "${CI_ORIG_DEFAULT_KEYCHAIN:-}" ] && [ -f "${CI_ORIG_DEFAULT_KEYCHAIN}" ]; then
+              security default-keychain -d user -s "${CI_ORIG_DEFAULT_KEYCHAIN}" 2>/dev/null || true
+            fi
+            security delete-keychain "${CI_EPHEMERAL_KEYCHAIN_PATH}" 2>/dev/null || rm -f "${CI_EPHEMERAL_KEYCHAIN_PATH}"
+          fi
+          rm -rf "${RUNNER_TEMP}/spm-${{ matrix.package }}-${{ github.run_id }}-${{ github.run_attempt }}" "Packages/${{ matrix.package }}/.build"
 
   # ---- Job B (REQUIRED): app target — xcodegen + xcodebuild test on iOS Simulator ----
   # This is the sole enforcement point for the app-target full xcodebuild test.
