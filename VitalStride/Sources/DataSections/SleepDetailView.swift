@@ -57,17 +57,14 @@ struct SleepDetailView: View {
             couplingState.resetForAuthorizationRevoked(newEpoch: newEpoch)
         }
         let didPurge = coordinator.registerHandler { persistencePurgeSucceeded in
-            if persistencePurgeSucceeded {
-                state.resetForAuthorizationRevoked(
-                    newEpoch: coordinator.revocationEpoch,
-                    persistencePurgeSucceeded: true
-                )
-            } else {
-                state.failClosedForIncompletePurge(
-                    newEpoch: coordinator.revocationEpoch
-                )
-            }
-            couplingState.resetForAuthorizationRevoked(newEpoch: coordinator.revocationEpoch)
+            state.applyCompletedPurgeOutcome(
+                newEpoch: coordinator.revocationEpoch,
+                persistencePurgeSucceeded: persistencePurgeSucceeded
+            )
+            couplingState.applyCompletedPurgeOutcome(
+                newEpoch: coordinator.revocationEpoch,
+                persistencePurgeSucceeded: persistencePurgeSucceeded
+            )
         }
         return (willPurge, didPurge)
     }

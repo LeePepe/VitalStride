@@ -162,6 +162,7 @@ final class SleepAnalyticsState {
     private(set) var overnightHeartRateByNight: [Date: [SleepHeartRatePoint]] = [:]
     var onSilentRevocationPurged: (@MainActor () async -> Void)?
     var onDidReadTerminalCacheEpochForTesting: (@MainActor () async -> Void)?
+    var onDidCompletePurgeAwaitForTesting: (@MainActor () async -> Void)?
 
     private let calculator = SleepAnalyticsCalculator()
     private let logger = Logger(subsystem: "com.vitalstride", category: "SleepAnalytics")
@@ -173,6 +174,8 @@ final class SleepAnalyticsState {
     private var activeVerificationGeneration: UInt64?
     private var verifiedRevocationEpoch: UInt64?
     private var loadInvocationID: UInt64 = 0
+    private var lastRevocationMutationReadGen: UInt64?
+    private var lastRevocationMutationVerifyGen: UInt64?
 
     init(
         selectedWindow: SleepAnalyticsWindow = .sevenDays,
@@ -255,6 +258,8 @@ final class SleepAnalyticsState {
         }
         readGeneration &+= 1
         verificationGeneration &+= 1
+        lastRevocationMutationReadGen = readGeneration
+        lastRevocationMutationVerifyGen = verificationGeneration
         activeVerificationGeneration = nil
         isAccessVerified = false
         verifiedRevocationEpoch = nil
@@ -274,6 +279,27 @@ final class SleepAnalyticsState {
         loadState = .empty
     }
 
+    /// Unified terminal outcome handler for revocation/purge completions:
+    /// transitions to `.empty` ONLY when persistence cleanup is confirmed complete
+    /// (`persistencePurgeSucceeded == true`), otherwise fails closed to retryable `.error`.
+    func applyCompletedPurgeOutcome(
+        newEpoch: UInt64? = nil,
+        persistencePurgeSucceeded: Bool,
+        retryWindow: SleepAnalyticsWindow? = nil
+    ) {
+        if persistencePurgeSucceeded {
+            resetForAuthorizationRevoked(
+                newEpoch: newEpoch,
+                persistencePurgeSucceeded: true
+            )
+        } else {
+            failClosedForIncompletePurge(
+                newEpoch: newEpoch ?? (revocationEpoch &+ 1),
+                retryWindow: retryWindow
+            )
+        }
+    }
+
     /// Fail-closed state when a persistence purge fails or remains incomplete (`!purged`):
     /// hides all unverified health values, closes sheets, retains `hasUnpurgedSleepData` for retry,
     /// and transitions to retryable `.error` rather than disguising incomplete cleanup as `.empty`.
@@ -286,6 +312,8 @@ final class SleepAnalyticsState {
         }
         readGeneration &+= 1
         verificationGeneration &+= 1
+        lastRevocationMutationReadGen = readGeneration
+        lastRevocationMutationVerifyGen = verificationGeneration
         activeVerificationGeneration = nil
         isAccessVerified = false
         verifiedRevocationEpoch = nil
@@ -310,6 +338,7 @@ final class SleepAnalyticsState {
         targetLoadState: SleepAnalyticsLoadState = .error,
         retryWindow: SleepAnalyticsWindow? = nil
     ) {
+        loadInvocationID &+= 1
         readGeneration &+= 1
         verificationGeneration &+= 1
         activeVerificationGeneration = nil
@@ -365,6 +394,41 @@ final class SleepAnalyticsState {
         )
             && isAccessVerified
             && verifiedRevocationEpoch == capturedRevocationEpoch
+    }
+
+    private func isPostPurgeContextStillCurrent(
+        invocationID: UInt64,
+        prePurgeReadGen: UInt64,
+        prePurgeVerifyGen: UInt64,
+        prePurgeStateEpoch: UInt64,
+        expectedCoordinatorEpoch: UInt64?,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        guard !Task.isCancelled,
+              invocationID == loadInvocationID,
+              activeVerificationGeneration == nil,
+              !isAccessVerified
+        else {
+            return false
+        }
+        let unmodifiedDuringPurge = readGeneration == prePurgeReadGen
+            && verificationGeneration == prePurgeVerifyGen
+            && revocationEpoch == prePurgeStateEpoch
+        let mutatedOnlyByExpectedCoordinatorPurge: Bool = if let expectedCoordinatorEpoch {
+            revocationEpoch == expectedCoordinatorEpoch
+                && readGeneration == lastRevocationMutationReadGen
+                && verificationGeneration == lastRevocationMutationVerifyGen
+        } else {
+            false
+        }
+        guard unmodifiedDuringPurge || mutatedOnlyByExpectedCoordinatorPurge else {
+            return false
+        }
+        if let coordinator, let expectedCoordinatorEpoch {
+            return !coordinator.isPurgeInFlight
+                && coordinator.revocationEpoch == expectedCoordinatorEpoch
+        }
+        return true
     }
 
     private func readTerminalCachePurgeEpoch(_ cache: HealthDataCache) async -> UInt64 {
@@ -432,7 +496,7 @@ final class SleepAnalyticsState {
         }
         if coordinator?.isPurgeInFlight == true {
             hideStaleDataForIndeterminate(
-                targetLoadState: loadState == .empty ? .empty : .loading,
+                targetLoadState: .loading,
                 retryWindow: activeWindow
             )
             return
@@ -480,6 +544,12 @@ final class SleepAnalyticsState {
         }
 
         if await cache.isPersistencePurgePending {
+            let preRetryReadGen = readGeneration
+            let preRetryVerifyGen = verificationGeneration
+            let preRetryStateEpoch = revocationEpoch
+            let expectedRetryCoordinatorEpoch = coordinator.map {
+                $0.isPurgeInFlight ? $0.revocationEpoch : ($0.revocationEpoch &+ 1)
+            }
             let purged: Bool
             if let coordinator {
                 purged = await coordinator.triggerRevocation(
@@ -487,15 +557,27 @@ final class SleepAnalyticsState {
                     service: service,
                     reason: "sleep_pending_purge_retry"
                 )
-                revocationEpoch = max(revocationEpoch, coordinator.revocationEpoch)
             } else {
                 purged = await cache.purgeAllReturningSuccess()
                 service?.clearAllAnchors()
             }
-            guard !Task.isCancelled, invocationID == loadInvocationID else { return }
+            if let hook = onDidCompletePurgeAwaitForTesting {
+                await hook()
+            }
+            guard isPostPurgeContextStillCurrent(
+                invocationID: invocationID,
+                prePurgeReadGen: preRetryReadGen,
+                prePurgeVerifyGen: preRetryVerifyGen,
+                prePurgeStateEpoch: preRetryStateEpoch,
+                expectedCoordinatorEpoch: expectedRetryCoordinatorEpoch,
+                coordinator: coordinator
+            ) else { return }
+            if let coordinator {
+                revocationEpoch = max(revocationEpoch, coordinator.revocationEpoch)
+            }
             if !purged {
                 failClosedForIncompletePurge(
-                    newEpoch: coordinator?.revocationEpoch,
+                    newEpoch: coordinator?.revocationEpoch ?? (revocationEpoch &+ 1),
                     retryWindow: pendingRevalidationWindow ?? activeWindow
                 )
                 return
@@ -556,7 +638,9 @@ final class SleepAnalyticsState {
                     cache: cache,
                     service: service,
                     coordinator: coordinator,
+                    invocationID: invocationID,
                     readGen: readGen,
+                    capturedVerificationGen: capturedVerificationGen,
                     reason: "sleep_read_access_denied"
                 )
                 logger.info("auth_revoked_cleared window_days=\(activeWindow.days)")
@@ -633,7 +717,9 @@ final class SleepAnalyticsState {
                         cache: cache,
                         service: service,
                         coordinator: coordinator,
+                        invocationID: invocationID,
                         readGen: readGen,
+                        capturedVerificationGen: capturedVerificationGen,
                         reason: "sleep_silent_revocation"
                     )
                     logger.info("silent_revocation_purged window_days=\(activeWindow.days)")
@@ -809,7 +895,9 @@ final class SleepAnalyticsState {
                     cache: cache,
                     service: service,
                     coordinator: coordinator,
+                    invocationID: invocationID,
                     readGen: readGen,
+                    capturedVerificationGen: capturedVerificationGen,
                     reason: "sleep_fetch_authorization_denied"
                 )
                 logger.info("fetch_auth_revoked_cleared window_days=\(activeWindow.days)")
@@ -871,9 +959,22 @@ final class SleepAnalyticsState {
         cache: HealthDataCache,
         service: HealthKitService?,
         coordinator: HealthRevocationCoordinator?,
+        invocationID: UInt64,
         readGen: UInt64,
+        capturedVerificationGen: UInt64,
         reason: String
     ) async {
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
+        loadedWindow = nil
+        selectedNightDate = nil
+        activeSheet = nil
+        overnightHeartRateByNight = [:]
+
+        let prePurgeStateEpoch = revocationEpoch
+        let expectedCoordinatorEpoch = coordinator.map {
+            $0.isPurgeInFlight ? $0.revocationEpoch : ($0.revocationEpoch &+ 1)
+        }
         let purgeSucceeded: Bool
         if let coordinator {
             purgeSucceeded = await coordinator.triggerRevocation(
@@ -885,17 +986,22 @@ final class SleepAnalyticsState {
             purgeSucceeded = await cache.purgeAllReturningSuccess()
             service?.clearAllAnchors()
         }
-        guard !Task.isCancelled else { return }
-        if readGen == readGeneration || coordinator != nil {
-            if !purgeSucceeded && coordinator != nil {
-                failClosedForIncompletePurge(newEpoch: coordinator?.revocationEpoch)
-            } else {
-                resetForAuthorizationRevoked(
-                    newEpoch: coordinator?.revocationEpoch,
-                    persistencePurgeSucceeded: purgeSucceeded
-                )
-            }
+        if let hook = onDidCompletePurgeAwaitForTesting {
+            await hook()
         }
+        guard isPostPurgeContextStillCurrent(
+            invocationID: invocationID,
+            prePurgeReadGen: readGen,
+            prePurgeVerifyGen: capturedVerificationGen,
+            prePurgeStateEpoch: prePurgeStateEpoch,
+            expectedCoordinatorEpoch: expectedCoordinatorEpoch,
+            coordinator: coordinator
+        ) else { return }
+
+        applyCompletedPurgeOutcome(
+            newEpoch: coordinator?.revocationEpoch,
+            persistencePurgeSucceeded: purgeSucceeded
+        )
         await onSilentRevocationPurged?()
     }
 

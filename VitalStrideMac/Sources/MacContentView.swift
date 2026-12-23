@@ -139,7 +139,7 @@ private struct MacHolisticOverview: View {
             .task(id: recentWorkouts.count) {
                 if willPurgeToken == nil {
                     willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
-                        sleepOverviewState.resetForAuthorizationRevoked(persistencePurgeSucceeded: true)
+                        sleepOverviewState.resetForAuthorizationRevoked(newEpoch: newEpoch)
                         heartOverviewState.resetForAuthorizationRevoked(
                             newEpoch: newEpoch,
                             persistencePurgeSucceeded: true
@@ -150,8 +150,9 @@ private struct MacHolisticOverview: View {
                 }
                 if revocationToken == nil {
                     revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
-                        sleepOverviewState.resetForAuthorizationRevoked(
-                            persistencePurgeSucceeded: persistencePurgeSucceeded
+                        sleepOverviewState.applyCompletedPurgeOutcome(
+                            newEpoch: revocationCoordinator?.revocationEpoch,
+                            persistencePurgeSucceeded: revocationCoordinator != nil && persistencePurgeSucceeded
                         )
                         heartOverviewState.resetForAuthorizationRevoked(
                             newEpoch: revocationCoordinator?.revocationEpoch,
@@ -225,7 +226,7 @@ private struct MacHolisticOverview: View {
                 }
             }
             .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
-                sleepOverviewState.resetForAuthorizationRevoked()
+                sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .loading)
                 heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                 trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                 bodyCompositionOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch ?? 0)

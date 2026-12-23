@@ -448,6 +448,12 @@ struct PlatformHealthDetailActionButton: View {
         )
     }
 
+    func macTrendPopoverContent() -> MacTrendPopoverPresentationView {
+        MacTrendPopoverPresentationView(
+            popover: Compact7DayTrendPopover(summary: summary)
+        )
+    }
+
     var body: some View {
         #if os(iOS)
         Button {
@@ -492,11 +498,37 @@ struct PlatformHealthDetailActionButton: View {
         }
         .buttonStyle(.plain)
         .popover(isPresented: $showTrend) {
-            Compact7DayTrendPopover(summary: summary)
-                .padding(Space.md)
-                .frame(width: 320, height: 260)
+            macTrendPopoverContent()
         }
         #endif
+    }
+}
+
+struct MacTrendPopoverPresentationView: View, Equatable {
+    static let width: CGFloat = 320
+    static let height: CGFloat = 260
+
+    let popover: Compact7DayTrendPopover
+
+    nonisolated static func == (
+        lhs: MacTrendPopoverPresentationView,
+        rhs: MacTrendPopoverPresentationView
+    ) -> Bool {
+        lhs.popover == rhs.popover
+    }
+
+    var body: some View {
+        popover
+            .padding(Space.md)
+            .frame(width: Self.width, height: Self.height)
+    }
+}
+
+struct MacTrendRenderedStatValuesKey: PreferenceKey {
+    static let defaultValue: [String] = []
+
+    static func reduce(value: inout [String], nextValue: () -> [String]) {
+        value.append(contentsOf: nextValue())
     }
 }
 
@@ -559,8 +591,12 @@ struct Compact7DayTrendPopover: View, Equatable {
             Text(formattedValue)
                 .font(TypeScale.num)
                 .metricIntegrity()
+                .preference(key: MacTrendRenderedStatValuesKey.self, value: [formattedValue])
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(title) \(formattedValue)")
+        .accessibilityValue(formattedValue)
     }
 }
 

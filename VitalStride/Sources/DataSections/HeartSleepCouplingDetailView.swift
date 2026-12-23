@@ -25,8 +25,13 @@ final class HeartSleepCouplingState {
     private(set) var revocationEpoch: UInt64 = 0
     private(set) var isAccessVerified: Bool = false
     private var verifiedRevocationEpoch: UInt64?
+    private(set) var hasIncompletePurge: Bool = false
+    private var loadInvocationID: UInt64 = 0
+    private var lastRevocationMutationReadGen: UInt64?
+    private var lastRevocationMutationVerifyGen: UInt64?
     var onRetry: (() -> Void)?
     var onDidReadTerminalCacheEpochForTesting: (@MainActor () async -> Void)?
+    var onDidCompletePurgeAwaitForTesting: (@MainActor () async -> Void)?
     private(set) var hasLoaded: Bool
 
     init(
@@ -50,11 +55,86 @@ final class HeartSleepCouplingState {
         } else {
             revocationEpoch &+= 1
         }
+        hasIncompletePurge = false
         clearDerivedPayloadAndInvalidate()
+        lastRevocationMutationReadGen = readGeneration
+        lastRevocationMutationVerifyGen = verificationGeneration
+    }
+
+    func failClosedForIncompletePurge(
+        newEpoch: UInt64? = nil,
+        onRetry: (() -> Void)? = nil
+    ) {
+        if let newEpoch {
+            revocationEpoch = max(revocationEpoch, newEpoch)
+        } else {
+            revocationEpoch &+= 1
+        }
+        hasIncompletePurge = true
+        readGeneration &+= 1
+        verificationGeneration &+= 1
+        lastRevocationMutationReadGen = readGeneration
+        lastRevocationMutationVerifyGen = verificationGeneration
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
+        isRefreshing = false
+        snapshot = nil
+        report = nil
+        heart = Self.emptyHeart
+        sleep = Self.emptySleep
+        self.onRetry = onRetry
+        loadState = .error
+        hasLoaded = true
+    }
+
+    func applyCompletedPurgeOutcome(
+        newEpoch: UInt64? = nil,
+        persistencePurgeSucceeded: Bool,
+        onRetry: (() -> Void)? = nil
+    ) {
+        if persistencePurgeSucceeded {
+            resetForAuthorizationRevoked(newEpoch: newEpoch)
+        } else {
+            failClosedForIncompletePurge(newEpoch: newEpoch, onRetry: onRetry)
+        }
     }
 
     func resetForSheetDismissed() {
+        loadInvocationID &+= 1
+        if hasIncompletePurge {
+            readGeneration &+= 1
+            verificationGeneration &+= 1
+            isAccessVerified = false
+            verifiedRevocationEpoch = nil
+            isRefreshing = false
+            snapshot = nil
+            report = nil
+            heart = Self.emptyHeart
+            sleep = Self.emptySleep
+            loadState = .error
+            hasLoaded = true
+            return
+        }
         clearDerivedPayloadAndInvalidate()
+    }
+
+    private func hideStaleDataWhilePurgeInFlight(newEpoch: UInt64?) {
+        if let newEpoch {
+            revocationEpoch = max(revocationEpoch, newEpoch)
+        }
+        loadInvocationID &+= 1
+        readGeneration &+= 1
+        verificationGeneration &+= 1
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
+        isRefreshing = false
+        snapshot = nil
+        report = nil
+        heart = Self.emptyHeart
+        sleep = Self.emptySleep
+        onRetry = nil
+        loadState = .loading
+        hasLoaded = false
     }
 
     private func clearDerivedPayloadAndInvalidate() {
@@ -101,6 +181,105 @@ final class HeartSleepCouplingState {
         return epoch
     }
 
+    private func isPostPurgeContextStillCurrent(
+        invocationID: UInt64,
+        prePurgeReadGen: UInt64,
+        prePurgeVerifyGen: UInt64,
+        prePurgeStateEpoch: UInt64,
+        expectedCoordinatorEpoch: UInt64?,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        guard !Task.isCancelled,
+              invocationID == loadInvocationID,
+              !isAccessVerified
+        else {
+            return false
+        }
+        let unmodifiedDuringPurge = readGeneration == prePurgeReadGen
+            && verificationGeneration == prePurgeVerifyGen
+            && revocationEpoch == prePurgeStateEpoch
+        let mutatedOnlyByExpectedCoordinatorPurge: Bool = if let expectedCoordinatorEpoch {
+            revocationEpoch == expectedCoordinatorEpoch
+                && readGeneration == lastRevocationMutationReadGen
+                && verificationGeneration == lastRevocationMutationVerifyGen
+        } else {
+            false
+        }
+        guard unmodifiedDuringPurge || mutatedOnlyByExpectedCoordinatorPurge else {
+            return false
+        }
+        if let coordinator, let expectedCoordinatorEpoch {
+            return !coordinator.isPurgeInFlight
+                && coordinator.revocationEpoch == expectedCoordinatorEpoch
+        }
+        return true
+    }
+
+    private func handleExplicitAuthorizationDenial(
+        cache: HealthDataCache,
+        service: HealthKitService?,
+        coordinator: HealthRevocationCoordinator?,
+        invocationID: UInt64,
+        prePurgeReadGen: UInt64,
+        prePurgeVerifyGen: UInt64,
+        prePurgeStateEpoch: UInt64,
+        isContextActive: (@MainActor () -> Bool)?,
+        workouts: [Workout],
+        reason: String
+    ) async {
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
+        snapshot = nil
+        report = nil
+        heart = Self.emptyHeart
+        sleep = Self.emptySleep
+
+        let expectedCoordinatorEpoch = coordinator.map {
+            $0.isPurgeInFlight ? $0.revocationEpoch : ($0.revocationEpoch &+ 1)
+        }
+        let purgeCompleted: Bool
+        if let coordinator {
+            purgeCompleted = await coordinator.triggerRevocation(
+                cache: cache,
+                service: service,
+                reason: reason
+            )
+        } else {
+            _ = await cache.purgeAllReturningSuccess()
+            service?.clearAllAnchors()
+            purgeCompleted = false
+        }
+        if let hook = onDidCompletePurgeAwaitForTesting {
+            await hook()
+        }
+        guard isPostPurgeContextStillCurrent(
+            invocationID: invocationID,
+            prePurgeReadGen: prePurgeReadGen,
+            prePurgeVerifyGen: prePurgeVerifyGen,
+            prePurgeStateEpoch: prePurgeStateEpoch,
+            expectedCoordinatorEpoch: expectedCoordinatorEpoch,
+            coordinator: coordinator
+        ) else { return }
+
+        let retryClosure: () -> Void = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.load(
+                    cache: cache,
+                    service: service,
+                    coordinator: coordinator,
+                    isContextActive: isContextActive,
+                    workouts: workouts
+                )
+            }
+        }
+        applyCompletedPurgeOutcome(
+            newEpoch: coordinator?.revocationEpoch,
+            persistencePurgeSucceeded: purgeCompleted,
+            onRetry: purgeCompleted ? nil : retryClosure
+        )
+    }
+
     func load(
         cache: HealthDataCache,
         service: HealthKitService? = nil,
@@ -113,16 +292,18 @@ final class HeartSleepCouplingState {
             revocationEpoch = max(revocationEpoch, coordinator.revocationEpoch)
         }
         if coordinator?.isPurgeInFlight == true {
-            resetForAuthorizationRevoked(newEpoch: coordinator?.revocationEpoch)
+            hideStaleDataWhilePurgeInFlight(newEpoch: coordinator?.revocationEpoch)
             return
         }
         if isContextActive?() == false {
             return
         }
 
+        loadInvocationID &+= 1
+        let invocationID = loadInvocationID
         readGeneration &+= 1
-        let readGen = readGeneration
-        let capturedEpoch = currentEffectiveRevocationEpoch(coordinator: coordinator)
+        var readGen = readGeneration
+        var capturedEpoch = currentEffectiveRevocationEpoch(coordinator: coordinator)
         isRefreshing = true
         defer {
             if readGen == readGeneration {
@@ -133,6 +314,51 @@ final class HeartSleepCouplingState {
         loadState = .loading
         hasLoaded = false
         onRetry = nil
+
+        if await cache.isPersistencePurgePending {
+            let preRetryReadGen = readGeneration
+            let preRetryVerifyGen = verificationGeneration
+            let preRetryStateEpoch = revocationEpoch
+            let expectedRetryCoordinatorEpoch = coordinator.map {
+                $0.isPurgeInFlight ? $0.revocationEpoch : ($0.revocationEpoch &+ 1)
+            }
+            let purged: Bool
+            if let coordinator {
+                purged = await coordinator.triggerRevocation(
+                    cache: cache,
+                    service: service,
+                    reason: "heart_sleep_coupling_pending_purge_retry"
+                )
+            } else {
+                purged = await cache.purgeAllReturningSuccess()
+                service?.clearAllAnchors()
+            }
+            if let hook = onDidCompletePurgeAwaitForTesting {
+                await hook()
+            }
+            guard isPostPurgeContextStillCurrent(
+                invocationID: invocationID,
+                prePurgeReadGen: preRetryReadGen,
+                prePurgeVerifyGen: preRetryVerifyGen,
+                prePurgeStateEpoch: preRetryStateEpoch,
+                expectedCoordinatorEpoch: expectedRetryCoordinatorEpoch,
+                coordinator: coordinator
+            ) else { return }
+            if let coordinator {
+                revocationEpoch = max(revocationEpoch, coordinator.revocationEpoch)
+            }
+            if !purged {
+                failClosedForIncompletePurge(newEpoch: coordinator?.revocationEpoch)
+                return
+            }
+            hasIncompletePurge = false
+            readGeneration &+= 1
+            readGen = readGeneration
+            capturedEpoch = currentEffectiveRevocationEpoch(coordinator: coordinator)
+            loadState = .loading
+            hasLoaded = false
+        }
+
         let capturedCacheEpoch = await cache.currentPurgeEpoch
         guard !Task.isCancelled,
               readGen == readGeneration,
@@ -179,14 +405,18 @@ final class HeartSleepCouplingState {
                       isContextActive?() ?? true
                 else { return }
                 if SleepAnalyticsState.isExplicitHealthKitAuthorizationDenial(error) {
-                    if let coordinator {
-                        _ = await coordinator.triggerRevocation(
-                            cache: cache,
-                            service: service,
-                            reason: "heart_sleep_coupling_auth_denied"
-                        )
-                    }
-                    resetForAuthorizationRevoked(newEpoch: coordinator?.revocationEpoch)
+                    await handleExplicitAuthorizationDenial(
+                        cache: cache,
+                        service: service,
+                        coordinator: coordinator,
+                        invocationID: invocationID,
+                        prePurgeReadGen: readGen,
+                        prePurgeVerifyGen: capturedVerificationGen,
+                        prePurgeStateEpoch: revocationEpoch,
+                        isContextActive: isContextActive,
+                        workouts: workouts,
+                        reason: "heart_sleep_coupling_auth_denied"
+                    )
                     return
                 }
                 isAccessVerified = false
@@ -230,14 +460,18 @@ final class HeartSleepCouplingState {
                           currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedEpoch,
                           coordinator?.isPurgeInFlight != true
                     else { return }
-                    if let coordinator {
-                        _ = await coordinator.triggerRevocation(
-                            cache: cache,
-                            service: service,
-                            reason: "heart_sleep_coupling_sample_auth_denied"
-                        )
-                    }
-                    resetForAuthorizationRevoked(newEpoch: coordinator?.revocationEpoch)
+                    await handleExplicitAuthorizationDenial(
+                        cache: cache,
+                        service: service,
+                        coordinator: coordinator,
+                        invocationID: invocationID,
+                        prePurgeReadGen: readGen,
+                        prePurgeVerifyGen: capturedVerificationGen,
+                        prePurgeStateEpoch: revocationEpoch,
+                        isContextActive: isContextActive,
+                        workouts: workouts,
+                        reason: "heart_sleep_coupling_sample_auth_denied"
+                    )
                     return
                 }
                 if error is CancellationError, Task.isCancelled {
@@ -290,6 +524,7 @@ final class HeartSleepCouplingState {
             self.report = nil
             self.heart = Self.emptyHeart
             self.sleep = Self.emptySleep
+            self.hasIncompletePurge = false
             self.loadState = .empty
             self.hasLoaded = true
             return
@@ -313,6 +548,7 @@ final class HeartSleepCouplingState {
             sleep = vitalSnapshot.sleep
             report = generatedReport
             provider = .deterministicFallback
+            hasIncompletePurge = false
             loadState = .populated
             hasLoaded = true
             return
@@ -335,6 +571,7 @@ final class HeartSleepCouplingState {
             sleep = vitalSnapshot.sleep
             provider = configuration.provider
             report = generatedReport
+            hasIncompletePurge = false
             loadState = .populated
             hasLoaded = true
         } catch {
@@ -355,6 +592,7 @@ final class HeartSleepCouplingState {
             sleep = vitalSnapshot.sleep
             report = fallbackReport
             provider = .deterministicFallback
+            hasIncompletePurge = false
             loadState = .error
             hasLoaded = true
             onRetry = { [weak self, cache] in
@@ -399,7 +637,9 @@ final class HeartSleepCouplingState {
     }
 
     func markEmpty() {
+        loadInvocationID &+= 1
         readGeneration &+= 1
+        hasIncompletePurge = false
         isAccessVerified = false
         verifiedRevocationEpoch = nil
         snapshot = nil
@@ -412,6 +652,7 @@ final class HeartSleepCouplingState {
     }
 
     func markLoading() {
+        loadInvocationID &+= 1
         readGeneration &+= 1
         report = nil
         onRetry = nil
@@ -420,6 +661,7 @@ final class HeartSleepCouplingState {
     }
 
     func markError(onRetry: (() -> Void)? = nil) {
+        loadInvocationID &+= 1
         readGeneration &+= 1
         isAccessVerified = false
         verifiedRevocationEpoch = nil
@@ -624,8 +866,11 @@ struct HeartSleepCouplingDetailView: View {
                 }
             }
             if revocationToken == nil {
-                revocationToken = revocationCoordinator?.registerHandler { _ in
-                    state.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
+                    state.applyCompletedPurgeOutcome(
+                        newEpoch: revocationCoordinator?.revocationEpoch,
+                        persistencePurgeSucceeded: revocationCoordinator != nil && persistencePurgeSucceeded
+                    )
                 }
             }
         }

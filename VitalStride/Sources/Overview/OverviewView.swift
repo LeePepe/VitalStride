@@ -120,7 +120,13 @@ struct OverviewView: View {
                         if hasWorkoutData {
                             dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                         }
-                        sleepOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                        let isPurgePending = await healthDataCache.isPersistencePurgePending
+                        let sleepPurgeCompleted = revocationCoordinator?.lastPurgeSucceeded == true
+                            && !isPurgePending
+                        sleepOverviewState.applyCompletedPurgeOutcome(
+                            newEpoch: revocationCoordinator?.revocationEpoch,
+                            persistencePurgeSucceeded: sleepPurgeCompleted
+                        )
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
                         sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
@@ -220,9 +226,9 @@ struct OverviewView: View {
                         if hasWorkoutData {
                             dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                         }
-                        sleepOverviewState.resetForAuthorizationRevoked(
+                        sleepOverviewState.applyCompletedPurgeOutcome(
                             newEpoch: revocationCoordinator?.revocationEpoch,
-                            persistencePurgeSucceeded: persistencePurgeSucceeded
+                            persistencePurgeSucceeded: revocationCoordinator != nil && persistencePurgeSucceeded
                         )
                         heartOverviewState.resetForAuthorizationRevoked(
                             newEpoch: revocationCoordinator?.revocationEpoch,
@@ -251,7 +257,10 @@ struct OverviewView: View {
                     if hasWorkoutData {
                         dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                     }
-                    sleepOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                    sleepOverviewState.applyCompletedPurgeOutcome(
+                        newEpoch: revocationCoordinator?.revocationEpoch,
+                        persistencePurgeSucceeded: revocationCoordinator?.lastPurgeSucceeded == true
+                    )
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
@@ -262,7 +271,10 @@ struct OverviewView: View {
                     if hasWorkoutData {
                         dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                     }
-                    sleepOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                    sleepOverviewState.applyCompletedPurgeOutcome(
+                        newEpoch: revocationCoordinator?.revocationEpoch,
+                        persistencePurgeSucceeded: revocationCoordinator?.lastPurgeSucceeded == true
+                    )
                     heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
@@ -287,7 +299,13 @@ struct OverviewView: View {
                         if hasWorkoutData {
                             dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                         }
-                        sleepOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                        let isPurgePending = await healthDataCache.isPersistencePurgePending
+                        let sleepPurgeCompleted = revocationCoordinator?.lastPurgeSucceeded == true
+                            && !isPurgePending
+                        sleepOverviewState.applyCompletedPurgeOutcome(
+                            newEpoch: revocationCoordinator?.revocationEpoch,
+                            persistencePurgeSucceeded: sleepPurgeCompleted
+                        )
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
                         sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
