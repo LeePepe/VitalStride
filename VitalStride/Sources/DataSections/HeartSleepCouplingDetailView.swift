@@ -29,7 +29,9 @@ final class HeartSleepCouplingState {
     private var loadInvocationID: UInt64 = 0
     private var lastRevocationMutationReadGen: UInt64?
     private var lastRevocationMutationVerifyGen: UInt64?
+    private var defaultRetryAction: (() -> Void)?
     var onRetry: (() -> Void)?
+    var onDidCheckPendingPurgeForTesting: (@MainActor () async -> Void)?
     var onDidReadTerminalCacheEpochForTesting: (@MainActor () async -> Void)?
     var onDidCompletePurgeAwaitForTesting: (@MainActor () async -> Void)?
     private(set) var hasLoaded: Bool
@@ -82,7 +84,7 @@ final class HeartSleepCouplingState {
         report = nil
         heart = Self.emptyHeart
         sleep = Self.emptySleep
-        self.onRetry = onRetry
+        self.onRetry = onRetry ?? defaultRetryAction
         loadState = .error
         hasLoaded = true
     }
@@ -229,10 +231,14 @@ final class HeartSleepCouplingState {
     ) async {
         isAccessVerified = false
         verifiedRevocationEpoch = nil
+        isRefreshing = false
         snapshot = nil
         report = nil
         heart = Self.emptyHeart
         sleep = Self.emptySleep
+        if loadState == .populated {
+            loadState = .loading
+        }
 
         let expectedCoordinatorEpoch = coordinator.map {
             $0.isPurgeInFlight ? $0.revocationEpoch : ($0.revocationEpoch &+ 1)
@@ -288,6 +294,20 @@ final class HeartSleepCouplingState {
         workouts: [Workout] = [],
         generatedAt: Date = Date()
     ) async {
+        let retryClosure: () -> Void = { [weak self] in
+            guard let self else { return }
+            Task { @MainActor in
+                await self.load(
+                    cache: cache,
+                    service: service,
+                    coordinator: coordinator,
+                    isContextActive: isContextActive,
+                    workouts: workouts
+                )
+            }
+        }
+        defaultRetryAction = retryClosure
+
         if let coordinator {
             revocationEpoch = max(revocationEpoch, coordinator.revocationEpoch)
         }
@@ -315,7 +335,24 @@ final class HeartSleepCouplingState {
         hasLoaded = false
         onRetry = nil
 
-        if await cache.isPersistencePurgePending {
+        let prePendingCheckVerifyGen = verificationGeneration
+        let isPurgePending = await cache.isPersistencePurgePending
+        if let hook = onDidCheckPendingPurgeForTesting {
+            await hook()
+        }
+        guard !Task.isCancelled,
+              invocationID == loadInvocationID,
+              readGen == readGeneration,
+              prePendingCheckVerifyGen == verificationGeneration,
+              currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedEpoch,
+              isContextActive?() ?? true
+        else { return }
+        if coordinator?.isPurgeInFlight == true {
+            hideStaleDataWhilePurgeInFlight(newEpoch: coordinator?.revocationEpoch)
+            return
+        }
+
+        if isPurgePending {
             let preRetryReadGen = readGeneration
             let preRetryVerifyGen = verificationGeneration
             let preRetryStateEpoch = revocationEpoch
@@ -330,8 +367,9 @@ final class HeartSleepCouplingState {
                     reason: "heart_sleep_coupling_pending_purge_retry"
                 )
             } else {
-                purged = await cache.purgeAllReturningSuccess()
+                _ = await cache.purgeAllReturningSuccess()
                 service?.clearAllAnchors()
+                purged = false
             }
             if let hook = onDidCompletePurgeAwaitForTesting {
                 await hook()
@@ -348,7 +386,10 @@ final class HeartSleepCouplingState {
                 revocationEpoch = max(revocationEpoch, coordinator.revocationEpoch)
             }
             if !purged {
-                failClosedForIncompletePurge(newEpoch: coordinator?.revocationEpoch)
+                failClosedForIncompletePurge(
+                    newEpoch: coordinator?.revocationEpoch,
+                    onRetry: retryClosure
+                )
                 return
             }
             hasIncompletePurge = false
@@ -841,7 +882,7 @@ struct HeartSleepCouplingDetailView: View {
                     navigation?.selectedTab = .settings
                     #endif
                 }
-                case .error: stateView(.error, title: HeartSleepCopy.errorTitle, message: HeartSleepCopy.errorMessage, actionTitle: HeartSleepCopy.retryAction, action: state.onRetry)
+                case .error: stateView(.error, title: HeartSleepCopy.errorTitle, message: HeartSleepCopy.errorMessage, actionTitle: HeartSleepCopy.retryAction, action: { triggerRetry() })
                 }
             }
             .padding(Space.md)
@@ -869,7 +910,8 @@ struct HeartSleepCouplingDetailView: View {
                 revocationToken = revocationCoordinator?.registerHandler { persistencePurgeSucceeded in
                     state.applyCompletedPurgeOutcome(
                         newEpoch: revocationCoordinator?.revocationEpoch,
-                        persistencePurgeSucceeded: revocationCoordinator != nil && persistencePurgeSucceeded
+                        persistencePurgeSucceeded: revocationCoordinator != nil && persistencePurgeSucceeded,
+                        onRetry: { triggerDirectReload() }
                     )
                 }
             }
@@ -883,6 +925,26 @@ struct HeartSleepCouplingDetailView: View {
                 revocationCoordinator?.unregisterHandler(token)
                 revocationToken = nil
             }
+        }
+    }
+
+    private func triggerRetry() {
+        if let onRetry = state.onRetry {
+            onRetry()
+        } else {
+            triggerDirectReload()
+        }
+    }
+
+    private func triggerDirectReload() {
+        Task { @MainActor in
+            await state.load(
+                cache: cache,
+                service: healthKitService,
+                coordinator: revocationCoordinator,
+                isContextActive: isContextActive,
+                workouts: workouts
+            )
         }
     }
 

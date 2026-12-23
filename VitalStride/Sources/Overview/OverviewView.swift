@@ -107,6 +107,7 @@ struct OverviewView: View {
                 HydrationDetailView(state: hydrationOverviewState)
             }
             .refreshable {
+                let refreshAuthRevision = authCheckRevision
                 let startEpoch = revocationCoordinator?.revocationEpoch
                 await snapshotState.load(
                     cache: healthDataCache,
@@ -114,24 +115,33 @@ struct OverviewView: View {
                     coordinator: revocationCoordinator,
                     forceRefresh: true
                 )
+                guard !Task.isCancelled, authCheckRevision == refreshAuthRevision else { return }
                 if !snapshotState.isAuthorized {
                     if snapshotState.lastLoadDetectedRevocation {
                         dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                         if hasWorkoutData {
                             dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                         }
-                        let isPurgePending = await healthDataCache.isPersistencePurgePending
-                        let sleepPurgeCompleted = revocationCoordinator?.lastPurgeSucceeded == true
-                            && !isPurgePending
-                        sleepOverviewState.applyCompletedPurgeOutcome(
-                            newEpoch: revocationCoordinator?.revocationEpoch,
-                            persistencePurgeSucceeded: sleepPurgeCompleted
+                        let stillUnauthorized = await Self.reconcileRevokedSleepOverview(
+                            sleepState: sleepOverviewState,
+                            cache: healthDataCache,
+                            coordinator: revocationCoordinator,
+                            startEpoch: startEpoch,
+                            isStillUnauthorized: {
+                                !Task.isCancelled
+                                    && authCheckRevision == refreshAuthRevision
+                                    && !snapshotState.isAuthorized
+                            }
                         )
+                        guard stillUnauthorized else { return }
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
                         sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
                     }
-                    heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                    heartOverviewState.resetForAuthorizationRevoked(
+                        newEpoch: revocationCoordinator?.revocationEpoch,
+                        persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
+                    )
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     bodyCompositionOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch ?? 0)
@@ -142,6 +152,10 @@ struct OverviewView: View {
                         coordinator: revocationCoordinator,
                         window: .fourWeeks
                     )
+                    guard !Task.isCancelled,
+                          authCheckRevision == refreshAuthRevision,
+                          !snapshotState.isAuthorized
+                    else { return }
                     holisticState.markEmpty()
                     return
                 } else {
@@ -241,17 +255,27 @@ struct OverviewView: View {
                     }
                 }
                 sleepOverviewState.onSilentRevocationPurged = {
+                    guard !Task.isCancelled,
+                          revocationCoordinator?.isPurgeInFlight != true,
+                          !sleepOverviewState.isAccessVerified
+                    else { return }
                     snapshotState.resetForAuthorizationRevoked()
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     if hasWorkoutData {
                         dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                     }
-                    heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                    heartOverviewState.resetForAuthorizationRevoked(
+                        newEpoch: revocationCoordinator?.revocationEpoch,
+                        persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
+                    )
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                 }
                 heartOverviewState.onSilentRevocationPurged = {
+                    guard !Task.isCancelled,
+                          revocationCoordinator?.isPurgeInFlight != true
+                    else { return }
                     snapshotState.resetForAuthorizationRevoked()
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     if hasWorkoutData {
@@ -259,13 +283,16 @@ struct OverviewView: View {
                     }
                     sleepOverviewState.applyCompletedPurgeOutcome(
                         newEpoch: revocationCoordinator?.revocationEpoch,
-                        persistencePurgeSucceeded: revocationCoordinator?.lastPurgeSucceeded == true
+                        persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
                     )
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                 }
                 hydrationOverviewState.onSilentRevocationPurged = {
+                    guard !Task.isCancelled,
+                          revocationCoordinator?.isPurgeInFlight != true
+                    else { return }
                     snapshotState.resetForAuthorizationRevoked()
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                     if hasWorkoutData {
@@ -273,13 +300,17 @@ struct OverviewView: View {
                     }
                     sleepOverviewState.applyCompletedPurgeOutcome(
                         newEpoch: revocationCoordinator?.revocationEpoch,
-                        persistencePurgeSucceeded: revocationCoordinator?.lastPurgeSucceeded == true
+                        persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
                     )
-                    heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                    heartOverviewState.resetForAuthorizationRevoked(
+                        newEpoch: revocationCoordinator?.revocationEpoch,
+                        persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
+                    )
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
                 }
-                let isForegroundRevalidation = authCheckRevision > 0
+                let taskAuthRevision = authCheckRevision
+                let isForegroundRevalidation = taskAuthRevision > 0
                 await trainingOverviewState.load(
                     container: modelContext.container,
                     service: nil,
@@ -287,30 +318,40 @@ struct OverviewView: View {
                     coordinator: revocationCoordinator,
                     window: .fourWeeks
                 )
+                guard !Task.isCancelled, authCheckRevision == taskAuthRevision else { return }
                 await snapshotState.load(
                     cache: healthDataCache,
                     service: healthKitService,
                     coordinator: revocationCoordinator,
                     forceRefresh: isForegroundRevalidation
                 )
+                guard !Task.isCancelled, authCheckRevision == taskAuthRevision else { return }
                 if !snapshotState.isAuthorized {
                     if snapshotState.lastLoadDetectedRevocation {
                         dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
                         if hasWorkoutData {
                             dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                         }
-                        let isPurgePending = await healthDataCache.isPersistencePurgePending
-                        let sleepPurgeCompleted = revocationCoordinator?.lastPurgeSucceeded == true
-                            && !isPurgePending
-                        sleepOverviewState.applyCompletedPurgeOutcome(
-                            newEpoch: revocationCoordinator?.revocationEpoch,
-                            persistencePurgeSucceeded: sleepPurgeCompleted
+                        let stillUnauthorized = await Self.reconcileRevokedSleepOverview(
+                            sleepState: sleepOverviewState,
+                            cache: healthDataCache,
+                            coordinator: revocationCoordinator,
+                            startEpoch: startEpoch,
+                            isStillUnauthorized: {
+                                !Task.isCancelled
+                                    && authCheckRevision == taskAuthRevision
+                                    && !snapshotState.isAuthorized
+                            }
                         )
+                        guard stillUnauthorized else { return }
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
                         sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
                     }
-                    heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                    heartOverviewState.resetForAuthorizationRevoked(
+                        newEpoch: revocationCoordinator?.revocationEpoch,
+                        persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
+                    )
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
@@ -756,6 +797,61 @@ struct OverviewView: View {
             return
         }
         await runDynamic()
+    }
+
+    /// Applies the post-revocation terminal state to `sleepState` across the async
+    /// `cache.isPersistencePurgePending` check with generation, epoch, and cancellation fences
+    /// so a stale unauthorized overview refresh never overwrites a newer authorized load.
+    @MainActor
+    @discardableResult
+    static func reconcileRevokedSleepOverview(
+        sleepState: SleepAnalyticsState,
+        cache: HealthDataCache,
+        coordinator: HealthRevocationCoordinator?,
+        startEpoch: UInt64? = nil,
+        isStillUnauthorized: @MainActor () -> Bool,
+        onDidCheckPendingPurgeForTesting: (@MainActor () async -> Void)? = nil
+    ) async -> Bool {
+        guard !Task.isCancelled, isStillUnauthorized() else { return false }
+        if let startEpoch, sleepState.isAccessVerified, sleepState.revocationEpoch > startEpoch {
+            return false
+        }
+        if !sleepState.isAccessVerified || coordinator == nil {
+            sleepState.scrubInMemoryHealthValuesBeforePurge()
+        }
+
+        let preAwaitInvocationID = sleepState.loadInvocationID
+        let preAwaitReadGen = sleepState.readGeneration
+        let preAwaitVerifyGen = sleepState.verificationGeneration
+        let preAwaitStateEpoch = sleepState.revocationEpoch
+        let preAwaitCoordinatorEpoch = coordinator?.revocationEpoch
+
+        let isPurgePending = await cache.isPersistencePurgePending
+        if let hook = onDidCheckPendingPurgeForTesting {
+            await hook()
+        }
+
+        guard !Task.isCancelled,
+              isStillUnauthorized(),
+              !sleepState.isAccessVerified,
+              sleepState.loadInvocationID == preAwaitInvocationID,
+              sleepState.readGeneration == preAwaitReadGen,
+              sleepState.verificationGeneration == preAwaitVerifyGen,
+              sleepState.revocationEpoch == preAwaitStateEpoch,
+              coordinator?.isPurgeInFlight != true,
+              coordinator?.revocationEpoch == preAwaitCoordinatorEpoch
+        else {
+            return false
+        }
+
+        let sleepPurgeCompleted = coordinator != nil
+            && coordinator?.lastPurgeSucceeded == true
+            && !isPurgePending
+        sleepState.applyCompletedPurgeOutcome(
+            newEpoch: coordinator?.revocationEpoch,
+            persistencePurgeSucceeded: sleepPurgeCompleted
+        )
+        return true
     }
 
     @ViewBuilder

@@ -161,6 +161,7 @@ final class SleepAnalyticsState {
     var activeSheet: SleepDetailSheet?
     private(set) var overnightHeartRateByNight: [Date: [SleepHeartRatePoint]] = [:]
     var onSilentRevocationPurged: (@MainActor () async -> Void)?
+    var onDidCheckPendingPurgeForTesting: (@MainActor () async -> Void)?
     var onDidReadTerminalCacheEpochForTesting: (@MainActor () async -> Void)?
     var onDidCompletePurgeAwaitForTesting: (@MainActor () async -> Void)?
 
@@ -173,7 +174,7 @@ final class SleepAnalyticsState {
     private var lastObservedSleepDayInSession: Date?
     private var activeVerificationGeneration: UInt64?
     private var verifiedRevocationEpoch: UInt64?
-    private var loadInvocationID: UInt64 = 0
+    private(set) var loadInvocationID: UInt64 = 0
     private var lastRevocationMutationReadGen: UInt64?
     private var lastRevocationMutationVerifyGen: UInt64?
 
@@ -466,9 +467,29 @@ final class SleepAnalyticsState {
         readGeneration &+= 1
         isAccessVerified = false
         verifiedRevocationEpoch = nil
+        activeVerificationGeneration = nil
         isRefreshing = false
+        isForegroundRevalidationPending = false
+        isRevalidatingInFlight = false
         failedWindow = selectedWindow
         loadState = .error
+    }
+
+    /// Immediately scrubs any populated in-memory sleep health values and dismisses open sheets
+    /// synchronously on `@MainActor` before suspending at a purge or persistence check `await`.
+    func scrubInMemoryHealthValuesBeforePurge() {
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
+        activeVerificationGeneration = nil
+        isRefreshing = false
+        loadedWindow = nil
+        failedWindow = nil
+        selectedNightDate = nil
+        activeSheet = nil
+        overnightHeartRateByNight = [:]
+        if case .populated = loadState {
+            loadState = .loading
+        }
     }
 
     func load(
@@ -543,7 +564,27 @@ final class SleepAnalyticsState {
             }
         }
 
-        if await cache.isPersistencePurgePending {
+        let prePendingCheckVerifyGen = verificationGeneration
+        let isPurgePending = await cache.isPersistencePurgePending
+        if let hook = onDidCheckPendingPurgeForTesting {
+            await hook()
+        }
+        guard !Task.isCancelled,
+              invocationID == loadInvocationID,
+              readGen == readGeneration,
+              prePendingCheckVerifyGen == verificationGeneration,
+              currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch
+        else { return }
+        if coordinator?.isPurgeInFlight == true {
+            hideStaleDataForIndeterminate(
+                targetLoadState: .loading,
+                retryWindow: activeWindow
+            )
+            return
+        }
+
+        if isPurgePending {
+            scrubInMemoryHealthValuesBeforePurge()
             let preRetryReadGen = readGeneration
             let preRetryVerifyGen = verificationGeneration
             let preRetryStateEpoch = revocationEpoch
@@ -558,8 +599,9 @@ final class SleepAnalyticsState {
                     reason: "sleep_pending_purge_retry"
                 )
             } else {
-                purged = await cache.purgeAllReturningSuccess()
+                _ = await cache.purgeAllReturningSuccess()
                 service?.clearAllAnchors()
+                purged = false
             }
             if let hook = onDidCompletePurgeAwaitForTesting {
                 await hook()
@@ -964,12 +1006,9 @@ final class SleepAnalyticsState {
         capturedVerificationGen: UInt64,
         reason: String
     ) async {
-        isAccessVerified = false
-        verifiedRevocationEpoch = nil
-        loadedWindow = nil
-        selectedNightDate = nil
-        activeSheet = nil
-        overnightHeartRateByNight = [:]
+        // Synchronously scrub all populated sleep metrics and dismiss open sheets BEFORE
+        // suspending at any coordinator or cache purge `await` (including when `coordinator == nil`).
+        scrubInMemoryHealthValuesBeforePurge()
 
         let prePurgeStateEpoch = revocationEpoch
         let expectedCoordinatorEpoch = coordinator.map {
@@ -983,8 +1022,9 @@ final class SleepAnalyticsState {
                 reason: reason
             )
         } else {
-            purgeSucceeded = await cache.purgeAllReturningSuccess()
+            _ = await cache.purgeAllReturningSuccess()
             service?.clearAllAnchors()
+            purgeSucceeded = false
         }
         if let hook = onDidCompletePurgeAwaitForTesting {
             await hook()
@@ -998,9 +1038,10 @@ final class SleepAnalyticsState {
             coordinator: coordinator
         ) else { return }
 
+        let confirmedCoordinatorPurge = coordinator != nil && purgeSucceeded
         applyCompletedPurgeOutcome(
             newEpoch: coordinator?.revocationEpoch,
-            persistencePurgeSucceeded: purgeSucceeded
+            persistencePurgeSucceeded: confirmedCoordinatorPurge
         )
         await onSilentRevocationPurged?()
     }

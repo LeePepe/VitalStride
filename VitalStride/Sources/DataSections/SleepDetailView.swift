@@ -18,6 +18,7 @@ struct SleepDetailView: View {
     @State private var chartSelectionDate: Date?
     @State private var authCheckRevision: UInt64 = 0
     @State private var windowLoadTrigger: UInt64 = 0
+    @State private var forceNextWindowLoad: Bool = false
     @State private var requestedWindow: SleepAnalyticsWindow
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
@@ -49,21 +50,42 @@ struct SleepDetailView: View {
     static func registerRevocationHandlers(
         state: SleepAnalyticsState,
         couplingState: HeartSleepCouplingState,
-        on coordinator: HealthRevocationCoordinator?
+        on coordinator: HealthRevocationCoordinator?,
+        cache: HealthDataCache? = nil,
+        service: HealthKitService? = nil,
+        isCouplingContextActive: (@MainActor () -> Bool)? = nil
     ) -> (willPurge: HealthRevocationCoordinator.CleanupToken, didPurge: HealthRevocationCoordinator.CleanupToken)? {
         guard let coordinator else { return nil }
         let willPurge = coordinator.registerWillPurgeHandler { newEpoch in
             state.resetForAuthorizationRevoked(newEpoch: newEpoch)
             couplingState.resetForAuthorizationRevoked(newEpoch: newEpoch)
         }
-        let didPurge = coordinator.registerHandler { persistencePurgeSucceeded in
+        let didPurge = coordinator.registerHandler { [weak coordinator] persistencePurgeSucceeded in
+            let epoch = coordinator?.revocationEpoch
+            let succeeded = coordinator != nil && persistencePurgeSucceeded
             state.applyCompletedPurgeOutcome(
-                newEpoch: coordinator.revocationEpoch,
-                persistencePurgeSucceeded: persistencePurgeSucceeded
+                newEpoch: epoch,
+                persistencePurgeSucceeded: succeeded
             )
+            let couplingRetry: (() -> Void)? = if !succeeded, let cache {
+                { [weak couplingState, weak coordinator] in
+                    guard let couplingState else { return }
+                    Task { @MainActor in
+                        await couplingState.load(
+                            cache: cache,
+                            service: service,
+                            coordinator: coordinator,
+                            isContextActive: isCouplingContextActive
+                        )
+                    }
+                }
+            } else {
+                nil
+            }
             couplingState.applyCompletedPurgeOutcome(
-                newEpoch: coordinator.revocationEpoch,
-                persistencePurgeSucceeded: persistencePurgeSucceeded
+                newEpoch: epoch,
+                persistencePurgeSucceeded: succeeded,
+                onRetry: couplingRetry
             )
         }
         return (willPurge, didPurge)
@@ -218,11 +240,14 @@ struct SleepDetailView: View {
         }
         .task(id: windowLoadTrigger) {
             guard autoLoadOnAppear else { return }
+            let shouldForceRefresh = forceNextWindowLoad
+            forceNextWindowLoad = false
             await state.load(
                 cache: cache,
                 service: healthKitService,
                 coordinator: revocationCoordinator,
-                window: requestedWindow
+                window: requestedWindow,
+                forceRefresh: shouldForceRefresh
             )
         }
         .task(id: authCheckRevision) {
@@ -252,7 +277,10 @@ struct SleepDetailView: View {
                let tokens = Self.registerRevocationHandlers(
                 state: state,
                 couplingState: couplingState,
-                on: revocationCoordinator
+                on: revocationCoordinator,
+                cache: cache,
+                service: healthKitService,
+                isCouplingContextActive: { state.activeSheet == .physiology }
                ) {
                 willPurgeToken = tokens.willPurge
                 revocationToken = tokens.didPurge
@@ -273,7 +301,12 @@ struct SleepDetailView: View {
     // MARK: - Window Switching & Floating Liquid Glass Bar
 
     private func selectWindow(_ newWindow: SleepAnalyticsWindow) {
-        guard newWindow != state.selectedWindow else { return }
+        if newWindow == state.selectedWindow {
+            if state.loadState == .error || state.failedWindow != nil {
+                triggerRefresh()
+            }
+            return
+        }
         if reduceMotion {
             state.selectedWindow = newWindow
         } else {
@@ -360,15 +393,19 @@ struct SleepDetailView: View {
     private func triggerRefresh() {
         let targetWindow = state.failedWindow ?? state.selectedWindow
         requestedWindow = targetWindow
-        guard autoLoadOnAppear else { return }
-        Task {
-            await state.load(
-                cache: cache,
-                service: healthKitService,
-                coordinator: revocationCoordinator,
-                window: targetWindow,
-                forceRefresh: true
-            )
+        if autoLoadOnAppear {
+            forceNextWindowLoad = true
+            windowLoadTrigger &+= 1
+        } else {
+            Task { @MainActor in
+                await state.load(
+                    cache: cache,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator,
+                    window: targetWindow,
+                    forceRefresh: true
+                )
+            }
         }
     }
 

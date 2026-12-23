@@ -334,15 +334,16 @@ struct SleepAnalyticsStateTests {
             return await revokedFlag.isRevoked ? [] : points
         }
         let cache = HealthDataCache(dataProvider: provider)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
         let state = SleepAnalyticsState(selectedWindow: .sevenDays)
 
-        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.load(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         #expect(state.windowAnalytics?.observedCount == 3)
         #expect(state.selectedNight != nil)
 
         // Simulate silent HealthKit Settings revocation: fresh query returns [] without throwing.
         await revokedFlag.setRevoked(true)
-        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.revalidateOnForeground(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
 
         #expect(state.loadState == .empty)
         #expect(state.windowAnalytics == nil)
@@ -369,6 +370,7 @@ struct SleepAnalyticsStateTests {
             return points
         }
         let cache = HealthDataCache(dataProvider: provider)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
         let state = SleepAnalyticsState(selectedWindow: .sevenDays)
         let snapshotState = HealthSnapshotState()
         snapshotState.snapshot = HealthSnapshotData(
@@ -384,17 +386,17 @@ struct SleepAnalyticsStateTests {
             snapshotState.resetForAuthorizationRevoked()
         }
 
-        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.load(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         #expect(state.windowAnalytics?.observedCount == 3)
 
         // Trigger two overlapping foreground revalidations (e.g. scenePhase == .active + auth notification).
         await revokedFlag.setRevoked(true)
         let firstTask = Task {
-            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+            await state.revalidateOnForeground(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         }
         try? await Task.sleep(for: .milliseconds(5))
         let secondTask = Task {
-            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+            await state.revalidateOnForeground(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         }
         await firstTask.value
         await secondTask.value
@@ -424,23 +426,24 @@ struct SleepAnalyticsStateTests {
             return points
         }
         let cache = HealthDataCache(dataProvider: provider)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
         let state = SleepAnalyticsState(selectedWindow: .sevenDays)
         var purgeCallbackCount = 0
         state.onSilentRevocationPurged = {
             purgeCallbackCount += 1
         }
 
-        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.load(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         #expect(state.windowAnalytics?.observedCount == 3)
 
         // Start foreground revalidation on silent revocation, then immediately preempt with a normal load.
         await revokedFlag.setRevoked(true)
         let revalidationTask = Task {
-            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+            await state.revalidateOnForeground(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         }
         try? await Task.sleep(for: .milliseconds(5))
         let normalLoadTask = Task {
-            await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+            await state.load(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         }
         await revalidationTask.value
         await normalLoadTask.value
@@ -518,20 +521,21 @@ struct SleepAnalyticsStateTests {
             return points
         }
         let cache = HealthDataCache(dataProvider: provider)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
         let state = SleepAnalyticsState(selectedWindow: .sevenDays)
         var purgeCount = 0
         state.onSilentRevocationPurged = { purgeCount += 1 }
 
-        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.load(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         #expect(state.windowAnalytics?.observedCount == 3)
 
         await revokedFlag.setRevoked(true)
         let revalidationTask = Task {
-            await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+            await state.revalidateOnForeground(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         }
         try? await Task.sleep(for: .milliseconds(5))
         let cancelledNormalLoad = Task {
-            await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+            await state.load(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         }
         cancelledNormalLoad.cancel()
         await cancelledNormalLoad.value
@@ -555,21 +559,22 @@ struct SleepAnalyticsStateTests {
         }
         let persistence = FailingDeletePersistenceActor()
         let cache = HealthDataCache(dataProvider: provider, persistence: persistence)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
         let state = SleepAnalyticsState(selectedWindow: .sevenDays)
 
-        await state.load(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.load(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         #expect(state.hasUnpurgedSleepData == true)
 
         await revokedFlag.setRevoked(true)
         await persistence.setShouldFailDelete(true)
-        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.revalidateOnForeground(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         #expect(state.loadState == .error)
         #expect(state.hasUnpurgedSleepData == true)
         #expect(await persistence.deleteAttempts == 1)
 
         // Next foreground revalidation retries the purge and clears the flag once persistence succeeds.
         await persistence.setShouldFailDelete(false)
-        await state.revalidateOnForeground(cache: cache, window: .sevenDays, asOf: asOf, calendar: calendar)
+        await state.revalidateOnForeground(cache: cache, coordinator: coordinator, window: .sevenDays, asOf: asOf, calendar: calendar)
         #expect(state.loadState == .empty)
         #expect(state.hasUnpurgedSleepData == false)
         #expect(await persistence.deleteAttempts == 2)
@@ -2165,6 +2170,289 @@ struct SleepAnalyticsStateTests {
         #expect(curve.allSatisfy { $0.date >= onset && $0.date <= wake })
         #expect(curve.contains(where: { $0.bpm == 46.0 }))
         #expect(!curve.contains(where: { $0.bpm >= 80.0 }))
+    }
+
+    @MainActor
+    @Test("Uncoordinated revocation synchronously scrubs health values before await and lands on .error, pending-purge checks re-verify generation/cancellation, failed-purge Retry executes, and OverviewView guards post-await reconciliation")
+    func uncoordinatedScrubFailClosedPendingFenceRetryAndOverviewFence() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
+        let sleepPoints = sampleSleepNights(days: [18, 19], calendar: calendar)
+        let night19Onset = makeDate(year: 2026, month: 12, day: 19, hour: 23, minute: 0, calendar: calendar)
+        let hrPoints = (0..<6).map { idx in
+            HealthDataPoint(
+                id: UUID(),
+                sampleType: .heartRate,
+                startDate: night19Onset.addingTimeInterval(Double(idx + 1) * 1_800),
+                endDate: night19Onset.addingTimeInterval(Double(idx + 1) * 1_800),
+                value: 49.0 + Double(idx),
+                unit: "count/min",
+                sleepStage: nil,
+                sourceName: "Watch"
+            )
+        }
+        let rhrPoint = HealthDataPoint(
+            id: UUID(),
+            sampleType: .restingHeartRate,
+            startDate: asOf.addingTimeInterval(-3_600),
+            endDate: asOf.addingTimeInterval(-3_600),
+            value: 54,
+            unit: "count/min",
+            sleepStage: nil,
+            sourceName: "Watch"
+        )
+
+        // 1. P0 #1 + P1 #2: Uncoordinated (`coordinator == nil`) revocation MUST synchronously scrub
+        //    populated sleep health values and dismiss open sheets BEFORE suspending at `cache.purgeAllReturningSuccess()`,
+        //    and MUST land fail-closed on retryable `.error` (never `.empty`).
+        let uncoordinatedRevoked = RevocationFlagActor()
+        let deleteGate = AsyncGateActor()
+        let gatedPersistence = GatedDeletePersistenceActor(gate: deleteGate)
+        let uncoordinatedCache = HealthDataCache(
+            dataProvider: ControlledSleepDataProvider { type, _ in
+                if await uncoordinatedRevoked.isRevoked {
+                    return []
+                }
+                switch type {
+                case .sleepAnalysis: return sleepPoints
+                case .heartRate: return hrPoints
+                default: return []
+                }
+            },
+            persistence: gatedPersistence
+        )
+        let uncoordinatedState = SleepAnalyticsState(selectedWindow: .sevenDays)
+        await uncoordinatedState.load(
+            cache: uncoordinatedCache,
+            coordinator: nil,
+            window: .sevenDays,
+            asOf: asOf,
+            calendar: calendar
+        )
+        uncoordinatedState.activeSheet = .stages
+        #expect(uncoordinatedState.windowAnalytics?.observedCount == 2)
+        #expect(!uncoordinatedState.overnightHeartRateByNight.isEmpty)
+        #expect(uncoordinatedState.activeSheet == .stages)
+
+        await uncoordinatedRevoked.setRevoked(true)
+        await gatedPersistence.setPaused(true)
+        let uncoordinatedPurgeTask = Task {
+            await uncoordinatedState.revalidateOnForeground(
+                cache: uncoordinatedCache,
+                coordinator: nil,
+                window: .sevenDays,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+        await deleteGate.waitUntilEntered()
+
+        // While suspended inside `await cache.purgeAllReturningSuccess()`, zero health values or sheets may remain exposed:
+        #expect(uncoordinatedState.windowAnalytics == nil)
+        #expect(uncoordinatedState.loadState == .loading)
+        #expect(uncoordinatedState.activeSheet == nil)
+        #expect(uncoordinatedState.selectedNightDate == nil)
+        #expect(uncoordinatedState.overnightHeartRateByNight.isEmpty)
+        #expect(uncoordinatedState.isAccessVerified == false)
+
+        await deleteGate.release()
+        await uncoordinatedPurgeTask.value
+
+        // With `coordinator == nil`, app-wide coordinated persistence cleanup cannot be confirmed -> fail-closed `.error`
+        #expect(uncoordinatedState.loadState == .error)
+        #expect(uncoordinatedState.windowAnalytics == nil)
+        #expect(uncoordinatedState.hasUnpurgedSleepData == true)
+        #expect(await gatedPersistence.deleteAttempts == 1)
+
+        // 2. P1 #3: Pending-purge check (`await cache.isPersistencePurgePending`) re-verifies cancellation and generation
+        //    BEFORE initiating purge on both `SleepAnalyticsState` and `HeartSleepCouplingState`.
+        let pendingPersistence = FailingDeletePersistenceActor()
+        await pendingPersistence.setShouldFailDelete(true)
+        let pendingCache = HealthDataCache(
+            dataProvider: ControlledSleepDataProvider { type, _ in
+                switch type {
+                case .sleepAnalysis: return sleepPoints
+                case .restingHeartRate: return [rhrPoint]
+                default: return []
+                }
+            },
+            persistence: pendingPersistence
+        )
+        let pendingCoordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let initialPurgeOk = await pendingCoordinator.triggerRevocation(
+            cache: pendingCache,
+            service: nil,
+            reason: "seed_pending_purge_flag"
+        )
+        #expect(initialPurgeOk == false)
+        #expect(await pendingCache.isPersistencePurgePending == true)
+        await pendingPersistence.setShouldFailDelete(false)
+        let deleteAttemptsBeforeFence = await pendingPersistence.deleteAttempts
+        let coordinatorEpochBeforeFence = pendingCoordinator.revocationEpoch
+
+        let fencedSleepState = SleepAnalyticsState(selectedWindow: .sevenDays)
+        let sleepCheckGate = AsyncGateActor()
+        fencedSleepState.onDidCheckPendingPurgeForTesting = {
+            await sleepCheckGate.enterAndWait()
+        }
+        let staleSleepLoad = Task {
+            await fencedSleepState.load(
+                cache: pendingCache,
+                coordinator: pendingCoordinator,
+                window: .sevenDays,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+        await sleepCheckGate.waitUntilEntered()
+        staleSleepLoad.cancel()
+        await sleepCheckGate.release()
+        await staleSleepLoad.value
+        #expect(await pendingPersistence.deleteAttempts == deleteAttemptsBeforeFence)
+        #expect(pendingCoordinator.revocationEpoch == coordinatorEpochBeforeFence)
+        #expect(await pendingCache.isPersistencePurgePending == true)
+
+        let fencedCouplingState = HeartSleepCouplingState()
+        let couplingCheckGate = AsyncGateActor()
+        fencedCouplingState.onDidCheckPendingPurgeForTesting = {
+            await couplingCheckGate.enterAndWait()
+        }
+        let staleCouplingLoad = Task {
+            await fencedCouplingState.load(
+                cache: pendingCache,
+                coordinator: pendingCoordinator,
+                generatedAt: asOf
+            )
+        }
+        await couplingCheckGate.waitUntilEntered()
+        fencedCouplingState.resetForSheetDismissed()
+        await couplingCheckGate.release()
+        await staleCouplingLoad.value
+        #expect(await pendingPersistence.deleteAttempts == deleteAttemptsBeforeFence)
+        #expect(pendingCoordinator.revocationEpoch == coordinatorEpochBeforeFence)
+        #expect(await pendingCache.isPersistencePurgePending == true)
+
+        // 3. P1 #4: Failed-purge Retry is wired and non-no-op across `SleepDetailView.registerRevocationHandlers`
+        //    and `HeartSleepCouplingState` pending-purge retry.
+        let retryPersistence = FailingDeletePersistenceActor()
+        await retryPersistence.setShouldFailDelete(true)
+        let retryCache = HealthDataCache(
+            dataProvider: ControlledSleepDataProvider { type, _ in
+                switch type {
+                case .sleepAnalysis: return sleepPoints
+                case .restingHeartRate: return [rhrPoint]
+                default: return []
+                }
+            },
+            persistence: retryPersistence
+        )
+        let retryCoordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let retrySleepState = SleepAnalyticsState(selectedWindow: .sevenDays)
+        let retryCouplingState = HeartSleepCouplingState()
+        var isPhysiologyActive = true
+        let retryTokens = SleepDetailView.registerRevocationHandlers(
+            state: retrySleepState,
+            couplingState: retryCouplingState,
+            on: retryCoordinator,
+            cache: retryCache,
+            service: nil,
+            isCouplingContextActive: { isPhysiologyActive }
+        )
+        defer {
+            SleepDetailView.unregisterRevocationHandlers(
+                willPurgeToken: retryTokens?.willPurge,
+                didPurgeToken: retryTokens?.didPurge,
+                from: retryCoordinator
+            )
+        }
+
+        let failedPurge = await retryCoordinator.triggerRevocation(
+            cache: retryCache,
+            service: nil,
+            reason: "test_retry_after_failed_purge"
+        )
+        #expect(failedPurge == false)
+        #expect(retrySleepState.loadState == .error)
+        #expect(retryCouplingState.loadState == .error)
+        #expect(retryCouplingState.hasIncompletePurge == true)
+        #expect(retryCouplingState.onRetry != nil)
+
+        // Calling Retry while delete still fails enters pending-purge retry and preserves a working `onRetry`:
+        await retryCouplingState.load(
+            cache: retryCache,
+            coordinator: retryCoordinator,
+            isContextActive: { isPhysiologyActive },
+            generatedAt: asOf
+        )
+        #expect(retryCouplingState.loadState == .error)
+        #expect(retryCouplingState.onRetry != nil)
+
+        // Now allow persistence delete to succeed and invoke `onRetry` — must execute real reload and recover!
+        await retryPersistence.setShouldFailDelete(false)
+        retryCouplingState.onRetry?()
+        for _ in 0..<40 where retryCouplingState.loadState != .populated {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(await retryCache.isPersistencePurgePending == false)
+        #expect(retryCouplingState.hasIncompletePurge == false)
+        #expect(retryCouplingState.loadState == .populated)
+        isPhysiologyActive = false
+
+        // 4. P1 #5: `OverviewView.reconcileRevokedSleepOverview` enforces generation/epoch/cancellation fences
+        //    across `await cache.isPersistencePurgePending` so a stale unauthorized refresh never overwrites a newer authorized load.
+        let overviewCoordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let overviewCache = HealthDataCache(
+            dataProvider: ControlledSleepDataProvider { type, _ in
+                type == .sleepAnalysis ? sleepPoints : []
+            }
+        )
+        let overviewSleep = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+        let overviewCheckGate = AsyncGateActor()
+        var stillUnauthorized = true
+        let staleOverviewReconcile = Task {
+            await OverviewView.reconcileRevokedSleepOverview(
+                sleepState: overviewSleep,
+                cache: overviewCache,
+                coordinator: overviewCoordinator,
+                startEpoch: 0,
+                isStillUnauthorized: { stillUnauthorized },
+                onDidCheckPendingPurgeForTesting: {
+                    await overviewCheckGate.enterAndWait()
+                }
+            )
+        }
+        await overviewCheckGate.waitUntilEntered()
+
+        // Simulate user re-authorizing and loading fresh sleep analytics while the older unauthorized check is suspended:
+        await overviewSleep.load(
+            cache: overviewCache,
+            coordinator: overviewCoordinator,
+            window: .sevenDays,
+            forceRefresh: true,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(overviewSleep.windowAnalytics?.observedCount == 2)
+        #expect(overviewSleep.isAccessVerified == true)
+
+        await overviewCheckGate.release()
+        let didApplyStaleReconcile = await staleOverviewReconcile.value
+        #expect(didApplyStaleReconcile == false)
+        #expect(overviewSleep.windowAnalytics?.observedCount == 2)
+        #expect(overviewSleep.isAccessVerified == true)
+
+        // Also verify `coordinator == nil` in `OverviewView.reconcileRevokedSleepOverview` lands on `.error` (never `.empty`):
+        stillUnauthorized = true
+        let uncoordinatedOverviewSleep = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+        let didApplyUncoordinated = await OverviewView.reconcileRevokedSleepOverview(
+            sleepState: uncoordinatedOverviewSleep,
+            cache: overviewCache,
+            coordinator: nil,
+            startEpoch: nil,
+            isStillUnauthorized: { stillUnauthorized }
+        )
+        #expect(didApplyUncoordinated == true)
+        #expect(uncoordinatedOverviewSleep.loadState == .error)
     }
 
     #if canImport(UIKit)
