@@ -10,7 +10,9 @@ import time
 import uuid
 
 
-def _pgid_alive(pgid: int) -> bool:
+def _pgid_alive(pgid: int, leader: subprocess.Popen[bytes] | None = None) -> bool:
+    if leader is not None:
+        leader.poll()
     try:
         os.killpg(pgid, 0)
         return True
@@ -22,27 +24,38 @@ def _pgid_alive(pgid: int) -> bool:
         return exc.errno != errno.ESRCH
 
 
-def _terminate_pgid(pgid: int, grace_sec: float = 5.0) -> None:
-    if not _pgid_alive(pgid):
-        return
+def _terminate_pgid(
+    pgid: int,
+    leader: subprocess.Popen[bytes] | None = None,
+    grace_sec: float = 2.0,
+    kill_timeout_sec: float = 15.0,
+) -> bool:
+    if not _pgid_alive(pgid, leader):
+        return True
     try:
         os.killpg(pgid, signal.SIGTERM)
     except OSError:
         pass
     deadline = time.monotonic() + grace_sec
     while time.monotonic() < deadline:
-        if not _pgid_alive(pgid):
-            return
+        if not _pgid_alive(pgid, leader):
+            return True
         time.sleep(0.05)
-    try:
-        os.killpg(pgid, signal.SIGKILL)
-    except OSError:
-        pass
-    kill_deadline = time.monotonic() + 2.0
+
+    kill_deadline = time.monotonic() + kill_timeout_sec
+    next_kill = 0.0
     while time.monotonic() < kill_deadline:
-        if not _pgid_alive(pgid):
-            return
+        now = time.monotonic()
+        if now >= next_kill:
+            try:
+                os.killpg(pgid, signal.SIGKILL)
+            except OSError:
+                pass
+            next_kill = now + 0.25
+        if not _pgid_alive(pgid, leader):
+            return True
         time.sleep(0.05)
+    return not _pgid_alive(pgid, leader)
 
 
 def main() -> int:
@@ -117,15 +130,24 @@ def main() -> int:
     except KeyboardInterrupt:
         rc = 130
     finally:
+        for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+            signal.signal(sig, signal.SIG_IGN)
+
+        group_exited = True
         if pgid is not None:
-            _terminate_pgid(pgid)
+            group_exited = _terminate_pgid(pgid, proc)
+            if not group_exited:
+                print(
+                    f"run-with-ephemeral-keychain: process group {pgid} did not exit before teardown",
+                    file=sys.stderr,
+                )
         if proc is not None and proc.poll() is None:
             try:
                 proc.wait(timeout=2)
             except subprocess.TimeoutExpired:
-                pass
+                group_exited = False
 
-        restore_failed = False
+        restore_failed = not group_exited
         if mutated:
             r_list = subprocess.run(["security", "list-keychains", "-d", "user", "-s", *orig_list], check=False)
             r_def = subprocess.run(["security", "default-keychain", "-d", "user", "-s", orig_default], check=False)

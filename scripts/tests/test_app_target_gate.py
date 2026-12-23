@@ -2,6 +2,7 @@ import os
 import pathlib
 import re
 import select
+import signal
 import subprocess
 import sys
 import tempfile
@@ -540,6 +541,42 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(1, res_restore.returncode)
+
+            # Repeated SIGTERM cancellation kills grandchild process group and still restores keychain
+            sec_log.write_text("", encoding="utf-8")
+            grandchild_pid_file = tmp / "grandchild.pid"
+            child_script = tmp / "spawn-grandchild.py"
+            child_script.write_text(
+                "import os, pathlib, signal, subprocess, sys, time\n"
+                "signal.signal(signal.SIGTERM, signal.SIG_IGN)\n"
+                "gc = subprocess.Popen([sys.executable, '-c', 'import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)'])\n"
+                f"pathlib.Path({str(grandchild_pid_file)!r}).write_text(str(gc.pid), encoding='utf-8')\n"
+                "time.sleep(60)\n",
+                encoding="utf-8",
+            )
+            proc = subprocess.Popen(
+                [sys.executable, str(helper), str(runner_temp), sys.executable, str(child_script)],
+                cwd=ROOT,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                text=True,
+                env=env,
+            )
+            deadline = time.monotonic() + 5.0
+            while not grandchild_pid_file.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertTrue(grandchild_pid_file.exists())
+            gc_pid = int(grandchild_pid_file.read_text(encoding="utf-8").strip())
+            proc.send_signal(signal.SIGTERM)
+            time.sleep(0.2)
+            proc.send_signal(signal.SIGTERM)
+            _, stderr_out = proc.communicate(timeout=15)
+            self.assertNotEqual(0, proc.returncode, stderr_out)
+            with self.assertRaises(ProcessLookupError):
+                os.kill(gc_pid, 0)
+            calls_cancel = sec_log.read_text(encoding="utf-8").splitlines()
+            self.assertTrue(any(c.startswith(f"list-keychains -d user -s {orig_kc}") for c in calls_cancel[-3:]))
+            self.assertTrue(any(c == f"default-keychain -d user -s {orig_kc}" for c in calls_cancel[-3:]))
 
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")
