@@ -3,6 +3,7 @@ import pathlib
 import re
 import select
 import subprocess
+import sys
 import tempfile
 import time
 import unittest
@@ -201,13 +202,14 @@ class AppTargetGateRunnerTests(unittest.TestCase):
         end = text.index("\n  # ---- Job C (REQUIRED): lint + policy gates", start)
         app_block = text[start + len(marker):end]
         self.assertIn("name: App target", app_block)
-        self.assertIn("runs-on: [self-hosted, vitalstride-mac]", app_block)
+        self.assertIn("runs-on: [self-hosted, xcode-heavy, sim-heavy]", app_block)
         self.assertIn(
             "github.event.pull_request == null || github.event.pull_request.head.repo.full_name == github.repository",
             app_block,
         )
         self.assertNotIn("sudo xcode-select", app_block)
         self.assertIn("APP_TARGET_DERIVED_DATA_PATH:", app_block)
+        self.assertIn("${RUNNER_TEMP}/DerivedData", app_block)
         self.assertEqual(1, app_block.count("bash scripts/ci/run-app-target-tests.sh"))
         self.assertNotIn("continue-on-error", app_block)
         self.assertNotIn("until [ \"$attempt\" -gt \"$max\" ]; do", app_block)
@@ -219,6 +221,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             args = tmp / "args.txt"
             fake_bin = tmp / "bin"
             fake_bin.mkdir()
+            (fake_bin / "python3").symlink_to(sys.executable)
 
             fake_xcrun = fake_bin / "xcrun"
             fake_xcrun.write_text(
@@ -254,7 +257,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             env = os.environ.copy()
             env.pop("APP_TARGET_RUNNER", None)
             env.pop("APP_TARGET_DESTINATION", None)
-            env["PATH"] = f"{fake_bin}:{env.get('PATH', '')}"
+            env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
             env["APP_TARGET_ARGS_FILE"] = str(args)
             env["APP_TARGET_DERIVED_DATA_PATH"] = str(derived)
             env["APP_TARGET_LOG_PATH"] = str(log_file)
@@ -286,12 +289,108 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 recorded,
             )
 
+    def test_ci_heavy_lock_wrapping_and_direct_fallback(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            (fake_bin / "python3").symlink_to(sys.executable)
+
+            fake_xcrun = fake_bin / "xcrun"
+            fake_xcrun.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' '{\"devices\": {\"com.apple.CoreSimulator.SimRuntime.iOS-27-0\": "
+                "[{\"name\": \"iPhone 17\", \"udid\": \"UDID-LOCK-17\", \"isAvailable\": true}]}}'\n",
+                encoding="utf-8",
+            )
+            fake_xcrun.chmod(0o755)
+
+            xcodebuild_args = tmp / "xcodebuild-args.txt"
+            fake_xcodebuild = fake_bin / "xcodebuild"
+            fake_xcodebuild.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' \"$@\" > \"${APP_TARGET_XCODEBUILD_ARGS_FILE}\"\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_xcodebuild.chmod(0o755)
+
+            lock_args = tmp / "lock-args.txt"
+            fake_lock = fake_bin / "ci-heavy-lock"
+            fake_lock.write_text(
+                "#!/usr/bin/env bash\n"
+                "printf '%s\\n' \"$@\" > \"${APP_TARGET_LOCK_ARGS_FILE}\"\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_lock.chmod(0o755)
+
+            base_env = os.environ.copy()
+            base_env.pop("APP_TARGET_RUNNER", None)
+            base_env.pop("APP_TARGET_DESTINATION", None)
+            base_env.pop("APP_TARGET_DERIVED_DATA_PATH", None)
+            base_env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+            base_env["APP_TARGET_LOCK_ARGS_FILE"] = str(lock_args)
+            base_env["APP_TARGET_XCODEBUILD_ARGS_FILE"] = str(xcodebuild_args)
+            base_env["APP_TARGET_LOG_PATH"] = str(tmp / "with-lock.log")
+
+            expected_xcodebuild = [
+                "xcodebuild",
+                "test",
+                "-project",
+                "VitalStride.xcodeproj",
+                "-scheme",
+                "VitalStride",
+                "-destination",
+                "platform=iOS Simulator,id=UDID-LOCK-17",
+                "-skipPackagePluginValidation",
+                "-skip-testing:VitalStrideTests/OverviewHealthSnapshotTests/loadAllMetrics",
+            ]
+
+            # (a) Fake ci-heavy-lock present on PATH and APP_TARGET_RUNNER unset
+            res_locked = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=base_env,
+                timeout=10,
+            )
+            self.assertEqual(0, res_locked.returncode, res_locked.stdout + res_locked.stderr)
+            self.assertIn("Lock: enabled (ci-heavy-lock --pool sim --slots 1)", res_locked.stdout)
+            self.assertEqual(
+                ["--pool", "sim", "--slots", "1", "--", *expected_xcodebuild],
+                lock_args.read_text(encoding="utf-8").splitlines(),
+            )
+            self.assertFalse(xcodebuild_args.exists())
+
+            # (b) ci-heavy-lock absent from PATH -> clean fallback to direct xcodebuild
+            fake_lock.unlink()
+            base_env["APP_TARGET_LOG_PATH"] = str(tmp / "without-lock.log")
+            res_direct = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=base_env,
+                timeout=10,
+            )
+            self.assertEqual(0, res_direct.returncode, res_direct.stdout + res_direct.stderr)
+            self.assertIn("Lock: unavailable (direct execution)", res_direct.stdout)
+            self.assertEqual(
+                expected_xcodebuild[1:],
+                xcodebuild_args.read_text(encoding="utf-8").splitlines(),
+            )
+
     def test_ci_workflow_self_hosted_jobs_have_fork_guard_and_no_sudo_xcode_select(self):
         text = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("macos-26", text)
         self.assertNotIn("sudo xcode-select", text)
         self.assertNotIn("/Applications/Xcode_26", text)
-        self.assertEqual(3, text.count("runs-on: [self-hosted, vitalstride-mac]"))
+        self.assertEqual(2, text.count("runs-on: [self-hosted, ci-light]"))
+        self.assertEqual(1, text.count("runs-on: [self-hosted, xcode-heavy, sim-heavy]"))
+        self.assertNotIn("runs-on: [self-hosted, vitalstride-mac]", text)
+        self.assertIn("${RUNNER_TEMP}/DerivedData", text)
         self.assertEqual(
             3,
             text.count(
