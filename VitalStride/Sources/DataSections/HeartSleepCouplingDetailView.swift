@@ -26,11 +26,10 @@ final class HeartSleepCouplingState {
     private(set) var isAccessVerified: Bool = false
     private var verifiedRevocationEpoch: UInt64?
     private(set) var hasIncompletePurge: Bool = false
+    private(set) var reloadTrigger: UInt64 = 0
     private var loadInvocationID: UInt64 = 0
     private var lastRevocationMutationReadGen: UInt64?
     private var lastRevocationMutationVerifyGen: UInt64?
-    private var defaultRetryAction: (() -> Void)?
-    var onRetry: (() -> Void)?
     var onDidCheckPendingPurgeForTesting: (@MainActor () async -> Void)?
     var onDidReadTerminalCacheEpochForTesting: (@MainActor () async -> Void)?
     var onDidCompletePurgeAwaitForTesting: (@MainActor () async -> Void)?
@@ -63,10 +62,11 @@ final class HeartSleepCouplingState {
         lastRevocationMutationVerifyGen = verificationGeneration
     }
 
-    func failClosedForIncompletePurge(
-        newEpoch: UInt64? = nil,
-        onRetry: (() -> Void)? = nil
-    ) {
+    func requestRetry() {
+        reloadTrigger &+= 1
+    }
+
+    func failClosedForIncompletePurge(newEpoch: UInt64? = nil) {
         if let newEpoch {
             revocationEpoch = max(revocationEpoch, newEpoch)
         } else {
@@ -84,20 +84,18 @@ final class HeartSleepCouplingState {
         report = nil
         heart = Self.emptyHeart
         sleep = Self.emptySleep
-        self.onRetry = onRetry ?? defaultRetryAction
         loadState = .error
         hasLoaded = true
     }
 
     func applyCompletedPurgeOutcome(
         newEpoch: UInt64? = nil,
-        persistencePurgeSucceeded: Bool,
-        onRetry: (() -> Void)? = nil
+        persistencePurgeSucceeded: Bool
     ) {
         if persistencePurgeSucceeded {
             resetForAuthorizationRevoked(newEpoch: newEpoch)
         } else {
-            failClosedForIncompletePurge(newEpoch: newEpoch, onRetry: onRetry)
+            failClosedForIncompletePurge(newEpoch: newEpoch)
         }
     }
 
@@ -120,11 +118,6 @@ final class HeartSleepCouplingState {
         clearDerivedPayloadAndInvalidate()
     }
 
-    func clearViewScopedRetryClosures() {
-        onRetry = nil
-        defaultRetryAction = nil
-    }
-
     private func hideStaleDataWhilePurgeInFlight(newEpoch: UInt64?) {
         if let newEpoch {
             revocationEpoch = max(revocationEpoch, newEpoch)
@@ -139,7 +132,6 @@ final class HeartSleepCouplingState {
         report = nil
         heart = Self.emptyHeart
         sleep = Self.emptySleep
-        onRetry = nil
         loadState = .loading
         hasLoaded = false
     }
@@ -154,8 +146,6 @@ final class HeartSleepCouplingState {
         report = nil
         heart = Self.emptyHeart
         sleep = Self.emptySleep
-        onRetry = nil
-        defaultRetryAction = nil
         loadState = .empty
         hasLoaded = false
     }
@@ -273,22 +263,9 @@ final class HeartSleepCouplingState {
             coordinator: coordinator
         ) else { return }
 
-        let retryClosure: () -> Void = { [weak self, weak service, weak coordinator] in
-            guard let self else { return }
-            Task { @MainActor in
-                await self.load(
-                    cache: cache,
-                    service: service,
-                    coordinator: coordinator,
-                    isContextActive: isContextActive,
-                    workouts: workouts
-                )
-            }
-        }
         applyCompletedPurgeOutcome(
             newEpoch: coordinator?.revocationEpoch,
-            persistencePurgeSucceeded: purgeCompleted,
-            onRetry: purgeCompleted ? nil : retryClosure
+            persistencePurgeSucceeded: coordinator != nil && purgeCompleted
         )
     }
 
@@ -300,20 +277,6 @@ final class HeartSleepCouplingState {
         workouts: [Workout] = [],
         generatedAt: Date = Date()
     ) async {
-        let retryClosure: () -> Void = { [weak self, weak service, weak coordinator] in
-            guard let self else { return }
-            Task { @MainActor in
-                await self.load(
-                    cache: cache,
-                    service: service,
-                    coordinator: coordinator,
-                    isContextActive: isContextActive,
-                    workouts: workouts
-                )
-            }
-        }
-        defaultRetryAction = retryClosure
-
         if let coordinator {
             revocationEpoch = max(revocationEpoch, coordinator.revocationEpoch)
         }
@@ -339,7 +302,6 @@ final class HeartSleepCouplingState {
 
         loadState = .loading
         hasLoaded = false
-        onRetry = nil
 
         let prePendingCheckVerifyGen = verificationGeneration
         let isPurgePending = await cache.isPersistencePurgePending
@@ -392,10 +354,7 @@ final class HeartSleepCouplingState {
                 revocationEpoch = max(revocationEpoch, coordinator.revocationEpoch)
             }
             if !purged {
-                failClosedForIncompletePurge(
-                    newEpoch: coordinator?.revocationEpoch,
-                    onRetry: retryClosure
-                )
+                failClosedForIncompletePurge(newEpoch: coordinator?.revocationEpoch)
                 return
             }
             hasIncompletePurge = false
@@ -642,18 +601,6 @@ final class HeartSleepCouplingState {
             hasIncompletePurge = false
             loadState = .error
             hasLoaded = true
-            onRetry = { [weak self, cache] in
-                guard let self, !self.isRefreshing else { return }
-                Task { @MainActor in
-                    await self.load(
-                        cache: cache,
-                        service: service,
-                        coordinator: coordinator,
-                        isContextActive: isContextActive,
-                        workouts: workouts
-                    )
-                }
-            }
         }
     }
 
@@ -693,7 +640,6 @@ final class HeartSleepCouplingState {
         heart = Self.emptyHeart
         sleep = Self.emptySleep
         report = nil
-        onRetry = nil
         loadState = .empty
         hasLoaded = true
     }
@@ -702,12 +648,11 @@ final class HeartSleepCouplingState {
         loadInvocationID &+= 1
         readGeneration &+= 1
         report = nil
-        onRetry = nil
         loadState = .loading
         hasLoaded = true
     }
 
-    func markError(onRetry: (() -> Void)? = nil) {
+    func markError() {
         loadInvocationID &+= 1
         readGeneration &+= 1
         isAccessVerified = false
@@ -715,7 +660,6 @@ final class HeartSleepCouplingState {
         report = nil
         loadState = .error
         hasLoaded = true
-        self.onRetry = onRetry
     }
 
     static func preview() -> HeartSleepCouplingState {
@@ -858,9 +802,8 @@ enum HeartSleepFormatting {
 
 struct HeartSleepCouplingDetailView: View {
     @State private var state: HeartSleepCouplingState
-    private let ownsState: Bool
+    @State private var initialReloadTrigger: UInt64
     private let isContextActive: (@MainActor () -> Bool)?
-    @State private var reloadTrigger: UInt64 = 0
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @Query(sort: \Workout.startDate, order: .reverse) private var workouts: [Workout]
@@ -872,14 +815,20 @@ struct HeartSleepCouplingDetailView: View {
 
     init(
         state: HeartSleepCouplingState? = nil,
-        isContextActive: (@MainActor () -> Bool)? = nil
+        isContextActive: (@MainActor () -> Bool)? = nil,
+        onCreatedOwnedStateForTesting: ((HeartSleepCouplingState) -> Void)? = nil
     ) {
-        self.ownsState = state == nil
-        _state = State(initialValue: state ?? HeartSleepCouplingState())
+        let resolvedState = state ?? HeartSleepCouplingState()
+        if state == nil {
+            onCreatedOwnedStateForTesting?(resolvedState)
+        }
+        _initialReloadTrigger = State(initialValue: resolvedState.reloadTrigger)
+        _state = State(initialValue: resolvedState)
         self.isContextActive = isContextActive
     }
 
     var body: some View {
+        let targetState = state
         ScrollView {
             VStack(alignment: .leading, spacing: Space.md) {
                 switch state.loadState {
@@ -891,7 +840,7 @@ struct HeartSleepCouplingDetailView: View {
                     navigation?.selectedTab = .settings
                     #endif
                 }
-                case .error: stateView(.error, title: HeartSleepCopy.errorTitle, message: HeartSleepCopy.errorMessage, actionTitle: HeartSleepCopy.retryAction, action: { triggerRetry() })
+                case .error: stateView(.error, title: HeartSleepCopy.errorTitle, message: HeartSleepCopy.errorMessage, actionTitle: HeartSleepCopy.retryAction, action: { [weak targetState] in targetState?.requestRetry() })
                 }
             }
             .padding(Space.md)
@@ -899,8 +848,8 @@ struct HeartSleepCouplingDetailView: View {
         }
         .background(theme.canvas)
         .navigationTitle(HeartSleepCopy.detailTitle)
-        .task(id: reloadTrigger) {
-            guard reloadTrigger > 0 || !state.hasLoaded else { return }
+        .task(id: state.reloadTrigger) {
+            guard state.reloadTrigger != initialReloadTrigger || !state.hasLoaded else { return }
             await state.load(
                 cache: cache,
                 service: healthKitService,
@@ -910,7 +859,6 @@ struct HeartSleepCouplingDetailView: View {
             )
         }
         .onAppear {
-            let targetState = state
             let coordinator = revocationCoordinator
             if willPurgeToken == nil {
                 willPurgeToken = coordinator?.registerWillPurgeHandler { [weak targetState] newEpoch in
@@ -935,17 +883,6 @@ struct HeartSleepCouplingDetailView: View {
                 revocationCoordinator?.unregisterHandler(token)
                 revocationToken = nil
             }
-            if ownsState {
-                state.clearViewScopedRetryClosures()
-            }
-        }
-    }
-
-    private func triggerRetry() {
-        if let onRetry = state.onRetry {
-            onRetry()
-        } else {
-            reloadTrigger &+= 1
         }
     }
 

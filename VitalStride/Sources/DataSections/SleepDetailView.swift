@@ -50,42 +50,23 @@ struct SleepDetailView: View {
     static func registerRevocationHandlers(
         state: SleepAnalyticsState,
         couplingState: HeartSleepCouplingState,
-        on coordinator: HealthRevocationCoordinator?,
-        cache: HealthDataCache? = nil,
-        service: HealthKitService? = nil,
-        isCouplingContextActive: (@MainActor () -> Bool)? = nil
+        on coordinator: HealthRevocationCoordinator?
     ) -> (willPurge: HealthRevocationCoordinator.CleanupToken, didPurge: HealthRevocationCoordinator.CleanupToken)? {
         guard let coordinator else { return nil }
         let willPurge = coordinator.registerWillPurgeHandler { [weak state, weak couplingState] newEpoch in
             state?.resetForAuthorizationRevoked(newEpoch: newEpoch)
             couplingState?.resetForAuthorizationRevoked(newEpoch: newEpoch)
         }
-        let didPurge = coordinator.registerHandler { [weak state, weak couplingState, weak coordinator, weak service] persistencePurgeSucceeded in
+        let didPurge = coordinator.registerHandler { [weak state, weak couplingState, weak coordinator] persistencePurgeSucceeded in
             let epoch = coordinator?.revocationEpoch
             let succeeded = coordinator != nil && persistencePurgeSucceeded
             state?.applyCompletedPurgeOutcome(
                 newEpoch: epoch,
                 persistencePurgeSucceeded: succeeded
             )
-            let couplingRetry: (() -> Void)? = if !succeeded, let cache {
-                { [weak couplingState, weak coordinator] in
-                    guard let couplingState else { return }
-                    Task { @MainActor in
-                        await couplingState.load(
-                            cache: cache,
-                            service: service,
-                            coordinator: coordinator,
-                            isContextActive: isCouplingContextActive
-                        )
-                    }
-                }
-            } else {
-                nil
-            }
             couplingState?.applyCompletedPurgeOutcome(
                 newEpoch: epoch,
-                persistencePurgeSucceeded: succeeded,
-                onRetry: couplingRetry
+                persistencePurgeSucceeded: succeeded
             )
         }
         return (willPurge, didPurge)
@@ -273,15 +254,11 @@ struct SleepDetailView: View {
             authCheckRevision &+= 1
         }
         .onAppear {
-            let sleepState = state
             if willPurgeToken == nil, revocationToken == nil,
                let tokens = Self.registerRevocationHandlers(
-                state: sleepState,
+                state: state,
                 couplingState: couplingState,
-                on: revocationCoordinator,
-                cache: cache,
-                service: healthKitService,
-                isCouplingContextActive: { [weak sleepState] in sleepState?.activeSheet == .physiology }
+                on: revocationCoordinator
                ) {
                 willPurgeToken = tokens.willPurge
                 revocationToken = tokens.didPurge

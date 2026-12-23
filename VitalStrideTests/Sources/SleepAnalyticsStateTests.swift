@@ -2174,7 +2174,7 @@ struct SleepAnalyticsStateTests {
 
     @MainActor
     @Test("Uncoordinated revocation synchronously scrubs health values before await and lands on .error, pending-purge checks re-verify generation/cancellation, failed-purge Retry executes, and OverviewView guards post-await reconciliation")
-    func uncoordinatedScrubFailClosedPendingFenceRetryAndOverviewFence() async {
+    func uncoordinatedScrubFailClosedPendingFenceRetryAndOverviewFence() async throws {
         let calendar = makeCalendar()
         let asOf = makeDate(year: 2026, month: 12, day: 20, hour: 10, minute: 0, calendar: calendar)
         let sleepPoints = sampleSleepNights(days: [18, 19], calendar: calendar)
@@ -2353,10 +2353,7 @@ struct SleepAnalyticsStateTests {
         let retryTokens = SleepDetailView.registerRevocationHandlers(
             state: retrySleepState,
             couplingState: retryCouplingState,
-            on: retryCoordinator,
-            cache: retryCache,
-            service: nil,
-            isCouplingContextActive: { isPhysiologyActive }
+            on: retryCoordinator
         )
         defer {
             SleepDetailView.unregisterRevocationHandlers(
@@ -2375,9 +2372,9 @@ struct SleepAnalyticsStateTests {
         #expect(retrySleepState.loadState == .error)
         #expect(retryCouplingState.loadState == .error)
         #expect(retryCouplingState.hasIncompletePurge == true)
-        #expect(retryCouplingState.onRetry != nil)
+        #expect(retryCouplingState.reloadTrigger == 0)
 
-        // Calling Retry while delete still fails enters pending-purge retry and preserves a working `onRetry`:
+        // Pending-purge retry while delete still fails stays fail-closed `.error` with zero stored closure:
         await retryCouplingState.load(
             cache: retryCache,
             coordinator: retryCoordinator,
@@ -2385,14 +2382,18 @@ struct SleepAnalyticsStateTests {
             generatedAt: asOf
         )
         #expect(retryCouplingState.loadState == .error)
-        #expect(retryCouplingState.onRetry != nil)
+        #expect(retryCouplingState.reloadTrigger == 0)
 
-        // Now allow persistence delete to succeed and invoke `onRetry` — must execute real reload and recover!
+        // Pure value-type retry counter increments cleanly and subsequent reload clears pending purge:
         await retryPersistence.setShouldFailDelete(false)
-        retryCouplingState.onRetry?()
-        for _ in 0..<40 where retryCouplingState.loadState != .populated {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
+        retryCouplingState.requestRetry()
+        #expect(retryCouplingState.reloadTrigger == 1)
+        await retryCouplingState.load(
+            cache: retryCache,
+            coordinator: retryCoordinator,
+            isContextActive: { isPhysiologyActive },
+            generatedAt: asOf
+        )
         #expect(await retryCache.isPersistencePurgePending == false)
         #expect(retryCouplingState.hasIncompletePurge == false)
         #expect(retryCouplingState.loadState == .populated)
@@ -2531,54 +2532,191 @@ struct SleepAnalyticsStateTests {
         #expect(uncoordinatedOverviewSleep.loadState == .error)
         #expect(uncoordinatedOverviewSleep.windowAnalytics == nil)
 
-        // 5. Verify `HeartSleepCouplingDetailView` creates zero `state <-> closure <-> View` retain cycle
-        //    when leaving the standalone screen on the failed-purge `.error` path.
+        // 4e. Authorized overview branch (`runAuthorizedSleepOverviewSubLoad` at L180/L387/L418) ALSO enforces
+        //     pre-snapshot `RefreshOwnership`: rejects stale outer tasks when a newer sleep load already ran,
+        //     and executes normally when ownership is still current.
+        let singleNightPoints = sampleSleepNights(days: [19], calendar: calendar)
+        let singleNightCache = HealthDataCache(
+            dataProvider: ControlledSleepDataProvider { type, _ in
+                type == .sleepAnalysis ? singleNightPoints : []
+            }
+        )
+        let authorizedBranchSleep = SleepAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+        let staleAuthorizedOwnership = authorizedBranchSleep.captureRefreshOwnership(coordinator: overviewCoordinator)
+        await authorizedBranchSleep.load(
+            cache: overviewCache,
+            coordinator: overviewCoordinator,
+            window: .sevenDays,
+            forceRefresh: true,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(authorizedBranchSleep.windowAnalytics?.observedCount == 2)
+        var didRunStaleSubLoadBody = false
+        let didExecuteStaleAuthorizedSubLoad = await OverviewView.runAuthorizedSleepOverviewSubLoad(
+            sleepState: authorizedBranchSleep,
+            coordinator: overviewCoordinator,
+            ownership: staleAuthorizedOwnership
+        ) {
+            didRunStaleSubLoadBody = true
+            await authorizedBranchSleep.load(
+                cache: singleNightCache,
+                coordinator: overviewCoordinator,
+                window: .sevenDays,
+                forceRefresh: true,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+        #expect(didExecuteStaleAuthorizedSubLoad == false)
+        #expect(didRunStaleSubLoadBody == false)
+        #expect(authorizedBranchSleep.windowAnalytics?.observedCount == 2)
+
+        let freshAuthorizedOwnership = authorizedBranchSleep.captureRefreshOwnership(coordinator: overviewCoordinator)
+        let didExecuteCurrentAuthorizedSubLoad = await OverviewView.runAuthorizedSleepOverviewSubLoad(
+            sleepState: authorizedBranchSleep,
+            coordinator: overviewCoordinator,
+            ownership: freshAuthorizedOwnership
+        ) {
+            await authorizedBranchSleep.load(
+                cache: singleNightCache,
+                coordinator: overviewCoordinator,
+                window: .sevenDays,
+                forceRefresh: true,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+        #expect(didExecuteCurrentAuthorizedSubLoad == true)
+        #expect(authorizedBranchSleep.windowAnalytics?.observedCount == 1)
+
+        // 5. Fail-closed standalone `HeartSleepCouplingDetailView()` lifecycle test:
+        //    real standalone initial load -> failed purge `.error` -> real value-type `requestRetry()` counter
+        //    drives `.task(id:)` retry -> unmount while on failed-purge `.error` -> `weakCouplingState == nil`.
         #if canImport(UIKit)
+        let liveNow = Date()
+        let liveSleepStart = liveNow.addingTimeInterval(-8 * 3_600)
+        let liveCouplingPoints: [HealthDataPoint] = [
+            HealthDataPoint(
+                id: UUID(),
+                sampleType: .restingHeartRate,
+                startDate: liveNow.addingTimeInterval(-3_600),
+                endDate: liveNow.addingTimeInterval(-3_600),
+                value: 54,
+                unit: "count/min",
+                sleepStage: nil,
+                sourceName: "Watch"
+            ),
+            HealthDataPoint(
+                id: UUID(),
+                sampleType: .sleepAnalysis,
+                startDate: liveSleepStart,
+                endDate: liveSleepStart.addingTimeInterval(7.5 * 3_600),
+                value: 1,
+                unit: "category",
+                sleepStage: .asleepCore,
+                sourceName: "Watch"
+            )
+        ]
         weak var weakCouplingState: HeartSleepCouplingState?
         let deallocPersistence = FailingDeletePersistenceActor()
-        await deallocPersistence.setShouldFailDelete(true)
         let deallocCache = HealthDataCache(
-            dataProvider: ControlledSleepDataProvider { _, _ in [] },
+            dataProvider: ControlledSleepDataProvider { type, _ in
+                liveCouplingPoints.filter { $0.sampleType == type }
+            },
             persistence: deallocPersistence
         )
+        let deallocStore = MockHealthStore()
+        deallocStore.authorizationRequestStatus = .unnecessary
+        let deallocDefaults = UserDefaults(suiteName: "StandaloneCouplingDealloc_\(UUID().uuidString)") ?? .standard
+        let deallocAnchors = HealthKitAnchorStore(defaults: deallocDefaults, keyPrefix: "test")
+        let deallocService = HealthKitService(
+            healthStore: deallocStore,
+            anchorStore: deallocAnchors,
+            deviceIdentifier: "test"
+        )
         let deallocCoordinator = HealthRevocationCoordinator(initiallyVerified: true)
-        if let window = try? overviewSnapshotWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844)) {
-            do {
-                let scopedState = HeartSleepCouplingState.preview()
-                weakCouplingState = scopedState
-                let root = HeartSleepCouplingDetailView(state: scopedState)
-                    .environment(\.healthDataCache, deallocCache)
-                    .environment(\.healthRevocationCoordinator, deallocCoordinator)
-                    .environment(\.theme, Theme(seed: .poolsidePlay, neutral: .warmBasalt, isDark: false))
-                let controller = UIHostingController(rootView: root)
-                window.rootViewController = controller
-                window.makeKeyAndVisible()
-                controller.view.frame = window.bounds
-                controller.view.setNeedsLayout()
-                controller.view.layoutIfNeeded()
-                try? await Task.sleep(for: .milliseconds(20))
+        let window = try overviewSnapshotWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        do {
+            let root = HeartSleepCouplingDetailView(
+                onCreatedOwnedStateForTesting: { createdState in
+                    weakCouplingState = createdState
+                }
+            )
+            .environment(\.healthDataCache, deallocCache)
+            .environment(\.healthKitService, deallocService)
+            .environment(\.healthRevocationCoordinator, deallocCoordinator)
+            .environment(\.theme, Theme(seed: .poolsidePlay, neutral: .warmBasalt, isDark: false))
+            let controller = UIHostingController(rootView: root)
+            window.rootViewController = controller
+            window.makeKeyAndVisible()
+            controller.view.frame = window.bounds
+            controller.view.setNeedsLayout()
+            controller.view.layoutIfNeeded()
 
-                let purgeResult = await deallocCoordinator.triggerRevocation(
-                    cache: deallocCache,
-                    service: nil,
-                    reason: "test_coupling_view_dealloc_on_failed_purge"
-                )
-                #expect(purgeResult == false)
-                #expect(scopedState.loadState == .error)
-                #expect(scopedState.hasIncompletePurge == true)
-                #expect(scopedState.onRetry == nil)
+            let liveState = try #require(weakCouplingState)
+            for _ in 0..<80 where liveState.loadState != .populated {
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            #expect(liveState.loadState == .populated)
+            #expect(liveState.hasLoaded == true)
 
-                window.rootViewController = UIViewController()
-                window.layoutIfNeeded()
-                try? await Task.sleep(for: .milliseconds(50))
-                window.isHidden = true
-                window.rootViewController = nil
+            // Trigger failed purge -> enters fail-closed `.error` with zero retry closures:
+            await deallocPersistence.setShouldFailDelete(true)
+            let purgeResult = await deallocCoordinator.triggerRevocation(
+                cache: deallocCache,
+                service: nil,
+                reason: "test_standalone_coupling_failed_purge"
+            )
+            #expect(purgeResult == false)
+            #expect(liveState.loadState == .error)
+            #expect(liveState.hasIncompletePurge == true)
+            #expect(liveState.reloadTrigger == 0)
+
+            // Trigger Retry via the pure value-type `reloadTrigger` counter (`requestRetry()`) while delete still fails ->
+            // `.task(id: state.reloadTrigger)` executes pending-purge retry (`deleteAttempts` increments to 2) and stays `.error`:
+            liveState.requestRetry()
+            #expect(liveState.reloadTrigger == 1)
+            for _ in 0..<80 where await deallocPersistence.deleteAttempts < 2 {
+                try? await Task.sleep(for: .milliseconds(15))
             }
-            for _ in 0..<5 where weakCouplingState != nil {
-                try? await Task.sleep(for: .milliseconds(20))
+            for _ in 0..<80 where liveState.isRefreshing || liveState.loadState == .loading {
+                try? await Task.sleep(for: .milliseconds(15))
             }
-            #expect(weakCouplingState == nil)
+            #expect(liveState.loadState == .error)
+            #expect(liveState.hasIncompletePurge == true)
+
+            // Allow delete to succeed and trigger `requestRetry()` again -> `.task(id: state.reloadTrigger)` recovers to `.populated`:
+            await deallocPersistence.setShouldFailDelete(false)
+            liveState.requestRetry()
+            #expect(liveState.reloadTrigger == 2)
+            for _ in 0..<80 where liveState.loadState != .populated {
+                try? await Task.sleep(for: .milliseconds(15))
+            }
+            #expect(liveState.loadState == .populated)
+            #expect(liveState.hasIncompletePurge == false)
+
+            // Re-enter failed-purge `.error` and tear down standalone screen to assert clean deallocation:
+            await deallocPersistence.setShouldFailDelete(true)
+            let finalFailedPurge = await deallocCoordinator.triggerRevocation(
+                cache: deallocCache,
+                service: nil,
+                reason: "test_standalone_coupling_teardown_on_error"
+            )
+            #expect(finalFailedPurge == false)
+            #expect(liveState.loadState == .error)
+            #expect(liveState.hasIncompletePurge == true)
+
+            window.rootViewController = UIViewController()
+            window.layoutIfNeeded()
+            try? await Task.sleep(for: .milliseconds(50))
+            window.isHidden = true
+            window.rootViewController = nil
         }
+        for _ in 0..<20 where weakCouplingState != nil {
+            try? await Task.sleep(for: .milliseconds(20))
+        }
+        #expect(weakCouplingState == nil)
         #endif
     }
 

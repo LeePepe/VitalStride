@@ -177,13 +177,19 @@ struct OverviewView: View {
                             }
                         },
                         runSubLoads: {
-                            await sleepOverviewState.load(
-                                cache: healthDataCache,
-                                service: healthKitService,
+                            await Self.runAuthorizedSleepOverviewSubLoad(
+                                sleepState: sleepOverviewState,
                                 coordinator: revocationCoordinator,
-                                window: .sevenDays,
-                                forceRefresh: true
-                            )
+                                ownership: sleepRefreshOwnership
+                            ) {
+                                await sleepOverviewState.load(
+                                    cache: healthDataCache,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator,
+                                    window: .sevenDays,
+                                    forceRefresh: true
+                                )
+                            }
                             await heartOverviewState.load(
                                 cache: healthDataCache,
                                 service: healthKitService,
@@ -384,12 +390,18 @@ struct OverviewView: View {
                         },
                         runSubLoads: {
                             if isForegroundRevalidation {
-                                await sleepOverviewState.revalidateOnForeground(
-                                    cache: healthDataCache,
-                                    service: healthKitService,
+                                await Self.runAuthorizedSleepOverviewSubLoad(
+                                    sleepState: sleepOverviewState,
                                     coordinator: revocationCoordinator,
-                                    window: .sevenDays
-                                )
+                                    ownership: sleepRefreshOwnership
+                                ) {
+                                    await sleepOverviewState.revalidateOnForeground(
+                                        cache: healthDataCache,
+                                        service: healthKitService,
+                                        coordinator: revocationCoordinator,
+                                        window: .sevenDays
+                                    )
+                                }
                                 await heartOverviewState.revalidateOnForeground(
                                     cache: healthDataCache,
                                     service: healthKitService,
@@ -415,12 +427,18 @@ struct OverviewView: View {
                                     coordinator: revocationCoordinator
                                 )
                             } else {
-                                await sleepOverviewState.load(
-                                    cache: healthDataCache,
-                                    service: healthKitService,
+                                await Self.runAuthorizedSleepOverviewSubLoad(
+                                    sleepState: sleepOverviewState,
                                     coordinator: revocationCoordinator,
-                                    window: .sevenDays
-                                )
+                                    ownership: sleepRefreshOwnership
+                                ) {
+                                    await sleepOverviewState.load(
+                                        cache: healthDataCache,
+                                        service: healthKitService,
+                                        coordinator: revocationCoordinator,
+                                        window: .sevenDays
+                                    )
+                                }
                                 await heartOverviewState.load(
                                     cache: healthDataCache,
                                     service: healthKitService,
@@ -813,6 +831,26 @@ struct OverviewView: View {
             return
         }
         await runDynamic()
+    }
+
+    /// Guards authorized overview sleep sub-loads (`.refreshable`, foreground revalidation, and
+    /// initial `.task`) with `!Task.isCancelled` and pre-snapshot `RefreshOwnership` so a stale
+    /// outer snapshot task never overwrites or restarts a newer sleep load.
+    @MainActor
+    @discardableResult
+    static func runAuthorizedSleepOverviewSubLoad(
+        sleepState: SleepAnalyticsState,
+        coordinator: HealthRevocationCoordinator?,
+        ownership: SleepAnalyticsState.RefreshOwnership,
+        operation: @MainActor () async -> Void
+    ) async -> Bool {
+        guard !Task.isCancelled,
+              sleepState.isStillOwnedByOuterRefresh(ownership, coordinator: coordinator)
+        else {
+            return false
+        }
+        await operation()
+        return true
     }
 
     /// Applies the post-revocation terminal state to `sleepState` across the async
