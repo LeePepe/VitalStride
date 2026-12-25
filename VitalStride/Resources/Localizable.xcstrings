@@ -5244,7 +5244,7 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Avg %lld · Sleep coupling"
+            "value": "Today avg %lld · Sleep coupling"
           }
         },
         "zh-Hans": {
@@ -25931,6 +25931,118 @@
           "stringUnit": {
             "state": "translated",
             "value": "骑行距离"
+          }
+        }
+      }
+    },
+    "heart_l2_allday_dated_avg_coupling": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ avg %2$lld · Sleep coupling"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@均 %2$lld · 含心睡耦合"
+          }
+        }
+      }
+    },
+    "heart_sheet_hr_today_min": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today Min"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日最低"
+          }
+        }
+      }
+    },
+    "heart_sheet_hr_today_avg": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today Avg"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日均值"
+          }
+        }
+      }
+    },
+    "heart_sheet_hr_today_max": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Today Max"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今日最高"
+          }
+        }
+      }
+    },
+    "heart_sheet_hr_dated_min": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Min"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 最低"
+          }
+        }
+      }
+    },
+    "heart_sheet_hr_dated_avg": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Avg"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 均值"
+          }
+        }
+      }
+    },
+    "heart_sheet_hr_dated_max": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ Max"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%@ 最高"
           }
         }
       }

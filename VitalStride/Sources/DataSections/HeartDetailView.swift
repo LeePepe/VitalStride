@@ -39,7 +39,66 @@ struct HeartDetailView: View {
     }
 
     static func recentWindowObservedHRVValues(for analytics: HeartWindowAnalytics) -> [Double] {
-        Array(analytics.calendarDays.compactMap { $0.day?.hrvSDNN }.suffix(7))
+        let trailingDaysCount = min(7, max(1, analytics.calendarDays.count))
+        return analytics.calendarDays
+            .suffix(trailingDaysCount)
+            .compactMap { $0.day?.hrvSDNN }
+            .filter { $0.isFinite && $0 > 0 }
+    }
+
+    static func allDayAverageSubtitle(
+        for summary: SelectedDayHeartRateSummary?,
+        asOf: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        guard let summary, let avgHR = summary.avgHeartRate else {
+            return String(
+                localized: "heart_l2_allday_coupling_hint",
+                defaultValue: "Tap for daily HR & sleep coupling",
+                comment: "Fallback subtitle when daily HR has not been sampled yet"
+            )
+        }
+        let avgInt = Int(avgHR.rounded())
+        if calendar.isDate(summary.dayDate, inSameDayAs: asOf) {
+            return String(
+                localized: "heart_l2_allday_avg_coupling",
+                defaultValue: "Today avg \(avgInt) · Sleep coupling",
+                comment: "Bottom-left all-day HR subtitle when showing today's average BPM and sleep coupling hint"
+            )
+        }
+        let dateText = HeartAnalyticsFormatter.shortDate(summary.dayDate)
+        return String(
+            localized: "heart_l2_allday_dated_avg_coupling",
+            defaultValue: "\(dateText) avg \(avgInt) · Sleep coupling",
+            comment: "Bottom-left all-day HR subtitle when showing a prior observed day's average BPM and sleep coupling hint"
+        )
+    }
+
+    static func allDayMetricLabels(
+        for dayDate: Date?,
+        asOf: Date = Date(),
+        calendar: Calendar = .current
+    ) -> (min: String, avg: String, max: String) {
+        guard let dayDate else {
+            return (
+                min: String(localized: "heart_hr_min", defaultValue: "Min", comment: "Minimum heart rate label"),
+                avg: String(localized: "heart_hr_avg", defaultValue: "Avg", comment: "Average heart rate label"),
+                max: String(localized: "heart_hr_max", defaultValue: "Max", comment: "Maximum heart rate label")
+            )
+        }
+        if calendar.isDate(dayDate, inSameDayAs: asOf) {
+            return (
+                min: String(localized: "heart_sheet_hr_today_min", defaultValue: "Today Min", comment: "Sheet 3 today's minimum heart rate label"),
+                avg: String(localized: "heart_sheet_hr_today_avg", defaultValue: "Today Avg", comment: "Sheet 3 today's average heart rate label"),
+                max: String(localized: "heart_sheet_hr_today_max", defaultValue: "Today Max", comment: "Sheet 3 today's maximum heart rate label")
+            )
+        }
+        let dateText = HeartAnalyticsFormatter.shortDate(dayDate)
+        return (
+            min: String(localized: "heart_sheet_hr_dated_min", defaultValue: "\(dateText) Min", comment: "Sheet 3 prior observed day minimum heart rate label"),
+            avg: String(localized: "heart_sheet_hr_dated_avg", defaultValue: "\(dateText) Avg", comment: "Sheet 3 prior observed day average heart rate label"),
+            max: String(localized: "heart_sheet_hr_dated_max", defaultValue: "\(dateText) Max", comment: "Sheet 3 prior observed day maximum heart rate label")
+        )
     }
 
     static func heartDetailAppleHealthAction(trend: [Double]) -> PlatformHealthDetailActionButton {
@@ -99,25 +158,7 @@ struct HeartDetailView: View {
                             )
                         )
                     case .error:
-                        DesignStateView(
-                            .error,
-                            title: String(
-                                localized: "heart_error_title",
-                                defaultValue: "Unable to load heart data",
-                                comment: "Heart error state title"
-                            ),
-                            message: String(
-                                localized: "heart_error_message",
-                                defaultValue: "Unable to load heart and recovery metrics right now.",
-                                comment: "Heart error state message"
-                            ),
-                            actionTitle: String(
-                                localized: "heart_retry_action",
-                                defaultValue: "Retry",
-                                comment: "Retry loading heart data"
-                            ),
-                            action: { triggerRefresh() }
-                        )
+                        heartErrorStateCard
                     case .populated(let analytics):
                         summaryCardsGrid(analytics: analytics, useWideColumns: useWideColumns)
                     }
@@ -337,6 +378,56 @@ struct HeartDetailView: View {
 
     // MARK: - Banner
 
+    private var heartErrorStateCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: Space.sm) {
+                Image(systemName: "exclamationmark.arrow.triangle.2.circlepath")
+                    .font(.title2)
+                    .foregroundStyle(theme.critical)
+                    .accessibilityHidden(true)
+                Text(
+                    String(
+                        localized: "heart_error_title",
+                        defaultValue: "Unable to load heart data",
+                        comment: "Heart error state title"
+                    )
+                )
+                .font(.headline)
+                .foregroundStyle(theme.neutrals.text1)
+                .fixedSize(horizontal: false, vertical: true)
+                Text(
+                    String(
+                        localized: "heart_error_message",
+                        defaultValue: "Unable to load heart and recovery metrics right now.",
+                        comment: "Heart error state message"
+                    )
+                )
+                .font(.subheadline)
+                .foregroundStyle(theme.neutrals.text2)
+                .fixedSize(horizontal: false, vertical: true)
+                Button {
+                    triggerRefresh()
+                } label: {
+                    Text(String(localized: "heart_retry_action", defaultValue: "Retry", comment: "Retry loading heart data"))
+                        .font(TypeScale.meta.weight(.semibold))
+                        .foregroundStyle(theme.neutrals.text1)
+                        .padding(.horizontal, Space.md)
+                        .frame(minWidth: Space.minTapTarget, minHeight: Space.minTapTarget)
+                        .background(theme.surface)
+                        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                                .stroke(theme.border, lineWidth: 1)
+                        )
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityIdentifier("heart_detail_retry_button")
+            }
+            .padding(.vertical, Space.sm)
+        }
+    }
+
     private func windowFailureBanner(failedWindow: HeartAnalyticsWindow) -> some View {
         let label = failedWindow.localizedShortLabel
         return Card {
@@ -371,33 +462,36 @@ struct HeartDetailView: View {
     @ViewBuilder
     private func summaryCardsGrid(analytics: HeartWindowAnalytics, useWideColumns: Bool) -> some View {
         if useWideColumns {
-            HStack(alignment: .top, spacing: Space.sm) {
-                VStack(spacing: Space.sm) {
-                    hrvSummaryCard(analytics: analytics)
-                    rhrSummaryCard(analytics: analytics)
-                }
-                .frame(maxWidth: .infinity)
+            HStack(alignment: .top, spacing: Space.md) {
+                hrvSummaryCard(analytics: analytics)
+                    .frame(maxWidth: .infinity, alignment: .top)
 
-                VStack(spacing: Space.sm) {
-                    allDayHeartRateSummaryCard(analytics: analytics)
-                    vo2MaxSummaryCard(analytics: analytics)
+                VStack(alignment: .leading, spacing: Space.sm) {
+                    rhrSummaryCard(analytics: analytics)
+                    bottomPairSummaryCards(analytics: analytics)
                 }
-                .frame(maxWidth: .infinity)
+                .frame(maxWidth: .infinity, alignment: .top)
             }
         } else {
             hrvSummaryCard(analytics: analytics)
             rhrSummaryCard(analytics: analytics)
+            bottomPairSummaryCards(analytics: analytics)
+        }
+    }
 
-            if Self.usesSingleColumnBottomGrid(for: dynamicTypeSize) {
+    @ViewBuilder
+    private func bottomPairSummaryCards(analytics: HeartWindowAnalytics) -> some View {
+        if Self.usesSingleColumnBottomGrid(for: dynamicTypeSize) {
+            VStack(alignment: .leading, spacing: Space.sm) {
                 allDayHeartRateSummaryCard(analytics: analytics)
                 vo2MaxSummaryCard(analytics: analytics)
-            } else {
-                HStack(alignment: .top, spacing: Space.sm) {
-                    allDayHeartRateSummaryCard(analytics: analytics)
-                        .frame(maxWidth: .infinity)
-                    vo2MaxSummaryCard(analytics: analytics)
-                        .frame(maxWidth: .infinity)
-                }
+            }
+        } else {
+            HStack(alignment: .top, spacing: Space.sm) {
+                allDayHeartRateSummaryCard(analytics: analytics)
+                    .frame(maxWidth: .infinity, alignment: .top)
+                vo2MaxSummaryCard(analytics: analytics)
+                    .frame(maxWidth: .infinity, alignment: .top)
             }
         }
     }
@@ -599,19 +693,10 @@ struct HeartDetailView: View {
         } else {
             "--"
         }
-        let subtitleText: String = if let avgHR = activeSummary?.avgHeartRate {
-            String(
-                localized: "heart_l2_allday_avg_coupling",
-                defaultValue: "Avg \(Int(avgHR.rounded())) · Sleep coupling",
-                comment: "Bottom-left all-day HR subtitle with average BPM and sleep coupling hint"
-            )
-        } else {
-            String(
-                localized: "heart_l2_allday_coupling_hint",
-                defaultValue: "Tap for daily HR & sleep coupling",
-                comment: "Fallback subtitle when daily HR has not been sampled yet"
-            )
-        }
+        let subtitleText = Self.allDayAverageSubtitle(
+            for: activeSummary,
+            asOf: analytics.asOf
+        )
 
         return Button {
             state.activeSheet = .allDayHeartRate
@@ -971,12 +1056,16 @@ struct HeartDetailView: View {
         } else {
             "--"
         }
+        let metricLabels = Self.allDayMetricLabels(
+            for: hrSummary?.dayDate ?? selectedDay?.dayDate,
+            asOf: analytics.asOf
+        )
 
         HeartTwoByTwoHairlineGrid(
             cells: [
-                .init(label: String(localized: "heart_hr_min", defaultValue: "Min", comment: "Minimum heart rate label"), value: minText, accent: false),
-                .init(label: String(localized: "heart_hr_avg", defaultValue: "Avg", comment: "Average heart rate label"), value: avgText, accent: true),
-                .init(label: String(localized: "heart_hr_max", defaultValue: "Max", comment: "Maximum heart rate label"), value: maxText, accent: false),
+                .init(label: metricLabels.min, value: minText, accent: false),
+                .init(label: metricLabels.avg, value: avgText, accent: true),
+                .init(label: metricLabels.max, value: maxText, accent: false),
                 .init(label: String(localized: "heart_sheet_hr_span", defaultValue: "Daily Span", comment: "Daily heart rate span"), value: spanText, accent: false)
             ],
             accentColor: theme.heartIcon
@@ -1349,8 +1438,21 @@ private struct HeartRHRCompactWaveChart: View {
         return first...paddedEnd
     }
 
+    private var yDomain: ClosedRange<Double> {
+        var values = segments.map(\.value)
+        if analytics.rhrCorridor.isAvailable, let mean = analytics.rhrCorridor.mean {
+            values.append(mean)
+        }
+        guard let minVal = values.min(), let maxVal = values.max() else {
+            return 45...75
+        }
+        let padding = max(3.0, (maxVal - minVal) * 0.25)
+        return max(30.0, minVal - padding)...(maxVal + padding)
+    }
+
     var body: some View {
         let lastPoint = segments.last
+        let baselineY = yDomain.lowerBound
         if segments.isEmpty {
             Text(
                 String(
@@ -1377,6 +1479,24 @@ private struct HeartRHRCompactWaveChart: View {
                 }
 
                 ForEach(segments) { point in
+                    AreaMark(
+                        x: .value("Day", point.date, unit: .day),
+                        yStart: .value("Floor", baselineY),
+                        yEnd: .value("RHR", point.value),
+                        series: .value("SegmentArea", point.segmentIndex)
+                    )
+                    .foregroundStyle(
+                        LinearGradient(
+                            colors: [
+                                theme.heartIcon.opacity(0.24),
+                                theme.heartIcon.opacity(0.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                    )
+                    .interpolationMethod(.catmullRom)
+
                     LineMark(
                         x: .value("Day", point.date, unit: .day),
                         y: .value("RHR", point.value),
@@ -1397,6 +1517,7 @@ private struct HeartRHRCompactWaveChart: View {
                 }
             }
             .chartXScale(domain: xDomain)
+            .chartYScale(domain: yDomain)
             .chartXAxis(.hidden)
             .chartYAxis(.hidden)
         }

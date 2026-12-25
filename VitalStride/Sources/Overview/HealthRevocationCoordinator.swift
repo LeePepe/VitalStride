@@ -1,4 +1,5 @@
 import Foundation
+import HealthKit
 import HealthKitService
 import Observation
 import OSLog
@@ -29,6 +30,15 @@ final class HealthRevocationCoordinator {
         case incomparableEmpty
         case failed
         case cancelled
+    }
+
+    nonisolated static func isExplicitHealthKitAuthorizationDenial(_ error: any Error) -> Bool {
+        if case let HealthKitServiceError.queryFailed(underlying) = error {
+            return isExplicitHealthKitAuthorizationDenial(underlying)
+        }
+        let nsError = error as NSError
+        return nsError.domain == HKErrorDomain
+            && nsError.code == HKError.Code.errorAuthorizationDenied.rawValue
     }
 
     private(set) var revocationEpoch: UInt64 = 0
@@ -241,6 +251,9 @@ final class HealthRevocationCoordinator {
         } catch is CancellationError {
             return .indeterminate
         } catch {
+            if Self.isExplicitHealthKitAuthorizationDenial(error) {
+                return .revoked
+            }
             logger.error("comparable_auth_check_error reason=\(error.localizedDescription)")
             return .indeterminate
         }
@@ -346,6 +359,10 @@ final class HealthRevocationCoordinator {
         } catch is CancellationError {
             return .cancelled
         } catch {
+            if Self.isExplicitHealthKitAuthorizationDenial(error) {
+                logger.info("comparable_probe_explicit_denial type=\(sampleType.rawValue)")
+                return .comparableEmpty
+            }
             logger.error("comparable_probe_error type=\(sampleType.rawValue)")
             return .failed
         }

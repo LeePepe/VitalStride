@@ -19,6 +19,7 @@ private actor RecordingHeartDataProvider: HealthDataProviding {
 
     var pointsByType: [HealthSampleType: [HealthDataPoint]]
     var errorTypes: Set<HealthSampleType> = []
+    var customErrorsByType: [HealthSampleType: NSError] = [:]
     var failNextFetchForWindowDurationDays: Int?
     var records: [FetchRecord] = []
 
@@ -35,6 +36,17 @@ private actor RecordingHeartDataProvider: HealthDataProviding {
             errorTypes.insert(type)
         } else {
             errorTypes.remove(type)
+            customErrorsByType.removeValue(forKey: type)
+        }
+    }
+
+    func setCustomError(_ error: NSError?, for type: HealthSampleType) {
+        if let error {
+            customErrorsByType[type] = error
+            errorTypes.insert(type)
+        } else {
+            customErrorsByType.removeValue(forKey: type)
+            errorTypes.remove(type)
         }
     }
 
@@ -43,6 +55,9 @@ private actor RecordingHeartDataProvider: HealthDataProviding {
         dateRange: DateInterval?
     ) async throws -> HealthFetchResult {
         records.append(FetchRecord(sampleType: sampleType, dateRange: dateRange))
+        if let customError = customErrorsByType[sampleType] {
+            throw customError
+        }
         if errorTypes.contains(sampleType) {
             throw NSError(domain: "HeartTest", code: 42)
         }
@@ -1588,6 +1603,35 @@ struct HeartAnalyticsStateTests {
         #expect(summary.maximum == 77.0)
         #expect(summary.averageFormatted == "74 ms")
 
+        // Sparse calendar-day slice: observations only on days 10..14 ago (outside trailing 7 calendar days)
+        // must NOT leak older days into the trailing 7-day calendar summary.
+        var oldOnlyPoints: [HealthDataPoint] = []
+        for offset in 10..<15 {
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: todayStart) else { continue }
+            oldOnlyPoints.append(
+                HealthDataPoint(
+                    id: UUID(),
+                    sampleType: .heartRateVariabilitySDNN,
+                    startDate: day.addingTimeInterval(7 * 3_600),
+                    endDate: day.addingTimeInterval(7 * 3_600 + 60),
+                    value: 50.0,
+                    unit: "ms",
+                    sleepStage: nil,
+                    sourceName: "Apple Watch"
+                )
+            )
+        }
+        let oldOnlyAnalytics = calc.analyzeWindow(
+            hrvPoints: oldOnlyPoints,
+            restingHeartRatePoints: [],
+            window: .thirtyDays,
+            asOf: now,
+            calendar: calendar
+        )
+        let oldOnlySummary = HeartDetailView.macOSTrendSummary(for: oldOnlyAnalytics)
+        #expect(oldOnlySummary.points.isEmpty)
+        #expect(oldOnlySummary.averageFormatted == "--")
+
         let emptyAnalytics = calc.analyzeWindow(
             hrvPoints: [],
             restingHeartRatePoints: [],
@@ -1602,8 +1646,189 @@ struct HeartAnalyticsStateTests {
         #expect(emptySummary.maximumFormatted == "--")
     }
 
+    @Test("Async end-to-end: explicit raw HR denial triggers global HealthRevocationCoordinator purge and closes sheet before await")
+    @MainActor
+    func asyncRawHRDenialTriggersGlobalPurgeAndScrubsBeforeAwait() async {
+        let calendar = Self.makeCalendar()
+        let now = Self.makeDate(year: 2026, month: 4, day: 18, hour: 12, calendar: calendar)
+        let todayStart = calendar.startOfDay(for: now)
+        let provider = RecordingHeartDataProvider(
+            pointsByType: [
+                .heartRateVariabilitySDNN: [
+                    Self.makePoint(type: .heartRateVariabilitySDNN, date: todayStart.addingTimeInterval(7 * 3_600), value: 64, unit: "ms")
+                ],
+                .restingHeartRate: [
+                    Self.makePoint(type: .restingHeartRate, date: todayStart.addingTimeInterval(7 * 3_600), value: 53, unit: "bpm")
+                ],
+                .heartRate: [
+                    Self.makePoint(type: .heartRate, date: todayStart.addingTimeInterval(9 * 3_600), value: 72, unit: "bpm")
+                ]
+            ]
+        )
+        let persistence = FlakyHeartPersistence()
+        let cache = HealthDataCache(dataProvider: provider, persistence: persistence)
+        let coordinator = HealthRevocationCoordinator()
+        let state = HeartAnalyticsState(selectedWindow: .thirtyDays, isOverviewMode: false)
+
+        await state.load(cache: cache, coordinator: coordinator, window: .thirtyDays, asOf: now, calendar: calendar)
+        #expect(state.windowAnalytics != nil)
+        state.activeSheet = .allDayHeartRate
+
+        let denied = NSError(domain: HKErrorDomain, code: HKError.Code.errorAuthorizationDenied.rawValue)
+        await provider.setCustomError(denied, for: .heartRate)
+
+        var sawScrubbedBeforePurgeCompleted = false
+        state.onDidCompletePurgeAwaitForTesting = {
+            sawScrubbedBeforePurgeCompleted = state.windowAnalytics == nil && state.activeSheet == nil
+        }
+        let initialEpoch = coordinator.revocationEpoch
+
+        await state.loadSelectedDayHeartRate(
+            dayDate: todayStart,
+            cache: cache,
+            coordinator: coordinator,
+            asOf: now,
+            calendar: calendar
+        )
+
+        #expect(sawScrubbedBeforePurgeCompleted == true)
+        #expect(coordinator.revocationEpoch == initialEpoch &+ 1)
+        #expect(state.windowAnalytics == nil)
+        #expect(state.activeSheet == nil)
+        #expect(state.loadState == .empty)
+
+        // Direct coordinator.probeObservedDay must also classify explicit HK denial as .comparableEmpty (revoked), never .failed.
+        let probeOutcome = await coordinator.probeObservedDay(
+            for: .heartRate,
+            observedDayStart: todayStart,
+            cache: cache,
+            calendar: calendar
+        )
+        #expect(probeOutcome == .comparableEmpty)
+    }
+
+    @Test("Async end-to-end: uncoordinated revocation and failed persistence purge scrub before await and fail closed to error")
+    @MainActor
+    func asyncUncoordinatedAndFailedPurgeFailClosedToError() async {
+        let calendar = Self.makeCalendar()
+        let now = Self.makeDate(year: 2026, month: 4, day: 18, hour: 12, calendar: calendar)
+        let todayStart = calendar.startOfDay(for: now)
+        let provider = RecordingHeartDataProvider(
+            pointsByType: [
+                .heartRateVariabilitySDNN: [
+                    Self.makePoint(type: .heartRateVariabilitySDNN, date: todayStart.addingTimeInterval(7 * 3_600), value: 66, unit: "ms")
+                ],
+                .restingHeartRate: [
+                    Self.makePoint(type: .restingHeartRate, date: todayStart.addingTimeInterval(7 * 3_600), value: 52, unit: "bpm")
+                ]
+            ]
+        )
+        let persistence = FlakyHeartPersistence()
+        let cache = HealthDataCache(dataProvider: provider, persistence: persistence)
+        let state = HeartAnalyticsState(selectedWindow: .thirtyDays, isOverviewMode: false)
+
+        await state.load(cache: cache, coordinator: nil, window: .thirtyDays, asOf: now, calendar: calendar)
+        #expect(state.windowAnalytics != nil)
+        state.activeSheet = .hrvCorridor
+
+        // Explicit denial with nil coordinator must scrub before terminal cache-epoch await and fail closed to .error.
+        let denied = NSError(domain: HKErrorDomain, code: HKError.Code.errorAuthorizationDenied.rawValue)
+        await provider.setCustomError(denied, for: .heartRateVariabilitySDNN)
+
+        var scrubbedBeforeTerminalEpochAwait = false
+        state.onDidReadTerminalCacheEpochForTesting = {
+            scrubbedBeforeTerminalEpochAwait = state.windowAnalytics == nil && state.activeSheet == nil
+        }
+
+        await state.load(
+            cache: cache,
+            coordinator: nil,
+            window: .thirtyDays,
+            forceRefresh: true,
+            revalidatingAuthorization: true,
+            asOf: now,
+            calendar: calendar
+        )
+
+        #expect(scrubbedBeforeTerminalEpochAwait == true)
+        #expect(state.windowAnalytics == nil)
+        #expect(state.activeSheet == nil)
+        #expect(state.loadState == .error)
+
+        // Now test failed persistence purge WITH coordinator: must stay fail-closed .error and never lock verification ownership.
+        await provider.setCustomError(nil, for: .heartRateVariabilitySDNN)
+        let coordinator = HealthRevocationCoordinator()
+        let state2 = HeartAnalyticsState(selectedWindow: .thirtyDays, isOverviewMode: false)
+        await state2.load(cache: cache, coordinator: coordinator, window: .thirtyDays, asOf: now, calendar: calendar)
+        #expect(state2.windowAnalytics != nil)
+        state2.activeSheet = .restingHeartRate
+
+        await persistence.setShouldFailDeleteAll(true)
+        await provider.setCustomError(denied, for: .restingHeartRate)
+        await state2.load(
+            cache: cache,
+            coordinator: coordinator,
+            window: .thirtyDays,
+            forceRefresh: true,
+            revalidatingAuthorization: true,
+            asOf: now,
+            calendar: calendar
+        )
+        #expect(state2.windowAnalytics == nil)
+        #expect(state2.activeSheet == nil)
+        #expect(state2.loadState == .error)
+
+        // Subsequent retry after persistence recovers and denial clears must not be deadlocked by stale verificationGeneration.
+        await persistence.setShouldFailDeleteAll(false)
+        await provider.setCustomError(nil, for: .restingHeartRate)
+        await state2.load(
+            cache: cache,
+            coordinator: coordinator,
+            window: .thirtyDays,
+            forceRefresh: true,
+            asOf: now,
+            calendar: calendar
+        )
+        #expect(state2.windowAnalytics != nil)
+    }
+
+    @Test("All-day heart rate copy uses honest date label for non-today observations instead of Today")
+    @MainActor
+    func allDayHeartRateCopyDoesNotMislabelPriorDayAsToday() {
+        let calendar = Self.makeCalendar()
+        let today = Self.makeDate(year: 2026, month: 4, day: 18, hour: 12, calendar: calendar)
+        let yesterday = Self.makeDate(year: 2026, month: 4, day: 17, hour: 12, calendar: calendar)
+
+        let todaySummary = SelectedDayHeartRateSummary(
+            dayDate: calendar.startOfDay(for: today),
+            minHeartRate: 48,
+            avgHeartRate: 68,
+            maxHeartRate: 142
+        )
+        let yesterdaySummary = SelectedDayHeartRateSummary(
+            dayDate: calendar.startOfDay(for: yesterday),
+            minHeartRate: 50,
+            avgHeartRate: 66,
+            maxHeartRate: 130
+        )
+
+        let todaySubtitle = HeartDetailView.allDayAverageSubtitle(for: todaySummary, asOf: today, calendar: calendar)
+        let yesterdaySubtitle = HeartDetailView.allDayAverageSubtitle(for: yesterdaySummary, asOf: today, calendar: calendar)
+        #expect(todaySubtitle != yesterdaySubtitle)
+        #expect(!yesterdaySubtitle.contains("今日"))
+        #expect(!yesterdaySubtitle.localizedCaseInsensitiveContains("today"))
+
+        let todayLabels = HeartDetailView.allDayMetricLabels(for: todaySummary.dayDate, asOf: today, calendar: calendar)
+        let yesterdayLabels = HeartDetailView.allDayMetricLabels(for: yesterdaySummary.dayDate, asOf: today, calendar: calendar)
+        #expect(todayLabels.avg != yesterdayLabels.avg)
+        #expect(!yesterdayLabels.min.contains("今日"))
+        #expect(!yesterdayLabels.avg.contains("今日"))
+        #expect(!yesterdayLabels.max.contains("今日"))
+        #expect(!yesterdayLabels.avg.localizedCaseInsensitiveContains("today"))
+    }
+
     #if os(iOS)
-    @Test("HeartDetailView bottom period switcher meets 44x44pt minimum touch hit target")
+    @Test("HeartDetailView bottom period switcher and error Retry button meet 44x44pt hit targets")
     @MainActor
     func heartDetailPeriodSwitcherHitTargetMeets44pt() {
         let view = HeartDetailView(state: .previewPopulated(window: .thirtyDays, isOverviewMode: false))
@@ -1618,6 +1843,21 @@ struct HeartAnalyticsStateTests {
         #expect(HeartDetailView.periodSwitcherMinTapSize >= 44.0)
         let probePoint = CGPoint(x: 195, y: 790)
         #expect(window.hitTest(probePoint, with: nil) != nil)
+
+        // Error state Retry button must render with >= 44x44pt hit target in a real UIWindow.
+        let errorState = HeartAnalyticsState(selectedWindow: .thirtyDays, isOverviewMode: false)
+        errorState.markError()
+        let errorView = NavigationStack {
+            HeartDetailView(state: errorState, autoLoadOnAppear: false)
+        }
+        .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
+        let errorHost = UIHostingController(rootView: errorView)
+        let errorWindow = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        errorWindow.rootViewController = errorHost
+        errorWindow.makeKeyAndVisible()
+        errorHost.view.setNeedsLayout()
+        errorHost.view.layoutIfNeeded()
+        #expect(errorWindow.hitTest(CGPoint(x: 80, y: 260), with: nil) != nil)
     }
 
     @Test("Export Layer 3 production visual verification PNGs when HEART_LAYER3_VERIFY_DIR is set")

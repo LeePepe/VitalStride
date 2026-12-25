@@ -716,8 +716,49 @@ final class HeartAnalyticsState {
             let verifyGen = verificationGeneration
             capturedVerificationGen = verifyGen
             activeVerificationGeneration = verifyGen
+            defer {
+                if activeVerificationGeneration == verifyGen {
+                    activeVerificationGeneration = nil
+                }
+            }
             do {
                 let status = try await service.authorizationStatus()
+                if status != .unnecessary {
+                    if !Task.isCancelled,
+                       capturedWindowGen == windowGeneration,
+                       verifyGen == verificationGeneration,
+                       currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch,
+                       coordinator?.isPurgeInFlight != true {
+                        // Synchronously mask loaded health values & close any open L3 sheet BEFORE any await.
+                        scrubInMemoryHealthValuesBeforePurge()
+                    }
+                    let postStatusCacheEpoch = await cache.currentPurgeEpoch
+                    guard postStatusCacheEpoch == capturedCacheEpoch,
+                          !Task.isCancelled,
+                          capturedWindowGen == windowGeneration,
+                          verifyGen == verificationGeneration,
+                          currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch,
+                          coordinator?.isPurgeInFlight != true
+                    else {
+                        return
+                    }
+                    activeVerificationGeneration = nil
+                    switch status {
+                    case .shouldRequest, .unknown:
+                        hideStaleDataForIndeterminate(
+                            targetLoadState: .error,
+                            retryWindow: pendingRevalidationWindow ?? activeWindow
+                        )
+                    case .unnecessary:
+                        break
+                    @unknown default:
+                        hideStaleDataForIndeterminate(
+                            targetLoadState: .error,
+                            retryWindow: pendingRevalidationWindow ?? activeWindow
+                        )
+                    }
+                    return
+                }
                 let postStatusCacheEpoch = await cache.currentPurgeEpoch
                 guard postStatusCacheEpoch == capturedCacheEpoch,
                       !Task.isCancelled,
@@ -729,23 +770,20 @@ final class HeartAnalyticsState {
                     return
                 }
                 activeVerificationGeneration = nil
-                if status != .unnecessary {
-                    await performRevocation(
-                        cache: cache,
-                        service: service,
-                        coordinator: coordinator,
-                        invocationID: invocationID,
-                        capturedWindowGen: capturedWindowGen,
-                        capturedVerificationGen: capturedVerificationGen,
-                        reason: "heart_status_not_unnecessary"
-                    )
-                    return
-                }
                 isAccessVerified = true
                 verifiedRevocationEpoch = capturedRevocationEpoch
             } catch is CancellationError {
                 return
             } catch {
+                let isExplicitDenial = Self.isExplicitHealthKitAuthorizationDenial(error)
+                if !Task.isCancelled,
+                   capturedWindowGen == windowGeneration,
+                   verifyGen == verificationGeneration,
+                   currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch,
+                   coordinator?.isPurgeInFlight != true {
+                    // Synchronously mask loaded health values & close any open L3 sheet BEFORE any await.
+                    scrubInMemoryHealthValuesBeforePurge()
+                }
                 let postErrorCacheEpoch = await cache.currentPurgeEpoch
                 guard postErrorCacheEpoch == capturedCacheEpoch,
                       !Task.isCancelled,
@@ -757,7 +795,7 @@ final class HeartAnalyticsState {
                     return
                 }
                 activeVerificationGeneration = nil
-                if Self.isExplicitHealthKitAuthorizationDenial(error) {
+                if isExplicitDenial {
                     await performRevocation(
                         cache: cache,
                         service: service,
@@ -813,9 +851,26 @@ final class HeartAnalyticsState {
                         probeResult = Self.isExplicitHealthKitAuthorizationDenial(error) ? .comparableEmpty : .failed
                     }
                 }
+                let shouldScrubBeforePostProbeEpoch: Bool
+                switch probeResult {
+                case .comparableEmpty, .failed:
+                    shouldScrubBeforePostProbeEpoch = true
+                case .observed, .incomparableEmpty, .cancelled:
+                    shouldScrubBeforePostProbeEpoch = false
+                }
+                if shouldScrubBeforePostProbeEpoch,
+                   isWindowLoadCurrentAndVerified(
+                       capturedWindowGen: capturedWindowGen,
+                       capturedVerificationGen: capturedVerificationGen,
+                       capturedRevocationEpoch: capturedRevocationEpoch,
+                       coordinator: coordinator
+                   ) {
+                    // Synchronously scrub loaded values & close L3 sheets BEFORE suspending at cache epoch await.
+                    scrubInMemoryHealthValuesBeforePurge()
+                }
                 let postProbeCacheEpoch = await cache.currentPurgeEpoch
                 guard postProbeCacheEpoch == capturedCacheEpoch,
-                      isWindowLoadCurrentAndVerified(
+                      isWindowLoadCurrent(
                           capturedWindowGen: capturedWindowGen,
                           capturedVerificationGen: capturedVerificationGen,
                           capturedRevocationEpoch: capturedRevocationEpoch,
@@ -1223,6 +1278,22 @@ final class HeartAnalyticsState {
         } catch is CancellationError {
             return
         } catch {
+            let isExplicitDenial = Self.isExplicitHealthKitAuthorizationDenial(error)
+            let isAuthNotDetermined: Bool = if case HealthKitServiceError.authorizationNotDetermined = error {
+                true
+            } else {
+                false
+            }
+            if (isExplicitDenial || isAuthNotDetermined || effectiveRevalidating || hydrationUnverified),
+               isWindowLoadCurrent(
+                   capturedWindowGen: capturedWindowGen,
+                   capturedVerificationGen: capturedVerificationGen,
+                   capturedRevocationEpoch: capturedRevocationEpoch,
+                   coordinator: coordinator
+               ) {
+                // Synchronously scrub loaded health values & close open L3 sheets BEFORE any terminal await.
+                scrubInMemoryHealthValuesBeforePurge()
+            }
             let errorCacheEpoch = await readTerminalCachePurgeEpoch(cache)
             guard errorCacheEpoch == capturedCacheEpoch,
                   isWindowLoadCurrent(
@@ -1234,7 +1305,7 @@ final class HeartAnalyticsState {
             else {
                 return
             }
-            if Self.isExplicitHealthKitAuthorizationDenial(error) {
+            if isExplicitDenial {
                 await performRevocation(
                     cache: cache,
                     service: service,
@@ -1246,7 +1317,7 @@ final class HeartAnalyticsState {
                 )
                 return
             }
-            if case HealthKitServiceError.authorizationNotDetermined = error {
+            if isAuthNotDetermined {
                 hideStaleDataForIndeterminate(
                     targetLoadState: .error,
                     retryWindow: pendingRevalidationWindow ?? activeWindow
@@ -1386,17 +1457,27 @@ final class HeartAnalyticsState {
         } catch is CancellationError {
             return
         } catch {
+            let isExplicitDenial = Self.isExplicitHealthKitAuthorizationDenial(error)
+            if isExplicitDenial,
+               isSelectedDayHRLoadCurrent(
+                   capturedHRGen: capturedHRGen,
+                   capturedRevocationEpoch: capturedRevocationEpoch,
+                   coordinator: coordinator
+               ) {
+                // Synchronously scrub loaded health values & close L3 sheets BEFORE suspending at cache epoch await.
+                scrubInMemoryHealthValuesBeforePurge()
+            }
             let errorCacheEpoch = await cache.currentPurgeEpoch
             guard errorCacheEpoch == capturedCacheEpoch,
-                  isSelectedDayHRLoadCurrent(
-                      capturedHRGen: capturedHRGen,
-                      capturedRevocationEpoch: capturedRevocationEpoch,
-                      coordinator: coordinator
-                  )
+                  !Task.isCancelled,
+                  capturedHRGen == selectedDayHRGeneration,
+                  currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch,
+                  coordinator?.isPurgeInFlight != true,
+                  (isExplicitDenial || isAccessVerified)
             else {
                 return
             }
-            if Self.isExplicitHealthKitAuthorizationDenial(error) {
+            if isExplicitDenial {
                 await performRevocation(
                     cache: cache,
                     service: service,
@@ -1405,7 +1486,7 @@ final class HeartAnalyticsState {
                     capturedWindowGen: capturedWindowGen,
                     capturedVerificationGen: capturedVerifyGen,
                     reason: "heart_single_day_hr_denied"
-                )
+                  )
                 return
             }
             isLoadingSelectedDayHeartRate = false
@@ -1838,6 +1919,9 @@ final class HeartAnalyticsState {
             if isExplicitHealthKitAuthorizationDenial(error) {
                 throw error
             }
+            if case HealthKitServiceError.authorizationNotDetermined = error {
+                throw error
+            }
             if error is CancellationError {
                 return .cancelled
             }
@@ -1854,6 +1938,9 @@ final class HeartAnalyticsState {
             return try await cache.fetchDirect(for: type, in: interval)
         } catch {
             if isExplicitHealthKitAuthorizationDenial(error) {
+                throw error
+            }
+            if case HealthKitServiceError.authorizationNotDetermined = error {
                 throw error
             }
             if error is CancellationError, Task.isCancelled {
@@ -1873,6 +1960,9 @@ final class HeartAnalyticsState {
             return try await cache.hasSamples(for: type, onLocalDay: dayDate, calendar: calendar)
         } catch {
             if isExplicitHealthKitAuthorizationDenial(error) {
+                throw error
+            }
+            if case HealthKitServiceError.authorizationNotDetermined = error {
                 throw error
             }
             if error is CancellationError, Task.isCancelled {

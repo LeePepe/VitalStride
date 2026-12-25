@@ -75,9 +75,13 @@ struct OverviewView: View {
                     } else if !snapshotState.isAuthorized, !hasWorkoutData {
                         OverviewEmptyState()
                     } else {
-                        if snapshotState.isAuthorized {
+                        if snapshotState.isAuthorized || sleepOverviewState.loadState == .error {
                             SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepOverview)
+                        }
+                        if snapshotState.isAuthorized || heartOverviewState.loadState == .error {
                             HeartOverviewCard(state: heartOverviewState, onRetry: retryHeartOverview)
+                        }
+                        if snapshotState.isAuthorized {
                             BodyCompositionOverviewCard(
                                 state: bodyCompositionOverviewState,
                                 onRetry: retryBodyCompositionOverview
@@ -741,13 +745,21 @@ struct OverviewView: View {
     private func retryHeartOverview() {
         guard !heartOverviewState.isRefreshing else { return }
         Task {
-            await heartOverviewState.load(
-                cache: healthDataCache,
-                service: healthKitService,
+            let ownership = heartOverviewState.captureRefreshOwnership(coordinator: revocationCoordinator)
+            await Self.runAuthorizedHeartOverviewSubLoad(
+                heartState: heartOverviewState,
                 coordinator: revocationCoordinator,
-                window: .sevenDays,
-                forceRefresh: true
-            )
+                ownership: ownership
+            ) {
+                await heartOverviewState.load(
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator,
+                    window: .sevenDays,
+                    forceRefresh: true,
+                    revalidatingAuthorization: !snapshotState.isAuthorized
+                )
+            }
         }
     }
 
