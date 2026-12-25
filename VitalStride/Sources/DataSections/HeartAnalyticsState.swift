@@ -1,4 +1,5 @@
 import Foundation
+import HealthKit
 import HealthKitService
 import Observation
 import OSLog
@@ -15,6 +16,69 @@ extension HeartAnalyticsWindow {
         case .oneYear:
             String(localized: "heart_window_1y", defaultValue: "1Y", comment: "1-year heart analytics window")
         }
+    }
+
+    var rhrCardTitle: String {
+        let label = localizedShortLabel
+        return String(
+            localized: "heart_rhr_card_title_window",
+            defaultValue: "Resting Heart Rate (\(label))",
+            comment: "Resting heart rate card title including active window"
+        )
+    }
+
+    /// Suppresses per-day point markers on dense 90D / 1Y timelines to avoid visual dot noise.
+    var showsPerDayPointMarkers: Bool {
+        switch self {
+        case .sevenDays, .thirtyDays:
+            true
+        case .ninetyDays, .oneYear:
+            false
+        }
+    }
+}
+
+enum HeartDetailSheet: String, CaseIterable, Identifiable, Equatable, Sendable {
+    case hrvCorridor
+    case restingHeartRate
+    case allDayHeartRate
+    case vo2Max
+
+    var id: String { rawValue }
+}
+
+enum HeartVO2MaxGrade: Int, CaseIterable, Equatable, Sendable {
+    case low = 0
+    case good = 1
+    case excellent = 2
+    case superior = 3
+
+    var localizedLabel: String {
+        switch self {
+        case .low:
+            String(localized: "heart_vo2_grade_low", defaultValue: "Low", comment: "VO2Max qualitative grade: low")
+        case .good:
+            String(localized: "heart_vo2_grade_good", defaultValue: "Good", comment: "VO2Max qualitative grade: good")
+        case .excellent:
+            String(localized: "heart_vo2_grade_excellent", defaultValue: "Excellent", comment: "VO2Max qualitative grade: excellent")
+        case .superior:
+            String(localized: "heart_vo2_grade_superior", defaultValue: "Superior", comment: "VO2Max qualitative grade: superior")
+        }
+    }
+
+    static func classify(_ value: Double) -> HeartVO2MaxGrade {
+        switch value {
+        case ..<35.0: .low
+        case 35.0..<44.0: .good
+        case 44.0..<52.0: .excellent
+        default: .superior
+        }
+    }
+
+    /// Maps VO2Max (25...60 mL/kg·min) onto a 0...1 normalized bullet bar position.
+    static func normalizedPosition(for value: Double) -> Double {
+        let clamped = min(60.0, max(25.0, value))
+        return (clamped - 25.0) / 35.0
     }
 }
 
@@ -51,18 +115,27 @@ final class HeartAnalyticsState {
     private(set) var loadState: HeartAnalyticsLoadState = .loading
     private(set) var isRefreshing = false
     private(set) var windowGeneration: UInt64 = 0
+    var readGeneration: UInt64 { windowGeneration }
+    private(set) var verificationGeneration: UInt64 = 0
     private(set) var selectedDayHRGeneration: UInt64 = 0
     private(set) var revocationEpoch: UInt64 = 0
+    private(set) var isAccessVerified = false
     private(set) var loadedWindow: HeartAnalyticsWindow?
     private(set) var failedWindow: HeartAnalyticsWindow?
     var selectedWindow: HeartAnalyticsWindow
     var selectedDayDate: Date?
+    var activeSheet: HeartDetailSheet?
 
     private(set) var selectedDayHeartRate: SelectedDayHeartRateSummary?
+    private(set) var observedDayHeartRatesByDate: [Date: SelectedDayHeartRateSummary] = [:]
     private(set) var isLoadingSelectedDayHeartRate = false
     private(set) var isForegroundRevalidationPending = false
+    private(set) var hasUnpurgedHeartData = false
 
     var onSilentRevocationPurged: (@MainActor () async -> Void)?
+    var onDidCheckPendingPurgeForTesting: (@MainActor () async -> Void)?
+    var onDidReadTerminalCacheEpochForTesting: (@MainActor () async -> Void)?
+    var onDidCompletePurgeAwaitForTesting: (@MainActor () async -> Void)?
 
     private let calculator = HeartRecoveryAnalyticsCalculator()
     private let logger = Logger(subsystem: "com.vitalstride", category: "HeartAnalytics")
@@ -72,6 +145,21 @@ final class HeartAnalyticsState {
     private var lastObservedRHRDayInSession: Date?
     private var lastObservedVO2DayInSession: Date?
     private var lastObservedHRDayInSession: Date?
+    private var activeVerificationGeneration: UInt64?
+    private var verifiedRevocationEpoch: UInt64?
+    private(set) var loadInvocationID: UInt64 = 0
+    private(set) var commitGeneration: UInt64 = 0
+    private var lastRevocationMutationReadGen: UInt64?
+    private var lastRevocationMutationVerifyGen: UInt64?
+
+    struct RefreshOwnership: Equatable, Sendable {
+        let invocationID: UInt64
+        let readGeneration: UInt64
+        let verificationGeneration: UInt64
+        let commitGeneration: UInt64
+        let revocationEpoch: UInt64
+        let coordinatorEpoch: UInt64?
+    }
 
     init(
         selectedWindow: HeartAnalyticsWindow = .thirtyDays,
@@ -131,6 +219,39 @@ final class HeartAnalyticsState {
             )
     }
 
+    /// Returns 7 recent local day slots enriched with any observed single-day heart rate summary
+    /// (honestly leaving unobserved days nil without fabricating data or widening raw HR fetches).
+    func recentSevenDayHeartRateSlots(
+        analytics: HeartWindowAnalytics,
+        calendar: Calendar = .current
+    ) -> [(dayDate: Date, summary: SelectedDayHeartRateSummary?)] {
+        let slots = Array(analytics.calendarDays.suffix(7))
+        return slots.map { slot in
+            let normalized = calendar.startOfDay(for: slot.dayDate)
+            if let summary = observedDayHeartRatesByDate[normalized], summary.hasData {
+                return (dayDate: slot.dayDate, summary: summary)
+            }
+            if let selected = selectedDayHeartRate,
+               selected.hasData,
+               calendar.isDate(selected.dayDate, inSameDayAs: normalized) {
+                return (dayDate: slot.dayDate, summary: selected)
+            }
+            if let day = slot.day,
+               day.minHeartRate != nil || day.avgHeartRate != nil || day.maxHeartRate != nil {
+                return (
+                    dayDate: slot.dayDate,
+                    summary: SelectedDayHeartRateSummary(
+                        dayDate: normalized,
+                        minHeartRate: day.minHeartRate,
+                        avgHeartRate: day.avgHeartRate,
+                        maxHeartRate: day.maxHeartRate
+                    )
+                )
+            }
+            return (dayDate: slot.dayDate, summary: nil)
+        }
+    }
+
     var canStepToPreviousDay: Bool {
         guard let index = selectedDayIndex else { return false }
         return index > 0
@@ -177,6 +298,8 @@ final class HeartAnalyticsState {
         return nil
     }
 
+    // MARK: - Privacy / Revocation / Fail-Closed State Machine
+
     func resetForAuthorizationRevoked(
         newEpoch: UInt64? = nil,
         persistencePurgeSucceeded: Bool = false
@@ -187,17 +310,26 @@ final class HeartAnalyticsState {
             revocationEpoch &+= 1
         }
         windowGeneration &+= 1
+        verificationGeneration &+= 1
         selectedDayHRGeneration &+= 1
+        lastRevocationMutationReadGen = windowGeneration
+        lastRevocationMutationVerifyGen = verificationGeneration
+        activeVerificationGeneration = nil
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
         isRefreshing = false
         isLoadingSelectedDayHeartRate = false
         loadedWindow = nil
         failedWindow = nil
         selectedDayDate = nil
         selectedDayHeartRate = nil
+        observedDayHeartRatesByDate = [:]
+        activeSheet = nil
         isForegroundRevalidationPending = false
         isRevalidatingInFlight = false
         pendingRevalidationWindow = nil
         if persistencePurgeSucceeded {
+            hasUnpurgedHeartData = false
             lastObservedHRVDayInSession = nil
             lastObservedRHRDayInSession = nil
             lastObservedVO2DayInSession = nil
@@ -206,7 +338,156 @@ final class HeartAnalyticsState {
         loadState = .empty
     }
 
+    /// Transitions to `.empty` ONLY when persistence purge is confirmed complete;
+    /// otherwise fails closed to retryable `.error`.
+    func applyCompletedPurgeOutcome(
+        newEpoch: UInt64? = nil,
+        persistencePurgeSucceeded: Bool,
+        retryWindow: HeartAnalyticsWindow? = nil
+    ) {
+        if persistencePurgeSucceeded {
+            resetForAuthorizationRevoked(
+                newEpoch: newEpoch,
+                persistencePurgeSucceeded: true
+            )
+        } else {
+            failClosedForIncompletePurge(
+                newEpoch: newEpoch ?? (revocationEpoch &+ 1),
+                retryWindow: retryWindow
+            )
+        }
+    }
+
+    /// Fail-closed state when persistence purge fails or coordinator is nil:
+    /// scrubs all health values, closes sheets, retains `hasUnpurgedHeartData` for retry,
+    /// and transitions to retryable `.error`.
+    func failClosedForIncompletePurge(
+        newEpoch: UInt64? = nil,
+        retryWindow: HeartAnalyticsWindow? = nil
+    ) {
+        if let newEpoch {
+            revocationEpoch = max(revocationEpoch, newEpoch)
+        }
+        windowGeneration &+= 1
+        verificationGeneration &+= 1
+        selectedDayHRGeneration &+= 1
+        lastRevocationMutationReadGen = windowGeneration
+        lastRevocationMutationVerifyGen = verificationGeneration
+        activeVerificationGeneration = nil
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
+        hasUnpurgedHeartData = true
+        isRefreshing = false
+        isLoadingSelectedDayHeartRate = false
+        isForegroundRevalidationPending = false
+        isRevalidatingInFlight = false
+        let resolvedRetry = retryWindow ?? pendingRevalidationWindow ?? selectedWindow
+        pendingRevalidationWindow = nil
+        selectedWindow = resolvedRetry
+        loadedWindow = nil
+        selectedDayDate = nil
+        selectedDayHeartRate = nil
+        observedDayHeartRatesByDate = [:]
+        activeSheet = nil
+        failedWindow = resolvedRetry
+        loadState = .error
+    }
+
+    /// Hides stale in-memory heart state on `.indeterminate` verification or while a global
+    /// purge is in flight without falsely marking data `.empty` or triggering an unverified disk purge.
+    func hideStaleDataForIndeterminate(
+        targetLoadState: HeartAnalyticsLoadState = .error,
+        retryWindow: HeartAnalyticsWindow? = nil
+    ) {
+        loadInvocationID &+= 1
+        windowGeneration &+= 1
+        verificationGeneration &+= 1
+        selectedDayHRGeneration &+= 1
+        activeVerificationGeneration = nil
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
+        isRefreshing = false
+        isLoadingSelectedDayHeartRate = false
+        isForegroundRevalidationPending = false
+        isRevalidatingInFlight = false
+        let resolvedRetry = retryWindow ?? pendingRevalidationWindow ?? selectedWindow
+        pendingRevalidationWindow = nil
+        selectedWindow = resolvedRetry
+        loadedWindow = nil
+        selectedDayDate = nil
+        selectedDayHeartRate = nil
+        observedDayHeartRatesByDate = [:]
+        activeSheet = nil
+        failedWindow = targetLoadState == .error ? resolvedRetry : nil
+        loadState = targetLoadState
+    }
+
+    /// Immediately scrubs populated in-memory heart health values and closes any open L3 sheet
+    /// synchronously on `@MainActor` before suspending at a purge or persistence check `await`.
+    func scrubInMemoryHealthValuesBeforePurge() {
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
+        activeVerificationGeneration = nil
+        isRefreshing = false
+        isLoadingSelectedDayHeartRate = false
+        loadedWindow = nil
+        failedWindow = nil
+        selectedDayDate = nil
+        selectedDayHeartRate = nil
+        observedDayHeartRatesByDate = [:]
+        activeSheet = nil
+        if case .populated = loadState {
+            loadState = .loading
+        }
+    }
+
+    func captureRefreshOwnership(coordinator: HealthRevocationCoordinator?) -> RefreshOwnership {
+        RefreshOwnership(
+            invocationID: loadInvocationID,
+            readGeneration: windowGeneration,
+            verificationGeneration: verificationGeneration,
+            commitGeneration: commitGeneration,
+            revocationEpoch: revocationEpoch,
+            coordinatorEpoch: coordinator?.revocationEpoch
+        )
+    }
+
+    func isStillOwnedByOuterRefresh(
+        _ ownership: RefreshOwnership,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        guard loadInvocationID == ownership.invocationID,
+              commitGeneration == ownership.commitGeneration,
+              activeVerificationGeneration == nil,
+              coordinator?.isPurgeInFlight != true
+        else {
+            return false
+        }
+        let unchangedSinceCapture = windowGeneration == ownership.readGeneration
+            && verificationGeneration == ownership.verificationGeneration
+            && revocationEpoch == ownership.revocationEpoch
+        if unchangedSinceCapture {
+            if let coordinator, let startCoordEpoch = ownership.coordinatorEpoch {
+                return coordinator.revocationEpoch == startCoordEpoch
+                    || coordinator.revocationEpoch == startCoordEpoch &+ 1
+            }
+            return true
+        }
+        guard let coordinator,
+              let startCoordEpoch = ownership.coordinatorEpoch,
+              !isAccessVerified,
+              coordinator.revocationEpoch == startCoordEpoch &+ 1,
+              revocationEpoch == coordinator.revocationEpoch,
+              windowGeneration == lastRevocationMutationReadGen,
+              verificationGeneration == lastRevocationMutationVerifyGen
+        else {
+            return false
+        }
+        return true
+    }
+
     func markLoading() {
+        loadInvocationID &+= 1
         windowGeneration &+= 1
         isRefreshing = false
         failedWindow = nil
@@ -214,23 +495,36 @@ final class HeartAnalyticsState {
     }
 
     func markEmpty() {
+        loadInvocationID &+= 1
         windowGeneration &+= 1
         selectedDayHRGeneration &+= 1
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
         isRefreshing = false
         isLoadingSelectedDayHeartRate = false
         loadedWindow = nil
         failedWindow = nil
         selectedDayDate = nil
         selectedDayHeartRate = nil
+        observedDayHeartRatesByDate = [:]
+        activeSheet = nil
         loadState = .empty
     }
 
     func markError() {
+        loadInvocationID &+= 1
         windowGeneration &+= 1
+        isAccessVerified = false
+        verifiedRevocationEpoch = nil
+        activeVerificationGeneration = nil
         isRefreshing = false
+        isForegroundRevalidationPending = false
+        isRevalidatingInFlight = false
         failedWindow = selectedWindow
         loadState = .error
     }
+
+    // MARK: - Loading & True SWR Revalidation
 
     /// Loads heart and recovery analytics for the active window.
     ///
@@ -262,60 +556,117 @@ final class HeartAnalyticsState {
         if let coordinator {
             revocationEpoch = max(revocationEpoch, coordinator.revocationEpoch)
         }
+        if coordinator?.isPurgeInFlight == true {
+            hideStaleDataForIndeterminate(
+                targetLoadState: .loading,
+                retryWindow: activeWindow
+            )
+            return
+        }
 
         selectedWindow = activeWindow
+        loadInvocationID &+= 1
+        let invocationID = loadInvocationID
         windowGeneration &+= 1
-        let capturedWindowGen = windowGeneration
-        let capturedRevocationEpoch = currentEffectiveRevocationEpoch(coordinator: coordinator)
+        var capturedWindowGen = windowGeneration
+        var capturedRevocationEpoch = currentEffectiveRevocationEpoch(coordinator: coordinator)
         failedWindow = nil
 
         let hasPopulatedData = loadState.windowAnalytics != nil
+        if hasPopulatedData {
+            hasUnpurgedHeartData = true
+        }
         if revalidatingAuthorization {
             isForegroundRevalidationPending = true
         }
         let effectiveRevalidating = revalidatingAuthorization || isForegroundRevalidationPending
+        let prePendingCheckVerifyGen = verificationGeneration
         let hydrationUnverified = !(await cache.isHydrationVerified)
         let purgePending = await cache.isPersistencePurgePending
+        if let hook = onDidCheckPendingPurgeForTesting {
+            await hook()
+        }
 
-        guard isWindowLoadCurrent(
-            capturedWindowGen: capturedWindowGen,
-            capturedRevocationEpoch: capturedRevocationEpoch,
-            coordinator: coordinator
-        ) else {
+        guard !Task.isCancelled,
+              invocationID == loadInvocationID,
+              capturedWindowGen == windowGeneration,
+              prePendingCheckVerifyGen == verificationGeneration,
+              currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch
+        else {
+            return
+        }
+        if coordinator?.isPurgeInFlight == true {
+            hideStaleDataForIndeterminate(
+                targetLoadState: .loading,
+                retryWindow: activeWindow
+            )
             return
         }
 
         if purgePending {
+            scrubInMemoryHealthValuesBeforePurge()
+            let preRetryReadGen = windowGeneration
+            let preRetryVerifyGen = verificationGeneration
+            let preRetryStateEpoch = revocationEpoch
+            let expectedRetryCoordinatorEpoch = coordinator.map {
+                $0.isPurgeInFlight ? $0.revocationEpoch : ($0.revocationEpoch &+ 1)
+            }
+            let purged: Bool
             if let coordinator {
-                let purged = await coordinator.triggerRevocation(
+                purged = await coordinator.triggerRevocation(
                     cache: cache,
                     service: service,
                     reason: "heart_pending_purge_retry"
                 )
-                if !purged {
-                    guard !Task.isCancelled,
-                          capturedWindowGen == windowGeneration,
-                          coordinator.revocationEpoch == revocationEpoch
-                    else {
-                        return
-                    }
-                    loadState = .empty
-                    isRefreshing = false
-                    return
-                }
             } else {
-                let purged = await cache.purgeAllReturningSuccess()
+                _ = await cache.purgeAllReturningSuccess()
                 service?.clearAllAnchors()
-                guard !Task.isCancelled, capturedWindowGen == windowGeneration else {
-                    return
-                }
-                resetForAuthorizationRevoked(persistencePurgeSucceeded: purged)
-                if !purged {
-                    return
-                }
+                purged = false
+            }
+            if let hook = onDidCompletePurgeAwaitForTesting {
+                await hook()
+            }
+            guard isPostPurgeContextStillCurrent(
+                invocationID: invocationID,
+                prePurgeReadGen: preRetryReadGen,
+                prePurgeVerifyGen: preRetryVerifyGen,
+                prePurgeStateEpoch: preRetryStateEpoch,
+                expectedCoordinatorEpoch: expectedRetryCoordinatorEpoch,
+                coordinator: coordinator
+            ) else {
+                return
+            }
+            if let coordinator {
+                revocationEpoch = max(revocationEpoch, coordinator.revocationEpoch)
+            }
+            if !purged {
+                failClosedForIncompletePurge(
+                    newEpoch: coordinator?.revocationEpoch ?? (revocationEpoch &+ 1),
+                    retryWindow: pendingRevalidationWindow ?? activeWindow
+                )
+                return
+            }
+            guard coordinator?.isPurgeInFlight != true else {
+                hideStaleDataForIndeterminate(
+                    targetLoadState: .loading,
+                    retryWindow: activeWindow
+                )
+                return
+            }
+            hasUnpurgedHeartData = false
+            lastObservedHRVDayInSession = nil
+            lastObservedRHRDayInSession = nil
+            lastObservedVO2DayInSession = nil
+            lastObservedHRDayInSession = nil
+            windowGeneration &+= 1
+            capturedWindowGen = windowGeneration
+            capturedRevocationEpoch = currentEffectiveRevocationEpoch(coordinator: coordinator)
+            if loadState.windowAnalytics == nil {
+                loadState = .loading
             }
             guard isWindowLoadCurrent(
                 capturedWindowGen: capturedWindowGen,
+                capturedVerificationGen: nil,
                 capturedRevocationEpoch: capturedRevocationEpoch,
                 coordinator: coordinator
             ) else {
@@ -323,10 +674,17 @@ final class HeartAnalyticsState {
             }
         }
 
+        // True Stale-While-Revalidate (SWR):
+        // Keep populated analytics visible during foreground revalidation (never flash `.loading`)
+        // when hydration is already verified; any revocation / indeterminate / error immediately scrubs.
         if effectiveRevalidating || hydrationUnverified {
-            loadState = .loading
-            isRefreshing = false
             isRevalidatingInFlight = true
+            if hasPopulatedData && !hydrationUnverified {
+                isRefreshing = true
+            } else {
+                loadState = .loading
+                isRefreshing = false
+            }
         } else if hasPopulatedData {
             isRefreshing = true
         } else {
@@ -334,7 +692,7 @@ final class HeartAnalyticsState {
         }
 
         defer {
-            if (effectiveRevalidating || hydrationUnverified) && capturedWindowGen == windowGeneration {
+            if (effectiveRevalidating || hydrationUnverified) && invocationID == loadInvocationID {
                 isRevalidatingInFlight = false
                 if pendingRevalidationWindow == activeWindow {
                     pendingRevalidationWindow = nil
@@ -342,54 +700,95 @@ final class HeartAnalyticsState {
             }
         }
 
+        let capturedCacheEpoch = await cache.currentPurgeEpoch
+        guard isWindowLoadCurrent(
+            capturedWindowGen: capturedWindowGen,
+            capturedVerificationGen: nil,
+            capturedRevocationEpoch: capturedRevocationEpoch,
+            coordinator: coordinator
+        ) else {
+            return
+        }
+
+        let capturedVerificationGen: UInt64
         if let service {
+            verificationGeneration &+= 1
+            let verifyGen = verificationGeneration
+            capturedVerificationGen = verifyGen
+            activeVerificationGeneration = verifyGen
             do {
                 let status = try await service.authorizationStatus()
-                guard isWindowLoadCurrent(
-                    capturedWindowGen: capturedWindowGen,
-                    capturedRevocationEpoch: capturedRevocationEpoch,
-                    coordinator: coordinator
-                ) else {
+                let postStatusCacheEpoch = await cache.currentPurgeEpoch
+                guard postStatusCacheEpoch == capturedCacheEpoch,
+                      !Task.isCancelled,
+                      capturedWindowGen == windowGeneration,
+                      verifyGen == verificationGeneration,
+                      currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch,
+                      coordinator?.isPurgeInFlight != true
+                else {
                     return
                 }
+                activeVerificationGeneration = nil
                 if status != .unnecessary {
                     await performRevocation(
                         cache: cache,
                         service: service,
                         coordinator: coordinator,
+                        invocationID: invocationID,
+                        capturedWindowGen: capturedWindowGen,
+                        capturedVerificationGen: capturedVerificationGen,
                         reason: "heart_status_not_unnecessary"
                     )
                     return
                 }
+                isAccessVerified = true
+                verifiedRevocationEpoch = capturedRevocationEpoch
             } catch is CancellationError {
                 return
             } catch {
-                // Transient authorization status error must never trigger a false revocation purge.
-                guard isWindowLoadCurrent(
-                    capturedWindowGen: capturedWindowGen,
-                    capturedRevocationEpoch: capturedRevocationEpoch,
-                    coordinator: coordinator
-                ) else {
+                let postErrorCacheEpoch = await cache.currentPurgeEpoch
+                guard postErrorCacheEpoch == capturedCacheEpoch,
+                      !Task.isCancelled,
+                      capturedWindowGen == windowGeneration,
+                      verifyGen == verificationGeneration,
+                      currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch,
+                      coordinator?.isPurgeInFlight != true
+                else {
                     return
                 }
-                handleLoadError(
-                    activeWindow: activeWindow,
-                    hasPopulatedData: hasPopulatedData,
-                    effectiveRevalidating: effectiveRevalidating || hydrationUnverified,
-                    error: error
+                activeVerificationGeneration = nil
+                if Self.isExplicitHealthKitAuthorizationDenial(error) {
+                    await performRevocation(
+                        cache: cache,
+                        service: service,
+                        coordinator: coordinator,
+                        invocationID: invocationID,
+                        capturedWindowGen: capturedWindowGen,
+                        capturedVerificationGen: capturedVerificationGen,
+                        reason: "heart_status_explicit_denial"
+                    )
+                    return
+                }
+                hideStaleDataForIndeterminate(
+                    targetLoadState: .error,
+                    retryWindow: pendingRevalidationWindow ?? activeWindow
                 )
                 return
             }
 
             // Foreground / unverified revalidation must also probe any previously recorded
-            // raw `.heartRate` local day using Slice 1's DST-safe `limit = 1` existence probe.
+            // raw `.heartRate` local day using DST-safe `limit = 1` existence probe.
             if (effectiveRevalidating || hydrationUnverified),
                let priorHRDay = await cache.lastObservedDay(for: .heartRate) ?? lastObservedHRDayInSession {
-                guard isWindowLoadCurrent(
-                    capturedWindowGen: capturedWindowGen,
-                    capturedRevocationEpoch: capturedRevocationEpoch,
-                    coordinator: coordinator
-                ) else {
+                let postHRDayCacheEpoch = await cache.currentPurgeEpoch
+                guard postHRDayCacheEpoch == capturedCacheEpoch,
+                      isWindowLoadCurrentAndVerified(
+                          capturedWindowGen: capturedWindowGen,
+                          capturedVerificationGen: capturedVerificationGen,
+                          capturedRevocationEpoch: capturedRevocationEpoch,
+                          coordinator: coordinator
+                      )
+                else {
                     return
                 }
                 let probeResult: HealthRevocationCoordinator.SampleProbeResult
@@ -411,14 +810,18 @@ final class HeartAnalyticsState {
                     } catch is CancellationError {
                         probeResult = .cancelled
                     } catch {
-                        probeResult = .failed
+                        probeResult = Self.isExplicitHealthKitAuthorizationDenial(error) ? .comparableEmpty : .failed
                     }
                 }
-                guard isWindowLoadCurrent(
-                    capturedWindowGen: capturedWindowGen,
-                    capturedRevocationEpoch: capturedRevocationEpoch,
-                    coordinator: coordinator
-                ) else {
+                let postProbeCacheEpoch = await cache.currentPurgeEpoch
+                guard postProbeCacheEpoch == capturedCacheEpoch,
+                      isWindowLoadCurrentAndVerified(
+                          capturedWindowGen: capturedWindowGen,
+                          capturedVerificationGen: capturedVerificationGen,
+                          capturedRevocationEpoch: capturedRevocationEpoch,
+                          coordinator: coordinator
+                      )
+                else {
                     return
                 }
                 switch probeResult {
@@ -427,23 +830,30 @@ final class HeartAnalyticsState {
                         cache: cache,
                         service: service,
                         coordinator: coordinator,
+                        invocationID: invocationID,
+                        capturedWindowGen: capturedWindowGen,
+                        capturedVerificationGen: capturedVerificationGen,
                         reason: "heart_foreground_hr_probe_disappearance"
                     )
                     return
                 case .cancelled:
                     return
                 case .failed:
-                    handleLoadError(
-                        activeWindow: activeWindow,
-                        hasPopulatedData: hasPopulatedData,
-                        effectiveRevalidating: effectiveRevalidating || hydrationUnverified,
-                        error: HealthKitServiceError.queryFailed(underlying: CancellationError())
+                    hideStaleDataForIndeterminate(
+                        targetLoadState: .error,
+                        retryWindow: pendingRevalidationWindow ?? activeWindow
                     )
                     return
                 case .observed, .incomparableEmpty:
                     break
                 }
             }
+        } else {
+            verificationGeneration &+= 1
+            capturedVerificationGen = verificationGeneration
+            activeVerificationGeneration = nil
+            isAccessVerified = true
+            verifiedRevocationEpoch = capturedRevocationEpoch
         }
 
         let startClock = ContinuousClock.now
@@ -470,7 +880,7 @@ final class HeartAnalyticsState {
             if isOverviewMode {
                 vo2FetchOutcome = .skipped
             } else {
-                vo2FetchOutcome = await Self.fetchOptionalPoints(
+                vo2FetchOutcome = try await Self.fetchOptionalPoints(
                     cache: cache,
                     type: .vo2Max,
                     interval: windowInterval,
@@ -479,11 +889,15 @@ final class HeartAnalyticsState {
             }
             let vo2Points = vo2FetchOutcome.points
 
-            guard isWindowLoadCurrent(
-                capturedWindowGen: capturedWindowGen,
-                capturedRevocationEpoch: capturedRevocationEpoch,
-                coordinator: coordinator
-            ) else {
+            let postFetchCacheEpoch = await cache.currentPurgeEpoch
+            guard postFetchCacheEpoch == capturedCacheEpoch,
+                  isWindowLoadCurrentAndVerified(
+                      capturedWindowGen: capturedWindowGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedRevocationEpoch: capturedRevocationEpoch,
+                      coordinator: coordinator
+                  )
+            else {
                 return
             }
 
@@ -499,11 +913,15 @@ final class HeartAnalyticsState {
                     asOf: asOf,
                     calendar: calendar
                 )
-                guard isWindowLoadCurrent(
-                    capturedWindowGen: capturedWindowGen,
-                    capturedRevocationEpoch: capturedRevocationEpoch,
-                    coordinator: coordinator
-                ) else {
+                let postDisappearCacheEpoch = await cache.currentPurgeEpoch
+                guard postDisappearCacheEpoch == capturedCacheEpoch,
+                      isWindowLoadCurrentAndVerified(
+                          capturedWindowGen: capturedWindowGen,
+                          capturedVerificationGen: capturedVerificationGen,
+                          capturedRevocationEpoch: capturedRevocationEpoch,
+                          coordinator: coordinator
+                      )
+                else {
                     return
                 }
                 if disappeared {
@@ -511,6 +929,9 @@ final class HeartAnalyticsState {
                         cache: cache,
                         service: service,
                         coordinator: coordinator,
+                        invocationID: invocationID,
+                        capturedWindowGen: capturedWindowGen,
+                        capturedVerificationGen: capturedVerificationGen,
                         reason: "heart_comparable_disappearance"
                     )
                     return
@@ -524,18 +945,22 @@ final class HeartAnalyticsState {
                 cache: cache,
                 coordinator: coordinator,
                 capturedWindowGen: capturedWindowGen,
+                capturedVerificationGen: capturedVerificationGen,
                 capturedRevocationEpoch: capturedRevocationEpoch,
+                capturedCacheEpoch: capturedCacheEpoch,
                 asOf: asOf,
                 calendar: calendar
             )
 
-            // Re-verify generation AND live global coordinator revocationEpoch after the
-            // suspension point above so a reentrant revocation can never be overwritten.
-            guard isWindowLoadCurrent(
-                capturedWindowGen: capturedWindowGen,
-                capturedRevocationEpoch: capturedRevocationEpoch,
-                coordinator: coordinator
-            ) else {
+            let postRecordCacheEpoch = await cache.currentPurgeEpoch
+            guard postRecordCacheEpoch == capturedCacheEpoch,
+                  isWindowLoadCurrentAndVerified(
+                      capturedWindowGen: capturedWindowGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedRevocationEpoch: capturedRevocationEpoch,
+                      coordinator: coordinator
+                  )
+            else {
                 return
             }
 
@@ -571,80 +996,103 @@ final class HeartAnalyticsState {
                 let nextDayStart = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
                 let intervalEnd = min(nextDayStart, asOf)
                 if intervalEnd > dayStart {
-                    let candidateHRPoints = try? await cache.fetchDirect(
-                        for: .heartRate,
-                        in: DateInterval(start: dayStart, end: intervalEnd)
+                    let candidateHRPoints = try await Self.fetchDirectOptionalPoints(
+                        cache: cache,
+                        type: .heartRate,
+                        interval: DateInterval(start: dayStart, end: intervalEnd)
                     )
-                    guard isWindowLoadCurrent(
-                        capturedWindowGen: capturedWindowGen,
-                        capturedRevocationEpoch: capturedRevocationEpoch,
-                        coordinator: coordinator
-                    ) else {
+                    let postCandidateCacheEpoch = await cache.currentPurgeEpoch
+                    guard postCandidateCacheEpoch == capturedCacheEpoch,
+                          isWindowLoadCurrentAndVerified(
+                              capturedWindowGen: capturedWindowGen,
+                              capturedVerificationGen: capturedVerificationGen,
+                              capturedRevocationEpoch: capturedRevocationEpoch,
+                              coordinator: coordinator
+                          )
+                    else {
                         return
                     }
-                    if let hrPoints = candidateHRPoints,
-                       let summary = calculator.dailyHeartRateSummary(
-                           from: hrPoints,
-                           onLocalDay: dayStart,
-                           asOf: asOf,
-                           calendar: calendar
-                       ) {
+                    if let summary = calculator.dailyHeartRateSummary(
+                        from: candidateHRPoints,
+                        onLocalDay: dayStart,
+                        asOf: asOf,
+                        calendar: calendar
+                    ) {
                         hasAnyContent = true
-                        initialHRDaySummary = SelectedDayHeartRateSummary(
+                        let daySummary = SelectedDayHeartRateSummary(
                             dayDate: dayStart,
                             minHeartRate: summary.min,
                             avgHeartRate: summary.avg,
                             maxHeartRate: summary.max
                         )
+                        initialHRDaySummary = daySummary
+                        observedDayHeartRatesByDate[dayStart] = daySummary
                         lastObservedHRDayInSession = dayStart
-                        await cache.recordObservedDay(dayStart, for: .heartRate, calendar: calendar)
-                        guard isWindowLoadCurrent(
-                            capturedWindowGen: capturedWindowGen,
-                            capturedRevocationEpoch: capturedRevocationEpoch,
-                            coordinator: coordinator
-                        ) else {
+                        await cache.recordObservedDay(
+                            dayStart,
+                            for: .heartRate,
+                            expectedPurgeEpoch: capturedCacheEpoch,
+                            calendar: calendar
+                        )
+                        let postHRRecordEpoch = await cache.currentPurgeEpoch
+                        guard postHRRecordEpoch == capturedCacheEpoch,
+                              isWindowLoadCurrentAndVerified(
+                                  capturedWindowGen: capturedWindowGen,
+                                  capturedVerificationGen: capturedVerificationGen,
+                                  capturedRevocationEpoch: capturedRevocationEpoch,
+                                  coordinator: coordinator
+                              )
+                        else {
                             return
                         }
                     }
                 }
-                // If the default candidate day (typically today) had no HR yet, check whether any
-                // earlier local day in the window has raw `.heartRate` using DST-safe limit=1 probes
-                // so Detail mode does not hide the day stepper behind `.empty` on HR-only history.
                 if !hasAnyContent {
                     for slot in analytics.calendarDays.reversed() where slot.dayDate != dayStart {
-                        guard isWindowLoadCurrent(
+                        guard isWindowLoadCurrentAndVerified(
                             capturedWindowGen: capturedWindowGen,
+                            capturedVerificationGen: capturedVerificationGen,
                             capturedRevocationEpoch: capturedRevocationEpoch,
                             coordinator: coordinator
                         ) else {
                             return
                         }
-                        let probeExists = (try? await cache.hasSamples(
-                            for: .heartRate,
+                        let probeExists = try await Self.probeHasSamples(
+                            cache: cache,
+                            type: .heartRate,
                             onLocalDay: slot.dayDate,
                             calendar: calendar
-                        )) ?? false
-                        guard isWindowLoadCurrent(
-                            capturedWindowGen: capturedWindowGen,
-                            capturedRevocationEpoch: capturedRevocationEpoch,
-                            coordinator: coordinator
-                        ) else {
+                        )
+                        let postLoopProbeEpoch = await cache.currentPurgeEpoch
+                        guard postLoopProbeEpoch == capturedCacheEpoch,
+                              isWindowLoadCurrentAndVerified(
+                                  capturedWindowGen: capturedWindowGen,
+                                  capturedVerificationGen: capturedVerificationGen,
+                                  capturedRevocationEpoch: capturedRevocationEpoch,
+                                  coordinator: coordinator
+                              )
+                        else {
                             return
                         }
                         if probeExists {
                             let historicalStart = calendar.startOfDay(for: slot.dayDate)
                             let historicalNext = calendar.date(byAdding: .day, value: 1, to: historicalStart) ?? historicalStart
                             let historicalEnd = min(historicalNext, asOf)
-                            if historicalEnd > historicalStart,
-                               let hrPoints = try? await cache.fetchDirect(
-                                   for: .heartRate,
-                                   in: DateInterval(start: historicalStart, end: historicalEnd)
-                               ) {
-                                guard isWindowLoadCurrent(
-                                    capturedWindowGen: capturedWindowGen,
-                                    capturedRevocationEpoch: capturedRevocationEpoch,
-                                    coordinator: coordinator
-                                ) else {
+                            if historicalEnd > historicalStart {
+                                let hrPoints = try await Self.fetchDirectOptionalPoints(
+                                    cache: cache,
+                                    type: .heartRate,
+                                    interval: DateInterval(start: historicalStart, end: historicalEnd)
+                                )
+                                let postHistEpoch = await cache.currentPurgeEpoch
+                                guard postHistEpoch == capturedCacheEpoch,
+                                      isWindowLoadCurrentAndVerified(
+                                          capturedWindowGen: capturedWindowGen,
+                                          capturedVerificationGen: capturedVerificationGen,
+                                          capturedRevocationEpoch: capturedRevocationEpoch,
+                                          coordinator: coordinator
+                                      )
+                                else {
                                     return
                                 }
                                 if let summary = calculator.dailyHeartRateSummary(
@@ -654,20 +1102,31 @@ final class HeartAnalyticsState {
                                     calendar: calendar
                                 ) {
                                     hasAnyContent = true
-                                    initialHRDaySummary = SelectedDayHeartRateSummary(
+                                    let daySummary = SelectedDayHeartRateSummary(
                                         dayDate: historicalStart,
                                         minHeartRate: summary.min,
                                         avgHeartRate: summary.avg,
                                         maxHeartRate: summary.max
                                     )
+                                    initialHRDaySummary = daySummary
+                                    observedDayHeartRatesByDate[historicalStart] = daySummary
                                     selectedDayDate = historicalStart
                                     lastObservedHRDayInSession = historicalStart
-                                    await cache.recordObservedDay(historicalStart, for: .heartRate, calendar: calendar)
-                                    guard isWindowLoadCurrent(
-                                        capturedWindowGen: capturedWindowGen,
-                                        capturedRevocationEpoch: capturedRevocationEpoch,
-                                        coordinator: coordinator
-                                    ) else {
+                                    await cache.recordObservedDay(
+                                        historicalStart,
+                                        for: .heartRate,
+                                        expectedPurgeEpoch: capturedCacheEpoch,
+                                        calendar: calendar
+                                    )
+                                    let postHistRecEpoch = await cache.currentPurgeEpoch
+                                    guard postHistRecEpoch == capturedCacheEpoch,
+                                          isWindowLoadCurrentAndVerified(
+                                              capturedWindowGen: capturedWindowGen,
+                                              capturedVerificationGen: capturedVerificationGen,
+                                              capturedRevocationEpoch: capturedRevocationEpoch,
+                                              coordinator: coordinator
+                                          )
+                                    else {
                                         return
                                     }
                                 }
@@ -680,11 +1139,15 @@ final class HeartAnalyticsState {
                 }
             }
 
-            guard isWindowLoadCurrent(
-                capturedWindowGen: capturedWindowGen,
-                capturedRevocationEpoch: capturedRevocationEpoch,
-                coordinator: coordinator
-            ) else {
+            let terminalCacheEpoch = await readTerminalCachePurgeEpoch(cache)
+            guard terminalCacheEpoch == capturedCacheEpoch,
+                  isWindowLoadCurrentAndVerified(
+                      capturedWindowGen: capturedWindowGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedRevocationEpoch: capturedRevocationEpoch,
+                      coordinator: coordinator
+                  )
+            else {
                 return
             }
 
@@ -692,9 +1155,13 @@ final class HeartAnalyticsState {
                 loadedWindow = activeWindow
                 selectedDayDate = nil
                 selectedDayHeartRate = nil
+                observedDayHeartRatesByDate = [:]
+                activeSheet = nil
+                commitGeneration &+= 1
                 loadState = .empty
             } else {
                 loadedWindow = activeWindow
+                hasUnpurgedHeartData = true
                 if let currentSelected = selectedDayDate,
                    analytics.calendarDays.contains(where: { $0.dayDate == currentSelected }) {
                     selectedDayDate = currentSelected
@@ -708,6 +1175,7 @@ final class HeartAnalyticsState {
                     selectedDayHeartRate = initialHRDaySummary
                     isLoadingSelectedDayHeartRate = false
                 }
+                commitGeneration &+= 1
                 loadState = .populated(analytics)
             }
 
@@ -755,11 +1223,34 @@ final class HeartAnalyticsState {
         } catch is CancellationError {
             return
         } catch {
-            guard isWindowLoadCurrent(
-                capturedWindowGen: capturedWindowGen,
-                capturedRevocationEpoch: capturedRevocationEpoch,
-                coordinator: coordinator
-            ) else {
+            let errorCacheEpoch = await readTerminalCachePurgeEpoch(cache)
+            guard errorCacheEpoch == capturedCacheEpoch,
+                  isWindowLoadCurrent(
+                      capturedWindowGen: capturedWindowGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedRevocationEpoch: capturedRevocationEpoch,
+                      coordinator: coordinator
+                  )
+            else {
+                return
+            }
+            if Self.isExplicitHealthKitAuthorizationDenial(error) {
+                await performRevocation(
+                    cache: cache,
+                    service: service,
+                    coordinator: coordinator,
+                    invocationID: invocationID,
+                    capturedWindowGen: capturedWindowGen,
+                    capturedVerificationGen: capturedVerificationGen,
+                    reason: "heart_fetch_authorization_denied"
+                )
+                return
+            }
+            if case HealthKitServiceError.authorizationNotDetermined = error {
+                hideStaleDataForIndeterminate(
+                    targetLoadState: .error,
+                    retryWindow: pendingRevalidationWindow ?? activeWindow
+                )
                 return
             }
             handleLoadError(
@@ -786,6 +1277,9 @@ final class HeartAnalyticsState {
         selectedDayHRGeneration &+= 1
         let capturedHRGen = selectedDayHRGeneration
         let capturedRevocationEpoch = currentEffectiveRevocationEpoch(coordinator: coordinator)
+        let capturedInvocationID = loadInvocationID
+        let capturedWindowGen = windowGeneration
+        let capturedVerifyGen = verificationGeneration
         let dayStart = calendar.startOfDay(for: dayDate)
         let nextDayStart = calendar.date(byAdding: .day, value: 1, to: dayStart) ?? dayStart
         let intervalEnd = min(nextDayStart, asOf)
@@ -800,26 +1294,41 @@ final class HeartAnalyticsState {
             return
         }
 
+        let capturedCacheEpoch = await cache.currentPurgeEpoch
+        guard isSelectedDayHRLoadCurrent(
+            capturedHRGen: capturedHRGen,
+            capturedRevocationEpoch: capturedRevocationEpoch,
+            coordinator: coordinator
+        ) else {
+            return
+        }
+
         isLoadingSelectedDayHeartRate = true
         let interval = DateInterval(start: dayStart, end: intervalEnd)
 
         do {
             let points = try await cache.fetchDirect(for: .heartRate, in: interval)
-            guard isSelectedDayHRLoadCurrent(
-                capturedHRGen: capturedHRGen,
-                capturedRevocationEpoch: capturedRevocationEpoch,
-                coordinator: coordinator
-            ) else {
+            let postFetchEpoch = await cache.currentPurgeEpoch
+            guard postFetchEpoch == capturedCacheEpoch,
+                  isSelectedDayHRLoadCurrent(
+                      capturedHRGen: capturedHRGen,
+                      capturedRevocationEpoch: capturedRevocationEpoch,
+                      coordinator: coordinator
+                  )
+            else {
                 return
             }
 
             if points.isEmpty {
                 let persistedHRDay = await cache.lastObservedDay(for: .heartRate)
-                guard isSelectedDayHRLoadCurrent(
-                    capturedHRGen: capturedHRGen,
-                    capturedRevocationEpoch: capturedRevocationEpoch,
-                    coordinator: coordinator
-                ) else {
+                let postCheckEpoch = await cache.currentPurgeEpoch
+                guard postCheckEpoch == capturedCacheEpoch,
+                      isSelectedDayHRLoadCurrent(
+                          capturedHRGen: capturedHRGen,
+                          capturedRevocationEpoch: capturedRevocationEpoch,
+                          coordinator: coordinator
+                      )
+                else {
                     return
                 }
                 if let priorDay = persistedHRDay ?? lastObservedHRDayInSession,
@@ -828,6 +1337,9 @@ final class HeartAnalyticsState {
                         cache: cache,
                         service: service,
                         coordinator: coordinator,
+                        invocationID: capturedInvocationID,
+                        capturedWindowGen: capturedWindowGen,
+                        capturedVerificationGen: capturedVerifyGen,
                         reason: "heart_single_day_hr_disappearance"
                     )
                     return
@@ -836,12 +1348,20 @@ final class HeartAnalyticsState {
 
             if !points.isEmpty {
                 lastObservedHRDayInSession = dayStart
-                await cache.recordObservedDay(dayStart, for: .heartRate, calendar: calendar)
-                guard isSelectedDayHRLoadCurrent(
-                    capturedHRGen: capturedHRGen,
-                    capturedRevocationEpoch: capturedRevocationEpoch,
-                    coordinator: coordinator
-                ) else {
+                await cache.recordObservedDay(
+                    dayStart,
+                    for: .heartRate,
+                    expectedPurgeEpoch: capturedCacheEpoch,
+                    calendar: calendar
+                )
+                let postRecordEpoch = await cache.currentPurgeEpoch
+                guard postRecordEpoch == capturedCacheEpoch,
+                      isSelectedDayHRLoadCurrent(
+                          capturedHRGen: capturedHRGen,
+                          capturedRevocationEpoch: capturedRevocationEpoch,
+                          coordinator: coordinator
+                      )
+                else {
                     return
                 }
             }
@@ -852,30 +1372,49 @@ final class HeartAnalyticsState {
                 asOf: asOf,
                 calendar: calendar
             )
-            selectedDayHeartRate = SelectedDayHeartRateSummary(
+            let resolvedSummary = SelectedDayHeartRateSummary(
                 dayDate: dayStart,
                 minHeartRate: summary?.min,
                 avgHeartRate: summary?.avg,
                 maxHeartRate: summary?.max
             )
+            selectedDayHeartRate = resolvedSummary
+            if resolvedSummary.hasData {
+                observedDayHeartRatesByDate[dayStart] = resolvedSummary
+            }
             isLoadingSelectedDayHeartRate = false
         } catch is CancellationError {
             return
         } catch {
-            guard isSelectedDayHRLoadCurrent(
-                capturedHRGen: capturedHRGen,
-                capturedRevocationEpoch: capturedRevocationEpoch,
-                coordinator: coordinator
-            ) else {
+            let errorCacheEpoch = await cache.currentPurgeEpoch
+            guard errorCacheEpoch == capturedCacheEpoch,
+                  isSelectedDayHRLoadCurrent(
+                      capturedHRGen: capturedHRGen,
+                      capturedRevocationEpoch: capturedRevocationEpoch,
+                      coordinator: coordinator
+                  )
+            else {
                 return
             }
+            if Self.isExplicitHealthKitAuthorizationDenial(error) {
+                await performRevocation(
+                    cache: cache,
+                    service: service,
+                    coordinator: coordinator,
+                    invocationID: capturedInvocationID,
+                    capturedWindowGen: capturedWindowGen,
+                    capturedVerificationGen: capturedVerifyGen,
+                    reason: "heart_single_day_hr_denied"
+                )
+                return
+            }
+            isLoadingSelectedDayHeartRate = false
             selectedDayHeartRate = SelectedDayHeartRateSummary(
                 dayDate: dayStart,
                 minHeartRate: nil,
                 avgHeartRate: nil,
                 maxHeartRate: nil
             )
-            isLoadingSelectedDayHeartRate = false
             logger.error("heart_day_hr_failed reason=\(error.localizedDescription)")
         }
     }
@@ -892,7 +1431,7 @@ final class HeartAnalyticsState {
             cache: cache,
             service: service,
             coordinator: coordinator,
-            window: window,
+            window: window ?? selectedWindow,
             forceRefresh: true,
             revalidatingAuthorization: true,
             asOf: asOf,
@@ -900,40 +1439,58 @@ final class HeartAnalyticsState {
         )
     }
 
-    // MARK: - Helpers
+    // MARK: - Private Helpers
 
     private enum OptionalFetchOutcome: Sendable {
+        case skipped
         case loaded([HealthDataPoint])
         case failed
         case cancelled
-        case skipped
 
         var points: [HealthDataPoint] {
-            if case .loaded(let points) = self { return points }
+            if case .loaded(let points) = self {
+                return points
+            }
             return []
         }
     }
 
-    private func currentEffectiveRevocationEpoch(
-        coordinator: HealthRevocationCoordinator?
-    ) -> UInt64 {
+    private func currentEffectiveRevocationEpoch(coordinator: HealthRevocationCoordinator?) -> UInt64 {
         max(revocationEpoch, coordinator?.revocationEpoch ?? 0)
     }
 
     private func isWindowLoadCurrent(
         capturedWindowGen: UInt64,
+        capturedVerificationGen: UInt64?,
         capturedRevocationEpoch: UInt64,
         coordinator: HealthRevocationCoordinator?
     ) -> Bool {
-        guard !Task.isCancelled,
-              capturedWindowGen == windowGeneration,
-              capturedRevocationEpoch == revocationEpoch else {
-            return false
+        let verificationMatches: Bool = if let capturedVerificationGen {
+            capturedVerificationGen == verificationGeneration && activeVerificationGeneration == nil
+        } else {
+            true
         }
-        if let coordinator, coordinator.revocationEpoch != capturedRevocationEpoch {
-            return false
-        }
-        return true
+        return !Task.isCancelled
+            && capturedWindowGen == windowGeneration
+            && verificationMatches
+            && currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch
+            && coordinator?.isPurgeInFlight != true
+    }
+
+    private func isWindowLoadCurrentAndVerified(
+        capturedWindowGen: UInt64,
+        capturedVerificationGen: UInt64,
+        capturedRevocationEpoch: UInt64,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        isWindowLoadCurrent(
+            capturedWindowGen: capturedWindowGen,
+            capturedVerificationGen: capturedVerificationGen,
+            capturedRevocationEpoch: capturedRevocationEpoch,
+            coordinator: coordinator
+        )
+            && isAccessVerified
+            && verifiedRevocationEpoch == capturedRevocationEpoch
     }
 
     private func isSelectedDayHRLoadCurrent(
@@ -943,36 +1500,105 @@ final class HeartAnalyticsState {
     ) -> Bool {
         guard !Task.isCancelled,
               capturedHRGen == selectedDayHRGeneration,
-              capturedRevocationEpoch == revocationEpoch else {
-            return false
-        }
-        if let coordinator, coordinator.revocationEpoch != capturedRevocationEpoch {
+              currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch,
+              coordinator?.isPurgeInFlight != true,
+              isAccessVerified
+        else {
             return false
         }
         return true
+    }
+
+    private func isPostPurgeContextStillCurrent(
+        invocationID: UInt64,
+        prePurgeReadGen: UInt64,
+        prePurgeVerifyGen: UInt64,
+        prePurgeStateEpoch: UInt64,
+        expectedCoordinatorEpoch: UInt64?,
+        coordinator: HealthRevocationCoordinator?
+    ) -> Bool {
+        guard !Task.isCancelled,
+              invocationID == loadInvocationID,
+              activeVerificationGeneration == nil,
+              !isAccessVerified
+        else {
+            return false
+        }
+        let unmodifiedDuringPurge = windowGeneration == prePurgeReadGen
+            && verificationGeneration == prePurgeVerifyGen
+            && revocationEpoch == prePurgeStateEpoch
+        let mutatedOnlyByExpectedCoordinatorPurge: Bool = if let expectedCoordinatorEpoch {
+            revocationEpoch == expectedCoordinatorEpoch
+                && windowGeneration == lastRevocationMutationReadGen
+                && verificationGeneration == lastRevocationMutationVerifyGen
+        } else {
+            false
+        }
+        guard unmodifiedDuringPurge || mutatedOnlyByExpectedCoordinatorPurge else {
+            return false
+        }
+        if let coordinator, let expectedCoordinatorEpoch {
+            return !coordinator.isPurgeInFlight
+                && coordinator.revocationEpoch == expectedCoordinatorEpoch
+        }
+        return true
+    }
+
+    private func readTerminalCachePurgeEpoch(_ cache: HealthDataCache) async -> UInt64 {
+        let epoch = await cache.currentPurgeEpoch
+        if let hook = onDidReadTerminalCacheEpochForTesting {
+            await hook()
+        }
+        return epoch
     }
 
     private func performRevocation(
         cache: HealthDataCache,
         service: HealthKitService?,
         coordinator: HealthRevocationCoordinator?,
+        invocationID: UInt64,
+        capturedWindowGen: UInt64,
+        capturedVerificationGen: UInt64,
         reason: String
     ) async {
+        // Synchronously scrub populated health values and close open L3 sheets before any await.
+        scrubInMemoryHealthValuesBeforePurge()
+
+        let prePurgeStateEpoch = revocationEpoch
+        let expectedCoordinatorEpoch = coordinator.map {
+            $0.isPurgeInFlight ? $0.revocationEpoch : ($0.revocationEpoch &+ 1)
+        }
+        let purgeSucceeded: Bool
         if let coordinator {
-            let purged = await coordinator.triggerRevocation(
+            purgeSucceeded = await coordinator.triggerRevocation(
                 cache: cache,
                 service: service,
                 reason: reason
             )
-            resetForAuthorizationRevoked(
-                newEpoch: coordinator.revocationEpoch,
-                persistencePurgeSucceeded: purged
-            )
         } else {
-            let purged = await cache.purgeAllReturningSuccess()
+            _ = await cache.purgeAllReturningSuccess()
             service?.clearAllAnchors()
-            resetForAuthorizationRevoked(persistencePurgeSucceeded: purged)
+            purgeSucceeded = false
         }
+        if let hook = onDidCompletePurgeAwaitForTesting {
+            await hook()
+        }
+        guard isPostPurgeContextStillCurrent(
+            invocationID: invocationID,
+            prePurgeReadGen: capturedWindowGen,
+            prePurgeVerifyGen: capturedVerificationGen,
+            prePurgeStateEpoch: prePurgeStateEpoch,
+            expectedCoordinatorEpoch: expectedCoordinatorEpoch,
+            coordinator: coordinator
+        ) else {
+            return
+        }
+
+        let confirmedCoordinatorPurge = coordinator != nil && purgeSucceeded
+        applyCompletedPurgeOutcome(
+            newEpoch: coordinator?.revocationEpoch,
+            persistencePurgeSucceeded: confirmedCoordinatorPurge
+        )
         await onSilentRevocationPurged?()
         logger.info("heart_revocation_purged reason=\(reason)")
     }
@@ -1075,12 +1701,15 @@ final class HeartAnalyticsState {
         cache: HealthDataCache,
         coordinator: HealthRevocationCoordinator?,
         capturedWindowGen: UInt64,
+        capturedVerificationGen: UInt64,
         capturedRevocationEpoch: UInt64,
+        capturedCacheEpoch: UInt64,
         asOf: Date,
         calendar: Calendar
     ) async {
-        guard isWindowLoadCurrent(
+        guard isWindowLoadCurrentAndVerified(
             capturedWindowGen: capturedWindowGen,
+            capturedVerificationGen: capturedVerificationGen,
             capturedRevocationEpoch: capturedRevocationEpoch,
             coordinator: coordinator
         ) else {
@@ -1091,30 +1720,48 @@ final class HeartAnalyticsState {
             .map(\.startDate)
             .max() {
             let dayStart = calendar.startOfDay(for: latestHRV)
-            lastObservedHRVDayInSession = dayStart
-            await cache.recordObservedDay(dayStart, for: .heartRateVariabilitySDNN, calendar: calendar)
-            guard isWindowLoadCurrent(
-                capturedWindowGen: capturedWindowGen,
-                capturedRevocationEpoch: capturedRevocationEpoch,
-                coordinator: coordinator
-            ) else {
+            await cache.recordObservedDay(
+                dayStart,
+                for: .heartRateVariabilitySDNN,
+                expectedPurgeEpoch: capturedCacheEpoch,
+                calendar: calendar
+            )
+            let postEpoch = await cache.currentPurgeEpoch
+            guard postEpoch == capturedCacheEpoch,
+                  isWindowLoadCurrentAndVerified(
+                      capturedWindowGen: capturedWindowGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedRevocationEpoch: capturedRevocationEpoch,
+                      coordinator: coordinator
+                  )
+            else {
                 return
             }
+            lastObservedHRVDayInSession = dayStart
         }
         if let latestRHR = rhrPoints
             .filter({ $0.startDate <= asOf && $0.value.isFinite && (25.0...220.0).contains($0.value) })
             .map(\.startDate)
             .max() {
             let dayStart = calendar.startOfDay(for: latestRHR)
-            lastObservedRHRDayInSession = dayStart
-            await cache.recordObservedDay(dayStart, for: .restingHeartRate, calendar: calendar)
-            guard isWindowLoadCurrent(
-                capturedWindowGen: capturedWindowGen,
-                capturedRevocationEpoch: capturedRevocationEpoch,
-                coordinator: coordinator
-            ) else {
+            await cache.recordObservedDay(
+                dayStart,
+                for: .restingHeartRate,
+                expectedPurgeEpoch: capturedCacheEpoch,
+                calendar: calendar
+            )
+            let postEpoch = await cache.currentPurgeEpoch
+            guard postEpoch == capturedCacheEpoch,
+                  isWindowLoadCurrentAndVerified(
+                      capturedWindowGen: capturedWindowGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedRevocationEpoch: capturedRevocationEpoch,
+                      coordinator: coordinator
+                  )
+            else {
                 return
             }
+            lastObservedRHRDayInSession = dayStart
         }
         if !isOverviewMode,
            let latestVO2 = vo2Points
@@ -1122,8 +1769,24 @@ final class HeartAnalyticsState {
                .map(\.startDate)
                .max() {
             let dayStart = calendar.startOfDay(for: latestVO2)
+            await cache.recordObservedDay(
+                dayStart,
+                for: .vo2Max,
+                expectedPurgeEpoch: capturedCacheEpoch,
+                calendar: calendar
+            )
+            let postEpoch = await cache.currentPurgeEpoch
+            guard postEpoch == capturedCacheEpoch,
+                  isWindowLoadCurrentAndVerified(
+                      capturedWindowGen: capturedWindowGen,
+                      capturedVerificationGen: capturedVerificationGen,
+                      capturedRevocationEpoch: capturedRevocationEpoch,
+                      coordinator: coordinator
+                  )
+            else {
+                return
+            }
             lastObservedVO2DayInSession = dayStart
-            await cache.recordObservedDay(dayStart, for: .vo2Max, calendar: calendar)
         }
     }
 
@@ -1136,14 +1799,10 @@ final class HeartAnalyticsState {
         isRefreshing = false
         logger.error("heart_load_failed window_days=\(activeWindow.dayCount) reason=\(error.localizedDescription)")
         if effectiveRevalidating {
-            let retryWindow = pendingRevalidationWindow ?? activeWindow
-            pendingRevalidationWindow = nil
-            selectedWindow = retryWindow
-            loadedWindow = nil
-            selectedDayDate = nil
-            selectedDayHeartRate = nil
-            failedWindow = retryWindow
-            loadState = .error
+            hideStaleDataForIndeterminate(
+                targetLoadState: .error,
+                retryWindow: pendingRevalidationWindow ?? activeWindow
+            )
         } else if hasPopulatedData, let loadedWindow, loadedWindow != activeWindow {
             selectedWindow = loadedWindow
             failedWindow = activeWindow
@@ -1155,21 +1814,71 @@ final class HeartAnalyticsState {
         }
     }
 
+    nonisolated static func isExplicitHealthKitAuthorizationDenial(_ error: any Error) -> Bool {
+        if case let HealthKitServiceError.queryFailed(underlying) = error {
+            return isExplicitHealthKitAuthorizationDenial(underlying)
+        }
+        let nsError = error as NSError
+        return nsError.domain == HKErrorDomain
+            && nsError.code == HKError.Code.errorAuthorizationDenied.rawValue
+    }
+
     private nonisolated static func fetchOptionalPoints(
         cache: HealthDataCache,
         type: HealthSampleType,
         interval: DateInterval,
         forceRefresh: Bool
-    ) async -> OptionalFetchOutcome {
+    ) async throws -> OptionalFetchOutcome {
         do {
             let points = forceRefresh
                 ? try await cache.refresh(type, in: interval)
                 : try await cache.data(for: type, in: interval)
             return .loaded(points)
-        } catch is CancellationError {
-            return .cancelled
         } catch {
+            if isExplicitHealthKitAuthorizationDenial(error) {
+                throw error
+            }
+            if error is CancellationError {
+                return .cancelled
+            }
             return .failed
+        }
+    }
+
+    private nonisolated static func fetchDirectOptionalPoints(
+        cache: HealthDataCache,
+        type: HealthSampleType,
+        interval: DateInterval
+    ) async throws -> [HealthDataPoint] {
+        do {
+            return try await cache.fetchDirect(for: type, in: interval)
+        } catch {
+            if isExplicitHealthKitAuthorizationDenial(error) {
+                throw error
+            }
+            if error is CancellationError, Task.isCancelled {
+                throw error
+            }
+            return []
+        }
+    }
+
+    private nonisolated static func probeHasSamples(
+        cache: HealthDataCache,
+        type: HealthSampleType,
+        onLocalDay dayDate: Date,
+        calendar: Calendar
+    ) async throws -> Bool {
+        do {
+            return try await cache.hasSamples(for: type, onLocalDay: dayDate, calendar: calendar)
+        } catch {
+            if isExplicitHealthKitAuthorizationDenial(error) {
+                throw error
+            }
+            if error is CancellationError, Task.isCancelled {
+                throw error
+            }
+            return false
         }
     }
 }
@@ -1194,6 +1903,17 @@ enum HeartAnalyticsFormatter {
             return "+\(rounded) ms"
         }
         return "\(rounded) ms"
+    }
+
+    static func compactSignedDelta(_ delta: Double) -> String {
+        let rounded = Int(delta.rounded())
+        if rounded > 0 {
+            return "↗ +\(rounded)"
+        }
+        if rounded < 0 {
+            return "↘ \(rounded)"
+        }
+        return "→ 0"
     }
 
     static func bpm(_ value: Double) -> String {
@@ -1441,12 +2161,14 @@ extension HeartAnalyticsState {
         state.loadedWindow = window
         state.selectedDayDate = analytics.latestObservedHRVDay?.dayDate
         if !isOverviewMode, let selected = state.selectedDayDate {
-            state.selectedDayHeartRate = SelectedDayHeartRateSummary(
+            let summary = SelectedDayHeartRateSummary(
                 dayDate: selected,
                 minHeartRate: 49,
                 avgHeartRate: 68,
                 maxHeartRate: 142
             )
+            state.selectedDayHeartRate = summary
+            state.observedDayHeartRatesByDate[calendar.startOfDay(for: selected)] = summary
         }
         return state
     }

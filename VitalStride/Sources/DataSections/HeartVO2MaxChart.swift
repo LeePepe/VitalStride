@@ -5,6 +5,8 @@ import SwiftUI
 
 struct HeartVO2MaxChart: View {
     let analytics: HeartWindowAnalytics
+    var chartHeight: CGFloat = 172
+    var showsOuterCard: Bool = true
 
     @Environment(\.theme) private var theme
 
@@ -12,38 +14,55 @@ struct HeartVO2MaxChart: View {
         let latestText = analytics.latestVO2Max.map { HeartAnalyticsFormatter.vo2Max($0.value) } ?? "--"
         let count = analytics.vo2MaxPoints.count
 
-        return Card {
-            HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(
-                        localized: "heart_vo2_title",
-                        defaultValue: "VO₂Max Long-Term Trend",
-                        comment: "VO2Max long-term trend card header"
-                    ),
-                    icon: "lungs.fill"
-                )
-                Spacer(minLength: Space.xs)
-                if let delta = analytics.vo2MaxWindowDelta {
-                    StatusPill(
-                        HeartAnalyticsFormatter.signedVO2Delta(delta),
-                        tone: delta >= 0 ? .success : .warning
-                    )
+        return Group {
+            if showsOuterCard {
+                Card {
+                    headerRow(latestText: latestText, count: count)
+                    chartContent
                 }
-                Text(latestText)
-                    .font(TypeScale.title.monospacedDigit())
-                    .foregroundStyle(theme.neutrals.text1)
+            } else {
+                chartContent
             }
+        }
+    }
 
-            Text(
+    @ViewBuilder
+    private func headerRow(latestText: String, count: Int) -> some View {
+        HStack(alignment: .center, spacing: Space.xs) {
+            SectionHeader(
                 String(
-                    localized: "heart_vo2_subtitle",
-                    defaultValue: "mL/kg·min · \(count) recorded samples in window",
-                    comment: "VO2Max unit and sparse sample count"
-                )
+                    localized: "heart_vo2_title",
+                    defaultValue: "VO₂Max Long-Term Trend",
+                    comment: "VO2Max long-term trend card header"
+                ),
+                icon: "lungs.fill"
             )
-            .font(TypeScale.meta.monospacedDigit())
-            .foregroundStyle(theme.neutrals.text2)
+            Spacer(minLength: Space.xs)
+            if let delta = analytics.vo2MaxWindowDelta {
+                StatusPill(
+                    HeartAnalyticsFormatter.signedVO2Delta(delta),
+                    tone: delta >= 0 ? .success : .warning
+                )
+            }
+            Text(latestText)
+                .font(TypeScale.title.monospacedDigit())
+                .foregroundStyle(theme.neutrals.text1)
+        }
 
+        Text(
+            String(
+                localized: "heart_vo2_subtitle",
+                defaultValue: "mL/kg·min · \(count) recorded samples in window",
+                comment: "VO2Max unit and sparse sample count"
+            )
+        )
+        .font(TypeScale.meta.monospacedDigit())
+        .foregroundStyle(theme.neutrals.text2)
+    }
+
+    @ViewBuilder
+    private var chartContent: some View {
+        Group {
             if analytics.vo2MaxPoints.isEmpty {
                 Text(
                     String(
@@ -63,21 +82,21 @@ struct HeartVO2MaxChart: View {
                             x: .value("Date", point.timestamp),
                             y: .value("VO2Max", point.value)
                         )
-                        .foregroundStyle(theme.chart(2))
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .foregroundStyle(theme.accent)
+                        .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
                     }
 
                     PointMark(
                         x: .value("Date", point.timestamp),
                         y: .value("VO2Max", point.value)
                     )
-                    .symbolSize(40)
-                    .foregroundStyle(theme.chart(2))
+                    .symbolSize(36)
+                    .foregroundStyle(theme.accent)
                 }
                 .chartYAxis {
                     AxisMarks(position: .leading)
                 }
-                .frame(height: 144)
+                .frame(height: chartHeight)
             }
         }
     }

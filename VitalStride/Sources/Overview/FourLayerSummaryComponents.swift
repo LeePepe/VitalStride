@@ -402,7 +402,7 @@ struct Compact7DayTrendSummary: Equatable, Sendable {
             self.maximumFormatted = emptyPlaceholder
             return
         }
-        let slice = cleaned.isEmpty ? [0] : Array(cleaned.prefix(7))
+        let slice = cleaned.isEmpty ? [0] : Array(cleaned.suffix(7))
         let minVal = slice.min() ?? 0
         let maxVal = slice.max() ?? 0
         let avgVal = slice.reduce(0, +) / Double(slice.count)

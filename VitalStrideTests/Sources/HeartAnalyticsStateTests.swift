@@ -1,8 +1,13 @@
+import DesignKit
 import Foundation
 import HealthKit
 import HealthKitService
 import SwiftData
+import SwiftUI
 import Testing
+#if os(iOS)
+import UIKit
+#endif
 import VitalModels
 @testable import VitalStride
 
@@ -393,7 +398,7 @@ struct HeartAnalyticsStateTests {
             encoding: .utf8
         )
         #expect(!detailSource.contains("AIDataAnalysisSection"))
-        #expect(!detailSource.contains("HeartSleepCouplingDetailView"))
+        #expect(detailSource.contains("HeartSleepCouplingDetailView"))
         #expect(!detailSource.contains("AIAnalysisService"))
         #expect(detailSource.contains("HeartLocalNarrativeBuilder"))
         #expect(detailSource.contains("PlatformHealthDetailActionButton"))
@@ -1324,4 +1329,385 @@ struct HeartAnalyticsStateTests {
             Issue.record("Expected cancelled task during instinctSnapshot to leave dynamicState untouched (.loading)")
         }
     }
+
+    // MARK: - Heart 3-Tier Redesign (L1 H1 Option 2, L2 v01, L3 Sheets, SWR, Privacy & macOS)
+
+    @Test("L1 H1 Option-2 vertical tick ruler computes bounded corridor ratios and degrades honestly without baseline")
+    @MainActor
+    func h1Option2CorridorRulerMetricsAndA11y() {
+        let now = Date()
+        let readyCorridor = HeartBaselineCorridor(
+            observedDays: 24,
+            requiredDays: 14,
+            isAvailable: true,
+            mean: 63.0,
+            standardDeviation: 9.0,
+            lowerBound: 54.0,
+            upperBound: 72.0,
+            windowStartDay: now.addingTimeInterval(-60 * 86_400),
+            windowEndDay: now.addingTimeInterval(-86_400)
+        )
+        let metrics = HeartOverviewCard.hrvCorridorRulerMetrics(hrv: 68.0, corridor: readyCorridor)
+        #expect(metrics != nil)
+        if let metrics {
+            #expect(metrics.lowerBoundInt == 54)
+            #expect(metrics.upperBoundInt == 72)
+            #expect(metrics.bandStartRatio > 0.0 && metrics.bandStartRatio < metrics.bandEndRatio)
+            #expect(metrics.bandEndRatio < 1.0)
+            if let marker = metrics.markerRatio {
+                #expect(marker >= metrics.bandStartRatio && marker <= metrics.bandEndRatio)
+            } else {
+                Issue.record("Expected non-nil marker ratio when HRV is present")
+            }
+        }
+
+        let buildingCorridor = HeartBaselineCorridor(
+            observedDays: 5,
+            requiredDays: 14,
+            isAvailable: false,
+            mean: nil,
+            standardDeviation: nil,
+            lowerBound: nil,
+            upperBound: nil,
+            windowStartDay: now.addingTimeInterval(-60 * 86_400),
+            windowEndDay: now.addingTimeInterval(-86_400)
+        )
+        #expect(HeartOverviewCard.hrvCorridorRulerMetrics(hrv: 68.0, corridor: buildingCorridor) == nil)
+
+        let populatedState = HeartAnalyticsState.previewPopulated(window: .sevenDays, isOverviewMode: true)
+        guard let analytics = populatedState.windowAnalytics else {
+            Issue.record("Expected preview populated analytics")
+            return
+        }
+        let hrvA11y = HeartOverviewCard.hrvTileAccessibilityLabel(for: analytics)
+        let rhrA11y = HeartOverviewCard.rhrTileAccessibilityLabel(for: analytics)
+        #expect(hrvA11y.contains("ms"))
+        #expect(rhrA11y.contains("bpm"))
+        #expect(HeartOverviewCard.usesVerticalAccessibilityStack(for: .large) == false)
+        #expect(HeartOverviewCard.usesVerticalAccessibilityStack(for: .accessibility1) == true)
+    }
+
+    @Test("True SWR foreground revalidation keeps populated data visible without flashing loading")
+    @MainActor
+    func swrForegroundRevalidationDoesNotFlashLoading() async {
+        let calendar = Calendar(identifier: .gregorian)
+        let now = Date()
+        let todayStart = calendar.startOfDay(for: now)
+        var hrvPoints: [HealthDataPoint] = []
+        var rhrPoints: [HealthDataPoint] = []
+        for offset in 0..<20 {
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: todayStart) else { continue }
+            let sampleTime = day.addingTimeInterval(7 * 3_600)
+            hrvPoints.append(
+                HealthDataPoint(
+                    id: UUID(),
+                    sampleType: .heartRateVariabilitySDNN,
+                    startDate: sampleTime,
+                    endDate: sampleTime.addingTimeInterval(60),
+                    value: 64.0,
+                    unit: "ms",
+                    sleepStage: nil,
+                    sourceName: "Apple Watch"
+                )
+            )
+            rhrPoints.append(
+                HealthDataPoint(
+                    id: UUID(),
+                    sampleType: .restingHeartRate,
+                    startDate: sampleTime,
+                    endDate: sampleTime.addingTimeInterval(60),
+                    value: 53.0,
+                    unit: "bpm",
+                    sleepStage: nil,
+                    sourceName: "Apple Watch"
+                )
+            )
+        }
+
+        let provider = RecordingHeartDataProvider(pointsByType: [
+            .heartRateVariabilitySDNN: hrvPoints,
+            .restingHeartRate: rhrPoints
+        ])
+        let cache = HealthDataCache(dataProvider: provider)
+        let coordinator = HealthRevocationCoordinator(initiallyVerified: true)
+        let state = HeartAnalyticsState(selectedWindow: .thirtyDays, isOverviewMode: false)
+
+        await state.load(cache: cache, service: nil, coordinator: coordinator, window: .thirtyDays, asOf: now, calendar: calendar)
+        #expect(state.windowAnalytics != nil)
+
+        var sawLoadingDuringSWR = false
+        state.onDidCheckPendingPurgeForTesting = {
+            if case .loading = state.loadState {
+                sawLoadingDuringSWR = true
+            }
+        }
+
+        await state.revalidateOnForeground(
+            cache: cache,
+            service: nil,
+            coordinator: coordinator,
+            window: .thirtyDays,
+            asOf: now,
+            calendar: calendar
+        )
+        #expect(sawLoadingDuringSWR == false)
+        #expect(state.windowAnalytics != nil)
+        #expect(state.isRefreshing == false)
+
+        // Pure counter Retry trigger strictly advances without storing any view-capturing closure.
+        let firstTrigger = HeartDetailView.nextRetryLoadTrigger(after: 0)
+        let secondTrigger = HeartDetailView.nextRetryLoadTrigger(after: firstTrigger)
+        #expect(firstTrigger == 1)
+        #expect(secondTrigger == 2)
+        #expect(HeartDetailView.nextRetryLoadTrigger(after: .max) == 0)
+    }
+
+    @Test("Uncoordinated revocation or failed persistence purge scrubs health values, closes sheet, and fails closed to error")
+    @MainActor
+    func failedPurgeAndNilCoordinatorFailClosedAndCloseSheet() async {
+        let state = HeartAnalyticsState.previewPopulated(window: .thirtyDays, isOverviewMode: false)
+        state.activeSheet = .hrvCorridor
+        #expect(state.windowAnalytics != nil)
+        #expect(state.activeSheet == .hrvCorridor)
+
+        // Synchronous pre-purge scrub immediately hides populated values and closes active sheet.
+        state.scrubInMemoryHealthValuesBeforePurge()
+        #expect(state.windowAnalytics == nil)
+        #expect(state.activeSheet == nil)
+        #expect(state.isAccessVerified == false)
+
+        // Incomplete purge must fail closed to retryable .error (never .empty).
+        state.applyCompletedPurgeOutcome(newEpoch: 3, persistencePurgeSucceeded: false)
+        #expect(state.loadState == .error)
+        #expect(state.activeSheet == nil)
+        #expect(state.hasUnpurgedHeartData == true)
+
+        // Confirmed purge transitions cleanly to .empty.
+        state.applyCompletedPurgeOutcome(newEpoch: 4, persistencePurgeSucceeded: true)
+        #expect(state.loadState == .empty)
+        #expect(state.hasUnpurgedHeartData == false)
+    }
+
+    @Test("Explicit HealthKit authorization denial is detected even when wrapped in queryFailed")
+    func explicitHealthKitDenialClassification() {
+        let denied = NSError(domain: HKErrorDomain, code: HKError.Code.errorAuthorizationDenied.rawValue)
+        let wrapped = HealthKitServiceError.queryFailed(underlying: denied)
+        let transient = NSError(domain: HKErrorDomain, code: HKError.Code.errorDatabaseInaccessible.rawValue)
+        #expect(HeartAnalyticsState.isExplicitHealthKitAuthorizationDenial(denied) == true)
+        #expect(HeartAnalyticsState.isExplicitHealthKitAuthorizationDenial(wrapped) == true)
+        #expect(HeartAnalyticsState.isExplicitHealthKitAuthorizationDenial(transient) == false)
+    }
+
+    @Test("OverviewView RefreshOwnership fence blocks stale outer heart refresh and reconciles revoked state")
+    @MainActor
+    func overviewHeartRefreshOwnershipFence() async {
+        let cache = HealthDataCache(dataProvider: RecordingHeartDataProvider())
+        let coordinator = HealthRevocationCoordinator()
+        let heartState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+
+        let staleOwnership = heartState.captureRefreshOwnership(coordinator: coordinator)
+        // Simulate a newer load advancing invocation/generation while the outer snapshot was suspended.
+        heartState.markLoading()
+        var subLoadExecuted = false
+        let allowed = await OverviewView.runAuthorizedHeartOverviewSubLoad(
+            heartState: heartState,
+            coordinator: coordinator,
+            ownership: staleOwnership
+        ) {
+            subLoadExecuted = true
+        }
+        #expect(allowed == false)
+        #expect(subLoadExecuted == false)
+
+        // Fresh ownership reconciles revoked state fail-closed when coordinator is nil.
+        let freshState = HeartAnalyticsState.previewPopulated(window: .sevenDays, isOverviewMode: true)
+        let freshOwnership = freshState.captureRefreshOwnership(coordinator: nil)
+        let reconciled = await OverviewView.reconcileRevokedHeartOverview(
+            heartState: freshState,
+            cache: cache,
+            coordinator: nil,
+            ownership: freshOwnership,
+            isStillUnauthorized: { true }
+        )
+        #expect(reconciled == true)
+        #expect(freshState.loadState == .error)
+    }
+
+    @Test("90D and 1Y suppress per-day point markers and accessibility sizes collapse bottom grid to single column")
+    @MainActor
+    func longWindowPointMarkerSuppressionAndAccessibilityGrid() {
+        #expect(HeartHRVCorridorChart.showsPointMarkers(for: .sevenDays) == true)
+        #expect(HeartHRVCorridorChart.showsPointMarkers(for: .thirtyDays) == true)
+        #expect(HeartHRVCorridorChart.showsPointMarkers(for: .ninetyDays) == false)
+        #expect(HeartHRVCorridorChart.showsPointMarkers(for: .oneYear) == false)
+
+        #expect(HeartRHRTrendChart.showsPointMarkers(for: .sevenDays) == true)
+        #expect(HeartRHRTrendChart.showsPointMarkers(for: .thirtyDays) == true)
+        #expect(HeartRHRTrendChart.showsPointMarkers(for: .ninetyDays) == false)
+        #expect(HeartRHRTrendChart.showsPointMarkers(for: .oneYear) == false)
+
+        #expect(HeartDetailView.usesSingleColumnBottomGrid(for: .large) == false)
+        #expect(HeartDetailView.usesSingleColumnBottomGrid(for: .accessibility2) == true)
+    }
+
+    @Test("macOS 7-day trend summary uses newest suffix(7) observations and formats empty as --")
+    @MainActor
+    func macOSTrendSummaryUsesNewestSevenDaysAndEmptyPlaceholder() {
+        let calendar = Calendar(identifier: .gregorian)
+        let now = Date()
+        let todayStart = calendar.startOfDay(for: now)
+        // 15 days where oldest days are ~40 ms and newest 7 days are 71..77 ms.
+        var hrvPoints: [HealthDataPoint] = []
+        for offset in 0..<15 {
+            guard let day = calendar.date(byAdding: .day, value: -offset, to: todayStart) else { continue }
+            let value = offset < 7 ? Double(77 - offset) : 40.0
+            hrvPoints.append(
+                HealthDataPoint(
+                    id: UUID(),
+                    sampleType: .heartRateVariabilitySDNN,
+                    startDate: day.addingTimeInterval(7 * 3_600),
+                    endDate: day.addingTimeInterval(7 * 3_600 + 60),
+                    value: value,
+                    unit: "ms",
+                    sleepStage: nil,
+                    sourceName: "Apple Watch"
+                )
+            )
+        }
+        let calc = HeartRecoveryAnalyticsCalculator()
+        let populatedAnalytics = calc.analyzeWindow(
+            hrvPoints: hrvPoints,
+            restingHeartRatePoints: [],
+            window: .thirtyDays,
+            asOf: now,
+            calendar: calendar
+        )
+        let summary = HeartDetailView.macOSTrendSummary(for: populatedAnalytics)
+        #expect(summary.points.count == 7)
+        #expect(summary.minimum == 71.0)
+        #expect(summary.maximum == 77.0)
+        #expect(summary.averageFormatted == "74 ms")
+
+        let emptyAnalytics = calc.analyzeWindow(
+            hrvPoints: [],
+            restingHeartRatePoints: [],
+            window: .thirtyDays,
+            asOf: now,
+            calendar: calendar
+        )
+        let emptySummary = HeartDetailView.macOSTrendSummary(for: emptyAnalytics)
+        #expect(emptySummary.points.isEmpty)
+        #expect(emptySummary.averageFormatted == "--")
+        #expect(emptySummary.minimumFormatted == "--")
+        #expect(emptySummary.maximumFormatted == "--")
+    }
+
+    #if os(iOS)
+    @Test("HeartDetailView bottom period switcher meets 44x44pt minimum touch hit target")
+    @MainActor
+    func heartDetailPeriodSwitcherHitTargetMeets44pt() {
+        let view = HeartDetailView(state: .previewPopulated(window: .thirtyDays, isOverviewMode: false))
+            .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
+        let host = UIHostingController(rootView: view)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = host
+        window.makeKeyAndVisible()
+        host.view.setNeedsLayout()
+        host.view.layoutIfNeeded()
+
+        #expect(HeartDetailView.periodSwitcherMinTapSize >= 44.0)
+        let probePoint = CGPoint(x: 195, y: 790)
+        #expect(window.hitTest(probePoint, with: nil) != nil)
+    }
+
+    @Test("Export Layer 3 production visual verification PNGs when HEART_LAYER3_VERIFY_DIR is set")
+    @MainActor
+    func exportLayer3VisualVerificationWhenRequested() async throws {
+        guard let outputDir = ProcessInfo.processInfo.environment["HEART_LAYER3_VERIFY_DIR"],
+              !outputDir.isEmpty else {
+            return
+        }
+        let dirURL = URL(fileURLWithPath: outputDir, isDirectory: true)
+        try FileManager.default.createDirectory(at: dirURL, withIntermediateDirectories: true)
+
+        let windowScene = UIApplication.shared.connectedScenes
+            .compactMap { $0 as? UIWindowScene }
+            .first
+
+        func render<V: View>(
+            _ view: V,
+            colorScheme: ColorScheme,
+            filename: String,
+            settleMs: UInt64 = 250
+        ) async throws {
+            let wrapped = view
+                .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
+                .preferredColorScheme(colorScheme)
+            let host = UIHostingController(rootView: wrapped)
+            let frame = CGRect(x: 0, y: 0, width: 390, height: 844)
+            let window: UIWindow
+            if let windowScene {
+                window = UIWindow(windowScene: windowScene)
+            } else {
+                window = UIWindow(frame: frame)
+            }
+            window.frame = frame
+            window.overrideUserInterfaceStyle = colorScheme == .dark ? .dark : .light
+            window.rootViewController = host
+            window.makeKeyAndVisible()
+            host.view.frame = frame
+            host.view.setNeedsLayout()
+            host.view.layoutIfNeeded()
+            try await Task.sleep(for: .milliseconds(settleMs))
+            host.view.layoutIfNeeded()
+
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 2.0
+            let image = UIGraphicsImageRenderer(bounds: frame, format: format).image { _ in
+                _ = window.drawHierarchy(in: frame, afterScreenUpdates: true)
+            }
+            let data = try #require(image.pngData())
+            try data.write(to: dirURL.appendingPathComponent(filename))
+            window.isHidden = true
+            window.rootViewController = nil
+        }
+
+        let l1View = NavigationStack {
+            ScrollView {
+                VStack(spacing: Space.md) {
+                    SleepOverviewCard(state: .previewPopulated(window: .sevenDays), onRetry: {})
+                    HeartOverviewCard(state: .previewPopulated(window: .sevenDays, isOverviewMode: true), onRetry: {})
+                }
+                .padding(Space.md)
+            }
+            .navigationTitle("Overview")
+        }
+        try await render(l1View, colorScheme: .light, filename: "l1-overview-light.png")
+        try await render(l1View, colorScheme: .dark, filename: "l1-overview-dark.png")
+
+        let l2View = NavigationStack {
+            HeartDetailView(state: .previewPopulated(window: .thirtyDays, isOverviewMode: false), autoLoadOnAppear: false)
+        }
+        try await render(l2View, colorScheme: .light, filename: "l2-detail-light.png")
+        try await render(l2View, colorScheme: .dark, filename: "l2-detail-dark.png")
+
+        let hrvSheetState = HeartAnalyticsState.previewPopulated(window: .thirtyDays, isOverviewMode: false)
+        hrvSheetState.activeSheet = .hrvCorridor
+        try await render(
+            NavigationStack { HeartDetailView(state: hrvSheetState, autoLoadOnAppear: false) },
+            colorScheme: .dark,
+            filename: "l3-hrv-sheet-dark.png",
+            settleMs: 600
+        )
+
+        let allDaySheetState = HeartAnalyticsState.previewPopulated(window: .thirtyDays, isOverviewMode: false)
+        allDaySheetState.activeSheet = .allDayHeartRate
+        try await render(
+            NavigationStack { HeartDetailView(state: allDaySheetState, autoLoadOnAppear: false) },
+            colorScheme: .light,
+            filename: "l3-allday-sheet-light.png",
+            settleMs: 600
+        )
+    }
+    #endif
 }
