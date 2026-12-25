@@ -1385,6 +1385,8 @@ final class HeartAnalyticsState {
         let capturedCacheEpoch = await cache.currentPurgeEpoch
         guard isSelectedDayHRLoadCurrent(
             capturedHRGen: capturedHRGen,
+            capturedWindowGen: capturedWindowGen,
+            capturedVerifyGen: capturedVerifyGen,
             capturedRevocationEpoch: capturedRevocationEpoch,
             coordinator: coordinator
         ) else {
@@ -1400,6 +1402,8 @@ final class HeartAnalyticsState {
             guard postFetchEpoch == capturedCacheEpoch,
                   isSelectedDayHRLoadCurrent(
                       capturedHRGen: capturedHRGen,
+                      capturedWindowGen: capturedWindowGen,
+                      capturedVerifyGen: capturedVerifyGen,
                       capturedRevocationEpoch: capturedRevocationEpoch,
                       coordinator: coordinator
                   )
@@ -1413,6 +1417,8 @@ final class HeartAnalyticsState {
                 guard postCheckEpoch == capturedCacheEpoch,
                       isSelectedDayHRLoadCurrent(
                           capturedHRGen: capturedHRGen,
+                          capturedWindowGen: capturedWindowGen,
+                          capturedVerifyGen: capturedVerifyGen,
                           capturedRevocationEpoch: capturedRevocationEpoch,
                           coordinator: coordinator
                       )
@@ -1446,6 +1452,8 @@ final class HeartAnalyticsState {
                 guard postRecordEpoch == capturedCacheEpoch,
                       isSelectedDayHRLoadCurrent(
                           capturedHRGen: capturedHRGen,
+                          capturedWindowGen: capturedWindowGen,
+                          capturedVerifyGen: capturedVerifyGen,
                           capturedRevocationEpoch: capturedRevocationEpoch,
                           coordinator: coordinator
                       )
@@ -1483,6 +1491,8 @@ final class HeartAnalyticsState {
             if (isExplicitDenial || isIndeterminateAuthError),
                isSelectedDayHRLoadCurrent(
                    capturedHRGen: capturedHRGen,
+                   capturedWindowGen: capturedWindowGen,
+                   capturedVerifyGen: capturedVerifyGen,
                    capturedRevocationEpoch: capturedRevocationEpoch,
                    coordinator: coordinator
                ) {
@@ -1493,6 +1503,8 @@ final class HeartAnalyticsState {
             guard errorCacheEpoch == capturedCacheEpoch,
                   !Task.isCancelled,
                   capturedHRGen == selectedDayHRGeneration,
+                  capturedWindowGen == windowGeneration,
+                  capturedVerifyGen == verificationGeneration,
                   currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch,
                   coordinator?.isPurgeInFlight != true,
                   (isExplicitDenial || isIndeterminateAuthError || isAccessVerified)
@@ -1605,11 +1617,15 @@ final class HeartAnalyticsState {
 
     private func isSelectedDayHRLoadCurrent(
         capturedHRGen: UInt64,
+        capturedWindowGen: UInt64,
+        capturedVerifyGen: UInt64,
         capturedRevocationEpoch: UInt64,
         coordinator: HealthRevocationCoordinator?
     ) -> Bool {
         guard !Task.isCancelled,
               capturedHRGen == selectedDayHRGeneration,
+              capturedWindowGen == windowGeneration,
+              capturedVerifyGen == verificationGeneration,
               currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch,
               coordinator?.isPurgeInFlight != true,
               isAccessVerified

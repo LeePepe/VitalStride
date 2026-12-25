@@ -625,13 +625,18 @@ struct Compact7DayTrendPopover: View, Equatable {
             } else {
                 HStack(alignment: .bottom, spacing: Space.xxs) {
                     ForEach(summary.points) { point in
-                        Capsule()
-                            .fill(theme.chart(0))
-                            .frame(
-                                maxWidth: .infinity,
-                                minHeight: 4,
-                                maxHeight: max(4, barAreaHeight * point.normalizedHeight)
-                            )
+                        if point.normalizedHeight > 0 {
+                            Capsule()
+                                .fill(theme.chart(0))
+                                .frame(
+                                    maxWidth: .infinity,
+                                    minHeight: 4,
+                                    maxHeight: max(4, barAreaHeight * point.normalizedHeight)
+                                )
+                        } else {
+                            Color.clear
+                                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: 0)
+                        }
                     }
                 }
                 .frame(height: barAreaHeight, alignment: .bottom)

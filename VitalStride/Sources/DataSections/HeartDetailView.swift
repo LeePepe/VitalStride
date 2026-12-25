@@ -73,6 +73,19 @@ struct HeartDetailView: View {
             && calendar.isDate(dayDate, inSameDayAs: now)
     }
 
+    static func hrvCorridorEndAxisLabel(
+        endDay: Date?,
+        asOf: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        let targetDay = endDay ?? asOf
+        if isSameCurrentLocalDay(targetDay, asOf: asOf, now: now, calendar: calendar) {
+            return String(localized: "heart_axis_today", defaultValue: "Today", comment: "Chart right axis label for today")
+        }
+        return HeartAnalyticsFormatter.shortDate(targetDay)
+    }
+
     static func allDayAverageSubtitle(
         for summary: SelectedDayHeartRateSummary?,
         asOf: Date = Date(),
@@ -658,7 +671,12 @@ struct HeartDetailView: View {
                         .foregroundStyle(theme.neutrals.text2)
                     }
                     Spacer()
-                    Text(String(localized: "heart_axis_today", defaultValue: "Today", comment: "Chart right axis label for today"))
+                    Text(
+                        Self.hrvCorridorEndAxisLabel(
+                            endDay: analytics.calendarDays.last?.dayDate,
+                            asOf: analytics.asOf
+                        )
+                    )
                 }
                 .font(.caption2.monospacedDigit())
                 .foregroundStyle(theme.neutrals.text3)
