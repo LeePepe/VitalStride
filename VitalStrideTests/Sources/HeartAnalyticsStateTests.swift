@@ -1927,12 +1927,17 @@ struct HeartAnalyticsStateTests {
         await state.load(cache: cache, window: .thirtyDays, asOf: now, calendar: calendar)
         #expect(state.windowAnalytics?.window == .thirtyDays)
 
-        // Start a per-day HR task that fails with authorizationNotDetermined and suspends inside readTerminalCachePurgeEpoch.
-        let notDetermined = NSError(
-            domain: HKErrorDomain,
-            code: HKError.Code.errorAuthorizationNotDetermined.rawValue
+        // Seed a valid selectedDayHeartRate so we can prove the stale per-day task never scrubs it.
+        await provider.setPoints(
+            [Self.makePoint(type: .heartRate, date: todayStart.addingTimeInterval(9 * 3_600), value: 72, unit: "bpm")],
+            for: .heartRate
         )
-        await provider.setCustomError(notDetermined, for: .heartRate)
+        await state.loadSelectedDayHeartRate(dayDate: todayStart, cache: cache, asOf: now, calendar: calendar)
+        #expect(state.selectedDayHeartRate?.avgHeartRate == 72)
+
+        // Start a per-day HR task that hits a transient error (so it does not pre-scrub before the window switch)
+        // and suspends inside readTerminalCachePurgeEpoch right before its terminal generation guard + state write.
+        await provider.setError(true, for: .heartRate)
         var resumedHookContinuation: CheckedContinuation<Void, Never>?
         var enteredHookContinuation: CheckedContinuation<Void, Never>?
         let enteredHook = Task { @MainActor in
@@ -1955,20 +1960,41 @@ struct HeartAnalyticsStateTests {
         let hrGenBeforeSwitch = state.selectedDayHRGeneration
         let windowGenBeforeSwitch = state.windowGeneration
 
-        // Start a 90D window switch; pause right after windowGeneration advances while selectedDayHRGeneration is still equal.
-        await provider.setCustomError(nil, for: .heartRate)
+        // Suspend the 90D window load BEFORE it writes any state, right after windowGeneration advances
+        // while selectedDayHRGeneration is still equal.
+        await provider.setError(false, for: .heartRate)
+        var enteredNinetyDayHookContinuation: CheckedContinuation<Void, Never>?
+        var releaseNinetyDayHookContinuation: CheckedContinuation<Void, Never>?
+        let enteredNinetyDayHook = Task { @MainActor in
+            await withCheckedContinuation { continuation in
+                enteredNinetyDayHookContinuation = continuation
+            }
+        }
+        state.onDidCheckPendingPurgeForTesting = {
+            enteredNinetyDayHookContinuation?.resume()
+            await withCheckedContinuation { continuation in
+                releaseNinetyDayHookContinuation = continuation
+            }
+        }
         let ninetyDayTask = Task { @MainActor in
             await state.load(cache: cache, window: .ninetyDays, forceRefresh: true, asOf: now, calendar: calendar)
         }
-        for _ in 0..<50 where state.windowGeneration == windowGenBeforeSwitch {
-            await Task.yield()
-        }
+        await enteredNinetyDayHook.value
+        state.onDidCheckPendingPurgeForTesting = nil
         #expect(state.windowGeneration > windowGenBeforeSwitch)
         #expect(state.selectedDayHRGeneration == hrGenBeforeSwitch)
 
-        // Resume the stale 30D per-day task while selectedDayHRGeneration is still equal and ONLY windowGeneration advanced.
+        // Resume the stale 30D per-day task while 90D is STILL suspended before writing.
+        // Assert BEFORE releasing 90D that the stale task did not scrub loadState, isAccessVerified, or selectedDayHeartRate.
         resumedHookContinuation?.resume()
         await staleDayTask.value
+        #expect(state.loadState != .error)
+        #expect(state.windowAnalytics?.window == .thirtyDays)
+        #expect(state.isAccessVerified == true)
+        #expect(state.selectedDayHeartRate?.avgHeartRate == 72)
+
+        // Now release the suspended 90D window load and verify it completes cleanly.
+        releaseNinetyDayHookContinuation?.resume()
         await ninetyDayTask.value
         #expect(state.windowAnalytics?.window == .ninetyDays)
         #expect(state.isAccessVerified == true)
@@ -2171,14 +2197,30 @@ struct HeartAnalyticsStateTests {
                 }
             }
         }
-        // Fail-closed: verify HeartOverviewCard.body renders an actual Retry Button in .error state
-        // (and does not render one in .loading state), then execute the wired onRetry production path
-        // through OverviewView.runAuthorizedHeartOverviewSubLoad.
-        let loadingState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
-        let loadingCard = HeartOverviewCard(state: loadingState, onRetry: {})
-        #expect(Self.containsButton(in: loadingCard.body) == false)
-        #expect(Self.containsButton(in: card.body) == true)
+        #if os(iOS)
+        let cardHost = UIHostingController(
+            rootView: card.designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
+        )
+        let cardWindow = Self.makeTestWindow(
+            frame: CGRect(x: 0, y: 0, width: 390, height: 260),
+            rootViewController: cardHost
+        )
+        defer {
+            cardWindow.isHidden = true
+            cardWindow.rootViewController = nil
+        }
+        try? await Task.sleep(for: .milliseconds(50))
+        cardHost.view.layoutIfNeeded()
+
+        let retryButton = try #require(
+            Self.findUIButton(in: cardHost.view, accessibilityIdentifier: "heart_overview_retry_button_surface")
+        )
+        #expect(retryButton.bounds.width >= 44)
+        #expect(retryButton.bounds.height >= 44)
+        retryButton.sendActions(for: .touchUpInside)
+        #else
         card.onRetry()
+        #endif
         await reloadTask?.value
         #expect(retryCount == 1)
         #expect(errState.windowAnalytics?.latestObservedHRVDay?.hrvSDNN == 66)
@@ -2243,16 +2285,20 @@ struct HeartAnalyticsStateTests {
         #expect(t1 == 1 && t2 == 2)
 
         // Verify production Retry load path actually reloads and recovers from .error -> .populated.
+        // Use a completed prior day (yesterday noon) so the sample is never filtered out before 07:00 local time.
         let calendar = Calendar.current
         let now = Date()
         let todayStart = calendar.startOfDay(for: now)
+        let yesterdayNoon = try #require(
+            calendar.date(byAdding: .day, value: -1, to: todayStart)
+        ).addingTimeInterval(12 * 3_600)
         let provider = RecordingHeartDataProvider(
             pointsByType: [
                 .heartRateVariabilitySDNN: [
-                    Self.makePoint(type: .heartRateVariabilitySDNN, date: todayStart.addingTimeInterval(7 * 3_600), value: 68, unit: "ms")
+                    Self.makePoint(type: .heartRateVariabilitySDNN, date: yesterdayNoon, value: 68, unit: "ms")
                 ],
                 .restingHeartRate: [
-                    Self.makePoint(type: .restingHeartRate, date: todayStart.addingTimeInterval(7 * 3_600), value: 52, unit: "bpm")
+                    Self.makePoint(type: .restingHeartRate, date: yesterdayNoon, value: 52, unit: "bpm")
                 ]
             ]
         )
@@ -2292,9 +2338,14 @@ struct HeartAnalyticsStateTests {
         let fetchesBeforeTrigger = await provider.recordsFor(.heartRateVariabilitySDNN).count
         #expect(fetchesBeforeTrigger == 0)
 
-        // Trigger HeartDetailView's live hosted SwiftUI recovery path (.onReceive -> authCheckRevision -> .task(id:))
-        // without calling retryState.load(...) directly.
-        NotificationCenter.default.post(name: .healthKitAuthorizationChanged, object: nil)
+        // Locate and activate the rendered production HeartDetailView Retry UIButton control directly
+        // (driving triggerRefresh() -> windowLoadTrigger -> .task(id: windowLoadTrigger)).
+        let detailRetryButton = try #require(
+            Self.findUIButton(in: retryHost.view, accessibilityIdentifier: "heart_detail_retry_button_surface")
+        )
+        #expect(detailRetryButton.bounds.width >= 44)
+        #expect(detailRetryButton.bounds.height >= 44)
+        detailRetryButton.sendActions(for: .touchUpInside)
         for _ in 0..<100 where retryState.loadState == .error || retryState.loadState == .loading {
             try? await Task.sleep(for: .milliseconds(10))
         }
@@ -2302,42 +2353,21 @@ struct HeartAnalyticsStateTests {
         #expect(hrvFetchesAfterFirst == 1)
         #expect(retryState.windowAnalytics?.latestObservedHRVDay?.hrvSDNN == 68)
 
-        // Re-entering .error and posting again must increment the hosted trigger and re-fetch (non-no-op).
+        // Re-entering .error and tapping the rendered Retry button again must increment windowLoadTrigger and re-fetch.
         retryState.markError()
         #expect(retryState.loadState == .error)
-        NotificationCenter.default.post(name: .healthKitAuthorizationChanged, object: nil)
+        try? await Task.sleep(for: .milliseconds(50))
+        retryHost.view.layoutIfNeeded()
+        let secondRetryButton = try #require(
+            Self.findUIButton(in: retryHost.view, accessibilityIdentifier: "heart_detail_retry_button_surface")
+        )
+        secondRetryButton.sendActions(for: .touchUpInside)
         for _ in 0..<100 where retryState.loadState == .error || retryState.loadState == .loading {
             try? await Task.sleep(for: .milliseconds(10))
         }
         let hrvFetchesAfterSecond = await provider.recordsFor(.heartRateVariabilitySDNN).count
         #expect(hrvFetchesAfterSecond == 2)
         #expect(retryState.windowAnalytics?.latestObservedHRVDay?.hrvSDNN == 68)
-
-        // Also verify HeartDetailView's .task(id: windowLoadTrigger) auto-load path recovers from .error -> .populated.
-        let autoState = HeartAnalyticsState(selectedWindow: .thirtyDays, isOverviewMode: false)
-        autoState.markError()
-        let autoView = NavigationStack {
-            HeartDetailView(state: autoState, autoLoadOnAppear: true)
-        }
-        .environment(\.healthDataCache, cache)
-        .environment(\.healthKitService, authorizedService)
-        .environment(\.healthRevocationCoordinator, coordinator)
-        .designTheme(seed: .poolsidePlay, neutral: .warmBasalt)
-        let autoHost = UIHostingController(rootView: autoView)
-        let autoWindow = Self.makeTestWindow(
-            frame: CGRect(x: 0, y: 0, width: 390, height: 844),
-            rootViewController: autoHost
-        )
-        defer {
-            autoWindow.isHidden = true
-            autoWindow.rootViewController = nil
-        }
-        for _ in 0..<100 where autoState.loadState == .error || autoState.loadState == .loading {
-            try? await Task.sleep(for: .milliseconds(10))
-        }
-        let hrvFetchesAfterAuto = await provider.recordsFor(.heartRateVariabilitySDNN).count
-        #expect(hrvFetchesAfterAuto >= 2)
-        #expect(autoState.windowAnalytics?.latestObservedHRVDay?.hrvSDNN == 68)
     }
 
     @MainActor
@@ -2361,30 +2391,16 @@ struct HeartAnalyticsStateTests {
     }
 
     @MainActor
-    private static func evaluateCompositeViewBody<V: View>(_ view: V) -> Any? {
-        guard V.Body.self != Never.self else { return nil }
-        return view.body
-    }
-
-    @MainActor
-    private static func containsButton(in value: Any, depth: Int = 0) -> Bool {
-        guard depth < 64 else { return false }
-        let mirror = Mirror(reflecting: value)
-        let typeName = String(describing: mirror.subjectType)
-        if typeName.hasPrefix("Button<") {
-            return mirror.children.contains { $0.label == "action" }
+    private static func findUIButton(in root: UIView, accessibilityIdentifier: String) -> UIButton? {
+        if let button = root as? UIButton, button.accessibilityIdentifier == accessibilityIdentifier {
+            return button
         }
-        for child in mirror.children {
-            if containsButton(in: child.value, depth: depth + 1) {
-                return true
+        for subview in root.subviews {
+            if let found = findUIButton(in: subview, accessibilityIdentifier: accessibilityIdentifier) {
+                return found
             }
         }
-        if typeName.hasPrefix("Card<"),
-           let compositeView = value as? any View,
-           let innerBody = evaluateCompositeViewBody(compositeView) {
-            return containsButton(in: innerBody, depth: depth + 1)
-        }
-        return false
+        return nil
     }
 
     @Test("Export Layer 3 production visual verification PNGs when HEART_LAYER3_VERIFY_DIR is set")

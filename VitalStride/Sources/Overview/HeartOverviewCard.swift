@@ -643,6 +643,15 @@ struct HeartOverviewCard: View {
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("heart_overview_retry_button")
+                #if os(iOS)
+                .overlay {
+                    HeartRetryUIButtonSurface(
+                        accessibilityIdentifier: "heart_overview_retry_button_surface",
+                        onTap: onRetry
+                    )
+                }
+                #endif
             }
         }
     }

@@ -478,6 +478,14 @@ struct HeartDetailView: View {
                 }
                 .buttonStyle(.plain)
                 .accessibilityIdentifier("heart_detail_retry_button")
+                #if os(iOS)
+                .overlay {
+                    HeartRetryUIButtonSurface(
+                        accessibilityIdentifier: "heart_detail_retry_button_surface",
+                        onTap: triggerRefresh
+                    )
+                }
+                #endif
             }
             .padding(.vertical, Space.sm)
         }
@@ -1787,6 +1795,45 @@ private struct HeartFloatingGlassCapsuleModifier: ViewModifier {
         }
     }
 }
+
+#if os(iOS)
+/// Transparent UIKit `UIButton` hit surface for Heart Retry controls so UIKit touch/action
+/// dispatch (including `sendActions(for: .touchUpInside)` in unit tests) drives the exact
+/// production Retry callback while keeping SwiftUI VoiceOver labels intact.
+struct HeartRetryUIButtonSurface: UIViewRepresentable {
+    let accessibilityIdentifier: String
+    let onTap: () -> Void
+
+    func makeUIView(context: Context) -> UIButton {
+        let button = UIButton(type: .custom)
+        button.accessibilityIdentifier = accessibilityIdentifier
+        button.isAccessibilityElement = false
+        button.accessibilityElementsHidden = true
+        button.addAction(UIAction { _ in
+            context.coordinator.onTap()
+        }, for: .touchUpInside)
+        return button
+    }
+
+    func updateUIView(_ uiView: UIButton, context: Context) {
+        uiView.accessibilityIdentifier = accessibilityIdentifier
+        context.coordinator.onTap = onTap
+    }
+
+    func makeCoordinator() -> Coordinator {
+        Coordinator(onTap: onTap)
+    }
+
+    @MainActor
+    final class Coordinator {
+        var onTap: () -> Void
+
+        init(onTap: @escaping () -> Void) {
+            self.onTap = onTap
+        }
+    }
+}
+#endif
 
 #Preview("HeartDetailView — Populated Light") {
     NavigationStack {
