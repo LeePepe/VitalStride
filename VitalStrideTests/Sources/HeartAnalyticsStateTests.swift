@@ -22,6 +22,9 @@ private actor RecordingHeartDataProvider: HealthDataProviding {
     var customErrorsByType: [HealthSampleType: NSError] = [:]
     var failNextFetchForWindowDurationDays: Int?
     var records: [FetchRecord] = []
+    private var pausedFetchTypes: Set<HealthSampleType> = []
+    private var fetchEnteredContinuations: [HealthSampleType: CheckedContinuation<Void, Never>] = [:]
+    private var fetchReleaseContinuations: [HealthSampleType: CheckedContinuation<Void, Never>] = [:]
 
     init(pointsByType: [HealthSampleType: [HealthDataPoint]] = [:]) {
         self.pointsByType = pointsByType
@@ -50,11 +53,34 @@ private actor RecordingHeartDataProvider: HealthDataProviding {
         }
     }
 
+    func pauseNextFetch(for type: HealthSampleType) {
+        pausedFetchTypes.insert(type)
+    }
+
+    func waitUntilFetchPaused(for type: HealthSampleType) async {
+        if fetchReleaseContinuations[type] != nil {
+            return
+        }
+        await withCheckedContinuation { continuation in
+            fetchEnteredContinuations[type] = continuation
+        }
+    }
+
+    func releasePausedFetch(for type: HealthSampleType) {
+        fetchReleaseContinuations.removeValue(forKey: type)?.resume()
+    }
+
     func fetchData(
         for sampleType: HealthSampleType,
         dateRange: DateInterval?
     ) async throws -> HealthFetchResult {
         records.append(FetchRecord(sampleType: sampleType, dateRange: dateRange))
+        if pausedFetchTypes.remove(sampleType) != nil {
+            await withCheckedContinuation { continuation in
+                fetchReleaseContinuations[sampleType] = continuation
+                fetchEnteredContinuations.removeValue(forKey: sampleType)?.resume()
+            }
+        }
         if let customError = customErrorsByType[sampleType] {
             throw customError
         }
@@ -1935,34 +1961,24 @@ struct HeartAnalyticsStateTests {
         await state.loadSelectedDayHeartRate(dayDate: todayStart, cache: cache, asOf: now, calendar: calendar)
         #expect(state.selectedDayHeartRate?.avgHeartRate == 72)
 
-        // Start a per-day HR task that hits a transient error (so it does not pre-scrub before the window switch)
-        // and suspends inside readTerminalCachePurgeEpoch right before its terminal generation guard + state write.
-        await provider.setError(true, for: .heartRate)
-        var resumedHookContinuation: CheckedContinuation<Void, Never>?
-        var enteredHookContinuation: CheckedContinuation<Void, Never>?
-        let enteredHook = Task { @MainActor in
-            await withCheckedContinuation { continuation in
-                enteredHookContinuation = continuation
-            }
-        }
-        state.onBeforeTerminalCacheEpochAwaitForTesting = {
-            enteredHookContinuation?.resume()
-            await withCheckedContinuation { continuation in
-                resumedHookContinuation = continuation
-            }
-        }
+        // Start a 30D per-day HR task that will throw errorAuthorizationNotDetermined (hitting the auth-error
+        // scrub/error branch in HeartAnalyticsState), suspended inside fetchDirect BEFORE the catch runs.
+        let notDetermined = NSError(
+            domain: HKErrorDomain,
+            code: HKError.Code.errorAuthorizationNotDetermined.rawValue
+        )
+        await provider.setCustomError(notDetermined, for: .heartRate)
+        await provider.pauseNextFetch(for: .heartRate)
         let staleDayTask = Task { @MainActor in
             await state.loadSelectedDayHeartRate(dayDate: todayStart, cache: cache, asOf: now, calendar: calendar)
         }
-        await enteredHook.value
-        state.onBeforeTerminalCacheEpochAwaitForTesting = nil
+        await provider.waitUntilFetchPaused(for: .heartRate)
 
         let hrGenBeforeSwitch = state.selectedDayHRGeneration
         let windowGenBeforeSwitch = state.windowGeneration
 
         // Suspend the 90D window load BEFORE it writes any state, right after windowGeneration advances
         // while selectedDayHRGeneration is still equal.
-        await provider.setError(false, for: .heartRate)
         var enteredNinetyDayHookContinuation: CheckedContinuation<Void, Never>?
         var releaseNinetyDayHookContinuation: CheckedContinuation<Void, Never>?
         let enteredNinetyDayHook = Task { @MainActor in
@@ -1984,10 +2000,12 @@ struct HeartAnalyticsStateTests {
         #expect(state.windowGeneration > windowGenBeforeSwitch)
         #expect(state.selectedDayHRGeneration == hrGenBeforeSwitch)
 
-        // Resume the stale 30D per-day task while 90D is STILL suspended before writing.
-        // Assert BEFORE releasing 90D that the stale task did not scrub loadState, isAccessVerified, or selectedDayHeartRate.
-        resumedHookContinuation?.resume()
+        // Release the stale 30D per-day task so it throws errorAuthorizationNotDetermined while 90D is STILL suspended.
+        // Both the pre-await guard and the terminal guard must reject the stale auth error without scrubbing
+        // loadState, isAccessVerified, or selectedDayHeartRate.
+        await provider.releasePausedFetch(for: .heartRate)
         await staleDayTask.value
+        await provider.setCustomError(nil, for: .heartRate)
         #expect(state.loadState != .error)
         #expect(state.windowAnalytics?.window == .thirtyDays)
         #expect(state.isAccessVerified == true)
@@ -2213,10 +2231,12 @@ struct HeartAnalyticsStateTests {
         cardHost.view.layoutIfNeeded()
 
         let retryButton = try #require(
-            Self.findUIButton(in: cardHost.view, accessibilityIdentifier: "heart_overview_retry_button_surface")
+            Self.findUIButton(in: cardHost.view, accessibilityIdentifier: "heart_overview_retry_button")
         )
         #expect(retryButton.bounds.width >= 44)
         #expect(retryButton.bounds.height >= 44)
+        #expect(retryButton.isAccessibilityElement == true)
+        #expect(retryButton.accessibilityTraits.contains(.button))
         retryButton.sendActions(for: .touchUpInside)
         #else
         card.onRetry()
@@ -2341,10 +2361,12 @@ struct HeartAnalyticsStateTests {
         // Locate and activate the rendered production HeartDetailView Retry UIButton control directly
         // (driving triggerRefresh() -> windowLoadTrigger -> .task(id: windowLoadTrigger)).
         let detailRetryButton = try #require(
-            Self.findUIButton(in: retryHost.view, accessibilityIdentifier: "heart_detail_retry_button_surface")
+            Self.findUIButton(in: retryHost.view, accessibilityIdentifier: "heart_detail_retry_button")
         )
         #expect(detailRetryButton.bounds.width >= 44)
         #expect(detailRetryButton.bounds.height >= 44)
+        #expect(detailRetryButton.isAccessibilityElement == true)
+        #expect(detailRetryButton.accessibilityTraits.contains(.button))
         detailRetryButton.sendActions(for: .touchUpInside)
         for _ in 0..<100 where retryState.loadState == .error || retryState.loadState == .loading {
             try? await Task.sleep(for: .milliseconds(10))
@@ -2359,7 +2381,7 @@ struct HeartAnalyticsStateTests {
         try? await Task.sleep(for: .milliseconds(50))
         retryHost.view.layoutIfNeeded()
         let secondRetryButton = try #require(
-            Self.findUIButton(in: retryHost.view, accessibilityIdentifier: "heart_detail_retry_button_surface")
+            Self.findUIButton(in: retryHost.view, accessibilityIdentifier: "heart_detail_retry_button")
         )
         secondRetryButton.sendActions(for: .touchUpInside)
         for _ in 0..<100 where retryState.loadState == .error || retryState.loadState == .loading {

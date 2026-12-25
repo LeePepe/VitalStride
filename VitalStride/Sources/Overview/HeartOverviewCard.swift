@@ -634,24 +634,12 @@ struct HeartOverviewCard: View {
 
                 Spacer(minLength: Space.xs)
 
-                Button(action: onRetry) {
-                    Text(String(localized: "heart_retry_action", defaultValue: "Retry", comment: "Retry loading heart data"))
-                        .font(TypeScale.meta.weight(.semibold))
-                        .foregroundStyle(theme.primary.primary)
-                        .padding(.horizontal, Space.sm)
-                        .frame(minWidth: Space.minTapTarget, minHeight: Space.minTapTarget)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("heart_overview_retry_button")
-                #if os(iOS)
-                .overlay {
-                    HeartRetryUIButtonSurface(
-                        accessibilityIdentifier: "heart_overview_retry_button_surface",
-                        onTap: onRetry
-                    )
-                }
-                #endif
+                HeartRetryControl(
+                    title: String(localized: "heart_retry_action", defaultValue: "Retry", comment: "Retry loading heart data"),
+                    accessibilityIdentifier: "heart_overview_retry_button",
+                    style: .plainAccent,
+                    action: onRetry
+                )
             }
         }
     }

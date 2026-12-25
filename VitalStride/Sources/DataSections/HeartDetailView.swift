@@ -460,32 +460,12 @@ struct HeartDetailView: View {
                 .font(.subheadline)
                 .foregroundStyle(theme.neutrals.text2)
                 .fixedSize(horizontal: false, vertical: true)
-                Button {
-                    triggerRefresh()
-                } label: {
-                    Text(String(localized: "heart_retry_action", defaultValue: "Retry", comment: "Retry loading heart data"))
-                        .font(TypeScale.meta.weight(.semibold))
-                        .foregroundStyle(theme.neutrals.text1)
-                        .padding(.horizontal, Space.md)
-                        .frame(minWidth: Space.minTapTarget, minHeight: Space.minTapTarget)
-                        .background(theme.surface)
-                        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
-                                .stroke(theme.border, lineWidth: 1)
-                        )
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("heart_detail_retry_button")
-                #if os(iOS)
-                .overlay {
-                    HeartRetryUIButtonSurface(
-                        accessibilityIdentifier: "heart_detail_retry_button_surface",
-                        onTap: triggerRefresh
-                    )
-                }
-                #endif
+                HeartRetryControl(
+                    title: String(localized: "heart_retry_action", defaultValue: "Retry", comment: "Retry loading heart data"),
+                    accessibilityIdentifier: "heart_detail_retry_button",
+                    style: .bordered,
+                    action: triggerRefresh
+                )
             }
             .padding(.vertical, Space.sm)
         }
@@ -1797,27 +1777,105 @@ private struct HeartFloatingGlassCapsuleModifier: ViewModifier {
 }
 
 #if os(iOS)
-/// Transparent UIKit `UIButton` hit surface for Heart Retry controls so UIKit touch/action
-/// dispatch (including `sendActions(for: .touchUpInside)` in unit tests) drives the exact
-/// production Retry callback while keeping SwiftUI VoiceOver labels intact.
-struct HeartRetryUIButtonSurface: UIViewRepresentable {
+/// Single production Retry control backed by `UIButton` on iOS (with `UIButton.Configuration`,
+/// Dynamic Type, pressed-state feedback, `>= 44x44pt` hit target, and full VoiceOver traits)
+/// so rendering, hit-testing, VoiceOver, and UIKit action dispatch all use the exact same control.
+struct HeartRetryControl: View {
+    enum VisualStyle {
+        case bordered
+        case plainAccent
+    }
+
+    let title: String
     let accessibilityIdentifier: String
+    let style: VisualStyle
+    let action: () -> Void
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HeartRetryUIButtonRepresentable(
+            title: title,
+            accessibilityIdentifier: accessibilityIdentifier,
+            style: style,
+            theme: theme,
+            onTap: action
+        )
+        .fixedSize()
+    }
+}
+
+private struct HeartRetryUIButtonRepresentable: UIViewRepresentable {
+    let title: String
+    let accessibilityIdentifier: String
+    let style: HeartRetryControl.VisualStyle
+    let theme: Theme
     let onTap: () -> Void
 
     func makeUIView(context: Context) -> UIButton {
-        let button = UIButton(type: .custom)
-        button.accessibilityIdentifier = accessibilityIdentifier
-        button.isAccessibilityElement = false
-        button.accessibilityElementsHidden = true
+        let button = UIButton(type: .system)
+        button.isAccessibilityElement = true
+        button.accessibilityTraits = .button
+        button.titleLabel?.adjustsFontForContentSizeCategory = true
+        button.configurationUpdateHandler = { control in
+            control.alpha = control.isHighlighted ? 0.65 : 1.0
+        }
         button.addAction(UIAction { _ in
             context.coordinator.onTap()
         }, for: .touchUpInside)
+        applyConfiguration(to: button)
         return button
     }
 
     func updateUIView(_ uiView: UIButton, context: Context) {
-        uiView.accessibilityIdentifier = accessibilityIdentifier
         context.coordinator.onTap = onTap
+        applyConfiguration(to: uiView)
+    }
+
+    func sizeThatFits(
+        _ proposal: ProposedViewSize,
+        uiView: UIButton,
+        context: Context
+    ) -> CGSize? {
+        let intrinsic = uiView.sizeThatFits(
+            CGSize(
+                width: proposal.width ?? UIView.layoutFittingCompressedSize.width,
+                height: proposal.height ?? UIView.layoutFittingCompressedSize.height
+            )
+        )
+        return CGSize(
+            width: max(Space.minTapTarget, ceil(intrinsic.width)),
+            height: max(Space.minTapTarget, ceil(intrinsic.height))
+        )
+    }
+
+    private func applyConfiguration(to button: UIButton) {
+        var config = UIButton.Configuration.plain()
+        var attributedTitle = AttributedString(title)
+        attributedTitle.font = UIFont.preferredFont(forTextStyle: .footnote)
+            .withWeight(.semibold)
+        config.attributedTitle = attributedTitle
+        config.contentInsets = NSDirectionalEdgeInsets(
+            top: 10,
+            leading: style == .bordered ? Space.md : Space.sm,
+            bottom: 10,
+            trailing: style == .bordered ? Space.md : Space.sm
+        )
+        switch style {
+        case .bordered:
+            config.baseForegroundColor = UIColor(theme.neutrals.text1)
+            var bg = UIBackgroundConfiguration.clear()
+            bg.backgroundColor = UIColor(theme.surface)
+            bg.strokeColor = UIColor(theme.border)
+            bg.strokeWidth = 1
+            bg.cornerRadius = Radius.control
+            config.background = bg
+        case .plainAccent:
+            config.baseForegroundColor = UIColor(theme.primary.primary)
+        }
+        button.configuration = config
+        button.accessibilityIdentifier = accessibilityIdentifier
+        button.accessibilityLabel = title
     }
 
     func makeCoordinator() -> Coordinator {
@@ -1831,6 +1889,48 @@ struct HeartRetryUIButtonSurface: UIViewRepresentable {
         init(onTap: @escaping () -> Void) {
             self.onTap = onTap
         }
+    }
+}
+
+private extension UIFont {
+    func withWeight(_ weight: UIFont.Weight) -> UIFont {
+        let descriptor = fontDescriptor.addingAttributes([
+            .traits: [UIFontDescriptor.TraitKey.weight: weight]
+        ])
+        return UIFont(descriptor: descriptor, size: pointSize)
+    }
+}
+#else
+struct HeartRetryControl: View {
+    enum VisualStyle {
+        case bordered
+        case plainAccent
+    }
+
+    let title: String
+    let accessibilityIdentifier: String
+    let style: VisualStyle
+    let action: () -> Void
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        Button(action: action) {
+            Text(title)
+                .font(TypeScale.meta.weight(.semibold))
+                .foregroundStyle(style == .bordered ? theme.neutrals.text1 : theme.primary.primary)
+                .padding(.horizontal, style == .bordered ? Space.md : Space.sm)
+                .frame(minWidth: Space.minTapTarget, minHeight: Space.minTapTarget)
+                .background(style == .bordered ? theme.surface : Color.clear)
+                .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+                .overlay(
+                    RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
+                        .stroke(style == .bordered ? theme.border : Color.clear, lineWidth: 1)
+                )
+                .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier(accessibilityIdentifier)
     }
 }
 #endif
