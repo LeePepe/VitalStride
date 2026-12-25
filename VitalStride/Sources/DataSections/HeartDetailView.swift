@@ -46,9 +46,37 @@ struct HeartDetailView: View {
             .filter { $0.isFinite && $0 > 0 }
     }
 
+    /// Trailing 7 calendar-day HRV slots preserving missing-day gaps (`nil`) without
+    /// compressing earlier observations into the 7-day calendar window.
+    static func recentWindowCalendarHRVSlots(for analytics: HeartWindowAnalytics) -> [Double?] {
+        let trailingDaysCount = min(7, max(1, analytics.calendarDays.count))
+        return analytics.calendarDays
+            .suffix(trailingDaysCount)
+            .map { slot -> Double? in
+                guard let value = slot.day?.hrvSDNN, value.isFinite, value > 0 else {
+                    return nil
+                }
+                return value
+            }
+    }
+
+    /// Returns `true` only when `dayDate` matches both the analytics snapshot's `asOf` day
+    /// and the current local calendar day (`now`), preventing stale post-midnight snapshots
+    /// from mislabeling a prior calendar day as "Today".
+    static func isSameCurrentLocalDay(
+        _ dayDate: Date,
+        asOf: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> Bool {
+        calendar.isDate(dayDate, inSameDayAs: asOf)
+            && calendar.isDate(dayDate, inSameDayAs: now)
+    }
+
     static func allDayAverageSubtitle(
         for summary: SelectedDayHeartRateSummary?,
         asOf: Date = Date(),
+        now: Date = Date(),
         calendar: Calendar = .current
     ) -> String {
         guard let summary, let avgHR = summary.avgHeartRate else {
@@ -59,7 +87,7 @@ struct HeartDetailView: View {
             )
         }
         let avgInt = Int(avgHR.rounded())
-        if calendar.isDate(summary.dayDate, inSameDayAs: asOf) {
+        if isSameCurrentLocalDay(summary.dayDate, asOf: asOf, now: now, calendar: calendar) {
             return String(
                 localized: "heart_l2_allday_avg_coupling",
                 defaultValue: "Today avg \(avgInt) · Sleep coupling",
@@ -77,6 +105,7 @@ struct HeartDetailView: View {
     static func allDayMetricLabels(
         for dayDate: Date?,
         asOf: Date = Date(),
+        now: Date = Date(),
         calendar: Calendar = .current
     ) -> (min: String, avg: String, max: String) {
         guard let dayDate else {
@@ -86,7 +115,7 @@ struct HeartDetailView: View {
                 max: String(localized: "heart_hr_max", defaultValue: "Max", comment: "Maximum heart rate label")
             )
         }
-        if calendar.isDate(dayDate, inSameDayAs: asOf) {
+        if isSameCurrentLocalDay(dayDate, asOf: asOf, now: now, calendar: calendar) {
             return (
                 min: String(localized: "heart_sheet_hr_today_min", defaultValue: "Today Min", comment: "Sheet 3 today's minimum heart rate label"),
                 avg: String(localized: "heart_sheet_hr_today_avg", defaultValue: "Today Avg", comment: "Sheet 3 today's average heart rate label"),
@@ -114,9 +143,22 @@ struct HeartDetailView: View {
         )
     }
 
+    static func heartDetailAppleHealthAction(calendarSlots: [Double?]) -> PlatformHealthDetailActionButton {
+        PlatformHealthDetailActionButton(
+            title: String(
+                localized: "heart_apple_health_action",
+                defaultValue: "Open Heart Data in Apple Health",
+                comment: "Button to open Apple Health for heart metrics"
+            ),
+            calendarSlots: calendarSlots,
+            valueFormatter: { HeartAnalyticsFormatter.milliseconds($0) },
+            emptyPlaceholder: "--"
+        )
+    }
+
     @MainActor
     static func macOSTrendSummary(for analytics: HeartWindowAnalytics) -> Compact7DayTrendSummary {
-        heartDetailAppleHealthAction(trend: recentWindowObservedHRVValues(for: analytics)).summary
+        heartDetailAppleHealthAction(calendarSlots: recentWindowCalendarHRVSlots(for: analytics)).summary
     }
 
     var body: some View {
@@ -1122,7 +1164,7 @@ struct HeartDetailView: View {
         }
         .buttonStyle(.plain)
 
-        Self.heartDetailAppleHealthAction(trend: Self.recentWindowObservedHRVValues(for: analytics))
+        Self.heartDetailAppleHealthAction(calendarSlots: Self.recentWindowCalendarHRVSlots(for: analytics))
     }
 
     // Sheet 4: VO2Max Long-Term Trend
@@ -1397,7 +1439,7 @@ private struct HeartHRVCompactCorridorChart: View {
     }
 }
 
-private struct HeartRHRCompactWaveChart: View {
+struct HeartRHRCompactWaveChart: View {
     let analytics: HeartWindowAnalytics
     @Environment(\.theme) private var theme
 
@@ -1446,8 +1488,16 @@ private struct HeartRHRCompactWaveChart: View {
         guard let minVal = values.min(), let maxVal = values.max() else {
             return 45...75
         }
-        let padding = max(3.0, (maxVal - minVal) * 0.25)
-        return max(30.0, minVal - padding)...(maxVal + padding)
+        return Self.safeYDomain(minValue: minVal, maxValue: maxVal)
+    }
+
+    static func safeYDomain(minValue: Double, maxValue: Double) -> ClosedRange<Double> {
+        let lowInput = min(minValue, maxValue)
+        let highInput = max(minValue, maxValue)
+        let padding = max(3.0, (highInput - lowInput) * 0.25)
+        let lower = max(0.0, min(lowInput - padding, lowInput - 3.0))
+        let upper = max(lower + 1.0, highInput + padding)
+        return lower...upper
     }
 
     var body: some View {

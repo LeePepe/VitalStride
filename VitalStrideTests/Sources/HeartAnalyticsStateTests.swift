@@ -1677,21 +1677,43 @@ struct HeartAnalyticsStateTests {
         let denied = NSError(domain: HKErrorDomain, code: HKError.Code.errorAuthorizationDenied.rawValue)
         await provider.setCustomError(denied, for: .heartRate)
 
-        var sawScrubbedBeforePurgeCompleted = false
-        state.onDidCompletePurgeAwaitForTesting = {
-            sawScrubbedBeforePurgeCompleted = state.windowAnalytics == nil && state.activeSheet == nil
-        }
         let initialEpoch = coordinator.revocationEpoch
+        var resumeGate: CheckedContinuation<Void, Never>?
+        var enteredSuspendedAwait = false
+        var gateWaiter: CheckedContinuation<Void, Never>?
+        state.onBeforeTerminalCacheEpochAwaitForTesting = {
+            enteredSuspendedAwait = true
+            gateWaiter?.resume()
+            gateWaiter = nil
+            await withCheckedContinuation { continuation in
+                resumeGate = continuation
+            }
+        }
 
-        await state.loadSelectedDayHeartRate(
-            dayDate: todayStart,
-            cache: cache,
-            coordinator: coordinator,
-            asOf: now,
-            calendar: calendar
-        )
+        let loadTask = Task { @MainActor in
+            await state.loadSelectedDayHeartRate(
+                dayDate: todayStart,
+                cache: cache,
+                coordinator: coordinator,
+                asOf: now,
+                calendar: calendar
+            )
+        }
 
-        #expect(sawScrubbedBeforePurgeCompleted == true)
+        if !enteredSuspendedAwait {
+            await withCheckedContinuation { continuation in
+                gateWaiter = continuation
+            }
+        }
+        // Assert synchronous pre-await scrubbing WHILE the cache-epoch await is still suspended!
+        #expect(state.windowAnalytics == nil)
+        #expect(state.selectedDayHeartRate == nil)
+        #expect(state.activeSheet == nil)
+
+        resumeGate?.resume()
+        await loadTask.value
+        state.onBeforeTerminalCacheEpochAwaitForTesting = nil
+
         #expect(coordinator.revocationEpoch == initialEpoch &+ 1)
         #expect(state.windowAnalytics == nil)
         #expect(state.activeSheet == nil)
@@ -1735,22 +1757,43 @@ struct HeartAnalyticsStateTests {
         let denied = NSError(domain: HKErrorDomain, code: HKError.Code.errorAuthorizationDenied.rawValue)
         await provider.setCustomError(denied, for: .heartRateVariabilitySDNN)
 
-        var scrubbedBeforeTerminalEpochAwait = false
-        state.onDidReadTerminalCacheEpochForTesting = {
-            scrubbedBeforeTerminalEpochAwait = state.windowAnalytics == nil && state.activeSheet == nil
+        var resumeTerminalGate: CheckedContinuation<Void, Never>?
+        var enteredTerminalAwait = false
+        var terminalWaiter: CheckedContinuation<Void, Never>?
+        state.onBeforeTerminalCacheEpochAwaitForTesting = {
+            enteredTerminalAwait = true
+            terminalWaiter?.resume()
+            terminalWaiter = nil
+            await withCheckedContinuation { continuation in
+                resumeTerminalGate = continuation
+            }
         }
 
-        await state.load(
-            cache: cache,
-            coordinator: nil,
-            window: .thirtyDays,
-            forceRefresh: true,
-            revalidatingAuthorization: true,
-            asOf: now,
-            calendar: calendar
-        )
+        let uncoordTask = Task { @MainActor in
+            await state.load(
+                cache: cache,
+                coordinator: nil,
+                window: .thirtyDays,
+                forceRefresh: true,
+                revalidatingAuthorization: true,
+                asOf: now,
+                calendar: calendar
+            )
+        }
 
-        #expect(scrubbedBeforeTerminalEpochAwait == true)
+        if !enteredTerminalAwait {
+            await withCheckedContinuation { continuation in
+                terminalWaiter = continuation
+            }
+        }
+        // Assert synchronous pre-await scrubbing WHILE terminal cache-epoch await is still suspended!
+        #expect(state.windowAnalytics == nil)
+        #expect(state.activeSheet == nil)
+
+        resumeTerminalGate?.resume()
+        await uncoordTask.value
+        state.onBeforeTerminalCacheEpochAwaitForTesting = nil
+
         #expect(state.windowAnalytics == nil)
         #expect(state.activeSheet == nil)
         #expect(state.loadState == .error)
@@ -1814,17 +1857,223 @@ struct HeartAnalyticsStateTests {
 
         let todaySubtitle = HeartDetailView.allDayAverageSubtitle(for: todaySummary, asOf: today, calendar: calendar)
         let yesterdaySubtitle = HeartDetailView.allDayAverageSubtitle(for: yesterdaySummary, asOf: today, calendar: calendar)
+        let postMidnightNextDay = Self.makeDate(year: 2026, month: 4, day: 19, hour: 1, calendar: calendar)
+        let postMidnightSubtitle = HeartDetailView.allDayAverageSubtitle(
+            for: todaySummary,
+            asOf: today,
+            now: postMidnightNextDay,
+            calendar: calendar
+        )
         #expect(todaySubtitle != yesterdaySubtitle)
         #expect(!yesterdaySubtitle.contains("今日"))
         #expect(!yesterdaySubtitle.localizedCaseInsensitiveContains("today"))
+        #expect(!postMidnightSubtitle.contains("今日"))
+        #expect(!postMidnightSubtitle.localizedCaseInsensitiveContains("today"))
 
         let todayLabels = HeartDetailView.allDayMetricLabels(for: todaySummary.dayDate, asOf: today, calendar: calendar)
         let yesterdayLabels = HeartDetailView.allDayMetricLabels(for: yesterdaySummary.dayDate, asOf: today, calendar: calendar)
+        let postMidnightLabels = HeartDetailView.allDayMetricLabels(
+            for: todaySummary.dayDate,
+            asOf: today,
+            now: postMidnightNextDay,
+            calendar: calendar
+        )
         #expect(todayLabels.avg != yesterdayLabels.avg)
         #expect(!yesterdayLabels.min.contains("今日"))
         #expect(!yesterdayLabels.avg.contains("今日"))
         #expect(!yesterdayLabels.max.contains("今日"))
         #expect(!yesterdayLabels.avg.localizedCaseInsensitiveContains("today"))
+        #expect(!postMidnightLabels.min.contains("今日"))
+        #expect(!postMidnightLabels.avg.contains("今日"))
+        #expect(!postMidnightLabels.max.contains("今日"))
+        #expect(!postMidnightLabels.avg.localizedCaseInsensitiveContains("today"))
+    }
+
+    @Test("Per-day raw HR indeterminate auth scrubs stale values before await and enters retryable error without global purge")
+    @MainActor
+    func perDayRawHRIndeterminateAuthScrubsBeforeAwaitAndFailsClosed() async {
+        let calendar = Self.makeCalendar()
+        let now = Self.makeDate(year: 2026, month: 4, day: 18, hour: 12, calendar: calendar)
+        let todayStart = calendar.startOfDay(for: now)
+        let provider = RecordingHeartDataProvider(
+            pointsByType: [
+                .heartRateVariabilitySDNN: [
+                    Self.makePoint(type: .heartRateVariabilitySDNN, date: todayStart.addingTimeInterval(7 * 3_600), value: 64, unit: "ms")
+                ],
+                .restingHeartRate: [
+                    Self.makePoint(type: .restingHeartRate, date: todayStart.addingTimeInterval(7 * 3_600), value: 53, unit: "bpm")
+                ],
+                .heartRate: [
+                    Self.makePoint(type: .heartRate, date: todayStart.addingTimeInterval(8 * 3_600), value: 70, unit: "bpm")
+                ]
+            ]
+        )
+        let cache = HealthDataCache(dataProvider: provider)
+        let coordinator = HealthRevocationCoordinator()
+        let state = HeartAnalyticsState(selectedWindow: .thirtyDays, isOverviewMode: false)
+
+        await state.load(cache: cache, coordinator: coordinator, window: .thirtyDays, asOf: now, calendar: calendar)
+        await state.loadSelectedDayHeartRate(dayDate: todayStart, cache: cache, coordinator: coordinator, asOf: now, calendar: calendar)
+        #expect(state.windowAnalytics != nil)
+        #expect(state.selectedDayHeartRate?.hasData == true)
+        state.activeSheet = .allDayHeartRate
+
+        let notDetermined = NSError(domain: HKErrorDomain, code: HKError.Code.errorAuthorizationNotDetermined.rawValue)
+        await provider.setCustomError(notDetermined, for: .heartRate)
+
+        var resumeGate: CheckedContinuation<Void, Never>?
+        var enteredGate = false
+        var gateWaiter: CheckedContinuation<Void, Never>?
+        state.onBeforeTerminalCacheEpochAwaitForTesting = {
+            enteredGate = true
+            gateWaiter?.resume()
+            gateWaiter = nil
+            await withCheckedContinuation { continuation in
+                resumeGate = continuation
+            }
+        }
+
+        let initialEpoch = coordinator.revocationEpoch
+        let dayTask = Task { @MainActor in
+            await state.loadSelectedDayHeartRate(
+                dayDate: todayStart,
+                cache: cache,
+                coordinator: coordinator,
+                asOf: now,
+                calendar: calendar
+            )
+        }
+        if !enteredGate {
+            await withCheckedContinuation { continuation in
+                gateWaiter = continuation
+            }
+        }
+        // Pre-await synchronous scrub while suspended.
+        #expect(state.windowAnalytics == nil)
+        #expect(state.selectedDayHeartRate == nil)
+        #expect(state.activeSheet == nil)
+
+        resumeGate?.resume()
+        await dayTask.value
+        state.onBeforeTerminalCacheEpochAwaitForTesting = nil
+
+        #expect(state.loadState == .error)
+        #expect(state.windowAnalytics == nil)
+        #expect(state.selectedDayHeartRate == nil)
+        #expect(state.activeSheet == nil)
+        // Indeterminate auth must NOT trigger a global revocation purge.
+        #expect(coordinator.revocationEpoch == initialEpoch)
+    }
+
+    @Test("Low resting heart rate (35 bpm) safeYDomain never traps and keeps upper > lower")
+    @MainActor
+    func lowRestingHeartRateYDomainNeverTraps() {
+        let domain35 = HeartRHRCompactWaveChart.safeYDomain(minValue: 35, maxValue: 35)
+        #expect(domain35.lowerBound < domain35.upperBound)
+        #expect(domain35.lowerBound <= 35)
+        #expect(domain35.upperBound >= 35)
+
+        let domainExtreme = HeartRHRCompactWaveChart.safeYDomain(minValue: 26, maxValue: 26)
+        #expect(domainExtreme.lowerBound < domainExtreme.upperBound)
+        #expect(domainExtreme.lowerBound <= 26)
+        #expect(domainExtreme.upperBound >= 26)
+
+        let domainAthlete = HeartRHRCompactWaveChart.safeYDomain(minValue: 34, maxValue: 42)
+        #expect(domainAthlete.lowerBound < domainAthlete.upperBound)
+        #expect(domainAthlete.lowerBound <= 34)
+        #expect(domainAthlete.upperBound >= 42)
+    }
+
+    @Test("macOS 7-day calendar slice preserves missing-day slots without compressing older weeks")
+    @MainActor
+    func macOSCalendarSlicePreservesMissingDayGaps() throws {
+        let calendar = Self.makeCalendar()
+        let now = Self.makeDate(year: 2026, month: 4, day: 18, hour: 12, calendar: calendar)
+        let todayStart = calendar.startOfDay(for: now)
+        let calculator = HeartRecoveryAnalyticsCalculator()
+
+        // Put an observation 3 days ago and today; other 5 days in the trailing 7-day window are missing.
+        let threeDaysAgo = try #require(calendar.date(byAdding: .day, value: -3, to: todayStart))
+        let olderDay = try #require(calendar.date(byAdding: .day, value: -12, to: todayStart))
+        let analytics = calculator.analyzeWindow(
+            hrvPoints: [
+                Self.makePoint(type: .heartRateVariabilitySDNN, date: olderDay.addingTimeInterval(7 * 3_600), value: 99, unit: "ms"),
+                Self.makePoint(type: .heartRateVariabilitySDNN, date: threeDaysAgo.addingTimeInterval(7 * 3_600), value: 60, unit: "ms"),
+                Self.makePoint(type: .heartRateVariabilitySDNN, date: todayStart.addingTimeInterval(7 * 3_600), value: 70, unit: "ms")
+            ],
+            restingHeartRatePoints: [],
+            window: .thirtyDays,
+            asOf: now,
+            calendar: calendar
+        )
+
+        let slots = HeartDetailView.recentWindowCalendarHRVSlots(for: analytics)
+        #expect(slots.count == 7)
+        #expect(slots.compactMap { $0 }.count == 2)
+        #expect(slots[3] == 60)
+        #expect(slots[6] == 70)
+        #expect(slots[0] == nil)
+
+        let summary = HeartDetailView.macOSTrendSummary(for: analytics)
+        #expect(summary.points.count == 7)
+        #expect(summary.points[0].rawValue == 0)
+        #expect(summary.points[3].rawValue == 60)
+        #expect(summary.points[6].rawValue == 70)
+        #expect(summary.average == 65)
+        #expect(summary.minimum == 60)
+        #expect(summary.maximum == 70)
+    }
+
+    @Test("Overview keeps HeartOverviewCard Retry reachable even when user has zero workouts")
+    @MainActor
+    func overviewKeepsRetryReachableWithZeroWorkouts() {
+        // Unauthorized + zero workouts + error heart card must NOT collapse into OverviewEmptyState.
+        #expect(
+            OverviewView.shouldShowOverviewEmptyState(
+                isAuthorized: false,
+                hasWorkoutData: false,
+                sleepLoadState: .empty,
+                heartLoadState: .error
+            ) == false
+        )
+        // Unauthorized + zero workouts + no error cards still shows OverviewEmptyState.
+        #expect(
+            OverviewView.shouldShowOverviewEmptyState(
+                isAuthorized: false,
+                hasWorkoutData: false,
+                sleepLoadState: .empty,
+                heartLoadState: .empty
+            ) == true
+        )
+        // Verify HeartOverviewCard error Retry callback executes when invoked.
+        var retryCount = 0
+        let errState = HeartAnalyticsState(selectedWindow: .sevenDays, isOverviewMode: true)
+        errState.markError()
+        let card = HeartOverviewCard(state: errState) {
+            retryCount += 1
+        }
+        card.onRetry()
+        #expect(retryCount == 1)
+    }
+
+    @Test("HealthRevocationCoordinator treats .shouldRequest/.unknown as .indeterminate, never .revoked")
+    @MainActor
+    func coordinatorTreatsUndeterminedAuthAsIndeterminateNotRevoked() async throws {
+        for status in [HKAuthorizationRequestStatus.shouldRequest, .unknown] {
+            let mock = MockHealthStore()
+            mock.authorizationRequestStatus = status
+            let suite = "HeartCoordTest_\(UUID().uuidString)"
+            let defaults = try #require(UserDefaults(suiteName: suite))
+            defer { defaults.removePersistentDomain(forName: suite) }
+            let anchors = HealthKitAnchorStore(defaults: defaults, keyPrefix: "test")
+            let service = HealthKitService(healthStore: mock, anchorStore: anchors, deviceIdentifier: "test")
+            let cache = HealthDataCache(dataProvider: service)
+            let coordinator = HealthRevocationCoordinator()
+
+            let outcome = await coordinator.verifyComparableAccess(cache: cache, service: service)
+            #expect(outcome == .indeterminate)
+            #expect(coordinator.revocationEpoch == 0)
+        }
     }
 
     #if os(iOS)
@@ -1858,6 +2107,12 @@ struct HeartAnalyticsStateTests {
         errorHost.view.setNeedsLayout()
         errorHost.view.layoutIfNeeded()
         #expect(errorWindow.hitTest(CGPoint(x: 80, y: 260), with: nil) != nil)
+
+        // Verify HeartDetailView retry trigger counter increments cleanly without no-op.
+        let t0: UInt64 = 0
+        let t1 = HeartDetailView.nextRetryLoadTrigger(after: t0)
+        let t2 = HeartDetailView.nextRetryLoadTrigger(after: t1)
+        #expect(t1 == 1 && t2 == 2)
     }
 
     @Test("Export Layer 3 production visual verification PNGs when HEART_LAYER3_VERIFY_DIR is set")

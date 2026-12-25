@@ -968,14 +968,31 @@ final class HeartAnalyticsState {
                     asOf: asOf,
                     calendar: calendar
                 )
-                let postDisappearCacheEpoch = await cache.currentPurgeEpoch
+                if disappeared,
+                   isWindowLoadCurrentAndVerified(
+                       capturedWindowGen: capturedWindowGen,
+                       capturedVerificationGen: capturedVerificationGen,
+                       capturedRevocationEpoch: capturedRevocationEpoch,
+                       coordinator: coordinator
+                   ) {
+                    // Synchronously scrub loaded health values & close L3 sheets BEFORE suspending at cache epoch await.
+                    scrubInMemoryHealthValuesBeforePurge()
+                }
+                let postDisappearCacheEpoch = await readTerminalCachePurgeEpoch(cache)
                 guard postDisappearCacheEpoch == capturedCacheEpoch,
-                      isWindowLoadCurrentAndVerified(
-                          capturedWindowGen: capturedWindowGen,
-                          capturedVerificationGen: capturedVerificationGen,
-                          capturedRevocationEpoch: capturedRevocationEpoch,
-                          coordinator: coordinator
-                      )
+                      (disappeared
+                          ? isWindowLoadCurrent(
+                              capturedWindowGen: capturedWindowGen,
+                              capturedVerificationGen: capturedVerificationGen,
+                              capturedRevocationEpoch: capturedRevocationEpoch,
+                              coordinator: coordinator
+                          )
+                          : isWindowLoadCurrentAndVerified(
+                              capturedWindowGen: capturedWindowGen,
+                              capturedVerificationGen: capturedVerificationGen,
+                              capturedRevocationEpoch: capturedRevocationEpoch,
+                              coordinator: coordinator
+                          ))
                 else {
                     return
                 }
@@ -1458,7 +1475,12 @@ final class HeartAnalyticsState {
             return
         } catch {
             let isExplicitDenial = Self.isExplicitHealthKitAuthorizationDenial(error)
-            if isExplicitDenial,
+            let isIndeterminateAuthError: Bool = if case HealthKitServiceError.authorizationNotDetermined = error {
+                true
+            } else {
+                Self.isHealthKitAuthorizationNotDetermined(error)
+            }
+            if (isExplicitDenial || isIndeterminateAuthError),
                isSelectedDayHRLoadCurrent(
                    capturedHRGen: capturedHRGen,
                    capturedRevocationEpoch: capturedRevocationEpoch,
@@ -1467,13 +1489,13 @@ final class HeartAnalyticsState {
                 // Synchronously scrub loaded health values & close L3 sheets BEFORE suspending at cache epoch await.
                 scrubInMemoryHealthValuesBeforePurge()
             }
-            let errorCacheEpoch = await cache.currentPurgeEpoch
+            let errorCacheEpoch = await readTerminalCachePurgeEpoch(cache)
             guard errorCacheEpoch == capturedCacheEpoch,
                   !Task.isCancelled,
                   capturedHRGen == selectedDayHRGeneration,
                   currentEffectiveRevocationEpoch(coordinator: coordinator) == capturedRevocationEpoch,
                   coordinator?.isPurgeInFlight != true,
-                  (isExplicitDenial || isAccessVerified)
+                  (isExplicitDenial || isIndeterminateAuthError || isAccessVerified)
             else {
                 return
             }
@@ -1487,6 +1509,13 @@ final class HeartAnalyticsState {
                     capturedVerificationGen: capturedVerifyGen,
                     reason: "heart_single_day_hr_denied"
                   )
+                return
+            }
+            if isIndeterminateAuthError {
+                scrubInMemoryHealthValuesBeforePurge()
+                loadState = .error
+                failedWindow = selectedWindow
+                logger.error("heart_day_hr_indeterminate_auth reason=\(error.localizedDescription)")
                 return
             }
             isLoadingSelectedDayHeartRate = false
@@ -1625,7 +1654,15 @@ final class HeartAnalyticsState {
         return true
     }
 
+    /// Test-only async hook invoked inside `readTerminalCachePurgeEpoch` / comparable disappearance
+    /// before the cache-epoch `await` resolves so tests can assert synchronous pre-await scrubbing
+    /// while the async call is still suspended.
+    var onBeforeTerminalCacheEpochAwaitForTesting: (@MainActor () async -> Void)?
+
     private func readTerminalCachePurgeEpoch(_ cache: HealthDataCache) async -> UInt64 {
+        if let hook = onBeforeTerminalCacheEpochAwaitForTesting {
+            await hook()
+        }
         let epoch = await cache.currentPurgeEpoch
         if let hook = onDidReadTerminalCacheEpochForTesting {
             await hook()
@@ -1902,6 +1939,15 @@ final class HeartAnalyticsState {
         let nsError = error as NSError
         return nsError.domain == HKErrorDomain
             && nsError.code == HKError.Code.errorAuthorizationDenied.rawValue
+    }
+
+    nonisolated static func isHealthKitAuthorizationNotDetermined(_ error: any Error) -> Bool {
+        if case let HealthKitServiceError.queryFailed(underlying) = error {
+            return isHealthKitAuthorizationNotDetermined(underlying)
+        }
+        let nsError = error as NSError
+        return nsError.domain == HKErrorDomain
+            && nsError.code == HKError.Code.errorAuthorizationNotDetermined.rawValue
     }
 
     private nonisolated static func fetchOptionalPoints(

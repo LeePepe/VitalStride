@@ -246,7 +246,9 @@ final class HealthRevocationCoordinator {
             let status = try await service.authorizationStatus()
             guard !Task.isCancelled else { return .indeterminate }
             if status != .unnecessary {
-                return .revoked
+                // `.shouldRequest` / `.unknown` indicate undetermined or unrequested authorization,
+                // not confirmed revocation. Never trigger a destructive global purge from them.
+                return .indeterminate
             }
         } catch is CancellationError {
             return .indeterminate

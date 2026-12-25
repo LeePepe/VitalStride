@@ -72,7 +72,12 @@ struct OverviewView: View {
                     if isAnyLoading {
                         ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 60)
-                    } else if !snapshotState.isAuthorized, !hasWorkoutData {
+                    } else if Self.shouldShowOverviewEmptyState(
+                        isAuthorized: snapshotState.isAuthorized,
+                        hasWorkoutData: hasWorkoutData,
+                        sleepLoadState: sleepOverviewState.loadState,
+                        heartLoadState: heartOverviewState.loadState
+                    ) {
                         OverviewEmptyState()
                     } else {
                         if snapshotState.isAuthorized || sleepOverviewState.loadState == .error {
@@ -668,6 +673,18 @@ struct OverviewView: View {
     }
 
     private var hasWorkoutData: Bool { !recentWorkouts.isEmpty }
+
+    static func shouldShowOverviewEmptyState(
+        isAuthorized: Bool,
+        hasWorkoutData: Bool,
+        sleepLoadState: SleepAnalyticsLoadState,
+        heartLoadState: HeartAnalyticsLoadState
+    ) -> Bool {
+        !isAuthorized
+            && !hasWorkoutData
+            && sleepLoadState != .error
+            && heartLoadState != .error
+    }
 
     private var recentWorkoutsRevisionToken: Int {
         Self.workoutRevisionToken(for: recentWorkouts)
@@ -1280,18 +1297,9 @@ final class HealthSnapshotState {
                     break
                 }
             } else {
-                detectedRevocation = true
-                if let coordinator {
-                    _ = await coordinator.triggerRevocation(
-                        cache: cache,
-                        service: service,
-                        reason: "overview_status_not_unnecessary"
-                    )
-                } else {
-                    await cache.handleAuthorizationRevoked()
-                    service.clearAllAnchors()
-                }
-                guard !Task.isCancelled, generation == loadGeneration else { return }
+                // `.shouldRequest` / `.unknown` indicate undetermined authorization, not confirmed
+                // revocation. Hide unverified snapshot values without triggering a destructive purge.
+                probeAuthorized = false
             }
         } catch {
             // Transient authorization-status errors or cancellations are indeterminate — never
