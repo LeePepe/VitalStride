@@ -402,7 +402,7 @@ struct Compact7DayTrendSummary: Equatable, Sendable {
             self.maximumFormatted = emptyPlaceholder
             return
         }
-        let slice = cleaned.isEmpty ? [0] : Array(cleaned.prefix(7))
+        let slice = cleaned.isEmpty ? [0] : Array(cleaned.suffix(7))
         let minVal = slice.min() ?? 0
         let maxVal = slice.max() ?? 0
         let avgVal = slice.reduce(0, +) / Double(slice.count)
@@ -412,6 +412,50 @@ struct Compact7DayTrendSummary: Equatable, Sendable {
                 id: index,
                 rawValue: value,
                 normalizedHeight: min(max(value / denom, 0), 1)
+            )
+        }
+        self.average = avgVal
+        self.minimum = minVal
+        self.maximum = maxVal
+        let format = valueFormatter ?? { FourLayerCopy.number($0) }
+        self.averageFormatted = format(avgVal)
+        self.minimumFormatted = format(minVal)
+        self.maximumFormatted = format(maxVal)
+    }
+
+    /// Initializes a 7-day calendar-aligned trend summary where missing-day slots (`nil`)
+    /// retain their positional gap (zero-height bar) while statistics (`average`/`minimum`/`maximum`)
+    /// are computed strictly over observed positive values.
+    init(
+        calendarSlots: [Double?],
+        valueFormatter: ((Double) -> String)?,
+        emptyPlaceholder: String? = nil
+    ) {
+        let trailing = Array(calendarSlots.suffix(7))
+        let observed = trailing.compactMap { value -> Double? in
+            guard let value, value.isFinite, value > 0 else { return nil }
+            return value
+        }
+        if observed.isEmpty, let emptyPlaceholder {
+            self.points = []
+            self.average = 0
+            self.minimum = 0
+            self.maximum = 0
+            self.averageFormatted = emptyPlaceholder
+            self.minimumFormatted = emptyPlaceholder
+            self.maximumFormatted = emptyPlaceholder
+            return
+        }
+        let minVal = observed.min() ?? 0
+        let maxVal = observed.max() ?? 0
+        let avgVal = observed.isEmpty ? 0 : (observed.reduce(0, +) / Double(observed.count))
+        let denom = max(maxVal, 1)
+        self.points = trailing.enumerated().map { index, maybeValue in
+            let raw = (maybeValue.flatMap { ($0.isFinite && $0 > 0) ? $0 : nil }) ?? 0
+            return BarPoint(
+                id: index,
+                rawValue: raw,
+                normalizedHeight: raw > 0 ? min(max(raw / denom, 0), 1) : 0
             )
         }
         self.average = avgVal
@@ -443,6 +487,24 @@ struct PlatformHealthDetailActionButton: View {
         self.trend = trend
         self.summary = Compact7DayTrendSummary(
             values: trend,
+            valueFormatter: valueFormatter,
+            emptyPlaceholder: emptyPlaceholder
+        )
+    }
+
+    init(
+        title: String,
+        calendarSlots: [Double?],
+        valueFormatter: ((Double) -> String)? = nil,
+        emptyPlaceholder: String? = nil
+    ) {
+        self.title = title
+        self.trend = calendarSlots.compactMap { value -> Double? in
+            guard let value, value.isFinite, value > 0 else { return nil }
+            return value
+        }
+        self.summary = Compact7DayTrendSummary(
+            calendarSlots: calendarSlots,
             valueFormatter: valueFormatter,
             emptyPlaceholder: emptyPlaceholder
         )
@@ -563,13 +625,18 @@ struct Compact7DayTrendPopover: View, Equatable {
             } else {
                 HStack(alignment: .bottom, spacing: Space.xxs) {
                     ForEach(summary.points) { point in
-                        Capsule()
-                            .fill(theme.chart(0))
-                            .frame(
-                                maxWidth: .infinity,
-                                minHeight: 4,
-                                maxHeight: max(4, barAreaHeight * point.normalizedHeight)
-                            )
+                        if point.normalizedHeight > 0 {
+                            Capsule()
+                                .fill(theme.chart(0))
+                                .frame(
+                                    maxWidth: .infinity,
+                                    minHeight: 4,
+                                    maxHeight: max(4, barAreaHeight * point.normalizedHeight)
+                                )
+                        } else {
+                            Color.clear
+                                .frame(maxWidth: .infinity, minHeight: 0, maxHeight: 0)
+                        }
                     }
                 }
                 .frame(height: barAreaHeight, alignment: .bottom)
