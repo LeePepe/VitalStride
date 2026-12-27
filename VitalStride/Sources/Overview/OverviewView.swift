@@ -72,12 +72,21 @@ struct OverviewView: View {
                     if isAnyLoading {
                         ProgressView()
                             .frame(maxWidth: .infinity, minHeight: 60)
-                    } else if !snapshotState.isAuthorized, !hasWorkoutData {
+                    } else if Self.shouldShowOverviewEmptyState(
+                        isAuthorized: snapshotState.isAuthorized,
+                        hasWorkoutData: hasWorkoutData,
+                        sleepLoadState: sleepOverviewState.loadState,
+                        heartLoadState: heartOverviewState.loadState
+                    ) {
                         OverviewEmptyState()
                     } else {
-                        if snapshotState.isAuthorized {
+                        if snapshotState.isAuthorized || sleepOverviewState.loadState == .error {
                             SleepOverviewCard(state: sleepOverviewState, onRetry: retrySleepOverview)
+                        }
+                        if snapshotState.isAuthorized || heartOverviewState.loadState == .error {
                             HeartOverviewCard(state: heartOverviewState, onRetry: retryHeartOverview)
+                        }
+                        if snapshotState.isAuthorized {
                             BodyCompositionOverviewCard(
                                 state: bodyCompositionOverviewState,
                                 onRetry: retryBodyCompositionOverview
@@ -112,6 +121,9 @@ struct OverviewView: View {
                 let sleepRefreshOwnership = sleepOverviewState.captureRefreshOwnership(
                     coordinator: revocationCoordinator
                 )
+                let heartRefreshOwnership = heartOverviewState.captureRefreshOwnership(
+                    coordinator: revocationCoordinator
+                )
                 await snapshotState.load(
                     cache: healthDataCache,
                     service: healthKitService,
@@ -137,6 +149,18 @@ struct OverviewView: View {
                             }
                         )
                         guard stillUnauthorized else { return }
+                        let heartStillUnauthorized = await Self.reconcileRevokedHeartOverview(
+                            heartState: heartOverviewState,
+                            cache: healthDataCache,
+                            coordinator: revocationCoordinator,
+                            ownership: heartRefreshOwnership,
+                            isStillUnauthorized: {
+                                !Task.isCancelled
+                                    && authCheckRevision == refreshAuthRevision
+                                    && !snapshotState.isAuthorized
+                            }
+                        )
+                        guard heartStillUnauthorized else { return }
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
                         if sleepOverviewState.isStillOwnedByOuterRefresh(
@@ -145,11 +169,13 @@ struct OverviewView: View {
                         ) {
                             sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
                         }
+                        if heartOverviewState.isStillOwnedByOuterRefresh(
+                            heartRefreshOwnership,
+                            coordinator: revocationCoordinator
+                        ) {
+                            heartOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
+                        }
                     }
-                    heartOverviewState.resetForAuthorizationRevoked(
-                        newEpoch: revocationCoordinator?.revocationEpoch,
-                        persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
-                    )
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     bodyCompositionOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch ?? 0)
@@ -190,13 +216,19 @@ struct OverviewView: View {
                                     forceRefresh: true
                                 )
                             }
-                            await heartOverviewState.load(
-                                cache: healthDataCache,
-                                service: healthKitService,
+                            await Self.runAuthorizedHeartOverviewSubLoad(
+                                heartState: heartOverviewState,
                                 coordinator: revocationCoordinator,
-                                window: .sevenDays,
-                                forceRefresh: true
-                            )
+                                ownership: heartRefreshOwnership
+                            ) {
+                                await heartOverviewState.load(
+                                    cache: healthDataCache,
+                                    service: healthKitService,
+                                    coordinator: revocationCoordinator,
+                                    window: .sevenDays,
+                                    forceRefresh: true
+                                )
+                            }
                             await trainingOverviewState.load(
                                 container: modelContext.container,
                                 service: healthKitService,
@@ -244,6 +276,7 @@ struct OverviewView: View {
                 if willPurgeToken == nil {
                     willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
                         sleepOverviewState.resetForAuthorizationRevoked(newEpoch: newEpoch)
+                        heartOverviewState.resetForAuthorizationRevoked(newEpoch: newEpoch)
                         trainingOverviewState.handleHealthKitRevocation(newEpoch: newEpoch)
                     }
                 }
@@ -258,9 +291,9 @@ struct OverviewView: View {
                             newEpoch: revocationCoordinator?.revocationEpoch,
                             persistencePurgeSucceeded: revocationCoordinator != nil && persistencePurgeSucceeded
                         )
-                        heartOverviewState.resetForAuthorizationRevoked(
+                        heartOverviewState.applyCompletedPurgeOutcome(
                             newEpoch: revocationCoordinator?.revocationEpoch,
-                            persistencePurgeSucceeded: persistencePurgeSucceeded
+                            persistencePurgeSucceeded: revocationCoordinator != nil && persistencePurgeSucceeded
                         )
                         trainingOverviewState.handleHealthKitRevocation(
                             newEpoch: revocationCoordinator?.revocationEpoch
@@ -278,7 +311,7 @@ struct OverviewView: View {
                     if hasWorkoutData {
                         dynamicState.enterWorkoutOnlyFallback(workouts: recentWorkouts)
                     }
-                    heartOverviewState.resetForAuthorizationRevoked(
+                    heartOverviewState.applyCompletedPurgeOutcome(
                         newEpoch: revocationCoordinator?.revocationEpoch,
                         persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
                     )
@@ -288,7 +321,8 @@ struct OverviewView: View {
                 }
                 heartOverviewState.onSilentRevocationPurged = {
                     guard !Task.isCancelled,
-                          revocationCoordinator?.isPurgeInFlight != true
+                          revocationCoordinator?.isPurgeInFlight != true,
+                          !heartOverviewState.isAccessVerified
                     else { return }
                     snapshotState.resetForAuthorizationRevoked()
                     dynamicState.resetForAuthorizationRevoked(container: modelContext.container)
@@ -316,7 +350,7 @@ struct OverviewView: View {
                         newEpoch: revocationCoordinator?.revocationEpoch,
                         persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
                     )
-                    heartOverviewState.resetForAuthorizationRevoked(
+                    heartOverviewState.applyCompletedPurgeOutcome(
                         newEpoch: revocationCoordinator?.revocationEpoch,
                         persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
                     )
@@ -326,6 +360,9 @@ struct OverviewView: View {
                 let taskAuthRevision = authCheckRevision
                 let isForegroundRevalidation = taskAuthRevision > 0
                 let sleepRefreshOwnership = sleepOverviewState.captureRefreshOwnership(
+                    coordinator: revocationCoordinator
+                )
+                let heartRefreshOwnership = heartOverviewState.captureRefreshOwnership(
                     coordinator: revocationCoordinator
                 )
                 await trainingOverviewState.load(
@@ -361,6 +398,18 @@ struct OverviewView: View {
                             }
                         )
                         guard stillUnauthorized else { return }
+                        let heartStillUnauthorized = await Self.reconcileRevokedHeartOverview(
+                            heartState: heartOverviewState,
+                            cache: healthDataCache,
+                            coordinator: revocationCoordinator,
+                            ownership: heartRefreshOwnership,
+                            isStillUnauthorized: {
+                                !Task.isCancelled
+                                    && authCheckRevision == taskAuthRevision
+                                    && !snapshotState.isAuthorized
+                            }
+                        )
+                        guard heartStillUnauthorized else { return }
                     } else {
                         dynamicState.resetInMemoryForIndeterminateAccess()
                         if sleepOverviewState.isStillOwnedByOuterRefresh(
@@ -369,11 +418,13 @@ struct OverviewView: View {
                         ) {
                             sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
                         }
+                        if heartOverviewState.isStillOwnedByOuterRefresh(
+                            heartRefreshOwnership,
+                            coordinator: revocationCoordinator
+                        ) {
+                            heartOverviewState.hideStaleDataForIndeterminate(targetLoadState: .error)
+                        }
                     }
-                    heartOverviewState.resetForAuthorizationRevoked(
-                        newEpoch: revocationCoordinator?.revocationEpoch,
-                        persistencePurgeSucceeded: revocationCoordinator != nil && revocationCoordinator?.lastPurgeSucceeded == true
-                    )
                     trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     hydrationOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                     holisticState.markEmpty()
@@ -402,12 +453,18 @@ struct OverviewView: View {
                                         window: .sevenDays
                                     )
                                 }
-                                await heartOverviewState.revalidateOnForeground(
-                                    cache: healthDataCache,
-                                    service: healthKitService,
+                                await Self.runAuthorizedHeartOverviewSubLoad(
+                                    heartState: heartOverviewState,
                                     coordinator: revocationCoordinator,
-                                    window: .sevenDays
-                                )
+                                    ownership: heartRefreshOwnership
+                                ) {
+                                    await heartOverviewState.revalidateOnForeground(
+                                        cache: healthDataCache,
+                                        service: healthKitService,
+                                        coordinator: revocationCoordinator,
+                                        window: .sevenDays
+                                    )
+                                }
                                 await trainingOverviewState.load(
                                     container: modelContext.container,
                                     service: healthKitService,
@@ -439,12 +496,18 @@ struct OverviewView: View {
                                         window: .sevenDays
                                     )
                                 }
-                                await heartOverviewState.load(
-                                    cache: healthDataCache,
-                                    service: healthKitService,
+                                await Self.runAuthorizedHeartOverviewSubLoad(
+                                    heartState: heartOverviewState,
                                     coordinator: revocationCoordinator,
-                                    window: .sevenDays
-                                )
+                                    ownership: heartRefreshOwnership
+                                ) {
+                                    await heartOverviewState.load(
+                                        cache: healthDataCache,
+                                        service: healthKitService,
+                                        coordinator: revocationCoordinator,
+                                        window: .sevenDays
+                                    )
+                                }
                                 await trainingOverviewState.load(
                                     container: modelContext.container,
                                     service: healthKitService,
@@ -611,6 +674,18 @@ struct OverviewView: View {
 
     private var hasWorkoutData: Bool { !recentWorkouts.isEmpty }
 
+    static func shouldShowOverviewEmptyState(
+        isAuthorized: Bool,
+        hasWorkoutData: Bool,
+        sleepLoadState: SleepAnalyticsLoadState,
+        heartLoadState: HeartAnalyticsLoadState
+    ) -> Bool {
+        !isAuthorized
+            && !hasWorkoutData
+            && sleepLoadState != .error
+            && heartLoadState != .error
+    }
+
     private var recentWorkoutsRevisionToken: Int {
         Self.workoutRevisionToken(for: recentWorkouts)
     }
@@ -687,13 +762,21 @@ struct OverviewView: View {
     private func retryHeartOverview() {
         guard !heartOverviewState.isRefreshing else { return }
         Task {
-            await heartOverviewState.load(
-                cache: healthDataCache,
-                service: healthKitService,
+            let ownership = heartOverviewState.captureRefreshOwnership(coordinator: revocationCoordinator)
+            await Self.runAuthorizedHeartOverviewSubLoad(
+                heartState: heartOverviewState,
                 coordinator: revocationCoordinator,
-                window: .sevenDays,
-                forceRefresh: true
-            )
+                ownership: ownership
+            ) {
+                await heartOverviewState.load(
+                    cache: healthDataCache,
+                    service: healthKitService,
+                    coordinator: revocationCoordinator,
+                    window: .sevenDays,
+                    forceRefresh: true,
+                    revalidatingAuthorization: !snapshotState.isAuthorized
+                )
+            }
         }
     }
 
@@ -908,6 +991,83 @@ struct OverviewView: View {
         sleepState.applyCompletedPurgeOutcome(
             newEpoch: coordinator?.revocationEpoch,
             persistencePurgeSucceeded: sleepPurgeCompleted
+        )
+        return true
+    }
+
+    /// Guards authorized overview heart sub-loads with `!Task.isCancelled` and pre-snapshot
+    /// `RefreshOwnership` so a stale outer snapshot task never overwrites or restarts a newer heart load.
+    @MainActor
+    @discardableResult
+    static func runAuthorizedHeartOverviewSubLoad(
+        heartState: HeartAnalyticsState,
+        coordinator: HealthRevocationCoordinator?,
+        ownership: HeartAnalyticsState.RefreshOwnership,
+        operation: @MainActor () async -> Void
+    ) async -> Bool {
+        guard !Task.isCancelled,
+              heartState.isStillOwnedByOuterRefresh(ownership, coordinator: coordinator)
+        else {
+            return false
+        }
+        await operation()
+        return true
+    }
+
+    /// Applies the post-revocation terminal state to `heartState` across the async
+    /// `cache.isPersistencePurgePending` check with generation, epoch, and cancellation fences.
+    @MainActor
+    @discardableResult
+    static func reconcileRevokedHeartOverview(
+        heartState: HeartAnalyticsState,
+        cache: HealthDataCache,
+        coordinator: HealthRevocationCoordinator?,
+        ownership: HeartAnalyticsState.RefreshOwnership,
+        isStillUnauthorized: @MainActor () -> Bool,
+        onDidCheckPendingPurgeForTesting: (@MainActor () async -> Void)? = nil
+    ) async -> Bool {
+        guard !Task.isCancelled,
+              isStillUnauthorized(),
+              heartState.isStillOwnedByOuterRefresh(ownership, coordinator: coordinator)
+        else {
+            return false
+        }
+        if !heartState.isAccessVerified || coordinator == nil {
+            heartState.scrubInMemoryHealthValuesBeforePurge()
+        }
+
+        let preAwaitInvocationID = heartState.loadInvocationID
+        let preAwaitReadGen = heartState.readGeneration
+        let preAwaitVerifyGen = heartState.verificationGeneration
+        let preAwaitCommitGen = heartState.commitGeneration
+        let preAwaitStateEpoch = heartState.revocationEpoch
+        let preAwaitCoordinatorEpoch = coordinator?.revocationEpoch
+
+        let isPurgePending = await cache.isPersistencePurgePending
+        if let hook = onDidCheckPendingPurgeForTesting {
+            await hook()
+        }
+
+        guard !Task.isCancelled,
+              isStillUnauthorized(),
+              !heartState.isAccessVerified,
+              heartState.loadInvocationID == preAwaitInvocationID,
+              heartState.readGeneration == preAwaitReadGen,
+              heartState.verificationGeneration == preAwaitVerifyGen,
+              heartState.commitGeneration == preAwaitCommitGen,
+              heartState.revocationEpoch == preAwaitStateEpoch,
+              coordinator?.isPurgeInFlight != true,
+              coordinator?.revocationEpoch == preAwaitCoordinatorEpoch
+        else {
+            return false
+        }
+
+        let heartPurgeCompleted = coordinator != nil
+            && coordinator?.lastPurgeSucceeded == true
+            && !isPurgePending
+        heartState.applyCompletedPurgeOutcome(
+            newEpoch: coordinator?.revocationEpoch,
+            persistencePurgeSucceeded: heartPurgeCompleted
         )
         return true
     }
@@ -1137,18 +1297,9 @@ final class HealthSnapshotState {
                     break
                 }
             } else {
-                detectedRevocation = true
-                if let coordinator {
-                    _ = await coordinator.triggerRevocation(
-                        cache: cache,
-                        service: service,
-                        reason: "overview_status_not_unnecessary"
-                    )
-                } else {
-                    await cache.handleAuthorizationRevoked()
-                    service.clearAllAnchors()
-                }
-                guard !Task.isCancelled, generation == loadGeneration else { return }
+                // `.shouldRequest` / `.unknown` indicate undetermined authorization, not confirmed
+                // revocation. Hide unverified snapshot values without triggering a destructive purge.
+                probeAuthorized = false
             }
         } catch {
             // Transient authorization-status errors or cancellations are indeterminate — never

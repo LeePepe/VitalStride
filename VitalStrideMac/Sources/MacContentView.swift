@@ -140,10 +140,7 @@ private struct MacHolisticOverview: View {
                 if willPurgeToken == nil {
                     willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
                         sleepOverviewState.resetForAuthorizationRevoked(newEpoch: newEpoch)
-                        heartOverviewState.resetForAuthorizationRevoked(
-                            newEpoch: newEpoch,
-                            persistencePurgeSucceeded: true
-                        )
+                        heartOverviewState.resetForAuthorizationRevoked(newEpoch: newEpoch)
                         trainingOverviewState.handleHealthKitRevocation(newEpoch: newEpoch)
                         holisticState.markEmpty()
                     }
@@ -154,9 +151,9 @@ private struct MacHolisticOverview: View {
                             newEpoch: revocationCoordinator?.revocationEpoch,
                             persistencePurgeSucceeded: revocationCoordinator != nil && persistencePurgeSucceeded
                         )
-                        heartOverviewState.resetForAuthorizationRevoked(
+                        heartOverviewState.applyCompletedPurgeOutcome(
                             newEpoch: revocationCoordinator?.revocationEpoch,
-                            persistencePurgeSucceeded: persistencePurgeSucceeded
+                            persistencePurgeSucceeded: revocationCoordinator != nil && persistencePurgeSucceeded
                         )
                         trainingOverviewState.handleHealthKitRevocation(
                             newEpoch: revocationCoordinator?.revocationEpoch
@@ -227,7 +224,7 @@ private struct MacHolisticOverview: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .healthKitAuthorizationChanged)) { _ in
                 sleepOverviewState.hideStaleDataForIndeterminate(targetLoadState: .loading)
-                heartOverviewState.resetForAuthorizationRevoked(newEpoch: revocationCoordinator?.revocationEpoch)
+                heartOverviewState.hideStaleDataForIndeterminate(targetLoadState: .loading)
                 trainingOverviewState.handleHealthKitRevocation(newEpoch: revocationCoordinator?.revocationEpoch)
                 bodyCompositionOverviewState.resetForRevocation(newEpoch: revocationCoordinator?.revocationEpoch ?? 0)
                 authCheckRevision &+= 1

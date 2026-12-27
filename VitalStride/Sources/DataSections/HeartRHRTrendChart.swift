@@ -7,9 +7,15 @@ struct HeartRHRTrendChart: View {
     let analytics: HeartWindowAnalytics
     let selectedDayDate: Date?
     let onSelectDate: (Date) -> Void
+    var chartHeight: CGFloat = 180
+    var showsOuterCard: Bool = true
 
     @Environment(\.theme) private var theme
     @State private var chartSelectionDate: Date?
+
+    static func showsPointMarkers(for window: HeartAnalyticsWindow) -> Bool {
+        window.showsPerDayPointMarkers
+    }
 
     private struct SegmentPoint: Identifiable {
         let id: String
@@ -54,36 +60,55 @@ struct HeartRHRTrendChart: View {
         let averageText = analytics.windowAverageRHR.map { HeartAnalyticsFormatter.bpm($0) } ?? "--"
         let latestElevated = analytics.latestObservedRHRDay?.rhrElevatedAboveBaseline == true
 
-        return Card {
-            HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(
-                        localized: "heart_rhr_trend_title",
-                        defaultValue: "Resting Heart Rate Trend",
-                        comment: "Resting heart rate trend chart header"
-                    ),
-                    icon: "heart.fill"
-                )
-                Spacer(minLength: Space.xs)
-                if latestElevated {
-                    StatusPill(
-                        String(
-                            localized: "heart_rhr_elevated_pill",
-                            defaultValue: "Above +1 SD",
-                            comment: "Descriptive badge when resting heart rate exceeds +1 SD above 60-day baseline"
-                        ),
-                        tone: .warning
-                    )
+        return Group {
+            if showsOuterCard {
+                Card {
+                    headerRow(averageText: averageText, latestElevated: latestElevated)
+                    chartContent
                 }
-                Text(averageText)
-                    .font(TypeScale.title.monospacedDigit())
-                    .foregroundStyle(theme.neutrals.text1)
+            } else {
+                chartContent
             }
+        }
+    }
 
-            Text(rhrSubtitle)
-                .font(TypeScale.meta.monospacedDigit())
-                .foregroundStyle(theme.neutrals.text2)
+    @ViewBuilder
+    private func headerRow(averageText: String, latestElevated: Bool) -> some View {
+        HStack(alignment: .center, spacing: Space.xs) {
+            SectionHeader(
+                String(
+                    localized: "heart_rhr_trend_title",
+                    defaultValue: "Resting Heart Rate Trend",
+                    comment: "Resting heart rate trend chart header"
+                ),
+                icon: "heart.fill"
+            )
+            Spacer(minLength: Space.xs)
+            if latestElevated {
+                StatusPill(
+                    String(
+                        localized: "heart_rhr_elevated_pill",
+                        defaultValue: "Above +1 SD",
+                        comment: "Descriptive badge when resting heart rate exceeds +1 SD above 60-day baseline"
+                    ),
+                    tone: .warning
+                )
+            }
+            Text(averageText)
+                .font(TypeScale.title.monospacedDigit())
+                .foregroundStyle(theme.neutrals.text1)
+        }
 
+        Text(rhrSubtitle)
+            .font(TypeScale.meta.monospacedDigit())
+            .foregroundStyle(theme.neutrals.text2)
+    }
+
+    @ViewBuilder
+    private var chartContent: some View {
+        let showDots = Self.showsPointMarkers(for: analytics.window)
+        let lastDate = segments.last?.date
+        Group {
             if segments.isEmpty {
                 Text(
                     String(
@@ -117,15 +142,17 @@ struct HeartRHRTrendChart: View {
                             y: .value("RHR", point.value),
                             series: .value("Segment", point.segmentIndex)
                         )
-                        .foregroundStyle(theme.chart(1))
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .foregroundStyle(theme.heartIcon)
+                        .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
 
-                        PointMark(
-                            x: .value("Day", point.date, unit: .day),
-                            y: .value("RHR", point.value)
-                        )
-                        .symbolSize(isSelected(point.date) ? 64 : 28)
-                        .foregroundStyle(pointColor(for: point))
+                        if showDots || point.isElevated || isSelected(point.date) || point.date == lastDate {
+                            PointMark(
+                                x: .value("Day", point.date, unit: .day),
+                                y: .value("RHR", point.value)
+                            )
+                            .symbolSize(isSelected(point.date) ? 64 : (showDots ? 24 : 36))
+                            .foregroundStyle(pointColor(for: point))
+                        }
                     }
                 }
                 .chartXScale(domain: xDomain)
@@ -138,7 +165,7 @@ struct HeartRHRTrendChart: View {
                         onSelectDate(newDate)
                     }
                 }
-                .frame(height: 152)
+                .frame(height: chartHeight)
             }
         }
     }
@@ -155,7 +182,7 @@ struct HeartRHRTrendChart: View {
         if point.isElevated {
             return theme.warning
         }
-        return theme.chart(1)
+        return theme.heartIcon
     }
 
     private var rhrSubtitle: String {

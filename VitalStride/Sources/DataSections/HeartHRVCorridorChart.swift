@@ -7,9 +7,15 @@ struct HeartHRVCorridorChart: View {
     let analytics: HeartWindowAnalytics
     let selectedDayDate: Date?
     let onSelectDate: (Date) -> Void
+    var chartHeight: CGFloat = 180
+    var showsOuterCard: Bool = true
 
     @Environment(\.theme) private var theme
     @State private var chartSelectionDate: Date?
+
+    static func showsPointMarkers(for window: HeartAnalyticsWindow) -> Bool {
+        window.showsPerDayPointMarkers
+    }
 
     private struct SegmentPoint: Identifiable {
         let id: String
@@ -53,26 +59,49 @@ struct HeartHRVCorridorChart: View {
         let missingCount = analytics.hrvMissingDays
         let observedCount = analytics.hrvObservedDays
 
-        return Card {
-            HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(
-                        localized: "heart_hrv_trend_title",
-                        defaultValue: "HRV 60-Day Personal Corridor",
-                        comment: "HRV 60-day personal corridor chart header"
-                    ),
-                    icon: "waveform.path.ecg"
-                )
-                Spacer(minLength: Space.xs)
-                Text(averageText)
-                    .font(TypeScale.title.monospacedDigit())
-                    .foregroundStyle(theme.neutrals.text1)
+        return Group {
+            if showsOuterCard {
+                Card {
+                    headerRow(averageText: averageText, observedCount: observedCount, missingCount: missingCount)
+                    chartContent
+                    asOfCaption
+                }
+            } else {
+                VStack(alignment: .leading, spacing: Space.xs) {
+                    chartContent
+                    asOfCaption
+                }
             }
+        }
+    }
 
-            Text(corridorSubtitle(observedCount: observedCount, missingCount: missingCount))
-                .font(TypeScale.meta.monospacedDigit())
-                .foregroundStyle(theme.neutrals.text2)
+    @ViewBuilder
+    private func headerRow(averageText: String, observedCount: Int, missingCount: Int) -> some View {
+        HStack(alignment: .center, spacing: Space.xs) {
+            SectionHeader(
+                String(
+                    localized: "heart_hrv_trend_title",
+                    defaultValue: "HRV 60-Day Personal Corridor",
+                    comment: "HRV 60-day personal corridor chart header"
+                ),
+                icon: "waveform.path.ecg"
+            )
+            Spacer(minLength: Space.xs)
+            Text(averageText)
+                .font(TypeScale.title.monospacedDigit())
+                .foregroundStyle(theme.neutrals.text1)
+        }
 
+        Text(corridorSubtitle(observedCount: observedCount, missingCount: missingCount))
+            .font(TypeScale.meta.monospacedDigit())
+            .foregroundStyle(theme.neutrals.text2)
+    }
+
+    @ViewBuilder
+    private var chartContent: some View {
+        let showDots = Self.showsPointMarkers(for: analytics.window)
+        let lastDate = segments.last?.date
+        Group {
             if segments.isEmpty {
                 Text(
                     String(
@@ -112,14 +141,16 @@ struct HeartHRVCorridorChart: View {
                             series: .value("Segment", point.segmentIndex)
                         )
                         .foregroundStyle(theme.accent)
-                        .lineStyle(StrokeStyle(lineWidth: 2, lineCap: .round, lineJoin: .round))
+                        .lineStyle(StrokeStyle(lineWidth: 2.2, lineCap: .round, lineJoin: .round))
 
-                        PointMark(
-                            x: .value("Day", point.date, unit: .day),
-                            y: .value("HRV", point.value)
-                        )
-                        .symbolSize(isSelected(point.date) ? 64 : 28)
-                        .foregroundStyle(isSelected(point.date) ? theme.primary.primary : theme.accent)
+                        if showDots || isSelected(point.date) || point.date == lastDate {
+                            PointMark(
+                                x: .value("Day", point.date, unit: .day),
+                                y: .value("HRV", point.value)
+                            )
+                            .symbolSize(isSelected(point.date) ? 64 : (showDots ? 24 : 36))
+                            .foregroundStyle(isSelected(point.date) ? theme.primary.primary : theme.accent)
+                        }
                     }
                 }
                 .chartXScale(domain: xDomain)
@@ -132,19 +163,21 @@ struct HeartHRVCorridorChart: View {
                         onSelectDate(newDate)
                     }
                 }
-                .frame(height: 168)
+                .frame(height: chartHeight)
             }
-
-            Text(
-                String(
-                    localized: "heart_hrv_corridor_asof_caption",
-                    defaultValue: "Reference band shows your fixed as-of 60-day personal corridor (mean ± 1 SD). Missing days leave intentional gaps.",
-                    comment: "Caption clarifying fixed as-of 60-day HRV corridor and gap-preserving plotting"
-                )
-            )
-            .font(TypeScale.meta)
-            .foregroundStyle(theme.neutrals.text3)
         }
+    }
+
+    private var asOfCaption: some View {
+        Text(
+            String(
+                localized: "heart_hrv_corridor_asof_caption",
+                defaultValue: "Reference band shows your fixed as-of 60-day personal corridor (mean ± 1 SD). Missing days leave intentional gaps.",
+                comment: "Caption clarifying fixed as-of 60-day HRV corridor and gap-preserving plotting"
+            )
+        )
+        .font(TypeScale.meta)
+        .foregroundStyle(theme.neutrals.text3)
     }
 
     private func isSelected(_ date: Date) -> Bool {
