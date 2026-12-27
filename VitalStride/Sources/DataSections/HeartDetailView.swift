@@ -1967,6 +1967,7 @@ struct HeartRetryControl: View {
     }
     .padding()
     .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
+    .preferredColorScheme(.light)
 }
 
 #Preview("HeartRetryControl — Error Dark") {
