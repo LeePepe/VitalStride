@@ -2237,6 +2237,7 @@ struct HeartAnalyticsStateTests {
         #expect(retryButton.bounds.height >= 44)
         #expect(retryButton.isAccessibilityElement == true)
         #expect(retryButton.accessibilityTraits.contains(.button))
+        Self.assertUIButtonHitTestable(in: cardWindow, button: retryButton)
         retryButton.sendActions(for: .touchUpInside)
         #else
         card.onRetry()
@@ -2367,6 +2368,7 @@ struct HeartAnalyticsStateTests {
         #expect(detailRetryButton.bounds.height >= 44)
         #expect(detailRetryButton.isAccessibilityElement == true)
         #expect(detailRetryButton.accessibilityTraits.contains(.button))
+        Self.assertUIButtonHitTestable(in: retryWindow, button: detailRetryButton)
         detailRetryButton.sendActions(for: .touchUpInside)
         for _ in 0..<100 where retryState.loadState == .error || retryState.loadState == .loading {
             try? await Task.sleep(for: .milliseconds(10))
@@ -2423,6 +2425,25 @@ struct HeartAnalyticsStateTests {
             }
         }
         return nil
+    }
+
+    @MainActor
+    private static func assertUIButtonHitTestable(in window: UIWindow, button: UIButton) {
+        let rect = button.bounds
+        let inset: CGFloat = 2
+        let localPoints: [CGPoint] = [
+            CGPoint(x: rect.midX, y: rect.midY),
+            CGPoint(x: rect.minX + inset, y: rect.minY + inset),
+            CGPoint(x: rect.maxX - inset, y: rect.minY + inset),
+            CGPoint(x: rect.minX + inset, y: rect.maxY - inset),
+            CGPoint(x: rect.maxX - inset, y: rect.maxY - inset)
+        ]
+        for localPoint in localPoints {
+            let pointInWindow = button.convert(localPoint, to: window)
+            let hitView = window.hitTest(pointInWindow, with: nil)
+            #expect(hitView != nil)
+            #expect(hitView?.isDescendant(of: button) == true)
+        }
     }
 
     @Test("Export Layer 3 production visual verification PNGs when HEART_LAYER3_VERIFY_DIR is set")

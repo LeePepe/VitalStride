@@ -1949,3 +1949,32 @@ struct HeartRetryControl: View {
     .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
     .preferredColorScheme(.dark)
 }
+
+#Preview("HeartRetryControl — Bordered Light") {
+    VStack(spacing: Space.md) {
+        HeartRetryControl(
+            title: String(localized: "heart_retry_action", defaultValue: "Retry", comment: "Retry loading heart data"),
+            accessibilityIdentifier: "heart_detail_retry_button",
+            style: .bordered,
+            action: {}
+        )
+        HeartRetryControl(
+            title: String(localized: "heart_retry_action", defaultValue: "Retry", comment: "Retry loading heart data"),
+            accessibilityIdentifier: "heart_overview_retry_button",
+            style: .plainAccent,
+            action: {}
+        )
+    }
+    .padding()
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
+}
+
+#Preview("HeartRetryControl — Error Dark") {
+    let errorState = HeartAnalyticsState(selectedWindow: .thirtyDays, isOverviewMode: false)
+    errorState.markError()
+    return NavigationStack {
+        HeartDetailView(state: errorState, autoLoadOnAppear: false)
+    }
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
+    .preferredColorScheme(.dark)
+}
