@@ -5,13 +5,20 @@ import SwiftUI
 import VitalModels
 import VitalUI
 
-struct CascadeDeletionRequest: Identifiable {
+struct CascadeDeletionRequest: Identifiable, Equatable {
     let exerciseSet: ExerciseSet
     let setNumber: Int
     let childCount: Int
     let childKind: SubSetChildKind
 
     var id: PersistentIdentifier { exerciseSet.persistentModelID }
+
+    static func == (lhs: CascadeDeletionRequest, rhs: CascadeDeletionRequest) -> Bool {
+        lhs.id == rhs.id
+            && lhs.setNumber == rhs.setNumber
+            && lhs.childCount == rhs.childCount
+            && lhs.childKind == rhs.childKind
+    }
 }
 
 struct ActiveExerciseSectionInteraction: Sendable {
@@ -530,7 +537,6 @@ struct ActiveExerciseSection: View {
         )
         focusedRowID = focusTarget
         onSetDeleted()
-        onStateChanged()
     }
 
     private func displaySetNumber(of exerciseSet: ExerciseSet) -> Int {

@@ -398,7 +398,7 @@ struct ActiveWorkoutSnackbarLayoutTests {
         }
     }
 
-    #if canImport(UIKit)
+    #if canImport(UIKit) && DEBUG
     @Test("Export TK1 390x844 visual evidence for all redesigned surfaces")
     func exportWorkoutAndPickerSnapshots() async throws {
         let environment = ProcessInfo.processInfo.environment

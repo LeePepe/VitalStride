@@ -684,13 +684,10 @@ struct ActiveWorkoutView: View {
         let showBottomFeedback = !sortedExercises.isEmpty && (displayMode == .focus
             ? hasActiveUndo
             : (layoutVariant.usesBottomFeedbackDock && (hasActiveUndo || hasTiledRest)))
-        let bottomPadding = displayMode == .focus
-            ? ActiveWorkoutSnackbarLayout.addExerciseBottomPadding(
-                effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap
-            )
-            : ActiveWorkoutSnackbarLayout.snackbarBottomPadding(
-                effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap
-            )
+        let bottomPadding = ActiveWorkoutSnackbarLayout.snackbarBottomPadding(
+            displayMode: displayMode,
+            effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap
+        )
 
         ZStack(alignment: .bottom) {
             if showBottomFeedback {
@@ -766,8 +763,7 @@ struct ActiveWorkoutView: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             Button {
-                if undoController.pending != nil {
-                    undoController.undo(using: modelContext)
+                if undoController.undo(using: modelContext) {
                     pushWatchWorkoutStateIfNeeded()
                 }
                 #if DEBUG

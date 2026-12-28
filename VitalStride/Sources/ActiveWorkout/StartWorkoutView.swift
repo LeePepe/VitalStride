@@ -3,9 +3,12 @@
 // silenced at file scope until the shared i18n cleanup. No semantic change.
 // swiftlint:disable no_hardcoded_chinese
 import DesignKit
+import os
 import SwiftData
 import SwiftUI
 import VitalModels
+
+private let startWorkoutLogger = Logger(subsystem: "com.vitalstride", category: "StartWorkout")
 
 enum WorkoutStartSource {
     case blank
@@ -14,25 +17,75 @@ enum WorkoutStartSource {
     case resume(Workout)
 }
 
-struct StartWorkoutRetryState: Equatable, Sendable {
+@MainActor
+struct StartWorkoutReloadResult {
+    let recentWorkouts: [Workout]
+    let templates: [WorkoutTemplate]
+
+    static let recentWorkoutFetchLimit = 5
+
+    static func fetchFromContext(_ modelContext: ModelContext) throws -> StartWorkoutReloadResult {
+        modelContext.processPendingChanges()
+        var workoutDescriptor = FetchDescriptor<Workout>(
+            predicate: #Predicate<Workout> { $0.endDate != nil },
+            sortBy: [SortDescriptor(\.startDate, order: .reverse)]
+        )
+        workoutDescriptor.fetchLimit = recentWorkoutFetchLimit
+
+        let templateDescriptor = FetchDescriptor<WorkoutTemplate>(
+            sortBy: [SortDescriptor(\.name)]
+        )
+        let workouts = try modelContext.fetch(workoutDescriptor)
+        let templates = try modelContext.fetch(templateDescriptor)
+        return StartWorkoutReloadResult(recentWorkouts: workouts, templates: templates)
+    }
+}
+
+@MainActor
+struct StartWorkoutRetryState {
     private(set) var retryCount: Int = 0
-    private(set) var dismissedErrorSnapshot: Bool = false
+    private(set) var hasRecoveredFromError: Bool = false
+    private(set) var reloadFailed: Bool = false
+    private(set) var reloadedResult: StartWorkoutReloadResult?
 
     func effectiveMode(environmentMode: WorkoutListSnapshotMode) -> WorkoutListSnapshotMode {
-        if environmentMode == .error, dismissedErrorSnapshot {
-            return .live
+        if environmentMode == .loading {
+            return .loading
+        }
+        if reloadFailed {
+            return .error
+        }
+        if environmentMode == .error {
+            return hasRecoveredFromError ? .live : .error
         }
         return environmentMode
     }
 
-    mutating func triggerRetry() {
+    @discardableResult
+    mutating func performReload(
+        using modelContext: ModelContext,
+        loader: @MainActor (ModelContext) throws -> StartWorkoutReloadResult = StartWorkoutReloadResult.fetchFromContext
+    ) -> Bool {
         retryCount &+= 1
-        dismissedErrorSnapshot = true
+        do {
+            let fetched = try loader(modelContext)
+            reloadedResult = fetched
+            reloadFailed = false
+            hasRecoveredFromError = true
+            return true
+        } catch {
+            startWorkoutLogger.error(
+                "Failed to reload start-workout options: \(error.localizedDescription, privacy: .private)"
+            )
+            reloadFailed = true
+            hasRecoveredFromError = false
+            return false
+        }
     }
 
     mutating func syncEnvironmentMode(_ environmentMode: WorkoutListSnapshotMode) {
         if environmentMode != .error {
-            dismissedErrorSnapshot = false
+            hasRecoveredFromError = false
         }
     }
 }
@@ -49,19 +102,22 @@ struct StartWorkoutView: View {
     ) private var recentWorkouts: [Workout]
     @Query(sort: \WorkoutTemplate.name) private var templates: [WorkoutTemplate]
     @State private var retryState = StartWorkoutRetryState()
-    let onRetry: (() -> Void)?
+    let onReload: @MainActor (ModelContext) throws -> StartWorkoutReloadResult
     let onStart: (WorkoutStartSource) -> Void
 
     init(
-        onRetry: (() -> Void)? = nil,
+        onReload: @escaping @MainActor (ModelContext) throws -> StartWorkoutReloadResult = StartWorkoutReloadResult.fetchFromContext,
         onStart: @escaping (WorkoutStartSource) -> Void
     ) {
-        self.onRetry = onRetry
+        self.onReload = onReload
         self.onStart = onStart
     }
 
     var body: some View {
         let effectiveMode = retryState.effectiveMode(environmentMode: snapshotMode)
+        let displayedWorkouts = retryState.reloadedResult?.recentWorkouts
+            ?? Array(recentWorkouts.prefix(StartWorkoutReloadResult.recentWorkoutFetchLimit))
+        let displayedTemplates = retryState.reloadedResult?.templates ?? templates
         Group {
             if effectiveMode == .loading {
             DesignStateView(
@@ -111,9 +167,9 @@ struct StartWorkoutView: View {
                     .listRowBackground(Color.clear)
                 }
 
-                if !recentWorkouts.isEmpty {
+                if !displayedWorkouts.isEmpty {
                     Section(String(localized: "从历史复制", comment: "")) {
-                        ForEach(recentWorkouts.prefix(5)) { workout in
+                        ForEach(displayedWorkouts) { workout in
                             Button {
                                 dismiss()
                                 onStart(.fromWorkout(workout))
@@ -130,9 +186,9 @@ struct StartWorkoutView: View {
                     }
                 }
 
-                if !templates.isEmpty {
+                if !displayedTemplates.isEmpty {
                     Section(String(localized: "从模板开始", comment: "")) {
-                        ForEach(templates) { template in
+                        ForEach(displayedTemplates) { template in
                             Button {
                                 dismiss()
                                 onStart(.fromTemplate(template))
@@ -168,9 +224,7 @@ struct StartWorkoutView: View {
     }
 
     private func performRetry() {
-        retryState.triggerRetry()
-        modelContext.processPendingChanges()
-        onRetry?()
+        _ = retryState.performReload(using: modelContext, loader: onReload)
     }
 }
 

@@ -24,9 +24,14 @@ enum ActiveWorkoutSnackbarLayout {
     }
 
     /// Layer 2 (`floatingSnackbarOverlay`) bottom padding above the safe area.
-    /// Floats directly above Layer 1 (`+8 + 48 + 8`) in its own independent overlay.
-    static func snackbarBottomPadding(effectiveKeyboardBottomOverlap: CGFloat) -> CGFloat {
-        addExerciseBottomPadding(effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap)
+    /// Floats directly above Layer 1 (`+8 + 48 + 8`) in its own independent overlay
+    /// across both `.tiled` and `.focus` modes so it never overlaps dock controls.
+    static func snackbarBottomPadding(
+        displayMode: WorkoutDisplayMode = .tiled,
+        effectiveKeyboardBottomOverlap: CGFloat
+    ) -> CGFloat {
+        _ = displayMode
+        return addExerciseBottomPadding(effectiveKeyboardBottomOverlap: effectiveKeyboardBottomOverlap)
             + floatingAddExerciseHeight
             + floatingInterLayerSpacing
     }

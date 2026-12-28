@@ -1,8 +1,13 @@
+import DesignKit
 import Foundation
 import HealthKitService
 import SwiftData
+import SwiftUI
 import Testing
 import VitalModels
+#if canImport(UIKit)
+import UIKit
+#endif
 @testable import VitalStride
 
 @Suite("Workout Logging V2")
@@ -551,6 +556,8 @@ struct WorkoutLoggingV2Tests {
 
     @Test("Focus stage top menu add-subset actions insert persistent drop and pyramid sets")
     func focusStageMenuAddSubSetsMutatesState() throws {
+        struct SimulatedSaveError: Error {}
+
         let container = try ModelContainerConfiguration.makeTestContainer()
         let context = ModelContext(container)
         let main = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working)
@@ -564,28 +571,64 @@ struct WorkoutLoggingV2Tests {
         }
         context.insert(exercise)
         context.insert(workout)
+        try context.save()
 
+        var stateChangedCount = 0
         let initialSteps = WorkoutDualModeEngine.focusSteps(in: workout)
         let firstStep = try #require(initialSteps.first)
-        let insertedDrop = FocusStageSetActions.addSubSet(
-            for: firstStep,
-            type: .dropSet,
-            using: context
+        let insertedDrop = try #require(
+            FocusStageSetActions.addSubSet(
+                for: firstStep,
+                type: .dropSet,
+                using: context,
+                onStateChanged: { stateChangedCount += 1 }
+            )
         )
         #expect(insertedDrop.setType == .dropSet)
         #expect(insertedDrop.weight == 65)
         #expect(insertedDrop.order == 1)
+        #expect(stateChangedCount == 1)
 
         let refreshedSteps = WorkoutDualModeEngine.focusSteps(in: workout)
         let dropStep = try #require(refreshedSteps.first { $0.set.persistentModelID == insertedDrop.persistentModelID })
-        let insertedPyramid = FocusStageSetActions.addSubSet(
-            for: dropStep,
-            type: .pyramid,
-            using: context
+        let insertedPyramid = try #require(
+            FocusStageSetActions.addSubSet(
+                for: dropStep,
+                type: .pyramid,
+                using: context,
+                onStateChanged: { stateChangedCount += 1 }
+            )
         )
         #expect(insertedPyramid.setType == .pyramid)
         #expect(insertedPyramid.order == 2)
+        #expect(stateChangedCount == 2)
         #expect(WorkoutDualModeEngine.orderedSets(in: exercise).map(\.setType) == [.working, .dropSet, .pyramid, .working])
+
+        let verifyAfterCommits = ModelContext(container)
+        let persistedSets = try verifyAfterCommits.fetch(
+            FetchDescriptor<ExerciseSet>(sortBy: [SortDescriptor(\.order)])
+        )
+        #expect(persistedSets.map(\.setType) == [.working, .dropSet, .pyramid, .working])
+
+        // Save failure rolls back the inserted sub-set and suppresses Watch/state callbacks.
+        let stepBeforeFailedAdd = try #require(WorkoutDualModeEngine.focusSteps(in: workout).first)
+        let failedInsert = FocusStageSetActions.addSubSet(
+            for: stepBeforeFailedAdd,
+            type: .dropSet,
+            using: context,
+            save: { _ in throw SimulatedSaveError() },
+            onStateChanged: { stateChangedCount += 1 }
+        )
+        #expect(failedInsert == nil)
+        #expect(stateChangedCount == 2)
+        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).map(\.setType) == [.working, .dropSet, .pyramid, .working])
+        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).map(\.order) == [0, 1, 2, 3])
+
+        let verifyAfterRollback = ModelContext(container)
+        let persistedAfterRollback = try verifyAfterRollback.fetch(
+            FetchDescriptor<ExerciseSet>(sortBy: [SortDescriptor(\.order)])
+        )
+        #expect(persistedAfterRollback.map(\.setType) == [.working, .dropSet, .pyramid, .working])
     }
 
     @Test("Focus stage top menu delete mutates leaf sets immediately, gates cascade deletes, and supports undo")
@@ -595,50 +638,63 @@ struct WorkoutLoggingV2Tests {
         let main = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working)
         let drop = ExerciseSet(order: 1, weight: 65, reps: 10, setType: .dropSet)
         let secondMain = ExerciseSet(order: 2, weight: 85, reps: 6, setType: .working)
-        [main, drop, secondMain].forEach { context.insert($0) }
         let exercise = WorkoutExercise(order: 0, sets: [main, drop, secondMain])
-        context.insert(exercise)
         let workout = Workout(type: .strength, startDate: Date(), exercises: [exercise])
+        exercise.workout = workout
+        [main, drop, secondMain].forEach {
+            $0.workoutExercise = exercise
+            context.insert($0)
+        }
+        context.insert(exercise)
         context.insert(workout)
         try context.save()
 
         let undoController = SetDeletionUndoController()
         var focusedSetID: PersistentIdentifier? = secondMain.persistentModelID
         var selectedExerciseID: PersistentIdentifier? = exercise.persistentModelID
+        var setDeletedNotifyCount = 0
 
         // 1. Leaf working set deletes immediately and records undo snapshot.
         let stepsBeforeLeafDelete = WorkoutDualModeEngine.focusSteps(in: workout)
         let leafStep = try #require(stepsBeforeLeafDelete.first { $0.set.persistentModelID == secondMain.persistentModelID })
-        let leafConfirm = FocusStageSetActions.requestDelete(
+        let leafOutcome = FocusStageSetActions.requestDelete(
             step: leafStep,
             in: workout,
             undoController: undoController,
             using: context,
             focusedSetID: &focusedSetID,
-            selectedExerciseID: &selectedExerciseID
+            selectedExerciseID: &selectedExerciseID,
+            onSetDeleted: { setDeletedNotifyCount += 1 }
         )
-        #expect(leafConfirm == nil)
+        #expect(leafOutcome == .deleted)
+        #expect(setDeletedNotifyCount == 1)
         #expect((exercise.sets ?? []).count == 2)
         #expect(undoController.pending != nil)
         #expect(focusedSetID != secondMain.persistentModelID)
+        #expect(try ModelContext(container).fetch(FetchDescriptor<ExerciseSet>()).count == 2)
+
         #expect(undoController.undo(using: context))
-        try context.save()
         #expect((exercise.sets ?? []).count == 3)
+        #expect(try ModelContext(container).fetch(FetchDescriptor<ExerciseSet>()).count == 3)
 
         // 2. Main set owning sub-set returns CascadeDeletionRequest; confirming deletes parent + child and supports undo.
         let stepsBeforeCascade = WorkoutDualModeEngine.focusSteps(in: workout)
         let parentStep = try #require(stepsBeforeCascade.first { $0.set.persistentModelID == main.persistentModelID })
-        let cascadeRequest = try #require(
-            FocusStageSetActions.requestDelete(
-                step: parentStep,
-                in: workout,
-                undoController: undoController,
-                using: context,
-                focusedSetID: &focusedSetID,
-                selectedExerciseID: &selectedExerciseID
-            )
+        let cascadeOutcome = FocusStageSetActions.requestDelete(
+            step: parentStep,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID,
+            onSetDeleted: { setDeletedNotifyCount += 1 }
         )
+        guard case .requiresConfirmation(let cascadeRequest) = cascadeOutcome else {
+            Issue.record("Expected cascade confirmation for parent set owning drop-set child")
+            return
+        }
         #expect(cascadeRequest.childCount == 1)
+        #expect(setDeletedNotifyCount == 1)
         #expect((exercise.sets ?? []).count == 3)
 
         let deleted = FocusStageSetActions.performDelete(
@@ -649,13 +705,71 @@ struct WorkoutLoggingV2Tests {
             undoController: undoController,
             using: context,
             focusedSetID: &focusedSetID,
-            selectedExerciseID: &selectedExerciseID
+            selectedExerciseID: &selectedExerciseID,
+            onSetDeleted: { setDeletedNotifyCount += 1 }
         )
         #expect(deleted)
+        #expect(setDeletedNotifyCount == 2)
         #expect((exercise.sets ?? []).count == 1)
+        #expect(try ModelContext(container).fetch(FetchDescriptor<ExerciseSet>()).count == 1)
+
         #expect(undoController.undo(using: context))
-        try context.save()
         #expect((exercise.sets ?? []).count == 3)
+        #expect(try ModelContext(container).fetch(FetchDescriptor<ExerciseSet>()).count == 3)
+        undoController.clear()
+    }
+
+    @Test("Focus stage set deletion save failure rolls back mutation without recording undo or syncing")
+    func focusStageDeleteSaveFailureRollsBackWithoutRecordingUndoOrSync() throws {
+        struct SimulatedSaveFailure: Error {}
+
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let main = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working)
+        let drop = ExerciseSet(order: 1, weight: 65, reps: 10, setType: .dropSet)
+        let leaf = ExerciseSet(order: 2, weight: 85, reps: 6, setType: .working)
+        let exercise = WorkoutExercise(order: 0, sets: [main, drop, leaf])
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [exercise])
+        exercise.workout = workout
+        [main, drop, leaf].forEach {
+            $0.workoutExercise = exercise
+            context.insert($0)
+        }
+        context.insert(exercise)
+        context.insert(workout)
+        try context.save()
+
+        let undoController = SetDeletionUndoController()
+        var focusedSetID: PersistentIdentifier? = leaf.persistentModelID
+        var selectedExerciseID: PersistentIdentifier? = exercise.persistentModelID
+        var setDeletedNotifyCount = 0
+
+        let leafStep = try #require(
+            WorkoutDualModeEngine.focusSteps(in: workout).first { $0.set.persistentModelID == leaf.persistentModelID }
+        )
+        let failedOutcome = FocusStageSetActions.requestDelete(
+            step: leafStep,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID,
+            save: { _ in throw SimulatedSaveFailure() },
+            onSetDeleted: { setDeletedNotifyCount += 1 }
+        )
+        #expect(failedOutcome == .persistFailed)
+        #expect(undoController.pending == nil)
+        #expect(setDeletedNotifyCount == 0)
+        #expect(focusedSetID == leaf.persistentModelID)
+        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).map(\.order) == [0, 1, 2])
+        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).count == 3)
+
+        let freshContext = ModelContext(container)
+        let persistedSets = try freshContext.fetch(
+            FetchDescriptor<ExerciseSet>(sortBy: [SortDescriptor(\.order)])
+        )
+        #expect(persistedSets.count == 3)
+        #expect(persistedSets.map(\.order) == [0, 1, 2])
     }
 
     @Test("Focus stage top menu refuses deleting the last remaining set in an exercise")
@@ -677,40 +791,138 @@ struct WorkoutLoggingV2Tests {
         let undoController = SetDeletionUndoController()
         var focusedSetID: PersistentIdentifier? = onlySet.persistentModelID
         var selectedExerciseID: PersistentIdentifier? = exercise.persistentModelID
-        let request = FocusStageSetActions.requestDelete(
+        var setDeletedNotifyCount = 0
+        let outcome = FocusStageSetActions.requestDelete(
             step: step,
             in: workout,
             undoController: undoController,
             using: context,
             focusedSetID: &focusedSetID,
-            selectedExerciseID: &selectedExerciseID
+            selectedExerciseID: &selectedExerciseID,
+            onSetDeleted: { setDeletedNotifyCount += 1 }
         )
-        #expect(request == nil)
+        #expect(outcome == .blocked)
+        #expect(setDeletedNotifyCount == 0)
         #expect((exercise.sets ?? []).count == 1)
         #expect(undoController.pending == nil)
     }
 
-    @Test("StartWorkoutRetryState transitions error snapshot to live reload and StartWorkoutView wires performRetry")
-    func startWorkoutRetryTransitionsErrorAndInvokesCallback() throws {
+    @Test("Focus stage catalog keys resolve from Localizable.xcstrings and production cadence slot preserves 32pt height")
+    func focusStageCatalogKeysAndProductionCadenceSlotGeometry() {
+        let missing = "__key_absent__"
+        for key in [
+            "active_workout.focus_cadence.a11y",
+            "active_workout.focus_menu.delete_current_set",
+            "active_workout.focus_phase.set_summary",
+            "active_workout.persistence_error.title",
+            "active_workout.persistence_error.message"
+        ] {
+            let resolved = Bundle.main.localizedString(forKey: key, value: missing, table: nil)
+            #expect(resolved != missing, "Missing catalog entry for \(key)")
+            #expect(resolved != key, "\(key) resolved to raw key")
+        }
+
+        #if canImport(UIKit) && !os(macOS)
+        #if DEBUG
+        let palette = FocusAtmosphereTheme.resolve(muscleGroup: .chest, stageMode: .activeSet)
+        let disconnectedHost = UIHostingController(
+            rootView: HeartRateCadenceSelector(
+                simulatedBPM: .constant(136),
+                liveBPM: nil,
+                liveZone: nil,
+                effectiveBPM: 136,
+                palette: palette,
+                showsDebugPresets: false
+            )
+            .designThemePreview()
+        )
+        let connectedHost = UIHostingController(
+            rootView: HeartRateCadenceSelector(
+                simulatedBPM: .constant(136),
+                liveBPM: 148,
+                liveZone: .z3,
+                effectiveBPM: 148,
+                palette: palette,
+                showsDebugPresets: false
+            )
+            .designThemePreview()
+        )
+        #else
+        let disconnectedHost = UIHostingController(
+            rootView: HeartRateCadenceSelector(
+                liveBPM: nil,
+                liveZone: nil,
+                effectiveBPM: 136
+            )
+            .designThemePreview()
+        )
+        let connectedHost = UIHostingController(
+            rootView: HeartRateCadenceSelector(
+                liveBPM: 148,
+                liveZone: .z3,
+                effectiveBPM: 148
+            )
+            .designThemePreview()
+        )
+        #endif
+        let disconnectedSize = disconnectedHost.sizeThatFits(in: CGSize(width: 340, height: 100))
+        let connectedSize = connectedHost.sizeThatFits(in: CGSize(width: 340, height: 100))
+        #expect(abs(disconnectedSize.height - HeartRateCadenceSelector.slotMinHeight) <= 0.5)
+        #expect(connectedSize.height >= HeartRateCadenceSelector.slotMinHeight)
+        #endif
+    }
+
+    @Test("StartWorkoutRetryState retains error state on failed fetch and reloads real SwiftData history and templates on retry")
+    func startWorkoutRetryRetainsErrorOnFailureAndReloadsFromSwiftData() throws {
+        struct SimulatedFetchFailure: Error {}
+
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
         var state = StartWorkoutRetryState()
         #expect(state.retryCount == 0)
         #expect(state.effectiveMode(environmentMode: .error) == .error)
 
-        state.triggerRetry()
+        // 1. Throwing reload keeps the error state instead of masking it.
+        let failed = state.performReload(using: context) { _ in
+            throw SimulatedFetchFailure()
+        }
+        #expect(!failed)
         #expect(state.retryCount == 1)
+        #expect(state.reloadFailed)
+        #expect(!state.hasRecoveredFromError)
+        #expect(state.reloadedResult == nil)
+        #expect(state.effectiveMode(environmentMode: .error) == .error)
+        #expect(state.effectiveMode(environmentMode: .live) == .error)
+
+        // 2. Seed real finished workouts (>5 to verify fetchLimit = 5), an unfinished workout (must be excluded),
+        //    and workout templates (sorted by name), then run real StartWorkoutReloadResult.fetchFromContext.
+        let baseDate = Date(timeIntervalSince1970: 1_700_000_000)
+        for offset in 0..<6 {
+            let start = baseDate.addingTimeInterval(TimeInterval(offset * 3_600))
+            let finished = Workout(type: .strength, startDate: start, endDate: start.addingTimeInterval(1_800))
+            context.insert(finished)
+        }
+        let inProgress = Workout(type: .strength, startDate: baseDate.addingTimeInterval(50_000), endDate: nil)
+        context.insert(inProgress)
+        context.insert(WorkoutTemplate(name: "Push Day"))
+        context.insert(WorkoutTemplate(name: "Leg Day"))
+        try context.save()
+
+        let succeeded = state.performReload(using: context)
+        #expect(succeeded)
+        #expect(state.retryCount == 2)
+        #expect(!state.reloadFailed)
+        #expect(state.hasRecoveredFromError)
         #expect(state.effectiveMode(environmentMode: .error) == .live)
+
+        let reloaded = try #require(state.reloadedResult)
+        #expect(reloaded.recentWorkouts.count == StartWorkoutReloadResult.recentWorkoutFetchLimit)
+        #expect(reloaded.recentWorkouts.allSatisfy { $0.endDate != nil })
+        #expect(reloaded.recentWorkouts.first?.startDate == baseDate.addingTimeInterval(5 * 3_600))
+        #expect(reloaded.templates.map(\.name) == ["Leg Day", "Push Day"])
 
         state.syncEnvironmentMode(.populated)
         #expect(state.effectiveMode(environmentMode: .populated) == .populated)
         #expect(state.effectiveMode(environmentMode: .error) == .error)
-
-        let sourcePath = URL(fileURLWithPath: #filePath)
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .deletingLastPathComponent()
-            .appendingPathComponent("VitalStride/Sources/ActiveWorkout/StartWorkoutView.swift")
-        let source = try String(contentsOf: sourcePath, encoding: .utf8)
-        #expect(!source.contains("action: {}"))
-        #expect(source.contains("action: performRetry"))
     }
 }

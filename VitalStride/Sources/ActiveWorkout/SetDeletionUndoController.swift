@@ -14,8 +14,11 @@
 
 import Foundation
 import Observation
+import os
 import SwiftData
 import VitalModels
+
+private let setDeletionUndoLogger = Logger(subsystem: "com.vitalstride", category: "SetDeletionUndo")
 
 /// How long a delete stays undoable. Longer than the 3s DesignKit default:
 /// during a set the user's eyes leave the screen (rack, bar, mirror), so a
@@ -117,17 +120,40 @@ final class SetDeletionUndoController {
     /// rows to a deleted `WorkoutExercise` — orphaned data at best, a
     /// SwiftData runtime failure at worst.
     @discardableResult
-    func undo(using modelContext: ModelContext) -> Bool {
+    func undo(
+        using modelContext: ModelContext,
+        save: ((ModelContext) throws -> Void)? = nil
+    ) -> Bool {
         guard let pending else { return false }
         guard Self.canRestore(into: pending.workoutExercise) else {
             clear()
             return false
         }
-        SetDeletionUndo.restore(
+        let priorOrders = (pending.workoutExercise.sets ?? [])
+            .sorted { $0.order < $1.order }
+            .map { ($0, $0.order) }
+        let restored = SetDeletionUndo.restore(
             pending.snapshots,
             into: pending.workoutExercise,
             using: modelContext
         )
+        do {
+            try (save ?? { try $0.save() })(modelContext)
+        } catch {
+            setDeletionUndoLogger.error(
+                "Failed to persist set deletion undo: \(error.localizedDescription, privacy: .private)"
+            )
+            for set in restored {
+                set.workoutExercise = nil
+                modelContext.delete(set)
+            }
+            modelContext.rollback()
+            for (set, priorOrder) in priorOrders {
+                set.order = priorOrder
+            }
+            pending.workoutExercise.sets = priorOrders.map(\.0)
+            return false
+        }
         clear()
         return true
     }
