@@ -2,10 +2,13 @@
 import DesignKit
 import Foundation
 import HealthKitService
+import os
 import SwiftData
 import SwiftUI
 import VitalModels
 import VitalUI
+
+private let focusStageLogger = Logger(subsystem: "com.vitalstride", category: "ActiveWorkoutFocusStage")
 
 #if canImport(UIKit) && !os(macOS)
 import UIKit
@@ -13,18 +16,12 @@ import UIKit
 
 enum FocusStageLayoutVariant: String, CaseIterable, Identifiable, Sendable {
     case v01MinimalGiantChrono
-    case v02DualGlassCockpit
-    case v03KineticRingSplit
-    case v04SwissEditorialDial
 
     var id: String { rawValue }
 
     var shortCode: String {
         switch self {
         case .v01MinimalGiantChrono: "V01"
-        case .v02DualGlassCockpit: "V02"
-        case .v03KineticRingSplit: "V03"
-        case .v04SwissEditorialDial: "V04"
         }
     }
 }
@@ -37,15 +34,37 @@ enum FocusPetPhase: String, CaseIterable, Sendable {
 
     var title: String {
         switch self {
-        case .warmup: "🔥 热身组 · 激活目标肌群"
-        case .lifting: "💪 正式组 · 保持节奏发力"
-        case .resting: "🫧 组间休息恢复中 · 调整呼吸"
-        case .completed: "🏆 全部完成 · 做得漂亮！"
+        case .warmup:
+            String(
+                localized: "active_workout.focus_phase.warmup",
+                defaultValue: "🔥 Warmup · Activate target muscles",
+                comment: "Focus mode warmup phase banner"
+            )
+        case .lifting:
+            String(
+                localized: "active_workout.focus_phase.lifting",
+                defaultValue: "💪 Working set · Controlled tempo",
+                comment: "Focus mode working set phase banner"
+            )
+        case .resting:
+            String(
+                localized: "active_workout.focus_phase.resting",
+                defaultValue: "🫧 Rest & recover · Steady breathing",
+                comment: "Focus mode rest recovery phase banner"
+            )
+        case .completed:
+            String(
+                localized: "active_workout.focus_phase.completed",
+                defaultValue: "🏆 All sets done · Nice work!",
+                comment: "Focus mode all sets completed banner"
+            )
         }
     }
 }
 
 struct HeartRateCadenceResolver: Sendable {
+    static let defaultCadenceBPM = 136
+
     static func bpm(from heartRateText: String) -> Int? {
         let components = heartRateText.split { !$0.isNumber }
         return components
@@ -66,9 +85,24 @@ struct HeartRateCadenceResolver: Sendable {
 
     static func speedLabel(for bpm: Int) -> String {
         switch bpm {
-        case ..<105: "1.2x 舒缓节拍"
-        case 105...148: "2.1x 燃脂节拍"
-        default: "2.9x 极限冲刺"
+        case ..<105:
+            String(
+                localized: "active_workout.focus_cadence.easy",
+                defaultValue: "1.2x Easy cadence",
+                comment: "Focus sprite easy cadence label"
+            )
+        case 105...148:
+            String(
+                localized: "active_workout.focus_cadence.fat_burn",
+                defaultValue: "2.1x Fat-burn cadence",
+                comment: "Focus sprite fat-burn cadence label"
+            )
+        default:
+            String(
+                localized: "active_workout.focus_cadence.sprint",
+                defaultValue: "2.9x Max sprint",
+                comment: "Focus sprite sprint cadence label"
+            )
         }
     }
 
@@ -91,10 +125,136 @@ struct HeartRateCadenceResolver: Sendable {
     }
 }
 
+@MainActor
+enum FocusStageSetActions {
+    static func canDelete(step: FocusStep) -> Bool {
+        let totalCount = (step.exercise.sets ?? []).count
+        let deletionCount = WorkoutSetTree.deletionTargets(for: step.set, in: step.exercise).count
+        return totalCount - deletionCount >= 1
+    }
+
+    @discardableResult
+    static func addSubSet(
+        for step: FocusStep,
+        type: SetType,
+        using modelContext: ModelContext
+    ) -> ExerciseSet {
+        WorkoutDualModeEngine.insertSubSet(
+            after: step.set,
+            type: type,
+            in: step.exercise,
+            using: modelContext
+        )
+    }
+
+    static func requestDelete(
+        step: FocusStep,
+        in workout: Workout,
+        undoController: SetDeletionUndoController,
+        using modelContext: ModelContext,
+        focusedSetID: inout PersistentIdentifier?,
+        selectedExerciseID: inout PersistentIdentifier?
+    ) -> CascadeDeletionRequest? {
+        guard canDelete(step: step) else { return nil }
+        switch SetDeletionPolicy.intent(for: step.set, in: step.exercise) {
+        case .confirm(let childCount, let kind):
+            return CascadeDeletionRequest(
+                exerciseSet: step.set,
+                setNumber: step.mainSetNumber + 1,
+                childCount: childCount,
+                childKind: kind
+            )
+        case .immediate:
+            _ = performDelete(
+                exerciseSet: step.set,
+                in: step.exercise,
+                workout: workout,
+                setNumber: step.mainSetNumber + 1,
+                undoController: undoController,
+                using: modelContext,
+                focusedSetID: &focusedSetID,
+                selectedExerciseID: &selectedExerciseID
+            )
+            return nil
+        }
+    }
+
+    @discardableResult
+    static func performDelete(
+        exerciseSet: ExerciseSet,
+        in workoutExercise: WorkoutExercise,
+        workout: Workout,
+        setNumber: Int,
+        undoController: SetDeletionUndoController,
+        using modelContext: ModelContext,
+        focusedSetID: inout PersistentIdentifier?,
+        selectedExerciseID: inout PersistentIdentifier?
+    ) -> Bool {
+        let orderedSets = WorkoutDualModeEngine.orderedSets(in: workoutExercise)
+        let targets = WorkoutSetTree.deletionTargets(for: exerciseSet, in: workoutExercise)
+        let targetIDs = Set(targets.map(\.persistentModelID))
+        let snapshots = SetDeletionUndo.snapshots(for: targets, in: workoutExercise)
+        let isSubSet = exerciseSet.setType.isSubSet
+        let setType = exerciseSet.setType
+
+        let deletedIndices = Set(orderedSets.indices.filter {
+            targetIDs.contains(orderedSets[$0].persistentModelID)
+        })
+        let nextSetFocusTarget = SetDeletionFocusTarget.focusIndexAfterDeletion(
+            deleting: deletedIndices,
+            isSubSet: orderedSets.map { $0.setType.isSubSet }
+        ).map { orderedSets[$0].persistentModelID }
+
+        guard WorkoutSetManager.deleteSet(exerciseSet, from: workoutExercise, using: modelContext) else {
+            return false
+        }
+        do {
+            try modelContext.save()
+        } catch {
+            focusStageLogger.error(
+                "Failed to persist focus set deletion: \(error.localizedDescription, privacy: .private)"
+            )
+        }
+
+        undoController.record(
+            snapshots: snapshots,
+            workoutExercise: workoutExercise,
+            message: SetDeletionPolicy.undoMessage(
+                setNumber: setNumber,
+                setType: setType,
+                isSubSet: isSubSet
+            ),
+            announcement: SetDeletionPolicy.deletionAnnouncement(
+                setNumber: setNumber,
+                setType: setType,
+                isSubSet: isSubSet
+            )
+        )
+
+        if let nextSetFocusTarget {
+            focusedSetID = nextSetFocusTarget
+            selectedExerciseID = workoutExercise.persistentModelID
+        } else {
+            let fallback = WorkoutDualModeEngine.syncCursor(
+                selectedExerciseID: workoutExercise.persistentModelID,
+                selectedSetID: nil,
+                in: workout
+            )
+            focusedSetID = fallback?.set.persistentModelID
+            selectedExerciseID = fallback?.exercise.persistentModelID
+        }
+        return true
+    }
+}
+
 struct ActiveWorkoutFocusStageView: View {
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @State private var simulatedBPM = 136
+    #if DEBUG
+    @State private var simulatedBPM = HeartRateCadenceResolver.defaultCadenceBPM
+    #endif
+    @State private var pendingCascadeDeletion: CascadeDeletionRequest?
     @Bindable var workout: Workout
     @Binding var focusedSetID: PersistentIdentifier?
     @Binding var selectedExerciseID: PersistentIdentifier?
@@ -107,9 +267,11 @@ struct ActiveWorkoutFocusStageView: View {
     var onTapHeartRateGuide: (() -> Void)?
     var onMinimize: (() -> Void)?
     let layoutVariant: FocusStageLayoutVariant
+    let undoController: SetDeletionUndoController
     let onAddExercise: () -> Void
     let onAddSet: () -> Void
-    let onSubstitute: () -> Void
+    var onSetDeleted: () -> Void = {}
+    var onStateChanged: () -> Void = {}
     let onReplace: () -> Void
     let onOutline: () -> Void
     let onFinish: () -> Void
@@ -153,27 +315,20 @@ struct ActiveWorkoutFocusStageView: View {
                             canPresentWatchGuide: canPresentWatchGuide,
                             onTapHeartRateGuide: onTapHeartRateGuide,
                             onMinimize: onMinimize,
-                            onOutline: onOutline
-                        )
-                        FocusHeroCard(
-                            step: current,
-                            phase: phase,
-                            palette: palette,
-                            layoutVariant: layoutVariant,
-                            weightUnit: weightUnit,
-                            heartRateText: heartRateText,
-                            liveHeartRateZone: resolvedLiveZone,
-                            simulatedBPM: $simulatedBPM,
-                            restTimer: restTimer,
-                            onFocus: { nextSetID in
-                                focusedSetID = nextSetID
-                                if let nextSetID,
-                                   let nextStep = WorkoutDualModeEngine.focusSteps(in: workout).first(where: { $0.set.persistentModelID == nextSetID }) {
-                                    selectedExerciseID = nextStep.exercise.persistentModelID
+                            onOutline: onOutline,
+                            canDeleteSet: FocusStageSetActions.canDelete(step: current),
+                            onAddSubSet: { type in
+                                withAnimation(reduceMotion ? .linear(duration: 0.12) : .spring(response: 0.30, dampingFraction: 0.85)) {
+                                    _ = FocusStageSetActions.addSubSet(for: current, type: type, using: modelContext)
                                 }
+                                onStateChanged()
                             },
-                            onAddSet: onAddSet
+                            onDeleteSet: {
+                                requestDelete(for: current)
+                            },
+                            onStateChanged: onStateChanged
                         )
+                        focusHeroCard(current: current, phase: phase, palette: palette, resolvedLiveZone: resolvedLiveZone)
                     } else {
                         if let onMinimize {
                             HStack {
@@ -212,14 +367,7 @@ struct ActiveWorkoutFocusStageView: View {
                                 Spacer(minLength: 0)
                             }
                         }
-                        FocusCompletedCard(
-                            layoutVariant: layoutVariant,
-                            palette: palette,
-                            heartRateText: heartRateText,
-                            liveHeartRateZone: resolvedLiveZone,
-                            simulatedBPM: $simulatedBPM,
-                            onFinish: onFinish
-                        )
+                        focusCompletedCard(palette: palette, resolvedLiveZone: resolvedLiveZone)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -234,6 +382,170 @@ struct ActiveWorkoutFocusStageView: View {
             reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.84),
             value: restTimer.phase == .resting
         )
+        .confirmationDialog(
+            pendingCascadeDeletion.map { SetDeletionPolicy.confirmTitle(setNumber: $0.setNumber) } ?? "",
+            isPresented: cascadeConfirmationPresented,
+            titleVisibility: .visible,
+            presenting: pendingCascadeDeletion
+        ) { request in
+            Button(
+                String(localized: "删除", comment: "Delete confirmation button"),
+                role: .destructive
+            ) {
+                confirmCascadeDelete(request)
+            }
+            Button(String(localized: "取消", comment: "Cancel confirmation button"), role: .cancel) {}
+        } message: { request in
+            Text(SetDeletionPolicy.confirmMessage(
+                childCount: request.childCount,
+                kind: request.childKind
+            ))
+        }
+    }
+
+    private var cascadeConfirmationPresented: Binding<Bool> {
+        Binding(
+            get: { pendingCascadeDeletion != nil },
+            set: { newValue in
+                if !newValue { pendingCascadeDeletion = nil }
+            }
+        )
+    }
+
+    @ViewBuilder
+    private func focusHeroCard(
+        current: FocusStep,
+        phase: FocusPetPhase,
+        palette: FocusAtmosphereTheme,
+        resolvedLiveZone: WorkoutHeartRateZone?
+    ) -> some View {
+        let onFocusStep: (PersistentIdentifier?) -> Void = { nextSetID in
+            focusedSetID = nextSetID
+            if let nextSetID,
+               let nextStep = WorkoutDualModeEngine.focusSteps(in: workout).first(where: { $0.set.persistentModelID == nextSetID }) {
+                selectedExerciseID = nextStep.exercise.persistentModelID
+            }
+        }
+        #if DEBUG
+        FocusHeroCard(
+            step: current,
+            phase: phase,
+            palette: palette,
+            layoutVariant: layoutVariant,
+            weightUnit: weightUnit,
+            heartRateText: heartRateText,
+            liveHeartRateZone: resolvedLiveZone,
+            simulatedBPM: $simulatedBPM,
+            restTimer: restTimer,
+            onFocus: onFocusStep,
+            onAddSet: onAddSet,
+            onStateChanged: onStateChanged
+        )
+        #else
+        FocusHeroCard(
+            step: current,
+            phase: phase,
+            palette: palette,
+            layoutVariant: layoutVariant,
+            weightUnit: weightUnit,
+            heartRateText: heartRateText,
+            liveHeartRateZone: resolvedLiveZone,
+            restTimer: restTimer,
+            onFocus: onFocusStep,
+            onAddSet: onAddSet,
+            onStateChanged: onStateChanged
+        )
+        #endif
+    }
+
+    @ViewBuilder
+    private func focusCompletedCard(
+        palette: FocusAtmosphereTheme,
+        resolvedLiveZone: WorkoutHeartRateZone?
+    ) -> some View {
+        #if DEBUG
+        FocusCompletedCard(
+            layoutVariant: layoutVariant,
+            palette: palette,
+            heartRateText: heartRateText,
+            liveHeartRateZone: resolvedLiveZone,
+            simulatedBPM: $simulatedBPM,
+            onFinish: onFinish
+        )
+        #else
+        FocusCompletedCard(
+            layoutVariant: layoutVariant,
+            palette: palette,
+            heartRateText: heartRateText,
+            liveHeartRateZone: resolvedLiveZone,
+            onFinish: onFinish
+        )
+        #endif
+    }
+
+    private func requestDelete(for targetStep: FocusStep) {
+        var nextFocusedID = focusedSetID
+        var nextSelectedExerciseID = selectedExerciseID
+        let cascadeRequest: CascadeDeletionRequest?
+        if case .confirm(let childCount, let kind) = SetDeletionPolicy.intent(for: targetStep.set, in: targetStep.exercise) {
+            guard FocusStageSetActions.canDelete(step: targetStep) else { return }
+            cascadeRequest = CascadeDeletionRequest(
+                exerciseSet: targetStep.set,
+                setNumber: targetStep.mainSetNumber + 1,
+                childCount: childCount,
+                childKind: kind
+            )
+        } else {
+            var didDelete = false
+            withAnimation(reduceMotion ? .linear(duration: 0.12) : .spring(response: 0.30, dampingFraction: 0.85)) {
+                didDelete = FocusStageSetActions.performDelete(
+                    exerciseSet: targetStep.set,
+                    in: targetStep.exercise,
+                    workout: workout,
+                    setNumber: targetStep.mainSetNumber + 1,
+                    undoController: undoController,
+                    using: modelContext,
+                    focusedSetID: &nextFocusedID,
+                    selectedExerciseID: &nextSelectedExerciseID
+                )
+            }
+            if didDelete {
+                focusedSetID = nextFocusedID
+                selectedExerciseID = nextSelectedExerciseID
+                onSetDeleted()
+                onStateChanged()
+            }
+            cascadeRequest = nil
+        }
+        pendingCascadeDeletion = cascadeRequest
+    }
+
+    private func confirmCascadeDelete(_ request: CascadeDeletionRequest) {
+        guard let workoutExercise = request.exerciseSet.workoutExercise else {
+            pendingCascadeDeletion = nil
+            return
+        }
+        var nextFocusedID = focusedSetID
+        var nextSelectedExerciseID = selectedExerciseID
+        var didDelete = false
+        withAnimation(reduceMotion ? .linear(duration: 0.12) : .spring(response: 0.30, dampingFraction: 0.85)) {
+            didDelete = FocusStageSetActions.performDelete(
+                exerciseSet: request.exerciseSet,
+                in: workoutExercise,
+                workout: workout,
+                setNumber: request.setNumber,
+                undoController: undoController,
+                using: modelContext,
+                focusedSetID: &nextFocusedID,
+                selectedExerciseID: &nextSelectedExerciseID
+            )
+        }
+        pendingCascadeDeletion = nil
+        guard didDelete else { return }
+        focusedSetID = nextFocusedID
+        selectedExerciseID = nextSelectedExerciseID
+        onSetDeleted()
+        onStateChanged()
     }
 
     @ViewBuilder
@@ -277,6 +589,10 @@ private struct FocusStageHeader: View {
     let onTapHeartRateGuide: (() -> Void)?
     let onMinimize: (() -> Void)?
     let onOutline: () -> Void
+    let canDeleteSet: Bool
+    let onAddSubSet: (SetType) -> Void
+    let onDeleteSet: () -> Void
+    let onStateChanged: () -> Void
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -330,15 +646,30 @@ private struct FocusStageHeader: View {
                     headerHeartRateView
                     let menuAvailability = SetRow.setTypeMenuAvailability(for: step.set.setType)
                     Menu {
-                        Button(String(localized: "设为热身组", comment: "Set warmup menu item")) { step.set.setType = .warmup }
+                        Button(String(localized: "设为热身组", comment: "Set warmup menu item")) {
+                            step.set.setType = .warmup
+                            onStateChanged()
+                        }
                             .disabled(!menuAvailability.canSetWarmup)
-                        Button(String(localized: "设为正式组", comment: "Set working menu item")) { step.set.setType = .working }
+                        Button(String(localized: "设为正式组", comment: "Set working menu item")) {
+                            step.set.setType = .working
+                            onStateChanged()
+                        }
                             .disabled(!menuAvailability.canSetWorking)
-                        Button(String(localized: "+ 追加递减组", comment: "Add drop set menu item")) { }
+                        Button(String(localized: "+ 追加递减组", comment: "Add drop set menu item")) {
+                            onAddSubSet(.dropSet)
+                        }
                             .disabled(!menuAvailability.canAddDropSet)
-                        Button(String(localized: "+ 追加金字塔组", comment: "Add pyramid set menu item")) { }
+                        Button(String(localized: "+ 追加金字塔组", comment: "Add pyramid set menu item")) {
+                            onAddSubSet(.pyramid)
+                        }
                             .disabled(!menuAvailability.canAddPyramidSet)
-                        Button(String(localized: "删除当前组", comment: "Delete current set menu item"), role: .destructive) { }
+                        if canDeleteSet {
+                            Divider()
+                            Button(String(localized: "删除当前组", comment: "Delete current set menu item"), role: .destructive) {
+                                onDeleteSet()
+                            }
+                        }
                     } label: {
                         Image(systemName: "ellipsis").frame(width: 44, height: 44)
                     }
@@ -455,10 +786,13 @@ private struct FocusHeroCard: View {
     let weightUnit: WeightUnit
     let heartRateText: String
     let liveHeartRateZone: WorkoutHeartRateZone?
+    #if DEBUG
     @Binding var simulatedBPM: Int
+    #endif
     @Bindable var restTimer: RestTimerController
     let onFocus: (PersistentIdentifier?) -> Void
     let onAddSet: () -> Void
+    let onStateChanged: () -> Void
 
     private var workout: Workout? { step.exercise.workout }
     private var next: FocusStep? {
@@ -468,11 +802,16 @@ private struct FocusHeroCard: View {
     }
     private var liveBPM: Int? { HeartRateCadenceResolver.bpm(from: heartRateText) }
     private var effectiveBPM: Int {
+        #if DEBUG
         HeartRateCadenceResolver.resolvedBPM(liveText: heartRateText, simulatedBPM: simulatedBPM)
+        #else
+        liveBPM ?? HeartRateCadenceResolver.defaultCadenceBPM
+        #endif
     }
     var body: some View {
         VStack(spacing: 14) {
             phaseBadge
+            #if DEBUG
             HeartRateCadenceSelector(
                 simulatedBPM: $simulatedBPM,
                 liveBPM: liveBPM,
@@ -480,6 +819,13 @@ private struct FocusHeroCard: View {
                 effectiveBPM: effectiveBPM,
                 palette: palette
             )
+            #else
+            HeartRateCadenceSelector(
+                liveBPM: liveBPM,
+                liveZone: liveHeartRateZone,
+                effectiveBPM: effectiveBPM
+            )
+            #endif
 
             ZStack {
                 RunningCatSpriteView(
@@ -532,12 +878,17 @@ private struct FocusHeroCard: View {
     }
 
     private var phaseBadge: some View {
-        VStack(spacing: 5) {
+        let exerciseTitle = step.exercise.exercise?.localizedName ?? String(
+            localized: "active_workout.exercise_fallback",
+            defaultValue: "Exercise",
+            comment: "Fallback exercise title when exercise relation is nil"
+        )
+        return VStack(spacing: 5) {
             Text(phase.title)
                 .font(.subheadline.weight(.bold))
                 .foregroundStyle(palette.primaryTint)
                 .frame(maxWidth: .infinity, alignment: .leading)
-            Text(String(localized: "第 \(step.mainSetNumber + 1)/\(step.totalSetsInExercise) 组 · \(step.exercise.exercise?.localizedName ?? "动作")", comment: "Focus pet current set summary"))
+            Text(String(localized: "第 \(step.mainSetNumber + 1)/\(step.totalSetsInExercise) 组 · \(exerciseTitle)", comment: "Focus pet current set summary"))
                 .font(.caption.weight(.semibold))
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -581,7 +932,8 @@ private struct FocusHeroCard: View {
             step: step,
             unit: weightUnit,
             palette: palette,
-            onAddSet: onAddSet
+            onAddSet: onAddSet,
+            onStateChanged: onStateChanged
         )
     }
 
@@ -712,17 +1064,26 @@ private struct FocusCompletedCard: View {
     let palette: FocusAtmosphereTheme
     let heartRateText: String
     let liveHeartRateZone: WorkoutHeartRateZone?
+    #if DEBUG
     @Binding var simulatedBPM: Int
+    #endif
     let onFinish: () -> Void
 
     private var liveBPM: Int? { HeartRateCadenceResolver.bpm(from: heartRateText) }
-    private var effectiveBPM: Int { HeartRateCadenceResolver.resolvedBPM(liveText: heartRateText, simulatedBPM: simulatedBPM) }
+    private var effectiveBPM: Int {
+        #if DEBUG
+        HeartRateCadenceResolver.resolvedBPM(liveText: heartRateText, simulatedBPM: simulatedBPM)
+        #else
+        liveBPM ?? HeartRateCadenceResolver.defaultCadenceBPM
+        #endif
+    }
 
     var body: some View {
         VStack(spacing: 16) {
             Text(FocusPetPhase.completed.title)
                 .font(.title3.weight(.bold))
                 .foregroundStyle(palette.primaryTint)
+            #if DEBUG
             HeartRateCadenceSelector(
                 simulatedBPM: $simulatedBPM,
                 liveBPM: liveBPM,
@@ -730,6 +1091,13 @@ private struct FocusCompletedCard: View {
                 effectiveBPM: effectiveBPM,
                 palette: palette
             )
+            #else
+            HeartRateCadenceSelector(
+                liveBPM: liveBPM,
+                liveZone: liveHeartRateZone,
+                effectiveBPM: effectiveBPM
+            )
+            #endif
             RunningCatSpriteView(
                 variant: layoutVariant,
                 phase: .completed,
@@ -750,13 +1118,18 @@ private struct FocusCompletedCard: View {
 
 private struct HeartRateCadenceSelector: View {
     @Environment(\.theme) private var theme
+    #if DEBUG
     @Binding var simulatedBPM: Int
+    #endif
     let liveBPM: Int?
     let liveZone: WorkoutHeartRateZone?
     let effectiveBPM: Int
+    #if DEBUG
     let palette: FocusAtmosphereTheme
+    #endif
 
     var body: some View {
+        #if DEBUG
         HStack(alignment: .center, spacing: 8) {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 5) {
@@ -764,7 +1137,7 @@ private struct HeartRateCadenceSelector: View {
                         Button {
                             simulatedBPM = bpm
                         } label: {
-                            Text("♥ \(bpm) \(bpm == 92 ? "舒缓" : bpm == 136 ? "燃脂" : "冲刺")")
+                            Text("♥ \(bpm) \(Self.presetBadgeTitle(for: bpm))")
                                 .font(.caption2.monospacedDigit().weight(.semibold))
                                 .foregroundStyle(effectiveBPM == bpm ? palette.primaryTint : .secondary)
                                 .padding(.horizontal, 7)
@@ -782,26 +1155,65 @@ private struct HeartRateCadenceSelector: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if let liveBPM {
-                HStack(alignment: .center, spacing: 5) {
-                    Image(systemName: "heart.fill")
-                        .font(.caption2)
-                        .foregroundStyle(theme.heartAlert)
-                        .accessibilityHidden(true)
-                    Text("\(liveBPM)")
-                        .font(.caption.monospacedDigit().weight(.bold))
-                        .foregroundStyle(.primary)
-                        .lineLimit(1)
-                        .fixedSize(horizontal: true, vertical: false)
-                    if let liveZone {
-                        HeartRateZoneBadge(zone: liveZone, isCompact: false)
-                    }
-                }
-                .fixedSize(horizontal: true, vertical: false)
+                liveHeartRateReadout(bpm: liveBPM)
             }
         }
         .accessibilityElement(children: .contain)
         .accessibilityLabel(String(localized: "心率节拍 \(effectiveBPM) BPM · \(HeartRateCadenceResolver.speedLabel(for: effectiveBPM))", comment: "Heart rate cadence selector"))
+        #else
+        if let liveBPM {
+            HStack(alignment: .center, spacing: 8) {
+                Spacer(minLength: 0)
+                liveHeartRateReadout(bpm: liveBPM)
+            }
+            .accessibilityElement(children: .contain)
+            .accessibilityLabel(String(localized: "心率节拍 \(effectiveBPM) BPM · \(HeartRateCadenceResolver.speedLabel(for: effectiveBPM))", comment: "Heart rate cadence selector"))
+        }
+        #endif
     }
+
+    private func liveHeartRateReadout(bpm: Int) -> some View {
+        HStack(alignment: .center, spacing: 5) {
+            Image(systemName: "heart.fill")
+                .font(.caption2)
+                .foregroundStyle(theme.heartAlert)
+                .accessibilityHidden(true)
+            Text("\(bpm)")
+                .font(.caption.monospacedDigit().weight(.bold))
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+            if let liveZone {
+                HeartRateZoneBadge(zone: liveZone, isCompact: false)
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+    }
+
+    #if DEBUG
+    private static func presetBadgeTitle(for bpm: Int) -> String {
+        switch bpm {
+        case 92:
+            String(
+                localized: "active_workout.focus_cadence.preset_easy",
+                defaultValue: "Easy",
+                comment: "Debug focus cadence preset 92 BPM label"
+            )
+        case 136:
+            String(
+                localized: "active_workout.focus_cadence.preset_fat_burn",
+                defaultValue: "Burn",
+                comment: "Debug focus cadence preset 136 BPM label"
+            )
+        default:
+            String(
+                localized: "active_workout.focus_cadence.preset_sprint",
+                defaultValue: "Sprint",
+                comment: "Debug focus cadence preset 172 BPM label"
+            )
+        }
+    }
+    #endif
 }
 
 private struct FocusRestCountdownRing: View {
@@ -822,7 +1234,13 @@ private struct FocusRestCountdownRing: View {
                 VStack(spacing: 2) {
                     Text(String(format: "%02d:%02d", remaining / 60, remaining % 60))
                         .font(.system(size: 24, weight: .heavy, design: .rounded).monospacedDigit())
-                    Text("恢复")
+                    Text(
+                        String(
+                            localized: "active_workout.focus_rest.recover",
+                            defaultValue: "Recover",
+                            comment: "Focus rest countdown ring subtitle"
+                        )
+                    )
                         .font(.caption2.weight(.bold))
                         .foregroundStyle(.secondary)
                 }
@@ -843,15 +1261,6 @@ struct RunningCatSpriteView: View {
         phase == .warmup || phase == .lifting
     }
 
-    private var usesPixelSprite: Bool {
-        switch variant {
-        case .v02DualGlassCockpit, .v04SwissEditorialDial:
-            true
-        case .v01MinimalGiantChrono, .v03KineticRingSplit:
-            false
-        }
-    }
-
     private var playbackFrameRate: Double {
         isRunning ? HeartRateCadenceResolver.frameRate(for: bpm) : 2
     }
@@ -867,8 +1276,8 @@ struct RunningCatSpriteView: View {
                 : Int(context.date.timeIntervalSinceReferenceDate * playbackFrameRate) % frameCount
             Image(spriteName(for: frame))
                 .resizable()
-                .renderingMode(usesPixelSprite && isRunning ? .original : .template)
-                .interpolation(usesPixelSprite && isRunning ? .none : .high)
+                .renderingMode(.template)
+                .interpolation(.high)
                 .scaledToFit()
                 .frame(maxWidth: 280, maxHeight: 180)
                 .foregroundStyle(.primary)
@@ -879,10 +1288,7 @@ struct RunningCatSpriteView: View {
     }
 
     private func spriteName(for frame: Int) -> String {
-        if isRunning {
-            return usesPixelSprite ? "cat_pixel_run_\(frame)" : "cat_run_\(frame)"
-        }
-        return "cat_rest_\(frame)"
+        isRunning ? "cat_run_\(frame)" : "cat_rest_\(frame)"
     }
 }
 
@@ -902,6 +1308,7 @@ private struct FocusTactileModule: View {
     let unit: WeightUnit
     let palette: FocusAtmosphereTheme
     let onAddSet: () -> Void
+    let onStateChanged: () -> Void
 
     init(
         title: String,
@@ -910,7 +1317,8 @@ private struct FocusTactileModule: View {
         step: FocusStep,
         unit: WeightUnit,
         palette: FocusAtmosphereTheme,
-        onAddSet: @escaping () -> Void
+        onAddSet: @escaping () -> Void,
+        onStateChanged: @escaping () -> Void
     ) {
         let initialText = value == 0
             ? ""
@@ -923,6 +1331,7 @@ private struct FocusTactileModule: View {
         self.unit = unit
         self.palette = palette
         self.onAddSet = onAddSet
+        self.onStateChanged = onStateChanged
     }
 
     private var displayHeroString: String {
@@ -957,14 +1366,6 @@ private struct FocusTactileModule: View {
                     exercise: step.exercise.exercise,
                     setType: step.set.setType,
                     onLeftAction: handleLeftAction,
-                    onPresetReps: { weightKg, reps in
-                        if field == .reps {
-                            step.set.reps = reps
-                        } else if let weightKg {
-                            step.set.weight = weightKg
-                        }
-                        syncFromModel()
-                    },
                     onFocusChange: { newField in
                         isFocused = (newField == field)
                     }
@@ -1066,12 +1467,13 @@ private struct FocusTactileModule: View {
         switch action {
         case .toggleUnilateral:
             SetRow.toggleExerciseWeightMode(from: step.set)
+            onStateChanged()
         case .setWarmup:
             step.set.setType = step.set.setType == .warmup ? .working : .warmup
+            onStateChanged()
         case .addDropSet:
             _ = WorkoutDualModeEngine.insertSubSet(after: step.set, type: .dropSet, in: step.exercise, using: modelContext)
-        case .addPyramidSet:
-            _ = WorkoutDualModeEngine.insertSubSet(after: step.set, type: .pyramid, in: step.exercise, using: modelContext)
+            onStateChanged()
         case .addSet:
             onAddSet()
         case .toggleWeightUnit:
@@ -1082,15 +1484,15 @@ private struct FocusTactileModule: View {
                 next.set.weight = step.set.weight
                 next.set.weightRight = step.set.weightRight
                 next.set.reps = step.set.reps
+                onStateChanged()
             }
         case .applyAISuggestion:
             if let workout = step.exercise.workout,
                let advice = WorkoutDualModeEngine.computeExerciseProgressionAdvice(for: step.exercise, in: workout, using: modelContext) {
                 WorkoutDualModeEngine.applyProgressionAdvice(advice, to: step.set)
                 syncFromModel()
+                onStateChanged()
             }
-        default:
-            break
         }
     }
 

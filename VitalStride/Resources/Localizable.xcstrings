@@ -1780,6 +1780,22 @@
         }
       }
     },
+    "active_workout.exercise_fallback": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Exercise"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "动作"
+          }
+        }
+      }
+    },
     "active_workout.finish": {
       "localizations": {
         "en": {
@@ -1808,6 +1824,182 @@
           "stringUnit": {
             "state": "translated",
             "value": "全部动作已完成"
+          }
+        }
+      }
+    },
+    "active_workout.focus_cadence.easy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1.2x Easy cadence"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "1.2x 舒缓节拍"
+          }
+        }
+      }
+    },
+    "active_workout.focus_cadence.fat_burn": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2.1x Fat-burn cadence"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2.1x 燃脂节拍"
+          }
+        }
+      }
+    },
+    "active_workout.focus_cadence.preset_easy": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Easy"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "舒缓"
+          }
+        }
+      }
+    },
+    "active_workout.focus_cadence.preset_fat_burn": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Burn"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "燃脂"
+          }
+        }
+      }
+    },
+    "active_workout.focus_cadence.preset_sprint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sprint"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "冲刺"
+          }
+        }
+      }
+    },
+    "active_workout.focus_cadence.sprint": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2.9x Max sprint"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "2.9x 极限冲刺"
+          }
+        }
+      }
+    },
+    "active_workout.focus_phase.completed": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🏆 All sets done · Nice work!"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🏆 全部完成 · 做得漂亮！"
+          }
+        }
+      }
+    },
+    "active_workout.focus_phase.lifting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "💪 Working set · Controlled tempo"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "💪 正式组 · 保持节奏发力"
+          }
+        }
+      }
+    },
+    "active_workout.focus_phase.resting": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🫧 Rest & recover · Steady breathing"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🫧 组间休息恢复中 · 调整呼吸"
+          }
+        }
+      }
+    },
+    "active_workout.focus_phase.warmup": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🔥 Warmup · Activate target muscles"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "🔥 热身组 · 激活目标肌群"
+          }
+        }
+      }
+    },
+    "active_workout.focus_rest.recover": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Recover"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "恢复"
           }
         }
       }
@@ -2602,6 +2794,22 @@
           "stringUnit": {
             "state": "translated",
             "value": "智能替代"
+          }
+        }
+      }
+    },
+    "active_workout.table_header.a11y": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Set, Weight, Reps, Done, More"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "组序、重量、次数、完成、更多"
           }
         }
       }

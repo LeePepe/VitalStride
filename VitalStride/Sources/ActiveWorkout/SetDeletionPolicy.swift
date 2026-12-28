@@ -1,4 +1,3 @@
-// swiftlint:disable no_hardcoded_chinese
 // Set-deletion policy + copy (MY-1420 / MY-1422).
 //
 // Decides *whether a delete needs confirmation* and *what the user is told*,

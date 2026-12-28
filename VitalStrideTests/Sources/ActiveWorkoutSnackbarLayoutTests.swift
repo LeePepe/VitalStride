@@ -12,21 +12,13 @@ import UIKit
 @Suite("ActiveWorkout Dual Independent Overlay & Rest Snackbar Layout (TIA-1136)", .serialized)
 @MainActor
 struct ActiveWorkoutDualOverlayLayoutTests {
-    @Test("ActiveWorkoutLayoutDemoVariant covers V01..V04 with orthogonal feedback placement")
+    @Test("ActiveWorkoutLayoutDemoVariant locks to production V02 glass cockpit default")
     func layoutDemoVariantsContract() {
         let variants = ActiveWorkoutLayoutDemoVariant.allCases
-        #expect(variants.count == 4)
-        #expect(variants.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
-
-        #expect(ActiveWorkoutLayoutDemoVariant.v01CleanStream.usesBottomFeedbackDock)
+        #expect(variants == [.v02GlassCockpit])
+        #expect(variants.map(\.shortCode) == ["V02"])
         #expect(ActiveWorkoutLayoutDemoVariant.v02GlassCockpit.usesBottomFeedbackDock)
-        #expect(ActiveWorkoutLayoutDemoVariant.v03HeroChronoTopToast.usesTopToastFeedback)
-        #expect(ActiveWorkoutLayoutDemoVariant.v04InlineSetRest.usesInlineRestFeedback)
-
-        #expect(!ActiveWorkoutLayoutDemoVariant.v01CleanStream.hidesSystemNavigationBarInTiledMode)
         #expect(ActiveWorkoutLayoutDemoVariant.v02GlassCockpit.hidesSystemNavigationBarInTiledMode)
-        #expect(!ActiveWorkoutLayoutDemoVariant.v03HeroChronoTopToast.hidesSystemNavigationBarInTiledMode)
-        #expect(ActiveWorkoutLayoutDemoVariant.v04InlineSetRest.hidesSystemNavigationBarInTiledMode)
     }
 
     @Test("ActiveWorkoutFABContainer and AnimationPolicy preserve single animation owner")
@@ -102,7 +94,10 @@ struct ActiveWorkoutDualOverlayLayoutTests {
 
     @Test("Dock variants keep mode ownership out of More and expose one bottom toggle")
     func dockVariantContract() throws {
-        #expect(WorkoutDockToggleVariant.allCases.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
+        #expect(WorkoutDockToggleVariant.allCases == [.v01SingleIconOrbToggle])
+        #expect(WorkoutDockToggleVariant.allCases.map(\.shortCode) == ["V01"])
+        #expect(FocusStageLayoutVariant.allCases == [.v01MinimalGiantChrono])
+        #expect(EmptyWorkoutStageVariant.allCases == [.v01MinimalCenteredHint])
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -198,7 +193,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
 
             let idlePreview = ActiveWorkoutPreview(
                 largeMode: false,
-                initialVariant: .v01CleanStream,
+                initialVariant: .v02GlassCockpit,
                 initialSimulationAction: .none,
                 initialKeyboardVisible: keyboardVisible
             )
@@ -214,7 +209,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
 
             let restPreview = ActiveWorkoutPreview(
                 largeMode: false,
-                initialVariant: .v01CleanStream,
+                initialVariant: .v02GlassCockpit,
                 initialSimulationAction: .rest60s,
                 initialKeyboardVisible: keyboardVisible
             )
@@ -233,7 +228,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
 
             let undoPreview = ActiveWorkoutPreview(
                 largeMode: false,
-                initialVariant: .v01CleanStream,
+                initialVariant: .v02GlassCockpit,
                 initialSimulationAction: .undoBanner,
                 initialKeyboardVisible: keyboardVisible
             )
@@ -263,26 +258,21 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         }
     }
 
-    @Test("All 4 Dock variants render distinct mode toggles in both tiled and focus modes")
+    @Test("Dock V01 renders mode toggle cleanly in both tiled and focus modes")
     func dockVariantsExposeModeToggleInBothModes() async throws {
+        let v01Tiled = try await TK1SnapshotRenderer.render(
+            ActiveWorkoutPreview(largeMode: false, initialVariant: .v02GlassCockpit, dockToggleVariant: .v01SingleIconOrbToggle),
+            size: CGSize(width: 390, height: 844),
+            appearance: .light
+        )
         let v01Focus = try await TK1SnapshotRenderer.render(
             ActiveWorkoutPreview(largeMode: true, initialVariant: .v02GlassCockpit, dockToggleVariant: .v01SingleIconOrbToggle),
             size: CGSize(width: 390, height: 844),
             appearance: .light
         )
-        let v03Focus = try await TK1SnapshotRenderer.render(
-            ActiveWorkoutPreview(largeMode: true, initialVariant: .v02GlassCockpit, dockToggleVariant: .v03HeaderRightTogglePureDock),
-            size: CGSize(width: 390, height: 844),
-            appearance: .light
-        )
-        let v04Tiled = try await TK1SnapshotRenderer.render(
-            ActiveWorkoutPreview(largeMode: false, initialVariant: .v02GlassCockpit, dockToggleVariant: .v04DetachedGlassOrbs),
-            size: CGSize(width: 390, height: 844),
-            appearance: .light
-        )
-        // V03 in focus mode preserves workoutTopChrome with the trailing mode toggle, so its PNG differs from V01 focus
-        #expect(v01Focus.pngData() != v03Focus.pngData())
-        #expect((v04Tiled.pngData()?.count ?? 0) > 15_000)
+        #expect(v01Tiled.pngData() != v01Focus.pngData())
+        #expect((v01Tiled.pngData()?.count ?? 0) > 15_000)
+        #expect((v01Focus.pngData()?.count ?? 0) > 15_000)
     }
 
     @Test("Export TK1 390x844 visual evidence for all redesigned surfaces")
@@ -335,10 +325,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         }
 
         for (name, focusVariant) in [
-            ("focus-v01-giant-chrono-390x844.png", FocusStageLayoutVariant.v01MinimalGiantChrono),
-            ("focus-v02-dual-glass-390x844.png", FocusStageLayoutVariant.v02DualGlassCockpit),
-            ("focus-v03-kinetic-ring-390x844.png", FocusStageLayoutVariant.v03KineticRingSplit),
-            ("focus-v04-swiss-dial-390x844.png", FocusStageLayoutVariant.v04SwissEditorialDial)
+            ("focus-v01-giant-chrono-390x844.png", FocusStageLayoutVariant.v01MinimalGiantChrono)
         ] {
             let view = ActiveWorkoutPreview(
                 largeMode: true,
@@ -363,10 +350,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         }
 
         let dockVariants: [(String, WorkoutDockToggleVariant)] = [
-            ("v01", .v01SingleIconOrbToggle),
-            ("v02", .v02DualIconSlidingPill),
-            ("v03", .v03HeaderRightTogglePureDock),
-            ("v04", .v04DetachedGlassOrbs)
+            ("v01", .v01SingleIconOrbToggle)
         ]
         for (variantName, variant) in dockVariants {
             for (modeName, focusMode) in [("tiled", false), ("focus", true)] {

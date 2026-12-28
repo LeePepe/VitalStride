@@ -1,5 +1,4 @@
 // swiftlint:disable no_hardcoded_chinese
-import AIService
 import DesignKit
 import FlightKit
 import HealthKitService
@@ -17,75 +16,46 @@ import UIKit
 #endif
 
 enum ActiveWorkoutLayoutDemoVariant: String, CaseIterable, Identifiable, Sendable {
-    case v01CleanStream
     case v02GlassCockpit
-    case v03HeroChronoTopToast
-    case v04InlineSetRest
 
     var id: String { rawValue }
 
     var shortCode: String {
         switch self {
-        case .v01CleanStream: "V01"
         case .v02GlassCockpit: "V02"
-        case .v03HeroChronoTopToast: "V03"
-        case .v04InlineSetRest: "V04"
         }
     }
 
-    var usesBottomFeedbackDock: Bool {
-        self == .v01CleanStream || self == .v02GlassCockpit
-    }
+    var usesBottomFeedbackDock: Bool { true }
 
-    var usesTopToastFeedback: Bool {
-        self == .v03HeroChronoTopToast
-    }
-
-    var usesInlineRestFeedback: Bool {
-        self == .v04InlineSetRest
-    }
-
-    var hidesSystemNavigationBarInTiledMode: Bool {
-        self == .v02GlassCockpit || self == .v04InlineSetRest
-    }
+    var hidesSystemNavigationBarInTiledMode: Bool { true }
 }
 
 enum WorkoutDockToggleVariant: String, CaseIterable, Identifiable, Sendable {
     case v01SingleIconOrbToggle
-    case v02DualIconSlidingPill
-    case v03HeaderRightTogglePureDock
-    case v04DetachedGlassOrbs
 
     var id: String { rawValue }
 
     var shortCode: String {
         switch self {
         case .v01SingleIconOrbToggle: "V01"
-        case .v02DualIconSlidingPill: "V02"
-        case .v03HeaderRightTogglePureDock: "V03"
-        case .v04DetachedGlassOrbs: "V04"
         }
     }
 }
 
 enum EmptyWorkoutStageVariant: String, CaseIterable, Identifiable, Sendable {
     case v01MinimalCenteredHint
-    case v02SingleDashedSlot
-    case v03CompactMusclePills
-    case v04RepeatLastSessionHint
 
     var id: String { rawValue }
 
     var shortCode: String {
         switch self {
         case .v01MinimalCenteredHint: "V01"
-        case .v02SingleDashedSlot: "V02"
-        case .v03CompactMusclePills: "V03"
-        case .v04RepeatLastSessionHint: "V04"
         }
     }
 }
 
+#if DEBUG
 enum ActiveWorkoutPreviewSimulationAction: Equatable, Sendable {
     case none
     case rest60s
@@ -97,6 +67,7 @@ struct ActiveWorkoutPreviewSimulationCommand: Equatable, Sendable {
     var sequence: Int = 0
     var action: ActiveWorkoutPreviewSimulationAction = .none
 }
+#endif
 
 struct ActiveWorkoutView: View {
     @Environment(\.modelContext) private var modelContext
@@ -109,43 +80,30 @@ struct ActiveWorkoutView: View {
     #if !os(macOS)
     @Environment(\.healthKitService) private var healthKitService
     #endif
-    // Spec 019 Stage 3c (T017/T018): sink for the substitute request's
-    // `RoutingSignal`, and the retro-write target for `accepted` after the
-    // user applies or cancels a suggestion.
-    @Environment(\.routingSignalStore) private var signalStore
     @Environment(\.instinctLedgerStore) private var instinctLedgerStore
     @Environment(\.flightStore) private var flightStore
     @Environment(ActiveWorkoutCoordinator.self) private var environmentCoordinator: ActiveWorkoutCoordinator?
     @State private var fallbackCoordinator = ActiveWorkoutCoordinator()
     @State private var showingExercisePicker = false
-    @State private var pickerInitialMuscleGroup: MuscleGroup?
     @State private var isSidebarReordering = false
-    @State private var draggedSidebarExerciseID: PersistentIdentifier?
     @State private var showingFinishAlert = false
     @State private var showingDiscardAlert = false
     @State private var isFinishingWorkout = false
     @State private var exerciseToReplace: WorkoutExercise?
-    @State private var exerciseToSubstitute: WorkoutExercise?
-    @State private var substituteManualFallback: WorkoutExercise?
-    @State private var substituteSheetState: ExerciseSubstituteSheet.ViewState = .loading
-    @State private var substituteLoadTask: Task<Void, Never>?
     // MY-1245 / TIA-1136: track custom-numeric-keyboard visibility & real-time bottom overlap
     // (`UIResponder.keyboardWillChangeFrameNotification` / `keyboardWillHideNotification`)
     // so both independent bottom `.overlay(alignment: .bottom)` layers float directly
     // above the custom numeric keyboard without squeezing ScrollView safe-area insets.
     @State private var isKeyboardVisible = false
     @State private var keyboardBottomOverlap: CGFloat = 0
-    // MY-1446: VoiceOver focus moves to snackbar when it appears (replicates
-    // the old SnackbarModifier's @AccessibilityFocusState behavior).
-    @AccessibilityFocusState private var isBottomSnackbarFocused: Bool
-    @AccessibilityFocusState private var isTopSnackbarFocused: Bool
     #if !os(macOS)
     @State private var showingWatchConnectionGuide: Bool = WatchConnectionGuideModel.initialPresentationState
     #endif
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
-    @Query(sort: \Exercise.nameEn) private var exerciseCatalog: [Exercise]
     @State private var displayMode: WorkoutDisplayMode = .tiled
+    #if DEBUG
     @State private var simulatedUndoActive = false
+    #endif
 
     private let explicitCoordinator: ActiveWorkoutCoordinator?
 
@@ -183,11 +141,6 @@ struct ActiveWorkoutView: View {
         )
     }
 
-    private var inlineRestExerciseID: PersistentIdentifier? {
-        get { coordinator.inlineRestExerciseID }
-        nonmutating set { coordinator.inlineRestExerciseID = newValue }
-    }
-
     #if !os(macOS)
     private var sessionManager: (any WorkoutSessionManaging)? { coordinator.sessionManager }
     private var hrConnectionState: WatchConnectionState {
@@ -207,8 +160,10 @@ struct ActiveWorkoutView: View {
     let dockToggleVariant: WorkoutDockToggleVariant
     let focusStageVariant: FocusStageLayoutVariant
     let emptyStageVariant: EmptyWorkoutStageVariant
+    #if DEBUG
     let simulationCommand: ActiveWorkoutPreviewSimulationCommand
     let simulatedKeyboardVisible: Bool
+    #endif
     let keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy
 
     init(
@@ -218,7 +173,30 @@ struct ActiveWorkoutView: View {
         dockToggleVariant: WorkoutDockToggleVariant = .v01SingleIconOrbToggle,
         focusStageVariant: FocusStageLayoutVariant = .v01MinimalGiantChrono,
         emptyStageVariant: EmptyWorkoutStageVariant = .v01MinimalCenteredHint,
-        simulationCommand: ActiveWorkoutPreviewSimulationCommand = ActiveWorkoutPreviewSimulationCommand(),
+        keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded
+    ) {
+        self.explicitCoordinator = coordinator
+        self.source = source
+        self.layoutVariant = layoutVariant
+        self.dockToggleVariant = dockToggleVariant
+        self.focusStageVariant = focusStageVariant
+        self.emptyStageVariant = emptyStageVariant
+        #if DEBUG
+        self.simulationCommand = ActiveWorkoutPreviewSimulationCommand()
+        self.simulatedKeyboardVisible = false
+        #endif
+        self.keyboardBottomCornerStrategy = keyboardBottomCornerStrategy
+    }
+
+    #if DEBUG
+    init(
+        coordinator: ActiveWorkoutCoordinator? = nil,
+        source: WorkoutStartSource = .blank,
+        layoutVariant: ActiveWorkoutLayoutDemoVariant = .v02GlassCockpit,
+        dockToggleVariant: WorkoutDockToggleVariant = .v01SingleIconOrbToggle,
+        focusStageVariant: FocusStageLayoutVariant = .v01MinimalGiantChrono,
+        emptyStageVariant: EmptyWorkoutStageVariant = .v01MinimalCenteredHint,
+        simulationCommand: ActiveWorkoutPreviewSimulationCommand,
         simulatedKeyboardVisible: Bool = false,
         keyboardBottomCornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded
     ) {
@@ -232,8 +210,10 @@ struct ActiveWorkoutView: View {
         self.simulatedKeyboardVisible = simulatedKeyboardVisible
         self.keyboardBottomCornerStrategy = keyboardBottomCornerStrategy
     }
+    #endif
 
     private var effectiveKeyboardBottomOverlap: CGFloat {
+        #if DEBUG
         #if canImport(UIKit) && !os(macOS)
         let simulatedHeight = WorkoutNumericKeyboard.intrinsicContentHeight
         #else
@@ -244,6 +224,9 @@ struct ActiveWorkoutView: View {
             simulatedKeyboardVisible: simulatedKeyboardVisible,
             simulatedKeyboardHeight: simulatedHeight
         )
+        #else
+        return max(0, keyboardBottomOverlap)
+        #endif
     }
 
     private func requestFinish() {
@@ -252,7 +235,11 @@ struct ActiveWorkoutView: View {
     }
 
     private var hasActiveUndo: Bool {
+        #if DEBUG
         undoController.pending != nil || simulatedUndoActive
+        #else
+        undoController.pending != nil
+        #endif
     }
 
     private var hasTiledRest: Bool {
@@ -262,16 +249,18 @@ struct ActiveWorkoutView: View {
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                if displayMode != .focus || sortedExercises.isEmpty || dockToggleVariant == .v03HeaderRightTogglePureDock {
+                if displayMode != .focus || sortedExercises.isEmpty {
                     workoutTopChrome
                 }
                 workoutContent
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
+            #if DEBUG
             .overlay(alignment: .bottom) {
                 simulatedNumericKeyboardPreviewOverlay
             }
+            #endif
             .overlay(alignment: .bottom) {
                 floatingAddExerciseOverlay
             }
@@ -303,29 +292,12 @@ struct ActiveWorkoutView: View {
                         .disabled(isFinishingWorkout)
                 }
             }
-            .sheet(isPresented: $showingExercisePicker, onDismiss: {
-                pickerInitialMuscleGroup = nil
-            }) {
-                if let pickerInitialMuscleGroup {
-                    ExercisePickerView(initialMuscleGroup: pickerInitialMuscleGroup) { exercise in
-                        addExercise(exercise)
-                        showingExercisePicker = false
-                    }
-                } else {
-                    ExercisePickerView { exercises in exercises.forEach(addExercise) }
-                }
+            .sheet(isPresented: $showingExercisePicker) {
+                ExercisePickerView { exercises in exercises.forEach(addExercise) }
             }
             .sheet(isPresented: $isSidebarReordering) { outlineSheet }
             .sheet(item: $exerciseToReplace) { target in
                 ExercisePickerView { replacement in
-                    let previous = target.exercise
-                    target.exercise = replacement
-                    recordManualExerciseSwap(from: previous, to: replacement)
-                    pushWatchWorkoutStateIfNeeded()
-                }
-            }
-            .sheet(item: $substituteManualFallback) { target in
-                ExercisePickerView(initialMuscleGroup: target.exercise?.muscleGroup) { replacement in
                     let previous = target.exercise
                     target.exercise = replacement
                     recordManualExerciseSwap(from: previous, to: replacement)
@@ -363,9 +335,11 @@ struct ActiveWorkoutView: View {
                     flightFocusDefault: flightStore?.effectiveValue(for: WorkoutFlight.focusModeDefault) ?? false
                 )
                 setupWorkout()
+                #if DEBUG
                 if simulationCommand.action != .none {
                     applySimulationCommand(simulationCommand.action)
                 }
+                #endif
             }
             .onChange(of: displayMode) { _, mode in
                 UserDefaults.standard.set(mode.rawValue, forKey: "activeWorkoutDisplayMode")
@@ -413,9 +387,11 @@ struct ActiveWorkoutView: View {
                 // swiftlint:disable:next silent_model_save
                 try? modelContext.save()
             }
+            #if DEBUG
             .onChange(of: simulationCommand) { _, command in
                 applySimulationCommand(command.action)
             }
+            #endif
             #if !os(macOS)
             .task(id: workout?.persistentModelID) {
                 guard !coordinator.isRootManaged else { return }
@@ -455,9 +431,16 @@ struct ActiveWorkoutView: View {
                 onTapHeartRateGuide: { showingWatchConnectionGuide = true },
                 onMinimize: minimizeWorkout,
                 layoutVariant: focusStageVariant,
+                undoController: undoController,
                 onAddExercise: { showingExercisePicker = true },
                 onAddSet: addFocusedSet,
-                onSubstitute: { exerciseToReplace = selectedWorkoutExercise },
+                onSetDeleted: {
+                    TelemetryService.shared.trackNonisolated(.setDeleted)
+                    pushWatchWorkoutStateIfNeeded()
+                },
+                onStateChanged: {
+                    pushWatchWorkoutStateIfNeeded()
+                },
                 onReplace: { exerciseToReplace = selectedWorkoutExercise },
                 onOutline: { isSidebarReordering = true },
                 onFinish: requestFinish
@@ -478,7 +461,6 @@ struct ActiveWorkoutView: View {
                                     },
                                     onSetCompleted: { completedSet in
                                         withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
-                                            inlineRestExerciseID = workoutExercise.persistentModelID
                                             restTimer.startRest(duration: completedSet.restDuration ?? completedSet.setType.defaultRestDuration)
                                             if let workout {
                                                 selectedExerciseID = WorkoutDualModeEngine.activeExerciseIDAfterSetCompletion(
@@ -498,18 +480,10 @@ struct ActiveWorkoutView: View {
                                         pushWatchWorkoutStateIfNeeded()
                                     },
                                     onReplace: { exerciseToReplace = workoutExercise },
-                                    onSubstitute: { exerciseToReplace = workoutExercise },
                                     onDelete: { deleteExercise(workoutExercise) },
                                     undoController: undoController
                                 )
                                 .id(workoutExercise.persistentModelID)
-
-                                if layoutVariant.usesInlineRestFeedback,
-                                   shouldShowInlineFeedback(for: workoutExercise, in: exercises) {
-                                    inlineSetFeedbackBar
-                                        .padding(.horizontal, 14)
-                                        .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.98)))
-                                }
                             }
                         }
                     }
@@ -553,7 +527,6 @@ struct ActiveWorkoutView: View {
                     .multilineTextAlignment(.center)
             }
             .frame(maxWidth: .infinity)
-            emptyVariantSupplement
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 16)
@@ -561,192 +534,6 @@ struct ActiveWorkoutView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(uiColor: .systemGroupedBackground).ignoresSafeArea())
         .accessibilityIdentifier("workout_empty_structured_content")
-    }
-
-    @ViewBuilder
-    private var emptyVariantSupplement: some View {
-        switch emptyStageVariant {
-        case .v01MinimalCenteredHint:
-            EmptyView()
-        case .v02SingleDashedSlot:
-            Button { showingExercisePicker = true } label: {
-                Label(String(localized: "添加动作", comment: "Add exercise"), systemImage: "plus")
-                    .font(.subheadline.weight(.semibold))
-                    .frame(maxWidth: .infinity, minHeight: 64)
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 16, style: .continuous)
-                            .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [6, 5]))
-                            .foregroundStyle(.secondary.opacity(0.55))
-                    }
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 18)
-        case .v03CompactMusclePills:
-            HStack(spacing: 6) {
-                ForEach(MuscleGroup.allCases.prefix(6), id: \.self) { group in
-                    Button(group.localizedName) {
-                        pickerInitialMuscleGroup = group
-                        showingExercisePicker = true
-                    }
-                    .font(.caption2.weight(.semibold))
-                    .padding(.horizontal, 8)
-                    .frame(minHeight: 32)
-                    .background(Color.clear.glassEffect(.regular, in: Capsule()))
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(.top, 18)
-        case .v04RepeatLastSessionHint:
-            Button {
-                showingExercisePicker = true
-            } label: {
-                Label(String(localized: "沿用上次训练动作", comment: "Repeat last workout action"), systemImage: "arrow.clockwise")
-                    .font(.subheadline.weight(.semibold))
-                    .padding(.horizontal, 14)
-                    .frame(minHeight: 40)
-                    .background(Color.clear.glassEffect(.regular, in: Capsule()))
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 18)
-        }
-    }
-
-    private var emptyReadinessCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Label(
-                String(localized: "active_workout.empty.ready_title", defaultValue: "开始第一个动作", comment: "Empty workout readiness card title"),
-                systemImage: "figure.strengthtraining.traditional"
-            )
-            .font(.headline.weight(.semibold))
-
-            Text(String(localized: "active_workout.empty.ready_subtitle", defaultValue: "选择动作后即可记录第一组训练", comment: "Empty workout readiness card subtitle"))
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            VStack(spacing: 8) {
-                emptySetSkeletonRow(title: String(localized: "active_workout.empty.set_one", defaultValue: "1  — kg × — reps", comment: "First empty set placeholder"))
-                emptySetSkeletonRow(title: String(localized: "active_workout.empty.set_two", defaultValue: "2  — kg × — reps", comment: "Second empty set placeholder"))
-            }
-
-            Button {
-                pickerInitialMuscleGroup = nil
-                showingExercisePicker = true
-            } label: {
-                Label(
-                    String(localized: "active_workout.empty.choose_library", defaultValue: "从动作库选择动作", comment: "Empty workout exercise picker CTA"),
-                    systemImage: "plus"
-                )
-                .font(.subheadline.weight(.semibold))
-                .frame(maxWidth: .infinity, minHeight: 44)
-            }
-            .buttonStyle(.borderedProminent)
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    private func emptySetSkeletonRow(title: String) -> some View {
-        HStack(spacing: 10) {
-            RoundedRectangle(cornerRadius: 6, style: .continuous)
-                .fill(Color.primary.opacity(0.08))
-                .frame(width: 34, height: 28)
-                .overlay {
-                    Text("SET")
-                        .font(.caption2.weight(.bold))
-                        .foregroundStyle(.tertiary)
-                }
-            Text(title)
-                .font(.subheadline.monospacedDigit())
-                .foregroundStyle(.secondary)
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 12)
-        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-        .background(Color.primary.opacity(0.035), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-    }
-
-    private var emptyMuscleQuickStartCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(String(localized: "active_workout.empty.muscle_title", defaultValue: "按目标部位快速开始", comment: "Empty workout muscle quick start title"))
-                .font(.headline.weight(.semibold))
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 3), spacing: 8) {
-                ForEach(MuscleGroup.allCases, id: \.self) { group in
-                    Button {
-                        pickerInitialMuscleGroup = group
-                        showingExercisePicker = true
-                    } label: {
-                        Text(group.localizedName)
-                            .font(.caption.weight(.semibold))
-                            .lineLimit(1)
-                            .frame(maxWidth: .infinity, minHeight: 44)
-                            .background(Color(uiColor: .tertiarySystemFill), in: Capsule())
-                    }
-                    .buttonStyle(.plain)
-                    .contentShape(Capsule())
-                }
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    private var emptyCoreExercisesCard: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            Text(String(localized: "active_workout.empty.core_title", defaultValue: "常练核心动作一键直加", comment: "Empty workout core exercise title"))
-                .font(.headline.weight(.semibold))
-            if coreExercises.isEmpty {
-                Text(String(localized: "active_workout.empty.core_empty", defaultValue: "动作库准备好后，可在这里快速添加常练动作", comment: "Empty workout core exercise fallback"))
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(coreExercises) { exercise in
-                    Button {
-                        addExercise(exercise)
-                    } label: {
-                        HStack(spacing: 10) {
-                            VStack(alignment: .leading, spacing: 3) {
-                                Text(exercise.localizedName)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                HStack(spacing: 4) {
-                                    Text(exercise.muscleGroup.localizedName)
-                                    Text("·")
-                                    Text(exercise.equipment.localizedName)
-                                }
-                                .font(.caption)
-                                .foregroundStyle(.secondary)
-                                .lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                            Image(systemName: "plus.circle.fill")
-                                .font(.title3)
-                                .foregroundStyle(Color.accentColor)
-                                .frame(width: 44, height: 44)
-                                .accessibilityHidden(true)
-                        }
-                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-        }
-        .padding(16)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(Color(uiColor: .secondarySystemGroupedBackground), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-    }
-
-    private var coreExercises: [Exercise] {
-        let preferredNames = [
-            "Barbell Bench Press", "Lat Pulldown", "Barbell Back Squat", "Dumbbell Shoulder Press", "Shoulder Press"
-        ]
-        var candidates = preferredNames.compactMap { name in exerciseCatalog.first { $0.nameEn == name } }
-        candidates.append(contentsOf: exerciseCatalog)
-        var seen = Set<String>()
-        return candidates.filter { seen.insert($0.nameEn).inserted }.prefix(5).map { $0 }
     }
 
     #if !os(macOS)
@@ -771,6 +558,7 @@ struct ActiveWorkoutView: View {
     }
     #endif
 
+    #if DEBUG
     /// Preview-only custom numeric keyboard rendered at the bottom when `simulatedKeyboardVisible` is enabled.
     @ViewBuilder
     private var simulatedNumericKeyboardPreviewOverlay: some View {
@@ -780,14 +568,12 @@ struct ActiveWorkoutView: View {
                 field: .weight,
                 setType: .working,
                 exercise: selectedWorkoutExercise?.exercise,
-                recentWeightKg: 60,
                 suggestedWeightKg: 65,
                 suggestedReps: 8,
                 theme: theme,
                 cornerStrategy: keyboardBottomCornerStrategy,
                 onKeyPress: { _ in },
                 onLeftAction: { _ in },
-                onPresetReps: { _, _ in },
                 onDone: {}
             )
             .frame(height: WorkoutNumericKeyboard.intrinsicContentHeight)
@@ -796,6 +582,7 @@ struct ActiveWorkoutView: View {
         }
         #endif
     }
+    #endif
 
     /// Independent Bottom Overlay Layer 1: V02 Bottom-First cockpit.
     /// Its frame depends only on keyboard overlap, so Layer 2 feedback never shifts it.
@@ -813,7 +600,7 @@ struct ActiveWorkoutView: View {
     }
 
     private var floatingAddExerciseBar: some View {
-        HStack(spacing: dockToggleVariant == .v04DetachedGlassOrbs ? 8 : 12) {
+        HStack(spacing: 12) {
             dockLeadingControls
 
             Spacer(minLength: 12)
@@ -848,107 +635,11 @@ struct ActiveWorkoutView: View {
 
     @ViewBuilder
     private var dockLeadingControls: some View {
-        switch dockToggleVariant {
-        case .v01SingleIconOrbToggle, .v02DualIconSlidingPill:
-            dockGlassGroup {
-                finishWorkoutButton
-                modeToggleControl
-                workoutOptionsMenuButton
-            }
-        case .v03HeaderRightTogglePureDock:
-            dockGlassGroup {
-                finishWorkoutButton
-                workoutOptionsMenuButton
-            }
-        case .v04DetachedGlassOrbs:
-            detachedFinishWorkoutButton
-            detachedModeToggleOrb
-            detachedOptionsMenuOrb
+        dockGlassGroup {
+            finishWorkoutButton
+            modeToggleControl
+            workoutOptionsMenuButton
         }
-    }
-
-    @ViewBuilder
-    private var detachedCircleGlassBackground: some View {
-        if reduceTransparency {
-            Color(uiColor: .secondarySystemGroupedBackground).clipShape(Circle())
-        } else if !Self.isRunningUnderXCTest {
-            Color.clear.glassEffect(.regular, in: Circle())
-        } else {
-            Color.clear.background(.ultraThinMaterial, in: Circle())
-        }
-    }
-
-    private var detachedFinishWorkoutButton: some View {
-        Button(action: requestFinish) {
-            Text(String(localized: "完成", comment: "Finish workout"))
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(Color.white)
-                .padding(.horizontal, 14)
-                .frame(minWidth: 52, minHeight: 36)
-                .background(Color.accentColor, in: Capsule())
-                .padding(4)
-                .frame(minHeight: 44)
-                .contentShape(Capsule())
-        }
-        .buttonStyle(.plain)
-        .background {
-            if reduceTransparency {
-                Color(uiColor: .secondarySystemGroupedBackground).clipShape(Capsule())
-            } else if !Self.isRunningUnderXCTest {
-                Color.clear.glassEffect(.regular, in: Capsule())
-            } else {
-                Color.clear.background(.ultraThinMaterial, in: Capsule())
-            }
-        }
-        .overlay { Capsule().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75) }
-        .disabled(isFinishingWorkout)
-        .accessibilityIdentifier("workout_bottom_cockpit_left_group")
-    }
-
-    private var detachedModeToggleOrb: some View {
-        Button(action: toggleDisplayMode) {
-            Image(systemName: displayMode == .focus ? "square.grid.2x2" : "viewfinder")
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(displayMode == .focus ? Color.accentColor : Color.primary)
-                .frame(width: 44, height: 44)
-                .background(
-                    displayMode == .focus ? Color.accentColor.opacity(0.18) : Color.clear,
-                    in: Circle()
-                )
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .background { detachedCircleGlassBackground }
-        .overlay {
-            Circle().strokeBorder(
-                displayMode == .focus ? Color.accentColor.opacity(0.32) : Color.primary.opacity(0.06),
-                lineWidth: 0.75
-            )
-        }
-        .accessibilityIdentifier("workout_bottom_mode_toggle")
-        .accessibilityLabel(String(localized: "切换训练模式", comment: "Toggle workout display mode"))
-        .accessibilityValue(
-            Text(displayMode == .focus
-                ? String(localized: "专注", comment: "Focus workout mode")
-                : String(localized: "平铺", comment: "Tiled workout mode"))
-        )
-        .sensoryFeedback(.selection, trigger: displayMode)
-    }
-
-    private var detachedOptionsMenuOrb: some View {
-        Menu {
-            workoutOptionsMenuItems
-        } label: {
-            Image(systemName: "ellipsis")
-                .font(.subheadline.weight(.bold))
-                .foregroundStyle(Color.primary)
-                .frame(width: 44, height: 44)
-                .contentShape(Circle())
-        }
-        .background { detachedCircleGlassBackground }
-        .overlay { Circle().strokeBorder(Color.primary.opacity(0.06), lineWidth: 0.75) }
-        .disabled(isFinishingWorkout)
-        .accessibilityLabel(String(localized: "训练选项", comment: "Workout options"))
     }
 
     private func dockGlassGroup<Content: View>(@ViewBuilder content: () -> Content) -> some View {
@@ -1079,7 +770,9 @@ struct ActiveWorkoutView: View {
                     undoController.undo(using: modelContext)
                     pushWatchWorkoutStateIfNeeded()
                 }
+                #if DEBUG
                 simulatedUndoActive = false
+                #endif
             } label: {
                 Text(String(
                     localized: "active_workout.set_delete.undo_action",
@@ -1119,46 +812,13 @@ struct ActiveWorkoutView: View {
         .buttonStyle(.plain)
     }
 
-    private func shouldShowInlineFeedback(
-        for workoutExercise: WorkoutExercise,
-        in exercises: [WorkoutExercise]
-    ) -> Bool {
-        guard hasActiveUndo || hasTiledRest else { return false }
-        let targetID = inlineRestExerciseID
-            ?? selectedExerciseID
-            ?? exercises.first?.persistentModelID
-        return workoutExercise.persistentModelID == targetID
-    }
-
-    private var inlineSetFeedbackBar: some View {
-        Group {
-            if hasActiveUndo {
-                undoFeedbackCapsuleContent
-            } else if restTimer.phase == .resting {
-                restSnackbarContent
-            } else {
-                restCompletedCapsuleContent
-            }
-        }
-        .padding(.horizontal, 12)
-        .padding(.vertical, 6)
-        .background(
-            Color(uiColor: .secondarySystemGroupedBackground),
-            in: RoundedRectangle(cornerRadius: 14, style: .continuous)
-        )
-        .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.accentColor.opacity(0.24), lineWidth: 1)
-        }
-        .accessibilityIdentifier("workout_inline_rest_bar")
-    }
-
     private func skipRestWithAnimation() {
         withAnimation(reduceMotion ? nil : .spring(response: 0.32, dampingFraction: 0.84)) {
             restTimer.skipRest()
         }
     }
 
+    #if DEBUG
     private func applySimulationCommand(_ action: ActiveWorkoutPreviewSimulationAction) {
         withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
             switch action {
@@ -1167,7 +827,6 @@ struct ActiveWorkoutView: View {
             case .rest60s:
                 simulatedUndoActive = false
                 undoController.clear()
-                inlineRestExerciseID = selectedExerciseID ?? sortedExercises.first?.persistentModelID
                 restTimer.startRest(duration: 60)
             case .undoBanner:
                 simulatedUndoActive = true
@@ -1179,6 +838,7 @@ struct ActiveWorkoutView: View {
             }
         }
     }
+    #endif
 
     struct OutlineExerciseSummary: Equatable {
         let badgeNumber: Int
@@ -1391,64 +1051,29 @@ struct ActiveWorkoutView: View {
 
     @ViewBuilder
     private var modeToggleControl: some View {
-        switch dockToggleVariant {
-        case .v01SingleIconOrbToggle, .v03HeaderRightTogglePureDock, .v04DetachedGlassOrbs:
-            Button(action: toggleDisplayMode) {
-                Image(systemName: displayMode == .focus ? "square.grid.2x2" : "viewfinder")
-                    .font(.subheadline.weight(.semibold))
-                    .foregroundStyle(displayMode == .focus ? Color.accentColor : Color.primary)
-                    .frame(width: 36, height: 36)
-                    .background(
-                        displayMode == .focus
-                            ? Color.accentColor.opacity(0.18)
-                            : Color.primary.opacity(0.07),
-                        in: Circle()
-                    )
-                    .padding(4)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("workout_bottom_mode_toggle")
-            .accessibilityLabel(String(localized: "切换训练模式", comment: "Toggle workout display mode"))
-            .accessibilityValue(
-                Text(displayMode == .focus
-                    ? String(localized: "专注", comment: "Focus workout mode")
-                    : String(localized: "平铺", comment: "Tiled workout mode"))
-            )
-            .sensoryFeedback(.selection, trigger: displayMode)
-        case .v02DualIconSlidingPill:
-            Button(action: toggleDisplayMode) {
-                ZStack(alignment: .leading) {
-                    Capsule().fill(Color.primary.opacity(0.07))
-                    Circle()
-                        .fill(displayMode == .focus ? Color.accentColor.opacity(0.18) : Color.white.opacity(0.9))
-                        .frame(width: 32, height: 32)
-                        .padding(.leading, displayMode == .focus ? 32 : 2)
-                        .animation(reduceMotion ? nil : .spring(response: 0.3, dampingFraction: 0.78), value: displayMode)
-                    HStack(spacing: 0) {
-                        Image(systemName: "square.grid.2x2")
-                            .foregroundStyle(displayMode == .tiled ? Color.primary : Color.secondary)
-                        Spacer()
-                        Image(systemName: "viewfinder")
-                            .foregroundStyle(displayMode == .focus ? Color.accentColor : Color.secondary)
-                    }
-                    .font(.caption.weight(.semibold))
-                    .padding(.horizontal, 10)
-                }
-                .frame(width: 68, height: 36)
-                .padding(.vertical, 4)
+        Button(action: toggleDisplayMode) {
+            Image(systemName: displayMode == .focus ? "square.grid.2x2" : "viewfinder")
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(displayMode == .focus ? Color.accentColor : Color.primary)
+                .frame(width: 36, height: 36)
+                .background(
+                    displayMode == .focus
+                        ? Color.accentColor.opacity(0.18)
+                        : Color.primary.opacity(0.07),
+                    in: Circle()
+                )
+                .padding(4)
                 .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityIdentifier("workout_bottom_mode_toggle")
-            .accessibilityLabel(String(localized: "切换训练模式", comment: "Toggle workout display mode"))
-            .accessibilityValue(
-                Text(displayMode == .focus
-                    ? String(localized: "专注", comment: "Focus workout mode")
-                    : String(localized: "平铺", comment: "Tiled workout mode"))
-            )
-            .sensoryFeedback(.selection, trigger: displayMode)
         }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("workout_bottom_mode_toggle")
+        .accessibilityLabel(String(localized: "切换训练模式", comment: "Toggle workout display mode"))
+        .accessibilityValue(
+            Text(displayMode == .focus
+                ? String(localized: "专注", comment: "Focus workout mode")
+                : String(localized: "平铺", comment: "Tiled workout mode"))
+        )
+        .sensoryFeedback(.selection, trigger: displayMode)
     }
 
     private func toggleDisplayMode() {
@@ -1577,9 +1202,6 @@ struct ActiveWorkoutView: View {
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
                 compactVolumeItem(volumeText: formattedVolumeText, unit: weightUnit.rawValue)
-                if dockToggleVariant == .v03HeaderRightTogglePureDock {
-                    modeToggleControl
-                }
             }
             .padding(.horizontal, 14)
             GeometryReader { proxy in
@@ -1801,55 +1423,6 @@ struct ActiveWorkoutView: View {
         return undoController.slot(restPhase: effectivePhase)
     }
 
-    // MARK: - Envelope content for ZStack-based stable height (MY-1446 P0-1)
-
-    /// Delegates to `ActiveWorkoutSnackbarLayout.undoEnvelope` — the production
-    /// helper exercised by tests. Both message text and sizing reference share
-    /// `.lineLimit(2)`, so the envelope height is deterministic at any Dynamic
-    /// Type size.
-    @ViewBuilder
-    private var undoSnackbarEnvelope: some View {
-        let overrideMessage: String? = nil
-        ActiveWorkoutSnackbarLayout.undoEnvelope(
-            message: undoController.pending?.message ?? overrideMessage,
-            undoTitle: String(
-                localized: "active_workout.set_delete.undo_action",
-                defaultValue: "Undo",
-                comment: "Undo a set deletion snackbar action"
-            ),
-            messageColor: Color.primary,
-            undoColor: Color.accentColor,
-            theme: theme,
-            undoAccessibilityLabel: String(
-                localized: "active_workout.set_delete.undo_action_a11y",
-                defaultValue: "Undo deletion",
-                comment: "Undo set deletion a11y label"
-            ),
-            restEndDate: restTimer.phase == .resting ? restTimer.restEndDate : nil,
-            largeMode: legacyLayoutLarge,
-            onUndo: {
-                undoController.undo(using: modelContext)
-            }
-        )
-    }
-
-    /// Always renders the rest layout structure regardless of rest timer state.
-    /// Delegates to `ActiveWorkoutSnackbarLayout.restEnvelope` (the production
-    /// helper exercised by tests) so the hidden sizing reference guarantees
-    /// stable height across completed/resting variants.
-    @ViewBuilder
-    private var restSnackbarEnvelope: some View {
-        ActiveWorkoutSnackbarLayout.restEnvelope(
-            skipTitle: String(localized: "跳过", comment: "Skip rest button visible title"),
-            neutralBackground: workoutTertiaryFill,
-            skipBackground: theme.interactiveAccent,
-            theme: theme,
-            largeMode: legacyLayoutLarge
-        ) {
-            restSnackbarContent
-        }
-    }
-
     @ViewBuilder
     private var restSnackbarContent: some View {
         if restCompletedPresenter.isBuffered {
@@ -1951,45 +1524,6 @@ struct ActiveWorkoutView: View {
         pushWatchWorkoutStateIfNeeded()
     }
 
-    private func moveSidebarExercise(
-        source: Int,
-        destination: Int,
-        exercises: [WorkoutExercise],
-        selectExercise: @escaping (WorkoutExercise) -> Void
-    ) {
-        guard exercises.indices.contains(source) else { return }
-        let movedExercise = exercises[source]
-        withAnimation(
-            reduceMotion
-                ? .easeInOut(duration: 0.15)
-                : .spring(response: 0.28, dampingFraction: 0.82)
-        ) {
-            moveExercises(from: IndexSet(integer: source), to: destination)
-        }
-        HapticManager.trigger(.setCompleted)
-        selectExercise(movedExercise)
-    }
-
-    private func moveExerciseUp(at index: Int) {
-        guard index > 0 else { return }
-        moveSidebarExercise(
-            source: index,
-            destination: index - 1,
-            exercises: sortedExercises,
-            selectExercise: { _ in }
-        )
-    }
-
-    private func moveExerciseDown(at index: Int) {
-        guard index < sortedExercises.count - 1 else { return }
-        moveSidebarExercise(
-            source: index,
-            destination: index + 2,
-            exercises: sortedExercises,
-            selectExercise: { _ in }
-        )
-    }
-
     private var totalVolumeKg: Double {
         (workout?.exercises ?? []).reduce(0.0) { $0 + $1.workingVolume }
     }
@@ -2061,48 +1595,6 @@ struct ActiveWorkoutView: View {
         }
     }
 
-    // MARK: - Substitute flow (T013)
-
-    private func beginSubstituteFlow(for workoutExercise: WorkoutExercise) {
-        substituteLoadTask?.cancel()
-        guard let exercise = workoutExercise.exercise else {
-            substituteSheetState = .error(
-                message: String(
-                    localized: "active_workout.substitute.error_no_candidates",
-                    defaultValue: "No matching alternatives found.",
-                    comment: "Substitute sheet: no usable AI candidates fallback message"
-                )
-            )
-            exerciseToSubstitute = workoutExercise
-            return
-        }
-
-        let request = SubstituteRequest(
-            name: exercise.localizedName,
-            muscleGroup: exercise.muscleGroup,
-            equipment: exercise.equipment
-        )
-        let currentPresetId = exercise.presetId
-        let expectedMuscleGroup = exercise.muscleGroup
-        let muscleGroupDisplay = exercise.muscleGroup.localizedName
-
-        substituteSheetState = .loading
-        exerciseToSubstitute = workoutExercise
-
-        let container = modelContext.container
-        substituteLoadTask = Task {
-            let outcome = await loadSubstitutes(
-                request: request,
-                excludingPresetId: currentPresetId,
-                expectedMuscleGroup: expectedMuscleGroup,
-                muscleGroupDisplay: muscleGroupDisplay,
-                container: container
-            )
-            guard !Task.isCancelled else { return }
-            substituteSheetState = outcome
-        }
-    }
-
     private func recordManualExerciseSwap(from previous: Exercise?, to replacement: Exercise) {
         guard let previous else { return }
         let fromKey = previous.presetId ?? previous.nameEn
@@ -2121,149 +1613,6 @@ struct ActiveWorkoutView: View {
                 statement: statement
             )
         }
-    }
-
-    private func applySubstitute(
-        _ recommendation: ExerciseSubstituteSheet.Recommendation,
-        to workoutExercise: WorkoutExercise
-    ) {
-        substituteLoadTask?.cancel()
-        substituteLoadTask = nil
-        guard let replacement = ExerciseSeeder.findByPresetId(
-            recommendation.id,
-            context: modelContext
-        ) else {
-            logger.info("substitute apply skipped: reason=missingLocalExercise")
-            // Missing local exercise still means the user tried to apply the AI
-            // suggestion — mark accepted=true so the signal reflects intent, not
-            // whether the seeder found the row.
-            signalStore?.updateLatestAccepted(kind: AICallSite.substitute.kind, accepted: true)
-            exerciseToSubstitute = nil
-            return
-        }
-        workoutExercise.exercise = replacement
-        HapticManager.trigger(.exerciseAdded)
-        signalStore?.updateLatestAccepted(kind: AICallSite.substitute.kind, accepted: true)
-        exerciseToSubstitute = nil
-        pushWatchWorkoutStateIfNeeded()
-    }
-
-    private func loadSubstitutes(
-        request: SubstituteRequest,
-        excludingPresetId: String?,
-        expectedMuscleGroup: MuscleGroup,
-        muscleGroupDisplay: String,
-        container: ModelContainer
-    ) async -> ExerciseSubstituteSheet.ViewState {
-        let messages = SubstitutePromptBuilder.build(for: request)
-        let apiKey = AIModelSettingsStore.loadSecretCached(for: AISettingsSection.apiKeyKeychainService)
-        let router = AIRouterFactory.makeDefault(zhipuAPIKey: apiKey, signalSink: signalStore)
-
-        let response: ChatResponse
-        do {
-            let selectedModel = UserDefaults.standard.string(forKey: "aiModel")
-            response = try await router.execute(kind: AICallSite.substitute.kind, messages: messages, model: selectedModel)
-        } catch {
-            logger.info("substitute AI request failed: category=\(Self.errorCategory(error))")
-            return .error(
-                message: String(
-                    localized: "active_workout.substitute.error_generic",
-                    defaultValue: "Couldn't get smart suggestions right now.",
-                    comment: "Substitute sheet: generic AI/network error fallback message"
-                )
-            )
-        }
-
-        let suggestions: [SubstituteSuggestion]
-        do {
-            suggestions = try SubstituteSuggestion.parse(
-                from: response.content,
-                excluding: excludingPresetId
-            )
-        } catch {
-            logger.info("substitute parse failed: category=invalidJSON")
-            return .error(
-                message: String(
-                    localized: "active_workout.substitute.error_generic",
-                    defaultValue: "Couldn't get smart suggestions right now.",
-                    comment: "Substitute sheet: generic AI/network error fallback message"
-                )
-            )
-        }
-
-        let recommendations = await resolveRecommendations(
-            suggestions: suggestions,
-            expectedMuscleGroup: expectedMuscleGroup,
-            muscleGroupDisplay: muscleGroupDisplay,
-            container: container
-        )
-        logger.info("substitute resolved: candidates=\(recommendations.count)")
-
-        guard !recommendations.isEmpty else {
-            return .error(
-                message: String(
-                    localized: "active_workout.substitute.error_no_candidates",
-                    defaultValue: "No matching alternatives found.",
-                    comment: "Substitute sheet: no usable AI candidates fallback message"
-                )
-            )
-        }
-        return .results(recommendations)
-    }
-
-    private func resolveRecommendations(
-        suggestions: [SubstituteSuggestion],
-        expectedMuscleGroup: MuscleGroup,
-        muscleGroupDisplay: String,
-        container: ModelContainer
-    ) async -> [ExerciseSubstituteSheet.Recommendation] {
-        await Task.detached { @Sendable in
-            let context = ModelContext(container)
-            var results: [ExerciseSubstituteSheet.Recommendation] = []
-            var seenIds: Set<String> = []
-            for suggestion in suggestions {
-                guard !seenIds.contains(suggestion.exerciseId) else { continue }
-                guard let exercise = ExerciseSeeder.findByPresetId(
-                    suggestion.exerciseId,
-                    context: context
-                ) else { continue }
-                guard SubstituteRecommendationFilter.acceptsSameMuscleGroup(
-                    exerciseMuscleGroup: exercise.muscleGroup,
-                    expected: expectedMuscleGroup
-                ) else {
-                    logger.info(
-                        "substitute rejected: reason=muscleGroupMismatch presetId=\(suggestion.exerciseId, privacy: .public)"
-                    )
-                    continue
-                }
-                seenIds.insert(suggestion.exerciseId)
-                results.append(
-                    ExerciseSubstituteSheet.Recommendation(
-                        id: suggestion.exerciseId,
-                        name: ExerciseLocalization.displayName(for: exercise),
-                        muscleGroup: muscleGroupDisplay,
-                        reason: suggestion.reason,
-                        mediaKey: exercise.mediaKey
-                    )
-                )
-            }
-            return results
-        }.value
-    }
-
-    private static func errorCategory(_ error: Error) -> String {
-        if let aiError = error as? AIServiceError {
-            switch aiError {
-            case .noProviderAvailable: return "noProviderAvailable"
-            case .networkError: return "networkError"
-            case .httpError(let statusCode): return "httpError(\(statusCode))"
-            case .missingAPIKey: return "missingAPIKey"
-            case .responseParsingFailed: return "responseParsingFailed"
-            case .streamingInterrupted: return "streamingInterrupted"
-            }
-        }
-        if error is SubstituteParseError { return "invalidJSON" }
-        return "unknown"
     }
 
     private func moveExercises(from source: IndexSet, to destination: Int) {
@@ -2798,19 +2147,7 @@ enum HeartRateFormatter {
     }
 }
 
-private struct FABButtonStyle: ButtonStyle {
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(reduceMotion ? 1.0 : (configuration.isPressed ? 0.9 : 1.0))
-            .animation(
-                reduceMotion ? .easeOut(duration: 0.15) : .spring(response: 0.3, dampingFraction: 0.6),
-                value: configuration.isPressed
-            )
-    }
-}
-
+#if DEBUG
 // MY-1088: preview wrapper. Seeds the `activeWorkoutLargeMode` @AppStorage
 // key BEFORE `ActiveWorkoutView` initializes, so its own @AppStorage read
 // picks up the seeded value and the Large Mode preview drives the same
@@ -2851,8 +2188,12 @@ struct ActiveWorkoutPreview: View {
         )
         self._simulatedKeyboardVisible = State(initialValue: initialKeyboardVisible)
         UserDefaults.standard.set(largeMode ? WorkoutDisplayMode.focus.rawValue : WorkoutDisplayMode.tiled.rawValue, forKey: "activeWorkoutDisplayMode")
-        // swiftlint:disable:next force_try
-        let previewContainer = try! ModelContainerConfiguration.makeTestContainer()
+        let previewContainer: ModelContainer
+        do {
+            previewContainer = try ModelContainerConfiguration.makeTestContainer()
+        } catch {
+            fatalError("Preview container unavailable: \(error)")
+        }
         let context = previewContainer.mainContext
         ContentViewPreviewFixtures.seedPreviewCatalog(in: context)
 
@@ -2952,16 +2293,6 @@ struct ActiveWorkoutPreview: View {
 
     private var previewDemoControlBar: some View {
         VStack(spacing: 6) {
-            Picker(
-                String(localized: "训练页布局方案", comment: "Active workout layout variant picker"),
-                selection: $selectedVariant
-            ) {
-                ForEach(ActiveWorkoutLayoutDemoVariant.allCases) { variant in
-                    Text(variant.shortCode).tag(variant)
-                }
-            }
-            .pickerStyle(.segmented)
-
             HStack(spacing: 6) {
                 Button {
                     withAnimation(.snappy(duration: 0.24)) {
@@ -3050,49 +2381,14 @@ struct ActiveWorkoutPreview: View {
 #Preview("3a-Dock-V01. 底栏 V01 · 单点图标 Toggle 圆钮 (默认)") {
     ActiveWorkoutPreview(
         largeMode: false,
-        initialVariant: .v01CleanStream,
+        initialVariant: .v02GlassCockpit,
         dockToggleVariant: .v01SingleIconOrbToggle,
         initialSimulationAction: .rest60s,
         initialKeyboardVisible: false
     )
 }
 
-#Preview("3b-Dock-V02. 底栏 V02 · 双图标滑动微胶囊") {
-    ActiveWorkoutPreview(
-        largeMode: false,
-        initialVariant: .v02GlassCockpit,
-        dockToggleVariant: .v02DualIconSlidingPill
-    )
-}
-
-#Preview("3c-Dock-V03. 底栏 V03 · 顶栏模式切换 + 底栏极简双键") {
-    ActiveWorkoutPreview(
-        largeMode: false,
-        initialVariant: .v03HeroChronoTopToast,
-        dockToggleVariant: .v03HeaderRightTogglePureDock
-    )
-}
-
-#Preview("3d-Dock-V04. 底栏 V04 · 分离式独立玻璃圆钮群") {
-    ActiveWorkoutPreview(
-        largeMode: false,
-        initialVariant: .v04InlineSetRest,
-        dockToggleVariant: .v04DetachedGlassOrbs
-    )
-}
-
 #Preview("3e-V01. 专注模式 · 极简巨字中轴台") {
     ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v01MinimalGiantChrono)
 }
-
-#Preview("3e-V02. 专注模式 · 双层 Liquid Glass 驾驶舱") {
-    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v02DualGlassCockpit)
-}
-
-#Preview("3e-V03. 专注模式 · 动态圆环 + 双栏触控台") {
-    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v03KineticRingSplit)
-}
-
-#Preview("3e-V04. 专注模式 · 瑞士网格全屏表盘") {
-    ActiveWorkoutPreview(largeMode: true, initialFocusVariant: .v04SwissEditorialDial)
-}
+#endif

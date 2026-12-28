@@ -14,19 +14,56 @@ enum WorkoutStartSource {
     case resume(Workout)
 }
 
+struct StartWorkoutRetryState: Equatable, Sendable {
+    private(set) var retryCount: Int = 0
+    private(set) var dismissedErrorSnapshot: Bool = false
+
+    func effectiveMode(environmentMode: WorkoutListSnapshotMode) -> WorkoutListSnapshotMode {
+        if environmentMode == .error, dismissedErrorSnapshot {
+            return .live
+        }
+        return environmentMode
+    }
+
+    mutating func triggerRetry() {
+        retryCount &+= 1
+        dismissedErrorSnapshot = true
+    }
+
+    mutating func syncEnvironmentMode(_ environmentMode: WorkoutListSnapshotMode) {
+        if environmentMode != .error {
+            dismissedErrorSnapshot = false
+        }
+    }
+}
+
 struct StartWorkoutView: View {
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
     @Environment(\.theme) private var theme
+    @Environment(\.workoutListSnapshotMode) private var snapshotMode
     @Query(
         filter: #Predicate<Workout> { $0.endDate != nil },
         sort: \Workout.startDate,
         order: .reverse
     ) private var recentWorkouts: [Workout]
     @Query(sort: \WorkoutTemplate.name) private var templates: [WorkoutTemplate]
+    @State private var retryState = StartWorkoutRetryState()
+    let onRetry: (() -> Void)?
     let onStart: (WorkoutStartSource) -> Void
 
+    init(
+        onRetry: (() -> Void)? = nil,
+        onStart: @escaping (WorkoutStartSource) -> Void
+    ) {
+        self.onRetry = onRetry
+        self.onStart = onStart
+    }
+
     var body: some View {
-        if snapshotMode == .loading {
+        let effectiveMode = retryState.effectiveMode(environmentMode: snapshotMode)
+        Group {
+            if effectiveMode == .loading {
             DesignStateView(
                 .loading,
                 title: String(localized: "正在加载训练", comment: "Start workout loading title"),
@@ -34,17 +71,17 @@ struct StartWorkoutView: View {
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvas)
-        } else if snapshotMode == .error {
+            } else if effectiveMode == .error {
             DesignStateView(
                 .error,
                 title: String(localized: "训练选项加载失败", comment: "Start workout error title"),
                 message: String(localized: "请稍后重试。", comment: "Start workout error message"),
                 actionTitle: String(localized: "重试", comment: "Start workout retry button"),
-                action: {}
+                action: performRetry
             )
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .background(theme.canvas)
-        } else {
+            } else {
             NavigationStack {
             List {
                 Section {
@@ -100,7 +137,7 @@ struct StartWorkoutView: View {
                                 dismiss()
                                 onStart(.fromTemplate(template))
                             } label: {
-                                TemplateRow(template: template)
+                                TemplateRow(template: template, reloadToken: retryState.retryCount)
                                     .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
                                     .padding(12)
                                     .designSurface(style: .solid, cornerRadius: 16)
@@ -123,10 +160,18 @@ struct StartWorkoutView: View {
                 }
             }
             }
+            }
+        }
+        .onChange(of: snapshotMode) { _, updatedMode in
+            retryState.syncEnvironmentMode(updatedMode)
         }
     }
 
-    @Environment(\.workoutListSnapshotMode) private var snapshotMode
+    private func performRetry() {
+        retryState.triggerRetry()
+        modelContext.processPendingChanges()
+        onRetry?()
+    }
 }
 
 private struct HistoryWorkoutRow: View {
@@ -151,8 +196,14 @@ private struct HistoryWorkoutRow: View {
 }
 
 private struct TemplateRow: View {
+    private struct ReloadKey: Equatable {
+        let id: PersistentIdentifier
+        let reloadToken: Int
+    }
+
     @Environment(\.theme) private var theme
     let template: WorkoutTemplate
+    var reloadToken: Int = 0
     @Environment(\.modelContext) private var modelContext
     @State private var historicalAverage: TimeInterval?
 
@@ -169,7 +220,7 @@ private struct TemplateRow: View {
             .font(.caption)
             .foregroundStyle(theme.secondaryForeground)
         }
-        .task(id: template.persistentModelID) {
+        .task(id: ReloadKey(id: template.persistentModelID, reloadToken: reloadToken)) {
             historicalAverage = Self.computeHistoricalAverage(
                 for: template,
                 in: modelContext
@@ -239,7 +290,7 @@ private struct TemplateRow: View {
 
 #Preview {
     StartWorkoutView { _ in }
-        .modelContainer(try! ModelContainerConfiguration.makeTestContainer())
+        .modelContainer(TemplateRowPreviewFixture.container(withExercises: false))
         .designThemePreview()
 }
 

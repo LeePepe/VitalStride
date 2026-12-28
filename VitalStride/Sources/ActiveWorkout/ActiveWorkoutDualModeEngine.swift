@@ -109,10 +109,6 @@ enum WorkoutDualModeEngine {
         }
     }
 
-    static func tactileModuleRowCounts(isUnilateral: Bool) -> [Int] {
-        isUnilateral ? [2, 1] : [2]
-    }
-
     static func syncCursor(
         selectedExerciseID: PersistentIdentifier?,
         selectedSetID: PersistentIdentifier?,
@@ -128,18 +124,6 @@ enum WorkoutDualModeEngine {
             return selected
         }
         return steps.first(where: { !$0.set.isCompleted }) ?? steps.last
-    }
-
-    static func stepBackward(from currentSetID: PersistentIdentifier?, in workout: Workout) -> FocusStep? {
-        let steps = focusSteps(in: workout)
-        guard let currentSetID, let index = steps.firstIndex(where: { $0.set.persistentModelID == currentSetID }) else { return steps.first }
-        return index > 0 ? steps[index - 1] : nil
-    }
-
-    static func stepForward(from currentSetID: PersistentIdentifier?, in workout: Workout) -> FocusStep? {
-        let steps = focusSteps(in: workout)
-        guard let currentSetID, let index = steps.firstIndex(where: { $0.set.persistentModelID == currentSetID }) else { return steps.first }
-        return index + 1 < steps.count ? steps[index + 1] : nil
     }
 
     static func nextIncompleteStep(after currentSetID: PersistentIdentifier?, in workout: Workout) -> FocusStep? {
@@ -235,10 +219,6 @@ enum WorkoutDualModeEngine {
         workoutExercise.sets = updated
         context.insert(inserted)
         return inserted
-    }
-
-    static func focusTheme(for muscleGroup: MuscleGroup?, stageMode: FocusStageMode) -> FocusAtmosphereTheme {
-        FocusAtmosphereTheme.resolve(muscleGroup: muscleGroup, stageMode: stageMode)
     }
 
     static func displayWeight(_ weightKg: Double, unit: WeightUnit) -> Double {

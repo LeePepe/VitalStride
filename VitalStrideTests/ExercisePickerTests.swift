@@ -371,27 +371,19 @@ struct ExercisePickerTests {
 @Suite("ActiveWorkout Decoupled Footer & Layout Demo Variants", .serialized)
 @MainActor
 struct ActiveWorkoutSnackbarLayoutTests {
-    @Test("Round-2 empty workout variants preserve four single-viewport demos")
+    @Test("Empty workout stage variant locks to V01 minimal centered hint default")
     func emptyWorkoutVariantsContract() {
-        #expect(EmptyWorkoutStageVariant.allCases.count == 4)
-        #expect(EmptyWorkoutStageVariant.allCases.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
+        #expect(EmptyWorkoutStageVariant.allCases == [.v01MinimalCenteredHint])
+        #expect(EmptyWorkoutStageVariant.allCases.map(\.shortCode) == ["V01"])
     }
 
-    @Test("ActiveWorkoutLayoutDemoVariant covers V01..V04 with orthogonal feedback placement")
+    @Test("ActiveWorkoutLayoutDemoVariant locks to V02 glass cockpit default")
     func layoutDemoVariantsContract() {
         let variants = ActiveWorkoutLayoutDemoVariant.allCases
-        #expect(variants.count == 4)
-        #expect(variants.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
-
-        #expect(ActiveWorkoutLayoutDemoVariant.v01CleanStream.usesBottomFeedbackDock)
+        #expect(variants == [.v02GlassCockpit])
+        #expect(variants.map(\.shortCode) == ["V02"])
         #expect(ActiveWorkoutLayoutDemoVariant.v02GlassCockpit.usesBottomFeedbackDock)
-        #expect(ActiveWorkoutLayoutDemoVariant.v03HeroChronoTopToast.usesTopToastFeedback)
-        #expect(ActiveWorkoutLayoutDemoVariant.v04InlineSetRest.usesInlineRestFeedback)
-
-        #expect(!ActiveWorkoutLayoutDemoVariant.v01CleanStream.hidesSystemNavigationBarInTiledMode)
         #expect(ActiveWorkoutLayoutDemoVariant.v02GlassCockpit.hidesSystemNavigationBarInTiledMode)
-        #expect(!ActiveWorkoutLayoutDemoVariant.v03HeroChronoTopToast.hidesSystemNavigationBarInTiledMode)
-        #expect(ActiveWorkoutLayoutDemoVariant.v04InlineSetRest.hidesSystemNavigationBarInTiledMode)
     }
 
     @Test("ActiveWorkoutFABContainer preserves constant height across snackbar slots")
@@ -473,10 +465,7 @@ struct ActiveWorkoutSnackbarLayoutTests {
         }
 
         let focusVariants: [(String, FocusStageLayoutVariant)] = [
-            ("focus-v01-giant-chrono-390x844.png", .v01MinimalGiantChrono),
-            ("focus-v02-dual-glass-390x844.png", .v02DualGlassCockpit),
-            ("focus-v03-kinetic-ring-390x844.png", .v03KineticRingSplit),
-            ("focus-v04-swiss-dial-390x844.png", .v04SwissEditorialDial)
+            ("focus-v01-giant-chrono-390x844.png", .v01MinimalGiantChrono)
         ]
         for (name, focusVariant) in focusVariants {
             let view = ActiveWorkoutPreview(
@@ -508,10 +497,7 @@ struct ActiveWorkoutSnackbarLayoutTests {
 
         UserDefaults.standard.set(WorkoutDisplayMode.tiled.rawValue, forKey: "activeWorkoutDisplayMode")
         let emptyVariants: [(String, EmptyWorkoutStageVariant)] = [
-            ("empty-workout-v01-390x844.png", .v01MinimalCenteredHint),
-            ("empty-workout-v02-390x844.png", .v02SingleDashedSlot),
-            ("empty-workout-v03-390x844.png", .v03CompactMusclePills),
-            ("empty-workout-v04-390x844.png", .v04RepeatLastSessionHint)
+            ("empty-workout-v01-390x844.png", .v01MinimalCenteredHint)
         ]
         for (name, variant) in emptyVariants {
             let empty = ActiveWorkoutView(source: .blank, emptyStageVariant: variant)

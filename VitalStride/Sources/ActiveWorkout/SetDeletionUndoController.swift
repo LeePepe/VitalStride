@@ -1,4 +1,3 @@
-// swiftlint:disable no_hardcoded_chinese
 // Undo-after-delete controller + bottom-snackbar arbitration (MY-1420 / MY-1422).
 //
 // Deletion is immediate and real (see `DeletedSetSnapshot` for why a deferred

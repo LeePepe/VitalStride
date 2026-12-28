@@ -39,8 +39,7 @@ struct WorkoutLoggingV2Tests {
         ]
         let contexts = ActiveExerciseSection.rowContexts(from: sets)
         #expect(contexts.map(\.mainSetNumber) == [0, 0, 1, 1])
-        #expect(contexts[1].isLastSubSet)
-        #expect(contexts[3].isLastSubSet)
+        #expect(contexts.map { $0.exerciseSet.setType.isSubSet } == [false, true, false, true])
     }
 
     @Test("Delete arbitration gives the single undo slot priority over rest")
@@ -272,12 +271,6 @@ struct WorkoutLoggingV2Tests {
         #expect(railSteps.allSatisfy { $0.exercise.persistentModelID == secondExercise.persistentModelID })
         #expect(railSteps.map(\.exerciseIndex) == [1, 1, 1, 1])
         #expect(railSteps.map(\.mainSetNumber) == [0, 1, 2, 3])
-    }
-
-    @Test("Focus tactile module rows follow 2+1 for unilateral and 2 for bilateral")
-    func focusTactileModuleRowLayout() {
-        #expect(WorkoutDualModeEngine.tactileModuleRowCounts(isUnilateral: true) == [2, 1])
-        #expect(WorkoutDualModeEngine.tactileModuleRowCounts(isUnilateral: false) == [2])
     }
 
     @Test("Completing a partial set keeps current exercise expanded until all sets finish")
@@ -547,5 +540,177 @@ struct WorkoutLoggingV2Tests {
         #expect(source.contains("isFinishingWorkout = true"))
         #expect(source.contains("if workout.healthKitUUID != nil"))
         #expect(source.contains(".disabled(isFinishingWorkout)"))
+    }
+
+    @Test("SetField enables decimal input for weight fields and disables it for reps")
+    func setFieldDecimalSupport() {
+        #expect(SetField.weight.isDecimalEnabled)
+        #expect(SetField.weightRight.isDecimalEnabled)
+        #expect(!SetField.reps.isDecimalEnabled)
+    }
+
+    @Test("Focus stage top menu add-subset actions insert persistent drop and pyramid sets")
+    func focusStageMenuAddSubSetsMutatesState() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let main = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working)
+        let trailing = ExerciseSet(order: 1, weight: 85, reps: 6, setType: .working)
+        let exercise = WorkoutExercise(order: 0, sets: [main, trailing])
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [exercise])
+        exercise.workout = workout
+        [main, trailing].forEach {
+            $0.workoutExercise = exercise
+            context.insert($0)
+        }
+        context.insert(exercise)
+        context.insert(workout)
+
+        let initialSteps = WorkoutDualModeEngine.focusSteps(in: workout)
+        let firstStep = try #require(initialSteps.first)
+        let insertedDrop = FocusStageSetActions.addSubSet(
+            for: firstStep,
+            type: .dropSet,
+            using: context
+        )
+        #expect(insertedDrop.setType == .dropSet)
+        #expect(insertedDrop.weight == 65)
+        #expect(insertedDrop.order == 1)
+
+        let refreshedSteps = WorkoutDualModeEngine.focusSteps(in: workout)
+        let dropStep = try #require(refreshedSteps.first { $0.set.persistentModelID == insertedDrop.persistentModelID })
+        let insertedPyramid = FocusStageSetActions.addSubSet(
+            for: dropStep,
+            type: .pyramid,
+            using: context
+        )
+        #expect(insertedPyramid.setType == .pyramid)
+        #expect(insertedPyramid.order == 2)
+        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).map(\.setType) == [.working, .dropSet, .pyramid, .working])
+    }
+
+    @Test("Focus stage top menu delete mutates leaf sets immediately, gates cascade deletes, and supports undo")
+    func focusStageMenuDeleteAndUndoLeafAndCascade() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let main = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working)
+        let drop = ExerciseSet(order: 1, weight: 65, reps: 10, setType: .dropSet)
+        let secondMain = ExerciseSet(order: 2, weight: 85, reps: 6, setType: .working)
+        [main, drop, secondMain].forEach { context.insert($0) }
+        let exercise = WorkoutExercise(order: 0, sets: [main, drop, secondMain])
+        context.insert(exercise)
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [exercise])
+        context.insert(workout)
+        try context.save()
+
+        let undoController = SetDeletionUndoController()
+        var focusedSetID: PersistentIdentifier? = secondMain.persistentModelID
+        var selectedExerciseID: PersistentIdentifier? = exercise.persistentModelID
+
+        // 1. Leaf working set deletes immediately and records undo snapshot.
+        let stepsBeforeLeafDelete = WorkoutDualModeEngine.focusSteps(in: workout)
+        let leafStep = try #require(stepsBeforeLeafDelete.first { $0.set.persistentModelID == secondMain.persistentModelID })
+        let leafConfirm = FocusStageSetActions.requestDelete(
+            step: leafStep,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID
+        )
+        #expect(leafConfirm == nil)
+        #expect((exercise.sets ?? []).count == 2)
+        #expect(undoController.pending != nil)
+        #expect(focusedSetID != secondMain.persistentModelID)
+        #expect(undoController.undo(using: context))
+        try context.save()
+        #expect((exercise.sets ?? []).count == 3)
+
+        // 2. Main set owning sub-set returns CascadeDeletionRequest; confirming deletes parent + child and supports undo.
+        let stepsBeforeCascade = WorkoutDualModeEngine.focusSteps(in: workout)
+        let parentStep = try #require(stepsBeforeCascade.first { $0.set.persistentModelID == main.persistentModelID })
+        let cascadeRequest = try #require(
+            FocusStageSetActions.requestDelete(
+                step: parentStep,
+                in: workout,
+                undoController: undoController,
+                using: context,
+                focusedSetID: &focusedSetID,
+                selectedExerciseID: &selectedExerciseID
+            )
+        )
+        #expect(cascadeRequest.childCount == 1)
+        #expect((exercise.sets ?? []).count == 3)
+
+        let deleted = FocusStageSetActions.performDelete(
+            exerciseSet: cascadeRequest.exerciseSet,
+            in: exercise,
+            workout: workout,
+            setNumber: cascadeRequest.setNumber,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID
+        )
+        #expect(deleted)
+        #expect((exercise.sets ?? []).count == 1)
+        #expect(undoController.undo(using: context))
+        try context.save()
+        #expect((exercise.sets ?? []).count == 3)
+    }
+
+    @Test("Focus stage top menu refuses deleting the last remaining set in an exercise")
+    func focusStageMenuRefusesDeletingLastRemainingSet() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let onlySet = ExerciseSet(order: 0, weight: 60, reps: 10, setType: .working)
+        let exercise = WorkoutExercise(order: 0, sets: [onlySet])
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [exercise])
+        exercise.workout = workout
+        onlySet.workoutExercise = exercise
+        context.insert(onlySet)
+        context.insert(exercise)
+        context.insert(workout)
+
+        let step = try #require(WorkoutDualModeEngine.focusSteps(in: workout).first)
+        #expect(!FocusStageSetActions.canDelete(step: step))
+
+        let undoController = SetDeletionUndoController()
+        var focusedSetID: PersistentIdentifier? = onlySet.persistentModelID
+        var selectedExerciseID: PersistentIdentifier? = exercise.persistentModelID
+        let request = FocusStageSetActions.requestDelete(
+            step: step,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID
+        )
+        #expect(request == nil)
+        #expect((exercise.sets ?? []).count == 1)
+        #expect(undoController.pending == nil)
+    }
+
+    @Test("StartWorkoutRetryState transitions error snapshot to live reload and StartWorkoutView wires performRetry")
+    func startWorkoutRetryTransitionsErrorAndInvokesCallback() throws {
+        var state = StartWorkoutRetryState()
+        #expect(state.retryCount == 0)
+        #expect(state.effectiveMode(environmentMode: .error) == .error)
+
+        state.triggerRetry()
+        #expect(state.retryCount == 1)
+        #expect(state.effectiveMode(environmentMode: .error) == .live)
+
+        state.syncEnvironmentMode(.populated)
+        #expect(state.effectiveMode(environmentMode: .populated) == .populated)
+        #expect(state.effectiveMode(environmentMode: .error) == .error)
+
+        let sourcePath = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .deletingLastPathComponent()
+            .appendingPathComponent("VitalStride/Sources/ActiveWorkout/StartWorkoutView.swift")
+        let source = try String(contentsOf: sourcePath, encoding: .utf8)
+        #expect(!source.contains("action: {}"))
+        #expect(source.contains("action: performRetry"))
     }
 }

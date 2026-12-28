@@ -10,10 +10,6 @@ import VitalUI
 import UIKit
 #endif
 
-enum ActiveWorkoutHitTarget {
-    static let side: CGFloat = 44
-}
-
 #if canImport(UIKit) && !os(macOS)
 struct WorkoutSetInput: UIViewRepresentable {
     let input: SelectAllTextField
@@ -54,18 +50,15 @@ struct WorkoutSetInput: UIViewRepresentable {
             field: SetField,
             setType: SetType,
             exercise: Exercise?,
-            recentWeightKg: Double?,
             suggestedWeightKg: Double?,
             suggestedReps: Int?,
             onLeftAction: ((LeftKeyAction) -> Void)?,
-            onPresetReps: ((Double?, Int) -> Void)?,
             onFocusChange: ((SetField?) -> Void)?
         ) {
             inputCoordinator.update(
                 field: field, setType: setType, exercise: exercise,
-                recentWeightKg: recentWeightKg, suggestedWeightKg: suggestedWeightKg,
-                suggestedReps: suggestedReps, onLeftAction: onLeftAction,
-                onPresetReps: onPresetReps, onFocusChange: onFocusChange
+                suggestedWeightKg: suggestedWeightKg, suggestedReps: suggestedReps,
+                onLeftAction: onLeftAction, onFocusChange: onFocusChange
             )
         }
 
@@ -139,11 +132,9 @@ struct WorkoutSetInput: UIViewRepresentable {
             view.keyboardType = input.keyboardType
             context.coordinator.update(
                 field: input.field, setType: input.setType, exercise: input.exercise,
-                recentWeightKg: input.recentWeightKg,
                 suggestedWeightKg: input.suggestedWeightKg,
                 suggestedReps: input.suggestedReps,
                 onLeftAction: input.onLeftAction,
-                onPresetReps: input.onPresetReps,
                 onFocusChange: input.onFocusChange
             )
             context.coordinator.installCustomKeyboardIfNeeded(on: view)
@@ -167,8 +158,6 @@ struct SetRow: View {
     let weightUnit: WeightUnit
     let canDelete: Bool
     let exercise: Exercise?
-    let recentWeightKg: Double?
-    let previousSet: ExerciseSet?
     let onToggleCompleted: (_ wasCompleted: Bool) -> Void
     let onValueChanged: () -> Void
     let onDelete: () -> Void
@@ -189,8 +178,6 @@ struct SetRow: View {
         weightUnit: WeightUnit,
         canDelete: Bool,
         exercise: Exercise?,
-        recentWeightKg: Double?,
-        previousSet: ExerciseSet? = nil,
         onToggleCompleted: @escaping (_ wasCompleted: Bool) -> Void,
         onValueChanged: @escaping () -> Void = {},
         onDelete: @escaping () -> Void,
@@ -202,8 +189,6 @@ struct SetRow: View {
         self.weightUnit = weightUnit
         self.canDelete = canDelete
         self.exercise = exercise
-        self.recentWeightKg = recentWeightKg
-        self.previousSet = previousSet
         self.onToggleCompleted = onToggleCompleted
         self.onValueChanged = onValueChanged
         self.onDelete = onDelete
@@ -315,7 +300,6 @@ struct SetRow: View {
     }
 
     private var resolvedPreviousSet: ExerciseSet? {
-        if let previousSet { return previousSet }
         guard let workout = exerciseSet.workoutExercise?.workout else { return nil }
         return PreviousSetLookup.previousMainSet(
             currentWorkout: workout,
@@ -334,47 +318,6 @@ struct SetRow: View {
             in: workout,
             using: modelContext
         )
-    }
-
-    @ViewBuilder
-    private var previousColumn: some View {
-        let prev = resolvedPreviousSet
-        let advice = resolvedAdvice
-        if let prev {
-            let prevWeight = formatDisplay(WorkoutDualModeEngine.displayWeight(prev.weight, unit: weightUnit))
-            Button {
-                #if canImport(UIKit) && !os(macOS)
-                HapticManager.trigger(.setCompleted)
-                #endif
-                if let advice {
-                    WorkoutDualModeEngine.applyProgressionAdvice(advice, to: exerciseSet)
-                } else {
-                    WorkoutDualModeEngine.applyPreviousSet(prev, to: exerciseSet)
-                }
-                refreshInputText()
-            } label: {
-                VStack(alignment: .leading, spacing: 1) {
-                    Text("\(prevWeight) × \(prev.reps)")
-                        .font(.subheadline.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                    if let advice {
-                        let advWeight = formatDisplay(WorkoutDualModeEngine.displayWeight(advice.suggestedWeight, unit: weightUnit))
-                        Text("↑\(advWeight)×\(advice.suggestedReps)")
-                            .font(.caption2.monospacedDigit().weight(.semibold))
-                            .foregroundStyle(Color.accentColor)
-                            .lineLimit(1)
-                    }
-                }
-                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-        } else {
-            Text("—")
-                .font(.subheadline)
-                .foregroundStyle(.tertiary)
-        }
     }
 
     private var hintWeightText: String {
@@ -464,11 +407,9 @@ struct SetRow: View {
             field: field,
             exercise: exercise,
             setType: exerciseSet.setType,
-            recentWeightKg: recentWeightKg,
             suggestedWeightKg: suggestion?.suggestedWeight,
             suggestedReps: suggestion?.suggestedReps,
-            onLeftAction: { action in handleLeftAction(action, field: field) },
-            onPresetReps: { weightKg, reps in handlePresetReps(weightKg: weightKg, reps: reps) },
+            onLeftAction: handleLeftAction,
             onFocusChange: { newField in
                 if let newField {
                     focusedField = newField
@@ -640,15 +581,13 @@ struct SetRow: View {
         onToggleCompleted(wasCompleted)
     }
 
-    private func handleLeftAction(_ action: LeftKeyAction, field: SetField) {
+    private func handleLeftAction(_ action: LeftKeyAction) {
         switch action {
         case .addDropSet:
             #if canImport(UIKit) && !os(macOS)
             HapticManager.trigger(.exerciseAdded)
             #endif
             onAddSubSet(.dropSet)
-        case .addPyramidSet:
-            onAddSubSet(.pyramid)
         case .toggleUnilateral:
             #if canImport(UIKit) && !os(macOS)
             HapticManager.trigger(.setCompleted)
@@ -673,40 +612,7 @@ struct SetRow: View {
                 WorkoutDualModeEngine.applyProgressionAdvice(advice, to: exerciseSet)
                 refreshInputText()
             }
-        case .decreaseWeightFive:
-            adjustWeight(by: -5, field: field)
-        case .decreaseWeightTwoPointFive:
-            adjustWeight(by: -2.5, field: field)
-        case .increaseWeightTwoPointFive:
-            adjustWeight(by: 2.5, field: field)
-        case .increaseWeightFive:
-            adjustWeight(by: 5, field: field)
         }
-    }
-
-    private func adjustWeight(by delta: Double, field: SetField) {
-        let isRight = field == .weightRight && exerciseSet.isUnilateral
-        let currentKg = isRight ? (exerciseSet.weightRight ?? exerciseSet.weight) : exerciseSet.weight
-        let conversion = weightUnit == .lb ? 2.20462 : 1
-        let updatedDisplay = max(0, currentKg * conversion + delta)
-        let updatedKg = weightUnit == .lb ? updatedDisplay / conversion : updatedDisplay
-        if isRight {
-            exerciseSet.weightRight = updatedKg
-        } else {
-            exerciseSet.weight = updatedKg
-        }
-        refreshInputText(preservingFocusedField: nil)
-    }
-
-    private func handlePresetReps(weightKg: Double?, reps: Int) {
-        if let weightKg {
-            exerciseSet.weight = weightKg
-            if exerciseSet.isUnilateral {
-                exerciseSet.weightRight = weightKg
-            }
-        }
-        exerciseSet.reps = reps
-        refreshInputText()
     }
 
     struct FocusTransferResolution: Equatable, Sendable {
