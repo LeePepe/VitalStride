@@ -8,6 +8,7 @@ struct TrainingLoadBalanceChart: View {
     let hasHealthKitContribution: Bool
 
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     private var seriesMax: Double {
         let peakATL = summary.dailyTrajectory.map(\.acuteTrainingLoad).max() ?? 0
@@ -43,25 +44,14 @@ struct TrainingLoadBalanceChart: View {
                 )
             }
 
-            HStack(spacing: Space.sm) {
-                loadMetricTile(
-                    title: String(localized: "training_metric_atl", defaultValue: "ATL (7d)", comment: "Acute training load metric title"),
-                    value: TrainingAnalyticsFormatter.loadValue(summary.acuteTrainingLoad),
-                    subtitle: String(localized: "training_metric_atl_sub", defaultValue: "Fatigue", comment: "ATL subtitle"),
-                    accentColor: theme.warning
-                )
-                loadMetricTile(
-                    title: String(localized: "training_metric_ctl", defaultValue: "CTL (42d)", comment: "Chronic training load metric title"),
-                    value: TrainingAnalyticsFormatter.loadValue(summary.chronicTrainingLoad),
-                    subtitle: String(localized: "training_metric_ctl_sub", defaultValue: "Fitness", comment: "CTL subtitle"),
-                    accentColor: theme.primary.primary
-                )
-                loadMetricTile(
-                    title: String(localized: "training_metric_tsb", defaultValue: "TSB", comment: "Training stress balance metric title"),
-                    value: TrainingAnalyticsFormatter.signedLoadValue(summary.trainingStressBalance),
-                    subtitle: String(localized: "training_metric_tsb_sub", defaultValue: "Form", comment: "TSB subtitle"),
-                    accentColor: summary.trainingStressBalance >= 0 ? theme.success : theme.warning
-                )
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: Space.xs) {
+                    loadMetricTiles
+                }
+            } else {
+                HStack(spacing: Space.sm) {
+                    loadMetricTiles
+                }
             }
 
             if !summary.dailyTrajectory.isEmpty {
@@ -90,7 +80,7 @@ struct TrainingLoadBalanceChart: View {
                         AxisValueLabel {
                             if let date = value.as(Date.self) {
                                 Text(TrainingAnalyticsFormatter.shortDate(date))
-                                    .font(TypeScale.meta)
+                                    .font(.caption2)
                             }
                         }
                     }
@@ -101,7 +91,7 @@ struct TrainingLoadBalanceChart: View {
                         AxisValueLabel {
                             if let load = value.as(Double.self) {
                                 Text("\(Int(load.rounded()))")
-                                    .font(TypeScale.meta.monospacedDigit())
+                                    .font(.caption2.monospacedDigit())
                             }
                         }
                     }
@@ -126,7 +116,7 @@ struct TrainingLoadBalanceChart: View {
                         )
                     )
                 }
-                .font(TypeScale.meta)
+                .font(.caption)
                 .foregroundStyle(theme.neutrals.text2)
 
                 if summary.hasDurationEstimatedHealthKitLoad || summary.totalDurationEstimateLoad > 0 {
@@ -137,7 +127,7 @@ struct TrainingLoadBalanceChart: View {
                             comment: "Footnote disclosing that HealthKit workouts without verified continuous HR coverage use a duration-based estimate rather than Banister TRIMP"
                         )
                     )
-                    .font(TypeScale.meta)
+                    .font(.caption)
                     .foregroundStyle(theme.neutrals.text3)
                 }
             } else {
@@ -148,7 +138,7 @@ struct TrainingLoadBalanceChart: View {
                         comment: "Empty state text for ATL/CTL chart"
                     )
                 )
-                .font(TypeScale.meta)
+                .font(.caption)
                 .foregroundStyle(theme.neutrals.text2)
             }
         }
@@ -160,24 +150,50 @@ struct TrainingLoadBalanceChart: View {
         subtitle: String,
         accentColor: Color
     ) -> some View {
-        CardInner {
+        let isAccessibility = dynamicTypeSize.isAccessibilitySize
+        return CardInner {
             VStack(alignment: .leading, spacing: Space.xxs) {
                 Text(title)
-                    .font(TypeScale.meta.weight(.medium))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(theme.neutrals.text2)
-                    .lineLimit(1)
+                    .lineLimit(isAccessibility ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(value)
-                    .font(TypeScale.title.monospacedDigit().weight(.semibold))
+                    .font(.title3.weight(.semibold).monospacedDigit())
                     .foregroundStyle(accentColor)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.8)
+                    .lineLimit(isAccessibility ? nil : 1)
+                    .minimumScaleFactor(isAccessibility ? 1.0 : 0.8)
+                    .fixedSize(horizontal: false, vertical: true)
                 Text(subtitle)
-                    .font(TypeScale.meta)
+                    .font(.caption)
                     .foregroundStyle(theme.neutrals.text3)
-                    .lineLimit(1)
+                    .lineLimit(isAccessibility ? nil : 1)
+                    .fixedSize(horizontal: false, vertical: true)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+
+    @ViewBuilder
+    private var loadMetricTiles: some View {
+        loadMetricTile(
+            title: String(localized: "training_metric_atl", defaultValue: "ATL (7d)", comment: "Acute training load metric title"),
+            value: TrainingAnalyticsFormatter.loadValue(summary.acuteTrainingLoad),
+            subtitle: String(localized: "training_metric_atl_sub", defaultValue: "Fatigue", comment: "ATL subtitle"),
+            accentColor: theme.warning
+        )
+        loadMetricTile(
+            title: String(localized: "training_metric_ctl", defaultValue: "CTL (42d)", comment: "Chronic training load metric title"),
+            value: TrainingAnalyticsFormatter.loadValue(summary.chronicTrainingLoad),
+            subtitle: String(localized: "training_metric_ctl_sub", defaultValue: "Fitness", comment: "CTL subtitle"),
+            accentColor: theme.primary.primary
+        )
+        loadMetricTile(
+            title: String(localized: "training_metric_tsb", defaultValue: "TSB", comment: "Training stress balance metric title"),
+            value: TrainingAnalyticsFormatter.signedLoadValue(summary.trainingStressBalance),
+            subtitle: String(localized: "training_metric_tsb_sub", defaultValue: "Form", comment: "TSB subtitle"),
+            accentColor: summary.trainingStressBalance >= 0 ? theme.success : theme.warning
+        )
     }
 
     private func legendDot(color: Color, label: String) -> some View {

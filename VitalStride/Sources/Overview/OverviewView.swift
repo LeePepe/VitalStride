@@ -693,44 +693,7 @@ struct OverviewView: View {
     /// Lightweight fingerprint across recent workouts so in-place edits (set completion,
     /// weight/reps/endDate changes with unchanged workout count) trigger an overview refresh.
     static func workoutRevisionToken(for workouts: [Workout]) -> Int {
-        var hasher = Hasher()
-        hasher.combine(workouts.count)
-        for workout in workouts {
-            hasher.combine(workout.persistentModelID)
-            hasher.combine(workout.startDate.timeIntervalSince1970)
-            hasher.combine(workout.endDate?.timeIntervalSince1970 ?? -1)
-            let exercises = workout.exercises ?? []
-            hasher.combine(exercises.count)
-            for workoutExercise in exercises {
-                let sets = workoutExercise.sets ?? []
-                hasher.combine(sets.count)
-                var completedSetCount = 0
-                var totalVolumeBits: UInt64 = 0
-                let isAssisted = workoutExercise.exercise?.equipment == .assisted
-                hasher.combine(isAssisted)
-                for exerciseSet in sets {
-                    hasher.combine(exerciseSet.setType.rawValue)
-                    hasher.combine(exerciseSet.isCompleted)
-                    hasher.combine(exerciseSet.isUnilateral)
-                    hasher.combine(exerciseSet.rpe ?? -1)
-                    hasher.combine(exerciseSet.reps)
-                    hasher.combine(exerciseSet.weight.isFinite ? exerciseSet.weight.bitPattern : 0)
-                    hasher.combine(exerciseSet.weightRight.map { $0.isFinite ? $0.bitPattern : 0 } ?? UInt64.max)
-                    if exerciseSet.isCompleted {
-                        completedSetCount += 1
-                        let primary = exerciseSet.weight.isFinite ? exerciseSet.weight * Double(max(0, exerciseSet.reps)) : 0
-                        let rightWeight = exerciseSet.weightRight ?? exerciseSet.weight
-                        let secondary = (exerciseSet.isUnilateral && rightWeight.isFinite)
-                            ? rightWeight * Double(max(0, exerciseSet.reps))
-                            : 0
-                        totalVolumeBits &+= (primary + secondary).bitPattern
-                    }
-                }
-                hasher.combine(completedSetCount)
-                hasher.combine(totalVolumeBits)
-            }
-        }
-        return hasher.finalize()
+        TrainingAnalyticsState.workoutRevisionToken(for: workouts)
     }
 
     private func retryHolisticDashboard() {

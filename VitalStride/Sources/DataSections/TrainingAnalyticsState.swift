@@ -4,6 +4,16 @@ import Observation
 import OSLog
 import SwiftData
 import VitalModels
+import SwiftUI
+
+enum TrainingDetailSheet: String, Identifiable, Hashable, Sendable {
+    case volume
+    case loadBalance
+    case muscleBalance
+    case oneRM
+
+    var id: String { rawValue }
+}
 
 extension TrainingAnalyticsWindow {
     var localizedShortLabel: String {
@@ -54,6 +64,16 @@ enum TrainingAnalyticsFormatter {
         return "\(Int(volumeKg.rounded())) kg"
     }
 
+    static func signedVolumeDelta(_ deltaKg: Double) -> String {
+        guard deltaKg.isFinite else { return "--" }
+        let sign = deltaKg >= 0 ? "+" : "−"
+        let magnitude = abs(deltaKg)
+        if magnitude >= 1_000 {
+            return String(format: "%@%.1f t", sign, magnitude / 1_000.0)
+        }
+        return "\(sign)\(Int(magnitude.rounded())) kg"
+    }
+
     /// Estimated 1RM respects the user's `kg` / `lb` weight unit preference.
     static func oneRepMax(_ weightKg: Double, unit: WeightUnit) -> String {
         guard weightKg.isFinite, weightKg > 0 else { return "--" }
@@ -63,6 +83,25 @@ enum TrainingAnalyticsFormatter {
         case .lb:
             return String(format: "%.1f lb", weightKg * poundsPerKilogram)
         }
+    }
+
+    static func signedOneRepMaxDelta(_ deltaKg: Double, unit: WeightUnit) -> String {
+        guard deltaKg.isFinite else { return "--" }
+        let converted = oneRepMaxValue(deltaKg, unit: unit)
+        let sign = converted >= 0 ? "+" : "−"
+        let unitLabel = unit == .kg ? "kg" : "lb"
+        return String(format: "%@%.1f %@", sign, abs(converted), unitLabel)
+    }
+
+    static func duration(_ seconds: TimeInterval) -> String {
+        guard seconds.isFinite, seconds > 0 else { return "0m" }
+        let totalMinutes = Int((seconds / 60.0).rounded())
+        let hours = totalMinutes / 60
+        let minutes = totalMinutes % 60
+        if hours > 0 {
+            return "\(hours)h \(minutes)m"
+        }
+        return "\(minutes)m"
     }
 
     static func oneRepMaxValue(_ weightKg: Double, unit: WeightUnit) -> Double {
@@ -143,6 +182,66 @@ enum TrainingAnalyticsFormatter {
         formatter.setLocalizedDateFormatFromTemplate("Md")
         return formatter.string(from: date)
     }
+
+    /// Deterministic single-glyph/short weekday label for the 7-day cadence strip.
+    /// Labels the day as localized "Today" only when `dayDate` matches both `asOf` and `now`.
+    static func cadenceDayLabel(
+        for dayDate: Date,
+        asOf: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> String {
+        if calendar.isDate(dayDate, inSameDayAs: asOf) && calendar.isDate(dayDate, inSameDayAs: now) {
+            return String(
+                localized: "training_cadence_today",
+                defaultValue: "Today",
+                comment: "Short label for today in the 7-day training cadence strip"
+            )
+        }
+        let weekdayIndex = calendar.component(.weekday, from: dayDate) - 1
+        let symbols = calendar.veryShortStandaloneWeekdaySymbols
+        if symbols.indices.contains(weekdayIndex) {
+            return symbols[weekdayIndex]
+        }
+        return shortDate(dayDate, calendar: calendar)
+    }
+
+    /// Deterministic start/end axis labels for the weekly volume capsule bar chart.
+    static func volumeAxisLabels(
+        buckets: [TrainingWeekBucket],
+        asOf: Date,
+        now: Date = Date(),
+        calendar: Calendar = .current
+    ) -> (start: String, end: String) {
+        guard let first = buckets.first, let last = buckets.last else {
+            return ("--", "--")
+        }
+        let startText = shortDate(first.weekStartDate, calendar: calendar)
+        let isCurrentWeekToday = last.isCurrentPartialWeek
+            && calendar.isDate(asOf, inSameDayAs: now)
+        let endText = isCurrentWeekToday
+            ? String(
+                localized: "training_axis_this_week",
+                defaultValue: "This Week",
+                comment: "Trailing axis label for the current week in weekly volume chart"
+            )
+            : shortDate(last.weekStartDate, calendar: calendar)
+        return (startText, endText)
+    }
+
+    /// Adaptive horizontal bar spacing & corner radius for 4W/12W/6M/1Y volume charts.
+    static func adaptiveVolumeBarMetrics(bucketCount: Int) -> (spacing: CGFloat, cornerRatio: CGFloat) {
+        switch bucketCount {
+        case ...6:
+            return (spacing: 10, cornerRatio: 0.36)
+        case 7...14:
+            return (spacing: 6, cornerRatio: 0.42)
+        case 15...30:
+            return (spacing: 3, cornerRatio: 0.45)
+        default:
+            return (spacing: 1.5, cornerRatio: 0.48)
+        }
+    }
 }
 
 @MainActor
@@ -155,6 +254,7 @@ final class TrainingAnalyticsState {
 
     private(set) var loadState: TrainingAnalyticsLoadState = .loading
     private(set) var isRefreshing = false
+    private(set) var failedWindow: TrainingAnalyticsWindow?
     private(set) var windowGeneration: UInt64 = 0
     private(set) var localRevocationEpoch: UInt64 = 0
     private(set) var globalRevocationEpoch: UInt64 = 0
@@ -167,6 +267,7 @@ final class TrainingAnalyticsState {
     var selectedWindow: TrainingAnalyticsWindow
     var selectedWeekStart: Date?
     var selectedExerciseID: String?
+    var activeSheet: TrainingDetailSheet?
 
     private var cachedLocalWorkouts: [StrengthWorkoutAnalyticsInput] = []
     private var lastLoadAsOf: Date = Date()
@@ -296,15 +397,18 @@ final class TrainingAnalyticsState {
         lastLoadAsOf = asOf
         lastCalendar = calendar
         isRefreshing = true
+        failedWindow = nil
 
-        // Mask any previously HealthKit-blended result immediately on reload/foreground
-        // by falling back to local-only calculation until fresh HK verification succeeds.
+        // True Stale-While-Revalidate (SWR): never flash `.loading` when a snapshot is
+        // already visible. If a prior snapshot was HealthKit-blended, immediately mask HK
+        // contribution before any `await` — even when `cachedLocalWorkouts` is empty —
+        // so revoked HealthKit workouts can never remain visible if revalidation fails.
         if isHealthKitBlended {
             applyLocalOnlySnapshot(
                 localWorkouts: cachedLocalWorkouts,
-                window: targetWindow,
-                asOf: asOf,
-                calendar: calendar
+                window: loadedWindow ?? targetWindow,
+                asOf: lastLoadAsOf,
+                calendar: lastCalendar
             )
         }
 
@@ -320,8 +424,9 @@ final class TrainingAnalyticsState {
             return
         } catch {
             logger.error("training_local_fetch_failed")
-            guard generation == windowGeneration else { return }
+            guard !Task.isCancelled, generation == windowGeneration else { return }
             isRefreshing = false
+            failedWindow = targetWindow
             if loadState.snapshot == nil {
                 loadState = .error
             }
@@ -331,6 +436,7 @@ final class TrainingAnalyticsState {
         guard !Task.isCancelled, generation == windowGeneration else { return }
 
         cachedLocalWorkouts = localWorkouts
+        failedWindow = nil
         applyLocalOnlySnapshot(
             localWorkouts: localWorkouts,
             window: targetWindow,
@@ -398,6 +504,7 @@ final class TrainingAnalyticsState {
                     await onComparableWorkoutDisappearance?()
                 }
             }
+            guard !Task.isCancelled, generation == windowGeneration else { return }
             isRefreshing = false
             return
         }
@@ -418,6 +525,16 @@ final class TrainingAnalyticsState {
             asOf: asOf,
             calendar: calendar
         )
+        guard !Task.isCancelled,
+              generation == windowGeneration,
+              capturedLocalEpoch == localRevocationEpoch,
+              capturedGlobalEpoch == coordinatorEpoch(),
+              !isPurgeInFlight() else {
+            if generation == windowGeneration {
+                isRefreshing = false
+            }
+            return
+        }
         commitSnapshot(blendedSnapshot, isHealthKitBlended: blendedSnapshot.hasHealthKitContribution)
         isRefreshing = false
     }
@@ -451,6 +568,62 @@ final class TrainingAnalyticsState {
 
     func selectExercise(_ exerciseID: String) {
         selectedExerciseID = exerciseID
+    }
+
+    /// Shared lightweight fingerprint across workouts so in-place edits (set completion,
+    /// weight/reps/setType/rpe/endDate changes with unchanged workout count) trigger an
+    /// immediate SWR refresh on both iOS (`OverviewView`) and macOS (`MacContentView`).
+    static func workoutRevisionToken(for workouts: [Workout]) -> Int {
+        var hasher = Hasher()
+        hasher.combine(workouts.count)
+        for workout in workouts {
+            hasher.combine(workout.persistentModelID)
+            hasher.combine(workout.type.rawValue)
+            hasher.combine(workout.source.rawValue)
+            hasher.combine(workout.healthKitUUID ?? "")
+            hasher.combine(workout.startDate.timeIntervalSince1970)
+            hasher.combine(workout.endDate?.timeIntervalSince1970 ?? -1)
+            let exercises = workout.exercises ?? []
+            hasher.combine(exercises.count)
+            for workoutExercise in exercises {
+                hasher.combine(workoutExercise.persistentModelID)
+                if let exercise = workoutExercise.exercise {
+                    hasher.combine(exercise.persistentModelID)
+                    hasher.combine(exercise.presetId ?? "")
+                    hasher.combine(exercise.nameEn)
+                    hasher.combine(exercise.nameZh)
+                    hasher.combine(exercise.muscleGroup.rawValue)
+                    hasher.combine(exercise.equipment.rawValue)
+                } else {
+                    hasher.combine(0)
+                }
+                let sets = workoutExercise.sets ?? []
+                hasher.combine(sets.count)
+                var completedSetCount = 0
+                var totalVolumeBits: UInt64 = 0
+                for exerciseSet in sets {
+                    hasher.combine(exerciseSet.setType.rawValue)
+                    hasher.combine(exerciseSet.isCompleted)
+                    hasher.combine(exerciseSet.isUnilateral)
+                    hasher.combine(exerciseSet.rpe ?? -1)
+                    hasher.combine(exerciseSet.reps)
+                    hasher.combine(exerciseSet.weight.isFinite ? exerciseSet.weight.bitPattern : 0)
+                    hasher.combine(exerciseSet.weightRight.map { $0.isFinite ? $0.bitPattern : 0 } ?? UInt64.max)
+                    if exerciseSet.isCompleted {
+                        completedSetCount += 1
+                        let primary = exerciseSet.weight.isFinite ? exerciseSet.weight * Double(max(0, exerciseSet.reps)) : 0
+                        let rightWeight = exerciseSet.weightRight ?? exerciseSet.weight
+                        let secondary = (exerciseSet.isUnilateral && rightWeight.isFinite)
+                            ? rightWeight * Double(max(0, exerciseSet.reps))
+                            : 0
+                        totalVolumeBits &+= (primary + secondary).bitPattern
+                    }
+                }
+                hasher.combine(completedSetCount)
+                hasher.combine(totalVolumeBits)
+            }
+        }
+        return hasher.finalize()
     }
 
     // MARK: - Helpers
@@ -581,6 +754,15 @@ extension TrainingAnalyticsState {
     ) -> TrainingAnalyticsState {
         let state = TrainingAnalyticsState(selectedWindow: window, isOverviewMode: isOverviewMode)
         state.loadState = .empty
+        return state
+    }
+
+    static func previewError(
+        window: TrainingAnalyticsWindow = .twelveWeeks,
+        isOverviewMode: Bool = false
+    ) -> TrainingAnalyticsState {
+        let state = TrainingAnalyticsState(selectedWindow: window, isOverviewMode: isOverviewMode)
+        state.loadState = .error
         return state
     }
 }

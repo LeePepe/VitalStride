@@ -1,4 +1,3 @@
-import Charts
 import DesignKit
 import HealthKitService
 import SwiftUI
@@ -7,7 +6,15 @@ struct TrainingOverviewCard: View {
     let state: TrainingAnalyticsState
     let onRetry: () -> Void
 
+    @State private var retryTrigger: UInt64 = 0
     @Environment(\.theme) private var theme
+    @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
+    @Environment(\.calendar) private var calendar
+
+    static func usesVerticalAccessibilityStack(for dynamicTypeSize: DynamicTypeSize) -> Bool {
+        dynamicTypeSize.isAccessibilitySize
+    }
 
     var body: some View {
         switch state.loadState {
@@ -32,52 +39,70 @@ struct TrainingOverviewCard: View {
         }
     }
 
-    // MARK: - Populated Card (Option A: Weekly Volume Primary)
+    // MARK: - Populated Card (v01: 7-Day Cadence Capsule Rhythm + 3-Column KPI Footer)
 
     private func populatedCard(snapshot: TrainingPerformanceAnalyticsSnapshot) -> some View {
         let currentWeek = snapshot.weeklyBuckets.last
         let primaryText = TrainingAnalyticsFormatter.volume(snapshot.currentWeekVolumeKg)
         let secondaryText = Self.secondarySummaryText(for: snapshot, currentWeek: currentWeek)
         let badge = TrainingAnalyticsFormatter.acwrBadge(for: snapshot.loadSummary.acwrStatus)
+        let hairline = 1.0 / max(1.0, displayScale)
+        let hasPreviousWeek = snapshot.weeklyBuckets.count >= 2
+        let wowDelta: Double? = hasPreviousWeek
+            ? snapshot.currentWeekVolumeKg - snapshot.previousWeekVolumeKg
+            : nil
 
         return Card {
             HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(
-                        localized: "training_card_title",
-                        defaultValue: "Strength & Performance",
-                        comment: "Strength and training performance overview card title"
-                    ),
-                    icon: "dumbbell.fill"
-                )
+                overviewTitleHeader
                 Spacer(minLength: Space.xs)
-                StatusPill(badge.label, tone: pillTone(badge.tone))
+                Text(badge.label)
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(statusTextColor(badge.tone))
+                    .lineLimit(1)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(theme.neutrals.text3)
                     .accessibilityHidden(true)
             }
 
-            HStack(alignment: .bottom, spacing: Space.md) {
-                VStack(alignment: .leading, spacing: Space.xxs) {
-                    Text(primaryText)
-                        .font(TypeScale.display.monospacedDigit())
-                        .foregroundStyle(theme.neutrals.text1)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-
-                    Text(secondaryText)
-                        .font(TypeScale.meta.monospacedDigit())
-                        .foregroundStyle(theme.neutrals.text2)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-
-                TrainingSevenDayMiniBars(slots: snapshot.lastSevenDaysVolume)
-                    .frame(width: 112, height: 42)
+            if Self.usesVerticalAccessibilityStack(for: dynamicTypeSize) {
+                VStack(alignment: .leading, spacing: Space.sm) {
+                    primaryVolumeBlock(
+                        primaryText: primaryText,
+                        wowDelta: wowDelta
+                    )
+                    TrainingSevenDayCadenceDots(
+                        slots: snapshot.lastSevenDaysVolume,
+                        asOf: snapshot.asOf,
+                        calendar: calendar
+                    )
                     .accessibilityHidden(true)
+                }
+            } else {
+                HStack(alignment: .center, spacing: Space.sm) {
+                    primaryVolumeBlock(
+                        primaryText: primaryText,
+                        wowDelta: wowDelta
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    TrainingSevenDayCadenceDots(
+                        slots: snapshot.lastSevenDaysVolume,
+                        asOf: snapshot.asOf,
+                        calendar: calendar
+                    )
+                    .fixedSize(horizontal: true, vertical: false)
+                    .accessibilityHidden(true)
+                }
             }
+
+            Rectangle()
+                .fill(theme.border)
+                .frame(height: hairline)
+                .accessibilityHidden(true)
+
+            footerKPIStrip(snapshot: snapshot, currentWeek: currentWeek, hairline: hairline)
         }
         .frame(minHeight: Space.minTapTarget)
         .contentShape(Rectangle())
@@ -97,6 +122,162 @@ struct TrainingOverviewCard: View {
             )
         )
     }
+
+    private var overviewTitleHeader: some View {
+        HStack(spacing: 6) {
+            Image(systemName: "dumbbell.fill")
+                .font(.caption.weight(.bold))
+                .foregroundStyle(theme.accent)
+                .accessibilityHidden(true)
+            Text(
+                String(
+                    localized: "training_card_title",
+                    defaultValue: "Strength & Performance",
+                    comment: "Strength and training performance overview card title"
+                )
+            )
+            .font(.subheadline.weight(.semibold))
+            .foregroundStyle(theme.neutrals.text1)
+            .lineLimit(1)
+        }
+    }
+
+    @ViewBuilder
+    private func primaryVolumeBlock(primaryText: String, wowDelta: Double?) -> some View {
+        VStack(alignment: .leading, spacing: Space.xxs) {
+            Text(primaryText)
+                .font(.system(.title, weight: .semibold).monospacedDigit())
+                .foregroundStyle(theme.neutrals.text1)
+                .lineLimit(1)
+                .minimumScaleFactor(0.82)
+
+            if let wowDelta {
+                let arrow = wowDelta >= 0 ? "↗" : "↘"
+                let deltaText = TrainingAnalyticsFormatter.signedVolumeDelta(wowDelta)
+                HStack(spacing: 4) {
+                    Text("\(arrow) \(deltaText)")
+                        .fontWeight(.medium)
+                        .foregroundStyle(wowDelta >= 0 ? theme.accent : theme.neutrals.text2)
+                    Text(
+                        String(
+                            localized: "training_overview_vs_last_week",
+                            defaultValue: "vs last week",
+                            comment: "Comparison suffix for weekly volume delta against previous week"
+                        )
+                    )
+                    .foregroundStyle(theme.neutrals.text2)
+                }
+                .font(.caption.monospacedDigit())
+                .lineLimit(dynamicTypeSize.isAccessibilitySize ? 2 : 1)
+            } else {
+                Text(
+                    String(
+                        localized: "training_overview_this_week_volume",
+                        defaultValue: "This week's volume",
+                        comment: "Subtitle below weekly volume when prior week had no volume"
+                    )
+                )
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(theme.neutrals.text2)
+                .lineLimit(1)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func footerKPIStrip(
+        snapshot: TrainingPerformanceAnalyticsSnapshot,
+        currentWeek: TrainingWeekBucket?,
+        hairline: CGFloat
+    ) -> some View {
+        let workoutsCount = currentWeek?.workoutCount ?? 0
+        let setsCount = currentWeek?.workingSetCount ?? 0
+        let acwrValue = TrainingAnalyticsFormatter.acwrText(snapshot.loadSummary.acuteChronicWorkloadRatio)
+
+        let items: [(value: String, label: String)] = [
+            (
+                String(
+                    localized: "training_kpi_sessions_value",
+                    defaultValue: "\(workoutsCount)",
+                    comment: "Numeric weekly workout count in overview footer KPI"
+                ),
+                String(
+                    localized: "training_kpi_sessions_label",
+                    defaultValue: "Workouts",
+                    comment: "Label for weekly workouts KPI in overview footer"
+                )
+            ),
+            (
+                String(
+                    localized: "training_kpi_sets_value",
+                    defaultValue: "\(setsCount)",
+                    comment: "Numeric working sets count in overview footer KPI"
+                ),
+                String(
+                    localized: "training_kpi_sets_label",
+                    defaultValue: "Working Sets",
+                    comment: "Label for working sets KPI in overview footer"
+                )
+            ),
+            (
+                acwrValue,
+                String(
+                    localized: "training_kpi_acwr_label",
+                    defaultValue: "ACWR",
+                    comment: "Label for ACWR workload ratio KPI in overview footer"
+                )
+            )
+        ]
+
+        if Self.usesVerticalAccessibilityStack(for: dynamicTypeSize) {
+            VStack(alignment: .leading, spacing: Space.xs) {
+                ForEach(Array(items.enumerated()), id: \.offset) { _, item in
+                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                        Text(item.value)
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(theme.neutrals.text1)
+                        Text(item.label)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(theme.neutrals.text3)
+                    }
+                }
+            }
+        } else {
+            HStack(spacing: 0) {
+                ForEach(Array(items.enumerated()), id: \.offset) { index, item in
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.value)
+                            .font(.subheadline.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(theme.neutrals.text1)
+                            .lineLimit(1)
+                        Text(item.label)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(theme.neutrals.text3)
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                    if index < items.count - 1 {
+                        Rectangle()
+                            .fill(theme.border)
+                            .frame(width: hairline, height: 24)
+                            .padding(.trailing, Space.sm)
+                            .accessibilityHidden(true)
+                    }
+                }
+            }
+        }
+    }
+
+    private func statusTextColor(_ category: TrainingPillCategory) -> Color {
+        switch category {
+        case .success, .primary: theme.accent
+        case .warning: theme.warning
+        case .neutral: theme.neutrals.text2
+        }
+    }
+
+    // MARK: - Deterministic Helpers
 
     static func secondarySummaryText(
         for snapshot: TrainingPerformanceAnalyticsSnapshot,
@@ -134,14 +315,7 @@ struct TrainingOverviewCard: View {
     private var emptyCard: some View {
         Card {
             HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(
-                        localized: "training_card_title",
-                        defaultValue: "Strength & Performance",
-                        comment: "Strength and training performance overview card title"
-                    ),
-                    icon: "dumbbell.fill"
-                )
+                overviewTitleHeader
                 Spacer(minLength: Space.xs)
                 Image(systemName: "chevron.right")
                     .font(.caption.weight(.semibold))
@@ -156,8 +330,9 @@ struct TrainingOverviewCard: View {
                     comment: "Empty state subtitle for training overview card"
                 )
             )
-            .font(TypeScale.meta)
+            .font(.caption.monospacedDigit())
             .foregroundStyle(theme.neutrals.text2)
+            .fixedSize(horizontal: false, vertical: true)
         }
         .frame(minHeight: Space.minTapTarget)
         .contentShape(Rectangle())
@@ -166,14 +341,7 @@ struct TrainingOverviewCard: View {
     private var loadingCard: some View {
         Card {
             HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(
-                        localized: "training_card_title",
-                        defaultValue: "Strength & Performance",
-                        comment: "Strength and training performance overview card title"
-                    ),
-                    icon: "dumbbell.fill"
-                )
+                overviewTitleHeader
                 Spacer(minLength: Space.xs)
                 ProgressView()
                     .controlSize(.small)
@@ -185,88 +353,109 @@ struct TrainingOverviewCard: View {
                     comment: "Loading subtitle for training overview card"
                 )
             )
-            .font(TypeScale.meta)
+            .font(.caption.monospacedDigit())
             .foregroundStyle(theme.neutrals.text2)
         }
+        .accessibilityHidden(true)
     }
 
     private var errorCard: some View {
         Card {
             HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
-                    String(
-                        localized: "training_card_title",
-                        defaultValue: "Strength & Performance",
-                        comment: "Strength and training performance overview card title"
-                    ),
-                    icon: "dumbbell.fill"
-                )
+                overviewTitleHeader
                 Spacer(minLength: Space.xs)
-                Button {
-                    onRetry()
-                } label: {
-                    Text(
-                        String(
-                            localized: "training_retry_action",
-                            defaultValue: "Retry",
-                            comment: "Retry loading training analytics"
-                        )
-                    )
-                    .font(TypeScale.meta.weight(.semibold))
-                    .foregroundStyle(theme.primary.primary)
-                    .frame(minHeight: Space.minTapTarget)
-                }
-                .buttonStyle(.plain)
-            }
-            Text(
-                String(
-                    localized: "training_detail_error_message",
-                    defaultValue: "Could not read local workout records right now.",
-                    comment: "Error state message for training performance detail"
+                StatusPill(
+                    String(
+                        localized: "training_error_badge",
+                        defaultValue: "Unavailable",
+                        comment: "Unavailable badge on training error card"
+                    ),
+                    tone: .warning
                 )
-            )
-            .font(TypeScale.meta)
-            .foregroundStyle(theme.neutrals.text2)
-        }
-    }
+            }
+            HStack(alignment: .center, spacing: Space.sm) {
+                Text(
+                    String(
+                        localized: "training_detail_error_message",
+                        defaultValue: "Could not read local workout records right now.",
+                        comment: "Error state message for training performance detail"
+                    )
+                )
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(theme.neutrals.text2)
+                .fixedSize(horizontal: false, vertical: true)
 
-    private func pillTone(_ category: TrainingPillCategory) -> PillTone {
-        switch category {
-        case .success: .success
-        case .primary: .primary
-        case .warning: .warning
-        case .neutral: .neutral
+                Spacer(minLength: Space.xs)
+
+                TrainingRetryControl(
+                    title: String(
+                        localized: "training_retry_action",
+                        defaultValue: "Retry",
+                        comment: "Retry loading training analytics"
+                    ),
+                    accessibilityIdentifier: "training_overview_retry_button",
+                    style: .plainAccent,
+                    retryTrigger: $retryTrigger
+                )
+            }
+        }
+        .onChange(of: retryTrigger) { _, _ in
+            onRetry()
         }
     }
 }
 
-/// Compact 7-day daily strength volume mini-bars. Rest days display a faint 2pt baseline
-/// without fabricating non-zero volume values.
-private struct TrainingSevenDayMiniBars: View {
+/// 7-day training cadence capsule dots: trained days fill with `theme.accent`
+/// (today gets a subtle outer halo), rest days stay on `theme.inner` + `1px` `theme.border`.
+private struct TrainingSevenDayCadenceDots: View {
     let slots: [DailyVolumeSlot]
+    let asOf: Date
+    let calendar: Calendar
     @Environment(\.theme) private var theme
-
-    private var maxVolume: Double {
-        max(slots.map(\.volumeKg).max() ?? 0, 1)
-    }
+    @ScaledMetric(relativeTo: .caption2) private var capsuleWidth: CGFloat = 14
+    @ScaledMetric(relativeTo: .caption2) private var capsuleHeight: CGFloat = 22
 
     var body: some View {
-        GeometryReader { proxy in
-            let totalHeight = max(proxy.size.height, 8)
-            HStack(alignment: .bottom, spacing: 4) {
-                ForEach(slots) { slot in
-                    let barHeight: CGFloat = if slot.volumeKg > 0 {
-                        max(6, totalHeight * CGFloat(slot.volumeKg / maxVolume))
-                    } else {
-                        2
+        let resolvedWidth = min(max(capsuleWidth, 12), 18)
+        let resolvedHeight = min(max(capsuleHeight, 18), 28)
+        let haloWidth = resolvedWidth + 6
+        let haloHeight = resolvedHeight + 6
+
+        HStack(spacing: 5) {
+            ForEach(slots) { slot in
+                let trained = slot.workoutCount > 0 || slot.volumeKg > 0
+                let isToday = calendar.isDate(slot.dayDate, inSameDayAs: asOf)
+                let dayLabel = TrainingAnalyticsFormatter.cadenceDayLabel(
+                    for: slot.dayDate,
+                    asOf: asOf,
+                    calendar: calendar
+                )
+                VStack(spacing: 5) {
+                    ZStack {
+                        if trained && isToday {
+                            RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                .fill(theme.accent.opacity(theme.isDark ? 0.28 : 0.20))
+                                .frame(width: haloWidth, height: haloHeight)
+                        }
+
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(trained ? theme.accent : theme.inner)
+                            .frame(width: resolvedWidth, height: resolvedHeight)
+                            .overlay(
+                                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                                    .stroke(trained ? Color.clear : theme.border, lineWidth: 1)
+                            )
                     }
-                    RoundedRectangle(cornerRadius: 2, style: .continuous)
-                        .fill(slot.volumeKg > 0 ? theme.primary.primary : theme.neutrals.text3.opacity(0.25))
-                        .frame(maxWidth: .infinity)
-                        .frame(height: barHeight)
+                    .frame(width: haloWidth, height: haloHeight)
+
+                    Text(dayLabel)
+                        .font(.caption2.weight(isToday ? .semibold : .regular))
+                        .foregroundStyle(isToday ? theme.accent : theme.neutrals.text3)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
                 }
+                .frame(width: haloWidth)
             }
-            .frame(maxHeight: .infinity, alignment: .bottom)
         }
     }
 }
@@ -279,17 +468,24 @@ private struct TrainingSevenDayMiniBars: View {
         )
         .padding()
     }
-    .designThemePreview()
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
+    .preferredColorScheme(.light)
 }
 
-#Preview("TrainingOverviewCard — Empty Dark") {
+#Preview("TrainingOverviewCard — Empty & Error Dark") {
     NavigationStack {
-        TrainingOverviewCard(
-            state: .previewEmpty(window: .fourWeeks, isOverviewMode: true),
-            onRetry: {}
-        )
+        VStack(spacing: Space.md) {
+            TrainingOverviewCard(
+                state: .previewEmpty(window: .fourWeeks, isOverviewMode: true),
+                onRetry: {}
+            )
+            TrainingOverviewCard(
+                state: .previewError(window: .fourWeeks, isOverviewMode: true),
+                onRetry: {}
+            )
+        }
         .padding()
     }
-    .designThemePreview()
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
     .preferredColorScheme(.dark)
 }

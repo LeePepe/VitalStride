@@ -99,20 +99,42 @@ private struct MacHolisticOverview: View {
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
     @State private var authCheckRevision: UInt64 = 0
     @Query private var recentWorkouts: [Workout]
+    @Query private var trainingLookbackWorkouts: [Workout]
 
     private var bodyCompositionOverviewState: BodyCompositionAnalyticsState {
         sharedBodyCompositionState ?? fallbackBodyCompositionState
     }
 
+    private var recentWorkoutsRevisionToken: Int {
+        TrainingAnalyticsState.workoutRevisionToken(for: recentWorkouts)
+    }
+
+    private var trainingLookbackRevisionToken: Int {
+        TrainingAnalyticsState.workoutRevisionToken(for: trainingLookbackWorkouts)
+    }
+
     init() {
+        let todayStart = Calendar.current.startOfDay(for: Date())
         let thirtyDaysAgo = Calendar.current.date(
             byAdding: .day,
             value: -30,
-            to: Calendar.current.startOfDay(for: Date())
+            to: todayStart
         ) ?? Date()
+        let trainingLookbackStart = TrainingAnalyticsState.queryInterval(
+            for: .fourWeeks,
+            asOf: Date(),
+            calendar: Calendar.current
+        ).start
         _recentWorkouts = Query(
             filter: #Predicate<Workout> { workout in
                 workout.startDate >= thirtyDaysAgo && workout.endDate != nil
+            },
+            sort: \Workout.startDate,
+            order: .reverse
+        )
+        _trainingLookbackWorkouts = Query(
+            filter: #Predicate<Workout> { workout in
+                workout.startDate >= trainingLookbackStart && workout.endDate != nil
             },
             sort: \Workout.startDate,
             order: .reverse
@@ -136,7 +158,7 @@ private struct MacHolisticOverview: View {
                 .frame(maxWidth: Space.contentMaxWidth, alignment: .leading)
             }
             .navigationTitle(String(localized: "概览", comment: "macOS overview title"))
-            .task(id: recentWorkouts.count) {
+            .task {
                 if willPurgeToken == nil {
                     willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
                         sleepOverviewState.resetForAuthorizationRevoked(newEpoch: newEpoch)
@@ -161,13 +183,6 @@ private struct MacHolisticOverview: View {
                         holisticState.markEmpty()
                     }
                 }
-                await trainingOverviewState.load(
-                    container: modelContext.container,
-                    service: healthKitService,
-                    cache: healthDataCache,
-                    coordinator: revocationCoordinator,
-                    window: .fourWeeks
-                )
                 await sleepOverviewState.load(
                     cache: healthDataCache,
                     service: healthKitService,
@@ -186,7 +201,18 @@ private struct MacHolisticOverview: View {
                     service: healthKitService,
                     coordinator: revocationCoordinator
                 )
+            }
+            .task(id: recentWorkoutsRevisionToken) {
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts)
+            }
+            .task(id: trainingLookbackRevisionToken) {
+                await trainingOverviewState.load(
+                    container: modelContext.container,
+                    service: healthKitService,
+                    cache: healthDataCache,
+                    coordinator: revocationCoordinator,
+                    window: .fourWeeks
+                )
             }
             .task(id: authCheckRevision) {
                 guard authCheckRevision > 0 else { return }
