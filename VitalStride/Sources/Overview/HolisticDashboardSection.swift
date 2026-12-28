@@ -67,7 +67,6 @@ final class HolisticDashboardState {
         generatedAt: Date = Date(),
         instinctSnapshot: InstinctSnapshot? = nil
     ) async {
-        guard !isRefreshing else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
         isRefreshing = true

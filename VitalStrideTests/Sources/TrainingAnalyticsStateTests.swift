@@ -96,21 +96,21 @@ struct TrainingAnalyticsStateTests {
 
         let bench = Exercise(
             nameEn: "Bench Press",
-            nameZh: "卧推",
+            nameZh: "Bench Press",
             muscleGroup: .chest,
             equipment: .barbell,
             presetId: "preset_bench"
         )
         let assistedPullup = Exercise(
             nameEn: "Assisted Pull-Up",
-            nameZh: "辅助引体向上",
+            nameZh: "Assisted Pull-Up",
             muscleGroup: .back,
             equipment: .assisted,
             presetId: "preset_assisted_pullup"
         )
         let dbRow = Exercise(
             nameEn: "Single-Arm Row",
-            nameZh: "单臂划船",
+            nameZh: "Single-Arm Row",
             muscleGroup: .back,
             equipment: .dumbbell,
             presetId: "preset_db_row"
@@ -511,7 +511,7 @@ struct TrainingAnalyticsStateTests {
         let context = ModelContext(container)
         let exercise = Exercise(
             nameEn: "Single-Arm Dumbbell Curl",
-            nameZh: "单臂哑铃弯举",
+            nameZh: "Single-Arm Dumbbell Curl",
             muscleGroup: .arms,
             equipment: .dumbbell,
             presetId: "preset_db_curl"
@@ -601,7 +601,7 @@ struct TrainingAnalyticsStateTests {
         let context = ModelContext(container)
         let exercise = Exercise(
             nameEn: "Bench Press",
-            nameZh: "卧推",
+            nameZh: "Bench Press",
             muscleGroup: .chest,
             equipment: .barbell,
             presetId: "preset_bench"
@@ -643,7 +643,7 @@ struct TrainingAnalyticsStateTests {
 
         let exercise = Exercise(
             nameEn: "Bench Press",
-            nameZh: "卧推",
+            nameZh: "Bench Press",
             muscleGroup: .chest,
             equipment: .barbell,
             presetId: "preset_bench_prod"

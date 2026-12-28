@@ -147,7 +147,7 @@ struct TrainingPerformanceDetailView: View {
             await reloadAnalytics()
         }
         .onChange(of: retryTrigger) { _, _ in
-            triggerRefresh()
+            triggerRetry()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -187,8 +187,13 @@ struct TrainingPerformanceDetailView: View {
         selectWindow(all[targetIndex])
     }
 
-    private func triggerRefresh() {
+    private func triggerRetry() {
         requestedWindow = state.failedWindow ?? state.selectedWindow
+        loadTrigger = Self.nextLoadTrigger(after: loadTrigger)
+    }
+
+    private func triggerRefresh() {
+        requestedWindow = state.selectedWindow
         loadTrigger = Self.nextLoadTrigger(after: loadTrigger)
     }
 

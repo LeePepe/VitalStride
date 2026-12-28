@@ -162,6 +162,42 @@ struct HolisticDashboardTests {
         #expect(telemetry.hits >= 1)
     }
 
+    @Test("newer overlapping load supersedes an in-flight load instead of dropping")
+    @MainActor
+    func overlappingLoadSupersedesInFlightGeneration() async {
+        let generatedAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let gate = HolisticLoadGate()
+        let gatedProvider = GatedHealthProvider(gate: gate)
+        let gatedCache = HealthDataCache(dataProvider: gatedProvider)
+        let fastCache = HealthDataCache(dataProvider: StubHealthProvider(points: []))
+        let state = HolisticDashboardState(configuration: UserAIModelConfiguration(provider: .deterministicFallback))
+
+        let staleTask = Task { @MainActor in
+            await state.load(cache: gatedCache, workouts: [], generatedAt: generatedAt)
+        }
+        await gate.waitUntilEntered()
+        #expect(state.isRefreshing)
+
+        let workout = Workout(
+            type: .strength,
+            startDate: generatedAt.addingTimeInterval(-3600),
+            endDate: generatedAt.addingTimeInterval(-1800)
+        )
+        let exercise = WorkoutExercise(order: 0, sets: [ExerciseSet(weight: 60, reps: 8, isCompleted: true)])
+        exercise.workout = workout
+        workout.exercises = [exercise]
+
+        await state.load(cache: fastCache, workouts: [workout], generatedAt: generatedAt)
+        #expect(state.loadState == .populated)
+        #expect(!state.isRefreshing)
+
+        await gate.release()
+        await staleTask.value
+
+        #expect(state.loadState == .populated)
+        #expect(!state.isRefreshing)
+    }
+
     @Test("rendered dashboard copy and hierarchy keep negative assertions")
     func negativeAssertions() throws {
         let source = try String(contentsOfFile: holisticDashboardSourcePath(), encoding: .utf8)
@@ -204,5 +240,47 @@ private struct StubHealthProvider: HealthDataProviding {
 
     func fetchData(for _: HealthSampleType, dateRange _: DateInterval?) async throws -> HealthFetchResult {
         HealthFetchResult(dataPoints: points, deletedObjectIDs: [])
+    }
+}
+
+private actor HolisticLoadGate {
+    private var hasEntered = false
+    private var enteredContinuation: CheckedContinuation<Void, Never>?
+    private var isReleased = false
+    private var releaseContinuations: [CheckedContinuation<Void, Never>] = []
+
+    func enterAndWait() async {
+        if !hasEntered {
+            hasEntered = true
+            enteredContinuation?.resume()
+            enteredContinuation = nil
+        }
+        if isReleased { return }
+        await withCheckedContinuation { continuation in
+            releaseContinuations.append(continuation)
+        }
+    }
+
+    func waitUntilEntered() async {
+        if hasEntered { return }
+        await withCheckedContinuation { continuation in
+            enteredContinuation = continuation
+        }
+    }
+
+    func release() {
+        isReleased = true
+        let pending = releaseContinuations
+        releaseContinuations.removeAll()
+        pending.forEach { $0.resume() }
+    }
+}
+
+private struct GatedHealthProvider: HealthDataProviding {
+    let gate: HolisticLoadGate
+
+    func fetchData(for _: HealthSampleType, dateRange _: DateInterval?) async throws -> HealthFetchResult {
+        await gate.enterAndWait()
+        return HealthFetchResult(dataPoints: [], deletedObjectIDs: [])
     }
 }
