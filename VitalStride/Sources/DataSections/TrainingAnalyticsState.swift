@@ -401,8 +401,9 @@ final class TrainingAnalyticsState {
 
         // True Stale-While-Revalidate (SWR): never flash `.loading` when a snapshot is
         // already visible. If a prior snapshot was HealthKit-blended, immediately mask HK
-        // contribution using cached local workouts while keeping the UI populated.
-        if isHealthKitBlended, !cachedLocalWorkouts.isEmpty {
+        // contribution before any `await` — even when `cachedLocalWorkouts` is empty —
+        // so revoked HealthKit workouts can never remain visible if revalidation fails.
+        if isHealthKitBlended {
             applyLocalOnlySnapshot(
                 localWorkouts: cachedLocalWorkouts,
                 window: loadedWindow ?? targetWindow,
@@ -582,12 +583,21 @@ final class TrainingAnalyticsState {
             let exercises = workout.exercises ?? []
             hasher.combine(exercises.count)
             for workoutExercise in exercises {
+                hasher.combine(workoutExercise.persistentModelID)
+                if let exercise = workoutExercise.exercise {
+                    hasher.combine(exercise.persistentModelID)
+                    hasher.combine(exercise.presetId ?? "")
+                    hasher.combine(exercise.nameEn)
+                    hasher.combine(exercise.nameZh)
+                    hasher.combine(exercise.muscleGroup.rawValue)
+                    hasher.combine(exercise.equipment.rawValue)
+                } else {
+                    hasher.combine(0)
+                }
                 let sets = workoutExercise.sets ?? []
                 hasher.combine(sets.count)
                 var completedSetCount = 0
                 var totalVolumeBits: UInt64 = 0
-                let isAssisted = workoutExercise.exercise?.equipment == .assisted
-                hasher.combine(isAssisted)
                 for exerciseSet in sets {
                     hasher.combine(exerciseSet.setType.rawValue)
                     hasher.combine(exerciseSet.isCompleted)

@@ -51,7 +51,11 @@ struct TrainingPerformanceDetailView: View {
 
     var body: some View {
         GeometryReader { geometry in
+            #if os(macOS)
             let useWideColumns = geometry.size.width >= 820 && !dynamicTypeSize.isAccessibilitySize
+            #else
+            let useWideColumns = false
+            #endif
             ScrollView {
                 VStack(alignment: .leading, spacing: Space.sm) {
                     if let failedWindow = state.failedWindow, state.loadState.snapshot != nil {
@@ -140,6 +144,11 @@ struct TrainingPerformanceDetailView: View {
             guard autoLoadOnAppear || loadTrigger > 0 else { return }
             registerRevocationHandlerIfNeeded()
             await reloadAnalytics()
+        }
+        .onChange(of: loadTrigger) { _, _ in
+            if let failed = state.failedWindow {
+                requestedWindow = failed
+            }
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -282,7 +291,7 @@ struct TrainingPerformanceDetailView: View {
                     ),
                     accessibilityIdentifier: "training_detail_error_retry_button",
                     style: .bordered,
-                    action: triggerRefresh
+                    retryTrigger: $loadTrigger
                 )
             }
         }
@@ -315,7 +324,7 @@ struct TrainingPerformanceDetailView: View {
                     ),
                     accessibilityIdentifier: "training_detail_banner_retry_button",
                     style: .plainAccent,
-                    action: triggerRefresh
+                    retryTrigger: $loadTrigger
                 )
             }
         }
@@ -643,29 +652,56 @@ struct TrainingPerformanceDetailView: View {
                             let groupName = MuscleGroup(rawValue: item.muscleGroupRawValue)?.localizedName
                                 ?? item.muscleGroupRawValue
                             let ratio = Double(item.workingSetCount) / Double(maxSets)
-                            HStack(spacing: 6) {
-                                Text(groupName)
-                                    .font(.caption2.weight(.medium))
-                                    .foregroundStyle(theme.neutrals.text2)
-                                    .lineLimit(1)
-                                    .frame(width: 34, alignment: .leading)
-
-                                GeometryReader { geo in
-                                    ZStack(alignment: .leading) {
-                                        Capsule()
-                                            .fill(theme.inner)
-                                            .frame(height: 6)
-                                        Capsule()
-                                            .fill(theme.accent.opacity(opacities[min(index, opacities.count - 1)]))
-                                            .frame(width: max(8, geo.size.width * CGFloat(ratio)), height: 6)
+                            let barFill = theme.accent.opacity(opacities[min(index, opacities.count - 1)])
+                            if dynamicTypeSize.isAccessibilitySize {
+                                VStack(alignment: .leading, spacing: 4) {
+                                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                                        Text(groupName)
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(theme.neutrals.text2)
+                                            .fixedSize(horizontal: false, vertical: true)
+                                        Spacer(minLength: Space.xs)
+                                        Text("\(item.workingSetCount)")
+                                            .font(.caption.weight(.medium).monospacedDigit())
+                                            .foregroundStyle(theme.neutrals.text2)
                                     }
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule()
+                                                .fill(theme.inner)
+                                                .frame(height: 6)
+                                            Capsule()
+                                                .fill(barFill)
+                                                .frame(width: max(8, geo.size.width * CGFloat(ratio)), height: 6)
+                                        }
+                                    }
+                                    .frame(height: 6)
                                 }
-                                .frame(height: 6)
+                            } else {
+                                HStack(spacing: 6) {
+                                    Text(groupName)
+                                        .font(.caption2.weight(.medium))
+                                        .foregroundStyle(theme.neutrals.text2)
+                                        .lineLimit(1)
+                                        .frame(minWidth: 34, alignment: .leading)
 
-                                Text("\(item.workingSetCount)")
-                                    .font(.caption2.weight(.medium).monospacedDigit())
-                                    .foregroundStyle(theme.neutrals.text2)
-                                    .frame(width: 22, alignment: .trailing)
+                                    GeometryReader { geo in
+                                        ZStack(alignment: .leading) {
+                                            Capsule()
+                                                .fill(theme.inner)
+                                                .frame(height: 6)
+                                            Capsule()
+                                                .fill(barFill)
+                                                .frame(width: max(8, geo.size.width * CGFloat(ratio)), height: 6)
+                                        }
+                                    }
+                                    .frame(height: 6)
+
+                                    Text("\(item.workingSetCount)")
+                                        .font(.caption2.weight(.medium).monospacedDigit())
+                                        .foregroundStyle(theme.neutrals.text2)
+                                        .fixedSize(horizontal: true, vertical: false)
+                                }
                             }
                         }
                     }
@@ -833,6 +869,7 @@ private struct TrainingVolumeSheet: View {
 
     @Environment(\.theme) private var theme
     @Environment(\.displayScale) private var displayScale
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     @Environment(\.calendar) private var calendar
 
     private var selectedBucket: TrainingWeekBucket? {
@@ -913,6 +950,10 @@ private struct TrainingVolumeSheet: View {
                         .font(.caption)
                         .foregroundStyle(theme.neutrals.text3)
                     }
+
+                    if let bucket {
+                        selectedWeekMuscleBalanceCard(bucket: bucket)
+                    }
                 }
                 .padding(Space.md)
             }
@@ -933,6 +974,100 @@ private struct TrainingVolumeSheet: View {
                         String(localized: "training_sheet_done", defaultValue: "Done", comment: "Dismiss training detail sheet"),
                         action: onDismiss
                     )
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func selectedWeekMuscleBalanceCard(bucket: TrainingWeekBucket) -> some View {
+        let items = bucket.muscleGroupBalance
+        let maxSets = max(items.map(\.workingSetCount).max() ?? 1, 1)
+        let opacities: [Double] = [1.0, 0.86, 0.72, 0.58, 0.46, 0.36, 0.28]
+
+        Card {
+            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                Text(
+                    String(
+                        localized: "training_muscle_balance_title",
+                        defaultValue: "Muscle Group Balance",
+                        comment: "Title for muscle group working set balance card"
+                    )
+                )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.neutrals.text1)
+                Spacer(minLength: Space.xs)
+                Text(
+                    TrainingAnalyticsFormatter.weekRangeLabel(
+                        start: bucket.weekStartDate,
+                        end: bucket.weekEndDate,
+                        calendar: calendar
+                    )
+                )
+                .font(.caption.monospacedDigit())
+                .foregroundStyle(theme.neutrals.text2)
+            }
+
+            if items.isEmpty {
+                Text(
+                    String(
+                        localized: "training_muscle_balance_empty",
+                        defaultValue: "No completed working sets recorded in the selected week.",
+                        comment: "Empty state text for selected week muscle group balance"
+                    )
+                )
+                .font(.caption)
+                .foregroundStyle(theme.neutrals.text2)
+            } else {
+                VStack(spacing: Space.sm) {
+                    ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
+                        let groupName = MuscleGroup(rawValue: item.muscleGroupRawValue)?.localizedName
+                            ?? item.muscleGroupRawValue
+                        let ratio = Double(item.workingSetCount) / Double(maxSets)
+                        let percentage = Int((item.setShare * 100).rounded())
+                        let setsShareText = String(
+                            localized: "training_muscle_sets_share",
+                            defaultValue: "\(item.workingSetCount) sets · \(percentage)%",
+                            comment: "Working set count and share percentage for a muscle group"
+                        )
+                        VStack(alignment: .leading, spacing: 5) {
+                            if dynamicTypeSize.isAccessibilitySize {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Text(groupName)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(theme.neutrals.text1)
+                                    Text("\(setsShareText) · \(TrainingAnalyticsFormatter.volume(item.volumeKg))")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(theme.neutrals.text2)
+                                }
+                            } else {
+                                HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                                    Text(groupName)
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(theme.neutrals.text1)
+                                    Spacer(minLength: Space.xs)
+                                    Text(setsShareText)
+                                        .font(.caption.weight(.semibold).monospacedDigit())
+                                        .foregroundStyle(theme.neutrals.text1)
+                                    Text("· \(TrainingAnalyticsFormatter.volume(item.volumeKg))")
+                                        .font(.caption.monospacedDigit())
+                                        .foregroundStyle(theme.neutrals.text3)
+                                }
+                            }
+
+                            GeometryReader { geo in
+                                ZStack(alignment: .leading) {
+                                    Capsule()
+                                        .fill(theme.inner)
+                                        .frame(height: 8)
+                                    Capsule()
+                                        .fill(theme.accent.opacity(opacities[min(index, opacities.count - 1)]))
+                                        .frame(width: max(10, geo.size.width * CGFloat(ratio)), height: 8)
+                                }
+                            }
+                            .frame(height: 8)
+                        }
+                    }
                 }
             }
         }
@@ -1065,6 +1200,7 @@ private struct TrainingMuscleBalanceSheet: View {
     let onDismiss: () -> Void
 
     @Environment(\.theme) private var theme
+    @Environment(\.dynamicTypeSize) private var dynamicTypeSize
 
     var body: some View {
         let maxSets = max(items.map(\.workingSetCount).max() ?? 1, 1)
@@ -1109,23 +1245,33 @@ private struct TrainingMuscleBalanceSheet: View {
                                     let ratio = Double(item.workingSetCount) / Double(maxSets)
                                     let percentage = Int((item.setShare * 100).rounded())
                                     VStack(alignment: .leading, spacing: 5) {
-                                        HStack {
-                                            Text(groupName)
-                                                .font(.subheadline.weight(.medium))
-                                                .foregroundStyle(theme.neutrals.text1)
-                                            Spacer()
-                                            Text(
-                                                String(
-                                                    localized: "training_muscle_sets_share",
-                                                    defaultValue: "\(item.workingSetCount) sets · \(percentage)%",
-                                                    comment: "Working set count and share percentage for a muscle group"
-                                                )
-                                            )
-                                            .font(.caption.weight(.semibold).monospacedDigit())
-                                            .foregroundStyle(theme.neutrals.text1)
-                                            Text("· \(TrainingAnalyticsFormatter.volume(item.volumeKg))")
-                                                .font(.caption.monospacedDigit())
-                                                .foregroundStyle(theme.neutrals.text3)
+                                        let setsShareText = String(
+                                            localized: "training_muscle_sets_share",
+                                            defaultValue: "\(item.workingSetCount) sets · \(percentage)%",
+                                            comment: "Working set count and share percentage for a muscle group"
+                                        )
+                                        if dynamicTypeSize.isAccessibilitySize {
+                                            VStack(alignment: .leading, spacing: 2) {
+                                                Text(groupName)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(theme.neutrals.text1)
+                                                Text("\(setsShareText) · \(TrainingAnalyticsFormatter.volume(item.volumeKg))")
+                                                    .font(.caption.monospacedDigit())
+                                                    .foregroundStyle(theme.neutrals.text2)
+                                            }
+                                        } else {
+                                            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                                                Text(groupName)
+                                                    .font(.subheadline.weight(.medium))
+                                                    .foregroundStyle(theme.neutrals.text1)
+                                                Spacer(minLength: Space.xs)
+                                                Text(setsShareText)
+                                                    .font(.caption.weight(.semibold).monospacedDigit())
+                                                    .foregroundStyle(theme.neutrals.text1)
+                                                Text("· \(TrainingAnalyticsFormatter.volume(item.volumeKg))")
+                                                    .font(.caption.monospacedDigit())
+                                                    .foregroundStyle(theme.neutrals.text3)
+                                            }
                                         }
 
                                         GeometryReader { geo in
@@ -1674,7 +1820,7 @@ struct TrainingRetryControl: View {
     let title: String
     let accessibilityIdentifier: String
     let style: VisualStyle
-    let action: () -> Void
+    @Binding var retryTrigger: UInt64
 
     @Environment(\.theme) private var theme
 
@@ -1684,7 +1830,7 @@ struct TrainingRetryControl: View {
             accessibilityIdentifier: accessibilityIdentifier,
             style: style,
             theme: theme,
-            onTap: action
+            retryTrigger: $retryTrigger
         )
         .fixedSize()
     }
@@ -1695,7 +1841,7 @@ private struct TrainingRetryUIButtonRepresentable: UIViewRepresentable {
     let accessibilityIdentifier: String
     let style: TrainingRetryControl.VisualStyle
     let theme: Theme
-    let onTap: () -> Void
+    @Binding var retryTrigger: UInt64
 
     func makeUIView(context: Context) -> UIButton {
         let button = UIButton(type: .system)
@@ -1705,15 +1851,16 @@ private struct TrainingRetryUIButtonRepresentable: UIViewRepresentable {
         button.configurationUpdateHandler = { control in
             control.alpha = control.isHighlighted ? 0.65 : 1.0
         }
+        let coordinator = context.coordinator
         button.addAction(UIAction { _ in
-            context.coordinator.onTap()
+            coordinator.incrementRetryTrigger()
         }, for: .touchUpInside)
         applyConfiguration(to: button)
         return button
     }
 
     func updateUIView(_ uiView: UIButton, context: Context) {
-        context.coordinator.onTap = onTap
+        context.coordinator.retryTrigger = $retryTrigger
         applyConfiguration(to: uiView)
     }
 
@@ -1767,13 +1914,18 @@ private struct TrainingRetryUIButtonRepresentable: UIViewRepresentable {
     }
 
     func makeCoordinator() -> Coordinator {
-        Coordinator(onTap: onTap)
+        Coordinator(retryTrigger: $retryTrigger)
     }
 
     final class Coordinator {
-        var onTap: () -> Void
-        init(onTap: @escaping () -> Void) {
-            self.onTap = onTap
+        var retryTrigger: Binding<UInt64>
+        init(retryTrigger: Binding<UInt64>) {
+            self.retryTrigger = retryTrigger
+        }
+
+        @MainActor
+        func incrementRetryTrigger() {
+            retryTrigger.wrappedValue &+= 1
         }
     }
 }
@@ -1787,12 +1939,14 @@ struct TrainingRetryControl: View {
     let title: String
     let accessibilityIdentifier: String
     let style: VisualStyle
-    let action: () -> Void
+    @Binding var retryTrigger: UInt64
 
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Button(action: action) {
+        Button {
+            retryTrigger &+= 1
+        } label: {
             Text(title)
                 .font(.footnote.weight(.semibold))
                 .foregroundStyle(style == .bordered ? theme.neutrals.text1 : theme.accent)

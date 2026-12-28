@@ -140,7 +140,7 @@ private struct MacHolisticOverview: View {
                 .frame(maxWidth: Space.contentMaxWidth, alignment: .leading)
             }
             .navigationTitle(String(localized: "概览", comment: "macOS overview title"))
-            .task(id: recentWorkoutsRevisionToken) {
+            .task {
                 if willPurgeToken == nil {
                     willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
                         sleepOverviewState.resetForAuthorizationRevoked(newEpoch: newEpoch)
@@ -165,13 +165,6 @@ private struct MacHolisticOverview: View {
                         holisticState.markEmpty()
                     }
                 }
-                await trainingOverviewState.load(
-                    container: modelContext.container,
-                    service: healthKitService,
-                    cache: healthDataCache,
-                    coordinator: revocationCoordinator,
-                    window: .fourWeeks
-                )
                 await sleepOverviewState.load(
                     cache: healthDataCache,
                     service: healthKitService,
@@ -191,6 +184,15 @@ private struct MacHolisticOverview: View {
                     coordinator: revocationCoordinator
                 )
                 await holisticState.load(cache: healthDataCache, workouts: recentWorkouts)
+            }
+            .task(id: recentWorkoutsRevisionToken) {
+                await trainingOverviewState.load(
+                    container: modelContext.container,
+                    service: healthKitService,
+                    cache: healthDataCache,
+                    coordinator: revocationCoordinator,
+                    window: .fourWeeks
+                )
             }
             .task(id: authCheckRevision) {
                 guard authCheckRevision > 0 else { return }

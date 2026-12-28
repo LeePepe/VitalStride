@@ -749,6 +749,49 @@ struct TrainingAnalyticsStateTests {
         #expect(state.snapshot?.currentWeekVolumeKg == 800.0)
     }
 
+    @Test("HK-only snapshot masks revoked HealthKit data before await even when cached local workouts are empty and local fetch fails")
+    @MainActor
+    func hkOnlySnapshotMasksBeforeAwaitWhenLocalFetchFails() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 6, day: 18, hour: 18, calendar: calendar)
+        let hkWorkout = HealthKitWorkoutLoadInput(
+            id: UUID(),
+            activityType: .running,
+            startDate: makeDate(year: 2026, month: 6, day: 16, hour: 7, calendar: calendar),
+            endDate: makeDate(year: 2026, month: 6, day: 16, hour: 8, calendar: calendar),
+            duration: 3600,
+            averageHeartRate: 152,
+            hasVerifiedHeartRateCoverage: true
+        )
+        let state = TrainingAnalyticsState(selectedWindow: .fourWeeks)
+
+        await state.loadWithFetchers(
+            localFetcher: { _, _ in [] },
+            healthFetcher: { _ in [hkWorkout] },
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.isHealthKitBlended == true)
+        #expect(state.snapshot?.hasHealthKitContribution == true)
+
+        await state.loadWithFetchers(
+            localFetcher: { _, _ in
+                throw NSError(domain: "TrainingHKRevokeLocalFail", code: 2)
+            },
+            healthFetcher: { _ in [] },
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+
+        #expect(state.isHealthKitBlended == false)
+        #expect(state.snapshot == nil)
+        #expect(state.loadState == .error)
+        #expect(state.failedWindow == .fourWeeks)
+        #expect(state.isRefreshing == false)
+    }
+
     @Test("SWR window switch keeps populated snapshot visible without flashing .loading and preserves data on fetch failure")
     @MainActor
     func swrWindowSwitchPreservesSnapshotWithoutLoadingFlashAndHandlesError() async {
@@ -771,10 +814,41 @@ struct TrainingAnalyticsStateTests {
         #expect(state.snapshot != nil)
         #expect(state.failedWindow == nil)
 
+        actor FetchGate {
+            private var entered = false
+            private var enteredContinuation: CheckedContinuation<Void, Never>?
+            private var released = false
+            private var releaseContinuation: CheckedContinuation<Void, Never>?
+
+            func markEnteredAndWaitForRelease() async {
+                entered = true
+                enteredContinuation?.resume()
+                enteredContinuation = nil
+                if released { return }
+                await withCheckedContinuation { continuation in
+                    releaseContinuation = continuation
+                }
+            }
+
+            func waitUntilEntered() async {
+                if entered { return }
+                await withCheckedContinuation { continuation in
+                    enteredContinuation = continuation
+                }
+            }
+
+            func release() {
+                released = true
+                releaseContinuation?.resume()
+                releaseContinuation = nil
+            }
+        }
+
+        let gate = FetchGate()
         let reloadTask = Task {
             await state.loadWithFetchers(
                 localFetcher: { _, _ in
-                    try await Task.sleep(for: .milliseconds(30))
+                    await gate.markEnteredAndWaitForRelease()
                     throw NSError(domain: "TrainingSWRTest", code: 1)
                 },
                 healthFetcher: nil,
@@ -783,10 +857,12 @@ struct TrainingAnalyticsStateTests {
                 calendar: calendar
             )
         }
-        try? await Task.sleep(for: .milliseconds(5))
+        await gate.waitUntilEntered()
+        #expect(state.isRefreshing == true)
         #expect(state.loadState != .loading)
         #expect(state.snapshot != nil)
 
+        await gate.release()
         await reloadTask.value
         #expect(state.snapshot != nil)
         #expect(state.failedWindow == .twelveWeeks)
@@ -883,18 +959,37 @@ struct TrainingAnalyticsStateTests {
         set.reps = 6
         let afterRepsEdit = TrainingAnalyticsState.workoutRevisionToken(for: [workout])
         #expect(initial != afterRepsEdit)
+
+        exercise.muscleGroup = .back
+        let afterMuscleEdit = TrainingAnalyticsState.workoutRevisionToken(for: [workout])
+        #expect(afterRepsEdit != afterMuscleEdit)
+
+        let replacementExercise = Exercise(
+            nameEn: "Front Squat",
+            nameZh: "前蹲",
+            muscleGroup: .back,
+            equipment: .barbell,
+            presetId: "preset_front_squat_mac"
+        )
+        context.insert(replacementExercise)
+        workout.exercises?.first?.exercise = replacementExercise
+        let afterExerciseSwap = TrainingAnalyticsState.workoutRevisionToken(for: [workout])
+        #expect(afterMuscleEdit != afterExerciseSwap)
     }
 
     #if canImport(UIKit)
     @Test("TrainingRetryControl and 1RM exercise selector chips satisfy >= 44x44pt 5-point UIWindow.hitTest on iOS")
     @MainActor
-    func retryControlAndOneRMChipsPassFivePointUIWindowHitTest() {
-        var tappedCount = 0
+    func retryControlAndOneRMChipsPassFivePointUIWindowHitTest() throws {
+        var retryTrigger: UInt64 = 0
         let retryControl = TrainingRetryControl(
             title: "Retry",
             accessibilityIdentifier: "test_training_retry",
             style: .bordered,
-            action: { tappedCount += 1 }
+            retryTrigger: Binding(
+                get: { retryTrigger },
+                set: { retryTrigger = $0 }
+            )
         )
         .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
 
@@ -916,38 +1011,42 @@ struct TrainingAnalyticsStateTests {
             return nil
         }
 
-        let retryButton = findControl(in: window, identifier: "test_training_retry")
-        #expect(retryButton != nil)
-        if let retryButton {
-            let frameInWindow = retryButton.convert(retryButton.bounds, to: window)
-            #expect(frameInWindow.width >= 44)
-            #expect(frameInWindow.height >= 44)
+        let retryButton = try #require(findControl(in: window, identifier: "test_training_retry"))
+        let frameInWindow = retryButton.convert(retryButton.bounds, to: window)
+        #expect(frameInWindow.width >= 44)
+        #expect(frameInWindow.height >= 44)
 
-            let inset: CGFloat = 4
-            let fivePoints = [
-                CGPoint(x: frameInWindow.midX, y: frameInWindow.midY),
-                CGPoint(x: frameInWindow.minX + inset, y: frameInWindow.minY + inset),
-                CGPoint(x: frameInWindow.maxX - inset, y: frameInWindow.minY + inset),
-                CGPoint(x: frameInWindow.minX + inset, y: frameInWindow.maxY - inset),
-                CGPoint(x: frameInWindow.maxX - inset, y: frameInWindow.maxY - inset)
-            ]
-            for point in fivePoints {
-                let hit = window.hitTest(point, with: nil)
-                #expect(hit != nil)
-                #expect(hit === retryButton || hit?.isDescendant(of: retryButton) == true)
-            }
-
-            (retryButton as? UIButton)?.sendActions(for: .touchUpInside)
-            #expect(tappedCount == 1)
+        let inset: CGFloat = 4
+        let retryFivePoints = [
+            CGPoint(x: frameInWindow.midX, y: frameInWindow.midY),
+            CGPoint(x: frameInWindow.minX + inset, y: frameInWindow.minY + inset),
+            CGPoint(x: frameInWindow.maxX - inset, y: frameInWindow.minY + inset),
+            CGPoint(x: frameInWindow.minX + inset, y: frameInWindow.maxY - inset),
+            CGPoint(x: frameInWindow.maxX - inset, y: frameInWindow.maxY - inset)
+        ]
+        for point in retryFivePoints {
+            let hit = window.hitTest(point, with: nil)
+            #expect(hit != nil)
+            #expect(hit === retryButton || hit?.isDescendant(of: retryButton) == true)
         }
+        (retryButton as? UIButton)?.sendActions(for: .touchUpInside)
+        #expect(retryTrigger == 1)
 
         let state = TrainingAnalyticsState.previewPopulated(window: .twelveWeeks)
+        let progressions = try #require(state.snapshot?.exerciseOneRMProgressions)
+        #expect(progressions.count >= 2)
+        let targetProgression = progressions[1]
+        var selectedIDs: [String] = []
+
         let oneRMHost = UIHostingController(
             rootView: TrainingOneRMChart(
-                progressions: state.snapshot?.exerciseOneRMProgressions ?? [],
+                progressions: progressions,
                 selectedExerciseID: state.selectedExerciseID,
                 weightUnit: .kg,
-                onSelectExercise: { _ in }
+                onSelectExercise: { exerciseID in
+                    selectedIDs.append(exerciseID)
+                    state.selectExercise(exerciseID)
+                }
             )
             .padding()
             .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
@@ -957,13 +1056,28 @@ struct TrainingAnalyticsStateTests {
         oneRMHost.view.setNeedsLayout()
         oneRMHost.view.layoutIfNeeded()
 
-        if let firstExerciseID = state.snapshot?.exerciseOneRMProgressions.first?.exerciseID,
-           let chip = findControl(in: window, identifier: "training_onerm_chip_\(firstExerciseID)") {
-            let chipFrame = chip.convert(chip.bounds, to: window)
-            #expect(chipFrame.width >= 44)
-            #expect(chipFrame.height >= 44)
-            #expect(window.hitTest(CGPoint(x: chipFrame.midX, y: chipFrame.midY), with: nil) != nil)
+        let chipView = try #require(findControl(in: window, identifier: "training_onerm_chip_\(targetProgression.exerciseID)"))
+        let chipButton = try #require(chipView as? UIButton)
+        let chipFrame = chipButton.convert(chipButton.bounds, to: window)
+        #expect(chipFrame.width >= 44)
+        #expect(chipFrame.height >= 44)
+
+        let chipFivePoints = [
+            CGPoint(x: chipFrame.midX, y: chipFrame.midY),
+            CGPoint(x: chipFrame.minX + inset, y: chipFrame.minY + inset),
+            CGPoint(x: chipFrame.maxX - inset, y: chipFrame.minY + inset),
+            CGPoint(x: chipFrame.minX + inset, y: chipFrame.maxY - inset),
+            CGPoint(x: chipFrame.maxX - inset, y: chipFrame.maxY - inset)
+        ]
+        for point in chipFivePoints {
+            let hit = window.hitTest(point, with: nil)
+            #expect(hit != nil)
+            #expect(hit === chipButton || hit?.isDescendant(of: chipButton) == true)
         }
+
+        chipButton.sendActions(for: .touchUpInside)
+        #expect(selectedIDs == [targetProgression.exerciseID])
+        #expect(state.selectedExerciseID == targetProgression.exerciseID)
     }
     #endif
 }

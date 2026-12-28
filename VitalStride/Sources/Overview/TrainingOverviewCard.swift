@@ -6,6 +6,7 @@ struct TrainingOverviewCard: View {
     let state: TrainingAnalyticsState
     let onRetry: () -> Void
 
+    @State private var retryTrigger: UInt64 = 0
     @Environment(\.theme) private var theme
     @Environment(\.displayScale) private var displayScale
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -46,7 +47,8 @@ struct TrainingOverviewCard: View {
         let secondaryText = Self.secondarySummaryText(for: snapshot, currentWeek: currentWeek)
         let badge = TrainingAnalyticsFormatter.acwrBadge(for: snapshot.loadSummary.acwrStatus)
         let hairline = 1.0 / max(1.0, displayScale)
-        let wowDelta: Double? = snapshot.previousWeekVolumeKg > 0
+        let hasPreviousWeek = snapshot.weeklyBuckets.count >= 2
+        let wowDelta: Double? = hasPreviousWeek
             ? snapshot.currentWeekVolumeKg - snapshot.previousWeekVolumeKg
             : nil
 
@@ -175,7 +177,7 @@ struct TrainingOverviewCard: View {
                         comment: "Subtitle below weekly volume when prior week had no volume"
                     )
                 )
-                .font(.caption)
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(theme.neutrals.text2)
                 .lineLimit(1)
             }
@@ -235,7 +237,7 @@ struct TrainingOverviewCard: View {
                             .font(.subheadline.weight(.semibold).monospacedDigit())
                             .foregroundStyle(theme.neutrals.text1)
                         Text(item.label)
-                            .font(.caption)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(theme.neutrals.text3)
                     }
                 }
@@ -249,7 +251,7 @@ struct TrainingOverviewCard: View {
                             .foregroundStyle(theme.neutrals.text1)
                             .lineLimit(1)
                         Text(item.label)
-                            .font(.caption2)
+                            .font(.caption.monospacedDigit())
                             .foregroundStyle(theme.neutrals.text3)
                             .lineLimit(1)
                     }
@@ -393,9 +395,12 @@ struct TrainingOverviewCard: View {
                     ),
                     accessibilityIdentifier: "training_overview_retry_button",
                     style: .plainAccent,
-                    action: onRetry
+                    retryTrigger: $retryTrigger
                 )
             }
+        }
+        .onChange(of: retryTrigger) { _, _ in
+            onRetry()
         }
     }
 }

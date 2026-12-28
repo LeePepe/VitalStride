@@ -90,7 +90,7 @@ struct TrainingLoadBalanceChart: View {
                         AxisValueLabel {
                             if let date = value.as(Date.self) {
                                 Text(TrainingAnalyticsFormatter.shortDate(date))
-                                    .font(TypeScale.meta)
+                                    .font(.caption2)
                             }
                         }
                     }
@@ -101,7 +101,7 @@ struct TrainingLoadBalanceChart: View {
                         AxisValueLabel {
                             if let load = value.as(Double.self) {
                                 Text("\(Int(load.rounded()))")
-                                    .font(TypeScale.meta.monospacedDigit())
+                                    .font(.caption2.monospacedDigit())
                             }
                         }
                     }
@@ -126,7 +126,7 @@ struct TrainingLoadBalanceChart: View {
                         )
                     )
                 }
-                .font(TypeScale.meta)
+                .font(.caption)
                 .foregroundStyle(theme.neutrals.text2)
 
                 if summary.hasDurationEstimatedHealthKitLoad || summary.totalDurationEstimateLoad > 0 {
@@ -137,7 +137,7 @@ struct TrainingLoadBalanceChart: View {
                             comment: "Footnote disclosing that HealthKit workouts without verified continuous HR coverage use a duration-based estimate rather than Banister TRIMP"
                         )
                     )
-                    .font(TypeScale.meta)
+                    .font(.caption)
                     .foregroundStyle(theme.neutrals.text3)
                 }
             } else {
@@ -148,7 +148,7 @@ struct TrainingLoadBalanceChart: View {
                         comment: "Empty state text for ATL/CTL chart"
                     )
                 )
-                .font(TypeScale.meta)
+                .font(.caption)
                 .foregroundStyle(theme.neutrals.text2)
             }
         }
@@ -163,16 +163,16 @@ struct TrainingLoadBalanceChart: View {
         CardInner {
             VStack(alignment: .leading, spacing: Space.xxs) {
                 Text(title)
-                    .font(TypeScale.meta.weight(.medium))
+                    .font(.caption.weight(.medium))
                     .foregroundStyle(theme.neutrals.text2)
                     .lineLimit(1)
                 Text(value)
-                    .font(TypeScale.title.monospacedDigit().weight(.semibold))
+                    .font(.title3.weight(.semibold).monospacedDigit())
                     .foregroundStyle(accentColor)
                     .lineLimit(1)
                     .minimumScaleFactor(0.8)
                 Text(subtitle)
-                    .font(TypeScale.meta)
+                    .font(.caption)
                     .foregroundStyle(theme.neutrals.text3)
                     .lineLimit(1)
             }

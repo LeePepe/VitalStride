@@ -29,7 +29,7 @@ struct TrainingVolumeChart: View {
                 Spacer(minLength: Space.xs)
                 if let selected = buckets.first(where: { $0.weekStartDate == selectedWeekStart }) ?? buckets.last {
                     Text(TrainingAnalyticsFormatter.volume(selected.volumeKg))
-                        .font(TypeScale.meta.monospacedDigit().weight(.semibold))
+                        .font(.caption.weight(.semibold).monospacedDigit())
                         .foregroundStyle(theme.neutrals.text1)
                 }
             }
@@ -61,7 +61,7 @@ struct TrainingVolumeChart: View {
                     AxisValueLabel {
                         if let kg = value.as(Double.self) {
                             Text(TrainingAnalyticsFormatter.volume(kg))
-                                .font(TypeScale.meta.monospacedDigit())
+                                .font(.caption2.monospacedDigit())
                         }
                     }
                 }
@@ -71,7 +71,7 @@ struct TrainingVolumeChart: View {
                     AxisValueLabel {
                         if let date = value.as(Date.self) {
                             Text(TrainingAnalyticsFormatter.shortDate(date))
-                                .font(TypeScale.meta)
+                                .font(.caption2)
                         }
                     }
                 }
@@ -105,7 +105,7 @@ struct TrainingVolumeChart: View {
                     comment: "Helper hint below weekly volume bar chart"
                 )
             )
-            .font(TypeScale.meta)
+            .font(.caption)
             .foregroundStyle(theme.neutrals.text3)
         }
     }
