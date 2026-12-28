@@ -740,6 +740,9 @@ struct WorkoutLoggingV2Tests {
         try context.save()
 
         let undoController = SetDeletionUndoController()
+        let originalMainID = main.persistentModelID
+        let originalDropID = drop.persistentModelID
+        let originalLeafID = leaf.persistentModelID
         var focusedSetID: PersistentIdentifier? = leaf.persistentModelID
         var selectedExerciseID: PersistentIdentifier? = exercise.persistentModelID
         var setDeletedNotifyCount = 0
@@ -762,18 +765,119 @@ struct WorkoutLoggingV2Tests {
         #expect(setDeletedNotifyCount == 0)
         let compensatedSets = WorkoutDualModeEngine.orderedSets(in: exercise)
         #expect(compensatedSets.count == 3)
+        #expect(compensatedSets.map(\.persistentModelID) == [originalMainID, originalDropID, originalLeafID])
         #expect(compensatedSets.map(\.order) == [0, 1, 2])
         #expect(compensatedSets.last?.weight == 85)
         #expect(compensatedSets.last?.reps == 6)
-        #expect(compensatedSets.last?.isDeleted == false)
-        #expect(focusedSetID == compensatedSets.last?.persistentModelID)
+        #expect(!leaf.isDeleted)
+        #expect(context.deletedModelsArray.isEmpty)
+        #expect(focusedSetID == originalLeafID)
+
+        try context.save()
 
         let freshContext = ModelContext(container)
         let persistedSets = try freshContext.fetch(
             FetchDescriptor<ExerciseSet>(sortBy: [SortDescriptor(\.order)])
         )
         #expect(persistedSets.count == 3)
+        #expect(persistedSets.map(\.persistentModelID) == [originalMainID, originalDropID, originalLeafID])
         #expect(persistedSets.map(\.order) == [0, 1, 2])
+    }
+
+    @Test("Failed Focus delete keeps original persistentModelIDs, leaves zero staged deletes, and preserves predecessor anchor for pending Undo")
+    func failedFocusDeletePreservesOriginalModelIDAndPredecessorAnchorForPendingUndo() throws {
+        struct SimulatedSaveFailure: Error {}
+
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let setA = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working)
+        let setB = ExerciseSet(order: 1, weight: 85, reps: 6, setType: .working)
+        let setC = ExerciseSet(order: 2, weight: 90, reps: 5, setType: .working)
+        let exercise = WorkoutExercise(order: 0, sets: [setA, setB, setC])
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [exercise])
+        exercise.workout = workout
+        [setA, setB, setC].forEach {
+            $0.workoutExercise = exercise
+            context.insert($0)
+        }
+        context.insert(exercise)
+        context.insert(workout)
+        try context.save()
+
+        let originalAID = setA.persistentModelID
+        let originalCID = setC.persistentModelID
+
+        // 1. Delete B cleanly -> leaves [A, C] with pending Undo for B anchored after A.
+        let undoController = SetDeletionUndoController(window: 60)
+        var focusedSetID: PersistentIdentifier? = setB.persistentModelID
+        var selectedExerciseID: PersistentIdentifier? = exercise.persistentModelID
+        let stepB = try #require(
+            WorkoutDualModeEngine.focusSteps(in: workout).first { $0.set.persistentModelID == setB.persistentModelID }
+        )
+        let deleteBOutcome = FocusStageSetActions.requestDelete(
+            step: stepB,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID
+        )
+        #expect(deleteBOutcome == .deleted)
+        #expect(undoController.pending != nil)
+        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).map(\.persistentModelID) == [originalAID, originalCID])
+
+        // 2. Stage an unrelated unsaved edit on C.
+        setC.isCompleted = true
+        setC.weight = 92.5
+
+        // 3. Attempt Focus delete of A with an injected save failure -> must fail cleanly.
+        focusedSetID = originalAID
+        let stepA = try #require(
+            WorkoutDualModeEngine.focusSteps(in: workout).first { $0.set.persistentModelID == originalAID }
+        )
+        let deleteAOutcome = FocusStageSetActions.requestDelete(
+            step: stepA,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID,
+            save: { _ in throw SimulatedSaveFailure() }
+        )
+        #expect(deleteAOutcome == .persistFailed)
+
+        // 4. Verify A's exact original persistentModelID is preserved, order is [A, C], C's unsaved edit is intact,
+        //    and A is NOT staged for deletion in modelContext.
+        let setsAfterFailedDeleteA = WorkoutDualModeEngine.orderedSets(in: exercise)
+        #expect(setsAfterFailedDeleteA.map(\.persistentModelID) == [originalAID, originalCID])
+        #expect(setsAfterFailedDeleteA.map(\.order) == [0, 1])
+        #expect(setsAfterFailedDeleteA.first === setA)
+        #expect(!setA.isDeleted)
+        #expect(context.deletedModelsArray.isEmpty)
+        #expect(focusedSetID == originalAID)
+        #expect(setC.isCompleted)
+        #expect(setC.weight == 92.5)
+
+        // 5. A subsequent normal modelContext.save() must succeed WITHOUT deleting A!
+        try context.save()
+        let freshContextAfterSave = ModelContext(container)
+        let persistedAfterSave = try freshContextAfterSave.fetch(
+            FetchDescriptor<ExerciseSet>(sortBy: [SortDescriptor(\.order)])
+        )
+        #expect(persistedAfterSave.map(\.persistentModelID) == [originalAID, originalCID])
+        #expect(persistedAfterSave.last?.isCompleted == true)
+        #expect(persistedAfterSave.last?.weight == 92.5)
+
+        // 6. Execute Undo for B -> resulting order must be strictly [A, B, C] (NOT [B, A, C]) and C's edit stays intact.
+        #expect(undoController.undo(using: context) == .restored)
+        let setsAfterUndoB = WorkoutDualModeEngine.orderedSets(in: exercise)
+        #expect(setsAfterUndoB.count == 3)
+        #expect(setsAfterUndoB[0].persistentModelID == originalAID)
+        #expect(setsAfterUndoB[1].weight == 85)
+        #expect(setsAfterUndoB[1].reps == 6)
+        #expect(setsAfterUndoB[2].persistentModelID == originalCID)
+        #expect(setsAfterUndoB.map(\.weight) == [80, 85, 92.5])
+        #expect(setsAfterUndoB[2].isCompleted)
     }
 
     @Test("Focus stage top menu refuses deleting the last remaining set in an exercise")
@@ -883,22 +987,19 @@ struct WorkoutLoggingV2Tests {
         let container = try ModelContainerConfiguration.makeTestContainer()
         let context = ModelContext(container)
         var state = StartWorkoutRetryState()
+        let liveInitialTemplate = WorkoutTemplate(name: "Full Body")
         #expect(state.retryCount == 0)
+        #expect(state.reloadedResult == nil)
+        #expect(state.effectiveMode(environmentMode: .live) == .live)
         #expect(state.effectiveMode(environmentMode: .error) == .error)
         #expect(state.effectiveMode(environmentMode: .live, hasLiveQueryError: true) == .error)
-
-        // 0. Live initial load throwing surfaces .error immediately without incrementing manual retryCount.
-        let initialLoaded = state.performInitialLoadIfNeeded(
-            using: context,
-            environmentMode: .live
-        ) { _ in
-            throw SimulatedFetchFailure()
-        }
-        #expect(!initialLoaded)
-        #expect(state.hasInitialLoadRun)
-        #expect(state.retryCount == 0)
-        #expect(state.reloadFailed)
-        #expect(state.effectiveMode(environmentMode: .live) == .error)
+        #expect(
+            state.resolvedTemplates(
+                liveTemplates: [liveInitialTemplate],
+                environmentMode: .live,
+                hasLiveQueryError: false
+            ).map(\.name) == ["Full Body"]
+        )
 
         // 1. Throwing reload keeps the error state instead of masking it.
         let failed = state.performReload(using: context) { _ in
@@ -940,8 +1041,26 @@ struct WorkoutLoggingV2Tests {
         #expect(reloaded.recentWorkouts.allSatisfy { $0.endDate != nil })
         #expect(reloaded.recentWorkouts.first?.startDate == baseDate.addingTimeInterval(5 * 3_600))
         #expect(reloaded.templates.map(\.name) == ["Leg Day", "Push Day"])
+        #expect(
+            state.resolvedTemplates(
+                liveTemplates: [],
+                environmentMode: .live,
+                hasLiveQueryError: true
+            ).map(\.name) == ["Leg Day", "Push Day"]
+        )
+
+        // 3. Once live @Query is healthy (no error), live @Query updates immediately take precedence over reloadedResult!
+        let syncedLiveTemplate = WorkoutTemplate(name: "Upper Body")
+        #expect(
+            state.resolvedTemplates(
+                liveTemplates: [syncedLiveTemplate],
+                environmentMode: .live,
+                hasLiveQueryError: false
+            ).map(\.name) == ["Upper Body"]
+        )
 
         state.syncEnvironmentMode(.populated, hasLiveQueryError: false)
+        #expect(state.reloadedResult == nil)
         #expect(state.effectiveMode(environmentMode: .populated) == .populated)
         #expect(state.effectiveMode(environmentMode: .error) == .error)
         #expect(state.effectiveMode(environmentMode: .live, hasLiveQueryError: true) == .error)
@@ -1283,15 +1402,18 @@ struct WorkoutLoggingV2Tests {
     #endif
 
     #if canImport(UIKit) && !os(macOS)
-    @Test("Live StartWorkoutView surfaces initial fetch error in .live mode without snapshot override")
-    func startWorkoutLiveViewSurfacesInitialFetchError() async throws {
+    @Test("Live StartWorkoutView keeps @Query reactive while open and surfaces live query errors cleanly")
+    func startWorkoutLiveQueryStaysReactiveWhenHealthyAndSurfacesQueryError() async throws {
         struct SimulatedLiveLoadFailure: Error {}
 
         let container = try ModelContainerConfiguration.makeTestContainer()
-        var liveReloadAttempts = 0
+        container.mainContext.insert(WorkoutTemplate(name: "Push Day"))
+        try container.mainContext.save()
+
+        var manualReloadCallCount = 0
         let liveView = StartWorkoutView(
             onReload: { _ in
-                liveReloadAttempts += 1
+                manualReloadCallCount += 1
                 throw SimulatedLiveLoadFailure()
             },
             onStart: { _ in }
@@ -1299,19 +1421,58 @@ struct WorkoutLoggingV2Tests {
         .modelContainer(container)
         .designThemePreview()
 
-        let errorImage = try await TK1SnapshotRenderer.render(
+        let viewport = CGSize(width: 390, height: 844)
+        var beforeInsertData: Data?
+        let afterInsertImage = try await TK1SnapshotRenderer.render(
             liveView,
-            size: CGSize(width: 390, height: 844),
+            size: viewport,
+            appearance: .light
+        ) { hostView in
+            let format = UIGraphicsImageRendererFormat()
+            format.scale = 3.0
+            let initialImage = UIGraphicsImageRenderer(size: viewport, format: format).image { _ in
+                _ = hostView.drawHierarchy(in: CGRect(origin: .zero, size: viewport), afterScreenUpdates: true)
+            }
+            beforeInsertData = initialImage.pngData()
+
+            // Insert new template and finished workout while the sheet remains mounted; live @Query must update UI!
+            container.mainContext.insert(WorkoutTemplate(name: "Pull Day"))
+            let finished = Workout(
+                type: .strength,
+                startDate: Date(timeIntervalSince1970: 1_700_010_000),
+                endDate: Date(timeIntervalSince1970: 1_700_011_800)
+            )
+            container.mainContext.insert(finished)
+            try container.mainContext.save()
+
+            for _ in 0..<8 {
+                try await Task.sleep(for: .milliseconds(50))
+                TK1SnapshotRenderer.pumpRunLoop()
+                hostView.layoutIfNeeded()
+            }
+        }
+        #expect(manualReloadCallCount == 0)
+        let initialPNG = try #require(beforeInsertData)
+        let updatedPNG = try #require(afterInsertImage.pngData())
+        #expect(updatedPNG != initialPNG)
+
+        let errorImage = try await TK1SnapshotRenderer.render(
+            StartWorkoutView(
+                injectedQueryError: SimulatedLiveLoadFailure(),
+                onStart: { _ in }
+            )
+            .modelContainer(container)
+            .designThemePreview(),
+            size: viewport,
             appearance: .light
         )
-        #expect(liveReloadAttempts == 1)
 
         let expectedErrorImage = try await TK1SnapshotRenderer.render(
             StartWorkoutView(onStart: { _ in })
                 .modelContainer(container)
                 .environment(\.workoutListSnapshotMode, .error)
                 .designThemePreview(),
-            size: CGSize(width: 390, height: 844),
+            size: viewport,
             appearance: .light
         )
         #expect(errorImage.pngData() == expectedErrorImage.pngData())

@@ -335,7 +335,6 @@ enum FocusStageSetActions {
         let orderedSets = WorkoutDualModeEngine.orderedSets(in: workoutExercise)
         let priorOrders = orderedSets.map { ($0, $0.order) }
         let targets = WorkoutSetTree.deletionTargets(for: exerciseSet, in: workoutExercise)
-        let orderedTargetIDs = targets.sorted { $0.order < $1.order }.map(\.persistentModelID)
         let targetIDs = Set(targets.map(\.persistentModelID))
         let snapshots = SetDeletionUndo.snapshots(for: targets, in: workoutExercise)
         let isSubSet = exerciseSet.setType.isSubSet
@@ -349,44 +348,61 @@ enum FocusStageSetActions {
             isSubSet: orderedSets.map { $0.setType.isSubSet }
         ).map { orderedSets[$0].persistentModelID }
 
-        guard WorkoutSetManager.deleteSet(exerciseSet, from: workoutExercise, using: modelContext) else {
-            return false
-        }
-        do {
-            try (save ?? { try $0.save() })(modelContext)
-        } catch {
-            focusStageLogger.error(
-                "Failed to persist focus set deletion: \(error.localizedDescription, privacy: .private)"
-            )
-            for target in targets {
-                target.workoutExercise = nil
+        modelContext.processPendingChanges()
+        let previousUndoManager = modelContext.undoManager
+        let deleteStepUndoManager = UndoManager()
+        deleteStepUndoManager.groupsByEvent = false
+        modelContext.undoManager = deleteStepUndoManager
+        let didPersistDelete: Bool = {
+            defer {
+                while deleteStepUndoManager.groupingLevel > 0 {
+                    deleteStepUndoManager.endUndoGrouping()
+                }
+                modelContext.undoManager = previousUndoManager
             }
-            let survivingPriorSets = priorOrders.filter {
-                !targetIDs.contains($0.0.persistentModelID)
-            }
-            for (set, priorOrder) in survivingPriorSets {
-                set.order = priorOrder
-            }
-            workoutExercise.sets = survivingPriorSets.map(\.0)
-            let restored = SetDeletionUndo.restore(
-                snapshots,
-                into: workoutExercise,
+
+            deleteStepUndoManager.beginUndoGrouping()
+            let didStageDelete = WorkoutSetManager.deleteSet(
+                exerciseSet,
+                from: workoutExercise,
                 using: modelContext
             )
-            workoutExercise.sets = (survivingPriorSets.map(\.0) + restored)
-                .sorted { $0.order < $1.order }
-            modelContext.processPendingChanges()
-            if let currentFocused = focusedSetID.wrappedValue {
-                let idMap = Dictionary(
-                    uniqueKeysWithValues: zip(
-                        orderedTargetIDs,
-                        restored.map { $0.persistentModelID }
-                    )
-                )
-                if let mappedFocus = idMap[currentFocused] {
-                    focusedSetID.wrappedValue = mappedFocus
-                }
+            if didStageDelete {
+                modelContext.processPendingChanges()
             }
+            while deleteStepUndoManager.groupingLevel > 0 {
+                deleteStepUndoManager.endUndoGrouping()
+            }
+            guard didStageDelete else {
+                return false
+            }
+
+            do {
+                try (save ?? { try $0.save() })(modelContext)
+                return true
+            } catch {
+                focusStageLogger.error(
+                    "Failed to persist focus set deletion: \(error.localizedDescription, privacy: .private)"
+                )
+                if deleteStepUndoManager.canUndo {
+                    deleteStepUndoManager.undoNestedGroup()
+                    modelContext.processPendingChanges()
+                }
+                for (set, priorOrder) in priorOrders {
+                    if set.workoutExercise !== workoutExercise {
+                        set.workoutExercise = workoutExercise
+                    }
+                    if set.order != priorOrder {
+                        set.order = priorOrder
+                    }
+                }
+                workoutExercise.sets = priorOrders.map(\.0)
+                modelContext.processPendingChanges()
+                return false
+            }
+        }()
+
+        guard didPersistDelete else {
             return false
         }
 

@@ -43,7 +43,6 @@ struct StartWorkoutReloadResult {
 
 @MainActor
 struct StartWorkoutRetryState {
-    private(set) var hasInitialLoadRun: Bool = false
     private(set) var retryCount: Int = 0
     private(set) var hasRecoveredFromError: Bool = false
     private(set) var reloadFailed: Bool = false
@@ -65,29 +64,41 @@ struct StartWorkoutRetryState {
         return environmentMode
     }
 
-    @discardableResult
-    mutating func performInitialLoadIfNeeded(
-        using modelContext: ModelContext,
+    func shouldUseReloadedFallback(
         environmentMode: WorkoutListSnapshotMode,
-        loader: @MainActor (ModelContext) throws -> StartWorkoutReloadResult = StartWorkoutReloadResult.fetchFromContext
+        hasLiveQueryError: Bool = false
     ) -> Bool {
-        guard !hasInitialLoadRun, environmentMode == .live else {
-            return !reloadFailed
+        !reloadFailed
+            && hasRecoveredFromError
+            && (environmentMode == .error || hasLiveQueryError)
+    }
+
+    func resolvedWorkouts(
+        liveWorkouts: [Workout],
+        environmentMode: WorkoutListSnapshotMode,
+        hasLiveQueryError: Bool = false
+    ) -> [Workout] {
+        if shouldUseReloadedFallback(
+            environmentMode: environmentMode,
+            hasLiveQueryError: hasLiveQueryError
+        ), let reloadedResult {
+            return reloadedResult.recentWorkouts
         }
-        hasInitialLoadRun = true
-        do {
-            let fetched = try loader(modelContext)
-            reloadedResult = fetched
-            reloadFailed = false
-            return true
-        } catch {
-            startWorkoutLogger.error(
-                "Failed initial load of start-workout options: \(error.localizedDescription, privacy: .private)"
-            )
-            reloadFailed = true
-            hasRecoveredFromError = false
-            return false
+        return Array(liveWorkouts.prefix(StartWorkoutReloadResult.recentWorkoutFetchLimit))
+    }
+
+    func resolvedTemplates(
+        liveTemplates: [WorkoutTemplate],
+        environmentMode: WorkoutListSnapshotMode,
+        hasLiveQueryError: Bool = false
+    ) -> [WorkoutTemplate] {
+        if shouldUseReloadedFallback(
+            environmentMode: environmentMode,
+            hasLiveQueryError: hasLiveQueryError
+        ), let reloadedResult {
+            return reloadedResult.templates
         }
+        return liveTemplates
     }
 
     @discardableResult
@@ -95,7 +106,6 @@ struct StartWorkoutRetryState {
         using modelContext: ModelContext,
         loader: @MainActor (ModelContext) throws -> StartWorkoutReloadResult = StartWorkoutReloadResult.fetchFromContext
     ) -> Bool {
-        hasInitialLoadRun = true
         retryCount &+= 1
         do {
             let fetched = try loader(modelContext)
@@ -109,6 +119,7 @@ struct StartWorkoutRetryState {
             )
             reloadFailed = true
             hasRecoveredFromError = false
+            reloadedResult = nil
             return false
         }
     }
@@ -119,6 +130,9 @@ struct StartWorkoutRetryState {
     ) {
         if environmentMode != .error && !hasLiveQueryError {
             hasRecoveredFromError = false
+            if !reloadFailed {
+                reloadedResult = nil
+            }
         }
     }
 }
@@ -135,19 +149,22 @@ struct StartWorkoutView: View {
     ) private var recentWorkouts: [Workout]
     @Query(sort: \WorkoutTemplate.name) private var templates: [WorkoutTemplate]
     @State private var retryState = StartWorkoutRetryState()
+    let injectedQueryError: (any Error)?
     let onReload: @MainActor (ModelContext) throws -> StartWorkoutReloadResult
     let onStart: (WorkoutStartSource) -> Void
 
     init(
+        injectedQueryError: (any Error)? = nil,
         onReload: @escaping @MainActor (ModelContext) throws -> StartWorkoutReloadResult = StartWorkoutReloadResult.fetchFromContext,
         onStart: @escaping (WorkoutStartSource) -> Void
     ) {
+        self.injectedQueryError = injectedQueryError
         self.onReload = onReload
         self.onStart = onStart
     }
 
     private var hasLiveQueryError: Bool {
-        _recentWorkouts.fetchError != nil || _templates.fetchError != nil
+        _recentWorkouts.fetchError != nil || _templates.fetchError != nil || injectedQueryError != nil
     }
 
     var body: some View {
@@ -155,9 +172,16 @@ struct StartWorkoutView: View {
             environmentMode: snapshotMode,
             hasLiveQueryError: hasLiveQueryError
         )
-        let displayedWorkouts = retryState.reloadedResult?.recentWorkouts
-            ?? Array(recentWorkouts.prefix(StartWorkoutReloadResult.recentWorkoutFetchLimit))
-        let displayedTemplates = retryState.reloadedResult?.templates ?? templates
+        let displayedWorkouts = retryState.resolvedWorkouts(
+            liveWorkouts: recentWorkouts,
+            environmentMode: snapshotMode,
+            hasLiveQueryError: hasLiveQueryError
+        )
+        let displayedTemplates = retryState.resolvedTemplates(
+            liveTemplates: templates,
+            environmentMode: snapshotMode,
+            hasLiveQueryError: hasLiveQueryError
+        )
         Group {
             if effectiveMode == .loading {
             DesignStateView(
@@ -258,20 +282,8 @@ struct StartWorkoutView: View {
             }
             }
         }
-        .onAppear {
-            retryState.performInitialLoadIfNeeded(
-                using: modelContext,
-                environmentMode: snapshotMode,
-                loader: onReload
-            )
-        }
         .onChange(of: snapshotMode) { _, updatedMode in
             retryState.syncEnvironmentMode(updatedMode, hasLiveQueryError: hasLiveQueryError)
-            retryState.performInitialLoadIfNeeded(
-                using: modelContext,
-                environmentMode: updatedMode,
-                loader: onReload
-            )
         }
         .onChange(of: hasLiveQueryError) { _, updatedQueryError in
             retryState.syncEnvironmentMode(snapshotMode, hasLiveQueryError: updatedQueryError)
