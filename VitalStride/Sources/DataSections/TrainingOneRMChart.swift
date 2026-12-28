@@ -22,18 +22,19 @@ struct TrainingOneRMChart: View {
     var body: some View {
         Card {
             HStack(alignment: .center, spacing: Space.xs) {
-                SectionHeader(
+                Text(
                     String(
                         localized: "training_one_rm_title",
                         defaultValue: "Estimated 1RM Progression",
                         comment: "Title for Epley estimated 1RM progression card"
-                    ),
-                    icon: "figure.strengthtraining.traditional"
+                    )
                 )
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(theme.neutrals.text1)
                 Spacer(minLength: Space.xs)
                 if let active = activeProgression {
                     Text(TrainingAnalyticsFormatter.oneRepMax(active.latestEstimatedOneRMKg, unit: weightUnit))
-                        .font(TypeScale.title.monospacedDigit().weight(.semibold))
+                        .font(.headline.weight(.semibold).monospacedDigit())
                         .foregroundStyle(theme.neutrals.text1)
                 }
             }
@@ -46,7 +47,7 @@ struct TrainingOneRMChart: View {
                         comment: "Empty state text when no qualified 1RM observations exist"
                     )
                 )
-                .font(TypeScale.meta)
+                .font(.caption)
                 .foregroundStyle(theme.neutrals.text2)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -57,17 +58,23 @@ struct TrainingOneRMChart: View {
                                 onSelectExercise(progression.exerciseID)
                             } label: {
                                 Text(progression.displayName)
-                                    .font(TypeScale.meta.weight(isSelected ? .semibold : .regular))
-                                    .foregroundStyle(isSelected ? theme.primary.onPrimary : theme.neutrals.text2)
-                                    .padding(.horizontal, Space.sm)
-                                    .padding(.vertical, Space.xs)
-                                    .frame(minHeight: 36)
+                                    .font(.subheadline.weight(isSelected ? .semibold : .medium))
+                                    .foregroundStyle(isSelected ? theme.onInteractiveFill : theme.neutrals.text2)
+                                    .padding(.horizontal, 14)
+                                    .frame(minWidth: Space.minTapTarget, minHeight: Space.minTapTarget)
                                     .background(
                                         Capsule()
-                                            .fill(isSelected ? theme.primary.primary : theme.neutrals.inner)
+                                            .fill(isSelected ? theme.interactiveFill : theme.surface)
                                     )
+                                    .overlay(
+                                        Capsule()
+                                            .stroke(isSelected ? Color.clear : theme.border, lineWidth: 1)
+                                    )
+                                    .contentShape(Capsule())
                             }
                             .buttonStyle(.plain)
+                            .accessibilityIdentifier("training_onerm_chip_\(progression.exerciseID)")
+                            .accessibilityAddTraits(isSelected ? .isSelected : [])
                         }
                     }
                 }
@@ -104,7 +111,7 @@ struct TrainingOneRMChart: View {
                             AxisValueLabel {
                                 if let date = value.as(Date.self) {
                                     Text(TrainingAnalyticsFormatter.shortDate(date))
-                                        .font(TypeScale.meta)
+                                        .font(.caption2)
                                 }
                             }
                         }
@@ -115,7 +122,7 @@ struct TrainingOneRMChart: View {
                             AxisValueLabel {
                                 if let num = value.as(Double.self) {
                                     Text("\(Int(num.rounded())) \(weightUnit.rawValue)")
-                                        .font(TypeScale.meta.monospacedDigit())
+                                        .font(.caption2.monospacedDigit())
                                 }
                             }
                         }
@@ -130,6 +137,11 @@ struct TrainingOneRMChart: View {
                                 comment: "Peak estimated 1RM label"
                             )
                         )
+                        if abs(active.deltaFromFirstKg) >= 0.05 {
+                            Text(TrainingAnalyticsFormatter.signedOneRepMaxDelta(active.deltaFromFirstKg, unit: weightUnit))
+                                .fontWeight(.semibold)
+                                .foregroundStyle(active.deltaFromFirstKg >= 0 ? theme.accent : theme.neutrals.text2)
+                        }
                         Spacer()
                         Text(
                             String(
@@ -139,7 +151,7 @@ struct TrainingOneRMChart: View {
                             )
                         )
                     }
-                    .font(TypeScale.meta.monospacedDigit())
+                    .font(.caption.monospacedDigit())
                     .foregroundStyle(theme.neutrals.text3)
                 }
             }
@@ -156,7 +168,8 @@ struct TrainingOneRMChart: View {
         onSelectExercise: { _ in }
     )
     .padding()
-    .designThemePreview()
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
+    .preferredColorScheme(.light)
 }
 
 #Preview("TrainingOneRMChart — Empty Dark") {
@@ -167,6 +180,6 @@ struct TrainingOneRMChart: View {
         onSelectExercise: { _ in }
     )
     .padding()
-    .designThemePreview()
+    .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
     .preferredColorScheme(.dark)
 }

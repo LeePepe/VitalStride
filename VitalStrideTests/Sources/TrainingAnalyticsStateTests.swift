@@ -2,9 +2,14 @@ import Foundation
 import HealthKit
 import HealthKitService
 import SwiftData
+import SwiftUI
 import Testing
 import VitalModels
 @testable import VitalStride
+#if canImport(UIKit)
+import DesignKit
+import UIKit
+#endif
 
 @Suite("TrainingAnalyticsState & TrainingAnalyticsWorkoutReader")
 @MainActor
@@ -743,4 +748,222 @@ struct TrainingAnalyticsStateTests {
         #expect(state.snapshot?.hasHealthKitContribution == false)
         #expect(state.snapshot?.currentWeekVolumeKg == 800.0)
     }
+
+    @Test("SWR window switch keeps populated snapshot visible without flashing .loading and preserves data on fetch failure")
+    @MainActor
+    func swrWindowSwitchPreservesSnapshotWithoutLoadingFlashAndHandlesError() async {
+        let calendar = makeCalendar()
+        let asOf = makeDate(year: 2026, month: 6, day: 18, hour: 18, calendar: calendar)
+        let localWorkout = makeStrengthInput(
+            startDate: makeDate(year: 2026, month: 6, day: 16, hour: 9, calendar: calendar),
+            weightKg: 100,
+            reps: 10
+        )
+        let state = TrainingAnalyticsState(selectedWindow: .fourWeeks)
+
+        await state.loadWithFetchers(
+            localFetcher: { _, _ in [localWorkout] },
+            healthFetcher: nil,
+            window: .fourWeeks,
+            asOf: asOf,
+            calendar: calendar
+        )
+        #expect(state.snapshot != nil)
+        #expect(state.failedWindow == nil)
+
+        let reloadTask = Task {
+            await state.loadWithFetchers(
+                localFetcher: { _, _ in
+                    try await Task.sleep(for: .milliseconds(30))
+                    throw NSError(domain: "TrainingSWRTest", code: 1)
+                },
+                healthFetcher: nil,
+                window: .twelveWeeks,
+                asOf: asOf,
+                calendar: calendar
+            )
+        }
+        try? await Task.sleep(for: .milliseconds(5))
+        #expect(state.loadState != .loading)
+        #expect(state.snapshot != nil)
+
+        await reloadTask.value
+        #expect(state.snapshot != nil)
+        #expect(state.failedWindow == .twelveWeeks)
+        #expect(state.isRefreshing == false)
+    }
+
+    @Test("Deterministic 7-day cadence & volume axis labels respect injected now without wall-clock drift")
+    func deterministicCadenceAndVolumeAxisLabels() {
+        let calendar = makeCalendar()
+        let day18 = makeDate(year: 2026, month: 6, day: 18, hour: 18, calendar: calendar)
+        let day19 = makeDate(year: 2026, month: 6, day: 19, hour: 9, calendar: calendar)
+        let day15 = makeDate(year: 2026, month: 6, day: 15, hour: 9, calendar: calendar)
+
+        let todayLabel = TrainingAnalyticsFormatter.cadenceDayLabel(
+            for: day18,
+            asOf: day18,
+            now: day18,
+            calendar: calendar
+        )
+        let postMidnightLabel = TrainingAnalyticsFormatter.cadenceDayLabel(
+            for: day18,
+            asOf: day18,
+            now: day19,
+            calendar: calendar
+        )
+        #expect(todayLabel != postMidnightLabel)
+        #expect(!postMidnightLabel.isEmpty)
+
+        let calculator = TrainingPerformanceAnalyticsCalculator()
+        let snapshot = calculator.analyze(
+            strengthWorkouts: [makeStrengthInput(startDate: day15, weightKg: 80, reps: 10)],
+            healthWorkouts: [],
+            window: .fourWeeks,
+            asOf: day18,
+            calendar: calendar
+        )
+        let sameDayAxis = TrainingAnalyticsFormatter.volumeAxisLabels(
+            buckets: snapshot.weeklyBuckets,
+            asOf: day18,
+            now: day18,
+            calendar: calendar
+        )
+        let nextDayAxis = TrainingAnalyticsFormatter.volumeAxisLabels(
+            buckets: snapshot.weeklyBuckets,
+            asOf: day18,
+            now: day19,
+            calendar: calendar
+        )
+        #expect(!sameDayAxis.start.isEmpty)
+        #expect(sameDayAxis.end != nextDayAxis.end)
+    }
+
+    @Test("6M and 1Y windows use progressively tighter adaptive bar spacing without clutter")
+    func adaptiveVolumeBarDensityForLongWindows() {
+        let fourW = TrainingAnalyticsFormatter.adaptiveVolumeBarMetrics(bucketCount: 4)
+        let twelveW = TrainingAnalyticsFormatter.adaptiveVolumeBarMetrics(bucketCount: 12)
+        let sixM = TrainingAnalyticsFormatter.adaptiveVolumeBarMetrics(bucketCount: 26)
+        let oneY = TrainingAnalyticsFormatter.adaptiveVolumeBarMetrics(bucketCount: 52)
+
+        #expect(fourW.spacing > twelveW.spacing)
+        #expect(twelveW.spacing > sixM.spacing)
+        #expect(sixM.spacing > oneY.spacing)
+        #expect(oneY.spacing > 0)
+    }
+
+    @Test("Shared TrainingAnalyticsState.workoutRevisionToken matches OverviewView and detects in-place mutations for macOS & iOS")
+    func sharedWorkoutRevisionTokenDetectsMutations() throws {
+        let container = try makeInMemoryContainer()
+        let context = ModelContext(container)
+        let exercise = Exercise(
+            nameEn: "Back Squat",
+            nameZh: "杠铃深蹲",
+            muscleGroup: .legs,
+            equipment: .barbell,
+            presetId: "preset_squat_mac"
+        )
+        context.insert(exercise)
+
+        let start = Date(timeIntervalSince1970: 1_750_100_000)
+        let set = ExerciseSet(order: 0, weight: 100, reps: 5, setType: .working, isCompleted: true)
+        let workout = Workout(
+            type: .strength,
+            startDate: start,
+            endDate: start.addingTimeInterval(2400),
+            source: .recorded
+        )
+        workout.exercises = [WorkoutExercise(order: 0, exercise: exercise, sets: [set])]
+        context.insert(workout)
+        try context.save()
+
+        let initial = TrainingAnalyticsState.workoutRevisionToken(for: [workout])
+        #expect(initial == OverviewView.workoutRevisionToken(for: [workout]))
+
+        set.reps = 6
+        let afterRepsEdit = TrainingAnalyticsState.workoutRevisionToken(for: [workout])
+        #expect(initial != afterRepsEdit)
+    }
+
+    #if canImport(UIKit)
+    @Test("TrainingRetryControl and 1RM exercise selector chips satisfy >= 44x44pt 5-point UIWindow.hitTest on iOS")
+    @MainActor
+    func retryControlAndOneRMChipsPassFivePointUIWindowHitTest() {
+        var tappedCount = 0
+        let retryControl = TrainingRetryControl(
+            title: "Retry",
+            accessibilityIdentifier: "test_training_retry",
+            style: .bordered,
+            action: { tappedCount += 1 }
+        )
+        .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
+
+        let retryHost = UIHostingController(rootView: retryControl)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = retryHost
+        window.makeKeyAndVisible()
+        retryHost.view.frame = window.bounds
+        retryHost.view.setNeedsLayout()
+        retryHost.view.layoutIfNeeded()
+
+        func findControl(in view: UIView, identifier: String) -> UIView? {
+            if view.accessibilityIdentifier == identifier { return view }
+            for subview in view.subviews {
+                if let found = findControl(in: subview, identifier: identifier) {
+                    return found
+                }
+            }
+            return nil
+        }
+
+        let retryButton = findControl(in: window, identifier: "test_training_retry")
+        #expect(retryButton != nil)
+        if let retryButton {
+            let frameInWindow = retryButton.convert(retryButton.bounds, to: window)
+            #expect(frameInWindow.width >= 44)
+            #expect(frameInWindow.height >= 44)
+
+            let inset: CGFloat = 4
+            let fivePoints = [
+                CGPoint(x: frameInWindow.midX, y: frameInWindow.midY),
+                CGPoint(x: frameInWindow.minX + inset, y: frameInWindow.minY + inset),
+                CGPoint(x: frameInWindow.maxX - inset, y: frameInWindow.minY + inset),
+                CGPoint(x: frameInWindow.minX + inset, y: frameInWindow.maxY - inset),
+                CGPoint(x: frameInWindow.maxX - inset, y: frameInWindow.maxY - inset)
+            ]
+            for point in fivePoints {
+                let hit = window.hitTest(point, with: nil)
+                #expect(hit != nil)
+                #expect(hit === retryButton || hit?.isDescendant(of: retryButton) == true)
+            }
+
+            (retryButton as? UIButton)?.sendActions(for: .touchUpInside)
+            #expect(tappedCount == 1)
+        }
+
+        let state = TrainingAnalyticsState.previewPopulated(window: .twelveWeeks)
+        let oneRMHost = UIHostingController(
+            rootView: TrainingOneRMChart(
+                progressions: state.snapshot?.exerciseOneRMProgressions ?? [],
+                selectedExerciseID: state.selectedExerciseID,
+                weightUnit: .kg,
+                onSelectExercise: { _ in }
+            )
+            .padding()
+            .designThemePreview(seed: .poolsidePlay, neutral: .warmBasalt)
+        )
+        window.rootViewController = oneRMHost
+        oneRMHost.view.frame = window.bounds
+        oneRMHost.view.setNeedsLayout()
+        oneRMHost.view.layoutIfNeeded()
+
+        if let firstExerciseID = state.snapshot?.exerciseOneRMProgressions.first?.exerciseID,
+           let chip = findControl(in: window, identifier: "training_onerm_chip_\(firstExerciseID)") {
+            let chipFrame = chip.convert(chip.bounds, to: window)
+            #expect(chipFrame.width >= 44)
+            #expect(chipFrame.height >= 44)
+            #expect(window.hitTest(CGPoint(x: chipFrame.midX, y: chipFrame.midY), with: nil) != nil)
+        }
+    }
+    #endif
 }

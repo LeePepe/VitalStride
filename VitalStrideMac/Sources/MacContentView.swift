@@ -104,6 +104,10 @@ private struct MacHolisticOverview: View {
         sharedBodyCompositionState ?? fallbackBodyCompositionState
     }
 
+    private var recentWorkoutsRevisionToken: Int {
+        TrainingAnalyticsState.workoutRevisionToken(for: recentWorkouts)
+    }
+
     init() {
         let thirtyDaysAgo = Calendar.current.date(
             byAdding: .day,
@@ -136,7 +140,7 @@ private struct MacHolisticOverview: View {
                 .frame(maxWidth: Space.contentMaxWidth, alignment: .leading)
             }
             .navigationTitle(String(localized: "概览", comment: "macOS overview title"))
-            .task(id: recentWorkouts.count) {
+            .task(id: recentWorkoutsRevisionToken) {
                 if willPurgeToken == nil {
                     willPurgeToken = revocationCoordinator?.registerWillPurgeHandler { newEpoch in
                         sleepOverviewState.resetForAuthorizationRevoked(newEpoch: newEpoch)
