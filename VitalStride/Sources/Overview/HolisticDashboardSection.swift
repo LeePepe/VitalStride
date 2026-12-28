@@ -67,6 +67,7 @@ final class HolisticDashboardState {
         generatedAt: Date = Date(),
         instinctSnapshot: InstinctSnapshot? = nil
     ) async {
+        guard !Task.isCancelled else { return }
         loadGeneration &+= 1
         let generation = loadGeneration
         isRefreshing = true

@@ -14,6 +14,7 @@ struct TrainingPerformanceDetailView: View {
     @State private var requestedWindow: TrainingAnalyticsWindow
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
+    @Query private var observedWorkouts: [Workout]
 
     @AppStorage("weightUnit") private var weightUnit: WeightUnit = .kg
     @Environment(\.modelContext) private var modelContext
@@ -36,6 +37,22 @@ struct TrainingPerformanceDetailView: View {
         _state = State(initialValue: resolved)
         _requestedWindow = State(initialValue: resolved.selectedWindow)
         self.autoLoadOnAppear = autoLoadOnAppear
+        let lookbackStart = TrainingAnalyticsState.queryInterval(
+            for: .oneYear,
+            asOf: Date(),
+            calendar: Calendar.current
+        ).start
+        _observedWorkouts = Query(
+            filter: #Predicate<Workout> { workout in
+                workout.startDate >= lookbackStart && workout.endDate != nil
+            },
+            sort: \Workout.startDate,
+            order: .reverse
+        )
+    }
+
+    private var workoutRevisionToken: Int {
+        TrainingAnalyticsState.workoutRevisionToken(for: observedWorkouts)
     }
 
     static func usesSingleColumnBottomGrid(for dynamicTypeSize: DynamicTypeSize) -> Bool {
@@ -148,6 +165,10 @@ struct TrainingPerformanceDetailView: View {
         }
         .onChange(of: retryTrigger) { _, _ in
             triggerRetry()
+        }
+        .onChange(of: workoutRevisionToken) { _, _ in
+            guard autoLoadOnAppear else { return }
+            triggerRefresh()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {

@@ -198,6 +198,46 @@ struct HolisticDashboardTests {
         #expect(!state.isRefreshing)
     }
 
+    @Test("pre-cancelled contender does not steal loadGeneration from an active load")
+    @MainActor
+    func preCancelledLoadDoesNotStealGenerationFromActiveLoad() async {
+        let generatedAt = Date(timeIntervalSinceReferenceDate: 800_000_000)
+        let gate = HolisticLoadGate()
+        let gatedCache = HealthDataCache(dataProvider: GatedHealthProvider(gate: gate))
+        let fastCache = HealthDataCache(dataProvider: StubHealthProvider(points: []))
+        let state = HolisticDashboardState(configuration: UserAIModelConfiguration(provider: .deterministicFallback))
+
+        let workout = Workout(
+            type: .strength,
+            startDate: generatedAt.addingTimeInterval(-3600),
+            endDate: generatedAt.addingTimeInterval(-1800)
+        )
+        let exercise = WorkoutExercise(order: 0, sets: [ExerciseSet(weight: 70, reps: 8, isCompleted: true)])
+        exercise.workout = workout
+        workout.exercises = [exercise]
+
+        let activeTask = Task { @MainActor in
+            await state.load(cache: gatedCache, workouts: [workout], generatedAt: generatedAt)
+        }
+        await gate.waitUntilEntered()
+        #expect(state.isRefreshing)
+
+        let cancelledContender = Task { @MainActor in
+            withUnsafeCurrentTask { $0?.cancel() }
+            await state.load(cache: fastCache, workouts: [], generatedAt: generatedAt)
+        }
+        await cancelledContender.value
+
+        #expect(state.isRefreshing)
+
+        await gate.release()
+        await activeTask.value
+
+        #expect(state.loadState == .populated)
+        #expect(state.report != nil)
+        #expect(!state.isRefreshing)
+    }
+
     @Test("rendered dashboard copy and hierarchy keep negative assertions")
     func negativeAssertions() throws {
         let source = try String(contentsOfFile: holisticDashboardSourcePath(), encoding: .utf8)
