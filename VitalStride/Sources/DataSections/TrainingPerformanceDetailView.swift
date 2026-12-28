@@ -10,6 +10,7 @@ import UIKit
 struct TrainingPerformanceDetailView: View {
     @State private var state: TrainingAnalyticsState
     @State private var loadTrigger: UInt64 = 0
+    @State private var retryTrigger: UInt64 = 0
     @State private var requestedWindow: TrainingAnalyticsWindow
     @State private var revocationToken: HealthRevocationCoordinator.CleanupToken?
     @State private var willPurgeToken: HealthRevocationCoordinator.CleanupToken?
@@ -145,10 +146,8 @@ struct TrainingPerformanceDetailView: View {
             registerRevocationHandlerIfNeeded()
             await reloadAnalytics()
         }
-        .onChange(of: loadTrigger) { _, _ in
-            if let failed = state.failedWindow {
-                requestedWindow = failed
-            }
+        .onChange(of: retryTrigger) { _, _ in
+            triggerRefresh()
         }
         .onChange(of: scenePhase) { _, newPhase in
             if newPhase == .active {
@@ -291,7 +290,7 @@ struct TrainingPerformanceDetailView: View {
                     ),
                     accessibilityIdentifier: "training_detail_error_retry_button",
                     style: .bordered,
-                    retryTrigger: $loadTrigger
+                    retryTrigger: $retryTrigger
                 )
             }
         }
@@ -324,7 +323,7 @@ struct TrainingPerformanceDetailView: View {
                     ),
                     accessibilityIdentifier: "training_detail_banner_retry_button",
                     style: .plainAccent,
-                    retryTrigger: $loadTrigger
+                    retryTrigger: $retryTrigger
                 )
             }
         }
@@ -378,7 +377,8 @@ struct TrainingPerformanceDetailView: View {
         let avgWeeklyVolume = buckets.isEmpty
             ? 0
             : snapshot.totalWindowVolumeKg / Double(buckets.count)
-        let wowDelta: Double? = snapshot.previousWeekVolumeKg > 0
+        let hasPreviousWeek = buckets.count >= 2
+        let wowDelta: Double? = hasPreviousWeek
             ? snapshot.currentWeekVolumeKg - snapshot.previousWeekVolumeKg
             : nil
         let activeDaysTotal = buckets.reduce(0) { $0 + $1.activeDaysCount }

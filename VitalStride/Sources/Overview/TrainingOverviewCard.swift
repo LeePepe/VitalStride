@@ -330,7 +330,7 @@ struct TrainingOverviewCard: View {
                     comment: "Empty state subtitle for training overview card"
                 )
             )
-            .font(.caption)
+            .font(.caption.monospacedDigit())
             .foregroundStyle(theme.neutrals.text2)
             .fixedSize(horizontal: false, vertical: true)
         }
@@ -353,7 +353,7 @@ struct TrainingOverviewCard: View {
                     comment: "Loading subtitle for training overview card"
                 )
             )
-            .font(.caption)
+            .font(.caption.monospacedDigit())
             .foregroundStyle(theme.neutrals.text2)
         }
         .accessibilityHidden(true)
@@ -381,7 +381,7 @@ struct TrainingOverviewCard: View {
                         comment: "Error state message for training performance detail"
                     )
                 )
-                .font(.caption)
+                .font(.caption.monospacedDigit())
                 .foregroundStyle(theme.neutrals.text2)
                 .fixedSize(horizontal: false, vertical: true)
 

@@ -578,6 +578,9 @@ final class TrainingAnalyticsState {
         hasher.combine(workouts.count)
         for workout in workouts {
             hasher.combine(workout.persistentModelID)
+            hasher.combine(workout.type.rawValue)
+            hasher.combine(workout.source.rawValue)
+            hasher.combine(workout.healthKitUUID ?? "")
             hasher.combine(workout.startDate.timeIntervalSince1970)
             hasher.combine(workout.endDate?.timeIntervalSince1970 ?? -1)
             let exercises = workout.exercises ?? []

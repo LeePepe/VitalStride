@@ -933,8 +933,8 @@ struct TrainingAnalyticsStateTests {
         let container = try makeInMemoryContainer()
         let context = ModelContext(container)
         let exercise = Exercise(
-            nameEn: "Back Squat",
-            nameZh: "杠铃深蹲",
+            nameEn: "Barbell Bench Press",
+            nameZh: "Barbell Bench Press",
             muscleGroup: .legs,
             equipment: .barbell,
             presetId: "preset_squat_mac"
@@ -965,8 +965,8 @@ struct TrainingAnalyticsStateTests {
         #expect(afterRepsEdit != afterMuscleEdit)
 
         let replacementExercise = Exercise(
-            nameEn: "Front Squat",
-            nameZh: "前蹲",
+            nameEn: "Incline Dumbbell Press",
+            nameZh: "Incline Dumbbell Press",
             muscleGroup: .back,
             equipment: .barbell,
             presetId: "preset_front_squat_mac"
@@ -975,6 +975,18 @@ struct TrainingAnalyticsStateTests {
         workout.exercises?.first?.exercise = replacementExercise
         let afterExerciseSwap = TrainingAnalyticsState.workoutRevisionToken(for: [workout])
         #expect(afterMuscleEdit != afterExerciseSwap)
+
+        workout.healthKitUUID = UUID().uuidString
+        let afterHealthKitUUIDEdit = TrainingAnalyticsState.workoutRevisionToken(for: [workout])
+        #expect(afterExerciseSwap != afterHealthKitUUIDEdit)
+
+        workout.source = .healthkit
+        let afterSourceEdit = TrainingAnalyticsState.workoutRevisionToken(for: [workout])
+        #expect(afterHealthKitUUIDEdit != afterSourceEdit)
+
+        workout.type = .running
+        let afterTypeEdit = TrainingAnalyticsState.workoutRevisionToken(for: [workout])
+        #expect(afterSourceEdit != afterTypeEdit)
     }
 
     #if canImport(UIKit)
