@@ -88,6 +88,7 @@ struct ActiveWorkoutView: View {
     @State private var isSidebarReordering = false
     @State private var showingFinishAlert = false
     @State private var showingDiscardAlert = false
+    @State private var showingPersistenceError = false
     @State private var isFinishingWorkout = false
     @State private var exerciseToReplace: WorkoutExercise?
     // MY-1245 / TIA-1136: track custom-numeric-keyboard visibility & real-time bottom overlap
@@ -329,6 +330,24 @@ struct ActiveWorkoutView: View {
                     .disabled(isFinishingWorkout)
                 Button(String(localized: "继续训练", comment: "Continue workout"), role: .cancel) {}
             } message: { Text(String(localized: "训练数据将不会保存。", comment: "Discard workout message")) }
+            .alert(
+                String(
+                    localized: "active_workout.persistence_error.title",
+                    defaultValue: "Unable to Save Set",
+                    comment: "Alert title when saving a workout set mutation fails"
+                ),
+                isPresented: $showingPersistenceError
+            ) {
+                Button(String(localized: "好", comment: "OK"), role: .cancel) {}
+            } message: {
+                Text(
+                    String(
+                        localized: "active_workout.persistence_error.message",
+                        defaultValue: "Please try again.",
+                        comment: "Alert message when saving a workout set mutation fails"
+                    )
+                )
+            }
             .onAppear {
                 displayMode = WorkoutDisplayMode.resolveInitialMode(
                     storedRawValue: UserDefaults.standard.string(forKey: "activeWorkoutDisplayMode"),
@@ -763,12 +782,7 @@ struct ActiveWorkoutView: View {
                 .lineLimit(1)
             Spacer(minLength: 0)
             Button {
-                if undoController.undo(using: modelContext) {
-                    pushWatchWorkoutStateIfNeeded()
-                }
-                #if DEBUG
-                simulatedUndoActive = false
-                #endif
+                handleUndoTap()
             } label: {
                 Text(String(
                     localized: "active_workout.set_delete.undo_action",
@@ -786,6 +800,50 @@ struct ActiveWorkoutView: View {
             .buttonStyle(.plain)
             .accessibilityIdentifier("workout_undo_action_button")
         }
+    }
+
+    private func handleUndoTap() {
+        _ = Self.handleUndoDeletion(
+            undoController: undoController,
+            using: modelContext,
+            onRestored: {
+                #if !os(macOS)
+                pushWatchWorkoutStateIfNeeded()
+                #endif
+                #if DEBUG
+                simulatedUndoActive = false
+                #endif
+            },
+            onSaveFailed: {
+                showingPersistenceError = true
+            },
+            onClearedWithoutRestore: {
+                #if DEBUG
+                simulatedUndoActive = false
+                #endif
+            }
+        )
+    }
+
+    @discardableResult
+    static func handleUndoDeletion(
+        undoController: SetDeletionUndoController,
+        using modelContext: ModelContext,
+        save: ((ModelContext) throws -> Void)? = nil,
+        onRestored: () -> Void = {},
+        onSaveFailed: () -> Void = {},
+        onClearedWithoutRestore: () -> Void = {}
+    ) -> SetDeletionUndoOutcome {
+        let outcome = undoController.undo(using: modelContext, save: save)
+        switch outcome {
+        case .restored:
+            onRestored()
+        case .saveFailed:
+            onSaveFailed()
+        case .nothingPending, .parentUnavailable:
+            onClearedWithoutRestore()
+        }
+        return outcome
     }
 
     private var restCompletedCapsuleContent: some View {
@@ -1515,9 +1573,57 @@ struct ActiveWorkoutView: View {
     }
 
     private func addFocusedSet() {
-        guard let target = selectedWorkoutExercise else { return }
-        _ = ActiveExerciseSection.insertAppendedMainSet(in: target, using: modelContext)
-        pushWatchWorkoutStateIfNeeded()
+        _ = Self.performFocusAddMainSet(
+            in: workout,
+            fallbackExercise: selectedWorkoutExercise,
+            focusedSetID: focusedSetID,
+            selectedExerciseID: selectedExerciseIDBinding,
+            using: modelContext,
+            onStateChanged: {
+                #if !os(macOS)
+                pushWatchWorkoutStateIfNeeded()
+                #endif
+            },
+            onPersistenceError: {
+                showingPersistenceError = true
+            }
+        )
+    }
+
+    @discardableResult
+    static func performFocusAddMainSet(
+        in workout: Workout?,
+        fallbackExercise: WorkoutExercise? = nil,
+        focusedSetID: PersistentIdentifier?,
+        selectedExerciseID: Binding<PersistentIdentifier?>,
+        using modelContext: ModelContext,
+        save: ((ModelContext) throws -> Void)? = nil,
+        onStateChanged: () -> Void = {},
+        onPersistenceError: () -> Void = {}
+    ) -> ExerciseSet? {
+        let resolvedTarget: WorkoutExercise?
+        if let workout,
+           let cursor = WorkoutDualModeEngine.syncCursor(
+               selectedExerciseID: selectedExerciseID.wrappedValue,
+               selectedSetID: focusedSetID,
+               in: workout
+           ) {
+            resolvedTarget = cursor.exercise
+        } else {
+            resolvedTarget = fallbackExercise
+        }
+        guard let target = resolvedTarget else { return nil }
+        let inserted = FocusStageSetActions.addMainSet(
+            in: target,
+            selectedExerciseID: selectedExerciseID,
+            using: modelContext,
+            save: save,
+            onStateChanged: onStateChanged
+        )
+        if inserted == nil {
+            onPersistenceError()
+        }
+        return inserted
     }
 
     private var totalVolumeKg: Double {

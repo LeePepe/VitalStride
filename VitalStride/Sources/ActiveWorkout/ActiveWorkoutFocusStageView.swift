@@ -145,9 +145,44 @@ enum FocusStageSetActions {
     }
 
     @discardableResult
+    static func addMainSet(
+        in workoutExercise: WorkoutExercise,
+        selectedExerciseID: Binding<PersistentIdentifier?>? = nil,
+        using modelContext: ModelContext,
+        save: ((ModelContext) throws -> Void)? = nil,
+        onStateChanged: () -> Void = {}
+    ) -> ExerciseSet? {
+        let priorOrders = WorkoutDualModeEngine.orderedSets(in: workoutExercise).map { ($0, $0.order) }
+        let inserted = ActiveExerciseSection.insertAppendedMainSet(
+            in: workoutExercise,
+            using: modelContext
+        )
+        workoutExercise.sets = priorOrders.map(\.0) + [inserted]
+        do {
+            try (save ?? { try $0.save() })(modelContext)
+        } catch {
+            focusStageLogger.error(
+                "Failed to persist focus main-set insertion: \(error.localizedDescription, privacy: .private)"
+            )
+            inserted.workoutExercise = nil
+            modelContext.delete(inserted)
+            for (set, priorOrder) in priorOrders {
+                set.order = priorOrder
+            }
+            workoutExercise.sets = priorOrders.map(\.0)
+            modelContext.processPendingChanges()
+            return nil
+        }
+        selectedExerciseID?.wrappedValue = workoutExercise.persistentModelID
+        onStateChanged()
+        return inserted
+    }
+
+    @discardableResult
     static func addSubSet(
         for step: FocusStep,
         type: SetType,
+        selectedExerciseID: Binding<PersistentIdentifier?>? = nil,
         using modelContext: ModelContext,
         save: ((ModelContext) throws -> Void)? = nil,
         onStateChanged: () -> Void = {}
@@ -167,13 +202,14 @@ enum FocusStageSetActions {
             )
             inserted.workoutExercise = nil
             modelContext.delete(inserted)
-            modelContext.rollback()
             for (set, priorOrder) in priorOrders {
                 set.order = priorOrder
             }
             step.exercise.sets = priorOrders.map(\.0)
+            modelContext.processPendingChanges()
             return nil
         }
+        selectedExerciseID?.wrappedValue = step.exercise.persistentModelID
         onStateChanged()
         return inserted
     }
@@ -185,6 +221,37 @@ enum FocusStageSetActions {
         using modelContext: ModelContext,
         focusedSetID: inout PersistentIdentifier?,
         selectedExerciseID: inout PersistentIdentifier?,
+        save: ((ModelContext) throws -> Void)? = nil,
+        onSetDeleted: () -> Void = {}
+    ) -> FocusDeleteOutcome {
+        var localFocus = focusedSetID
+        var localSelectedExercise = selectedExerciseID
+        let outcome = requestDelete(
+            step: step,
+            in: workout,
+            undoController: undoController,
+            using: modelContext,
+            focusedSetID: Binding(get: { localFocus }, set: { localFocus = $0 }),
+            selectedExerciseID: Binding(get: { localSelectedExercise }, set: { localSelectedExercise = $0 }),
+            save: save,
+            onSetDeleted: {
+                focusedSetID = localFocus
+                selectedExerciseID = localSelectedExercise
+                onSetDeleted()
+            }
+        )
+        focusedSetID = localFocus
+        selectedExerciseID = localSelectedExercise
+        return outcome
+    }
+
+    static func requestDelete(
+        step: FocusStep,
+        in workout: Workout,
+        undoController: SetDeletionUndoController,
+        using modelContext: ModelContext,
+        focusedSetID: Binding<PersistentIdentifier?>,
+        selectedExerciseID: Binding<PersistentIdentifier?>,
         save: ((ModelContext) throws -> Void)? = nil,
         onSetDeleted: () -> Void = {}
     ) -> FocusDeleteOutcome {
@@ -207,8 +274,8 @@ enum FocusStageSetActions {
                 setNumber: step.mainSetNumber + 1,
                 undoController: undoController,
                 using: modelContext,
-                focusedSetID: &focusedSetID,
-                selectedExerciseID: &selectedExerciseID,
+                focusedSetID: focusedSetID,
+                selectedExerciseID: selectedExerciseID,
                 save: save,
                 onSetDeleted: onSetDeleted
             )
@@ -229,9 +296,46 @@ enum FocusStageSetActions {
         save: ((ModelContext) throws -> Void)? = nil,
         onSetDeleted: () -> Void = {}
     ) -> Bool {
+        var localFocus = focusedSetID
+        var localSelectedExercise = selectedExerciseID
+        let didPersist = performDelete(
+            exerciseSet: exerciseSet,
+            in: workoutExercise,
+            workout: workout,
+            setNumber: setNumber,
+            undoController: undoController,
+            using: modelContext,
+            focusedSetID: Binding(get: { localFocus }, set: { localFocus = $0 }),
+            selectedExerciseID: Binding(get: { localSelectedExercise }, set: { localSelectedExercise = $0 }),
+            save: save,
+            onSetDeleted: {
+                focusedSetID = localFocus
+                selectedExerciseID = localSelectedExercise
+                onSetDeleted()
+            }
+        )
+        focusedSetID = localFocus
+        selectedExerciseID = localSelectedExercise
+        return didPersist
+    }
+
+    @discardableResult
+    static func performDelete(
+        exerciseSet: ExerciseSet,
+        in workoutExercise: WorkoutExercise,
+        workout: Workout,
+        setNumber: Int,
+        undoController: SetDeletionUndoController,
+        using modelContext: ModelContext,
+        focusedSetID: Binding<PersistentIdentifier?>,
+        selectedExerciseID: Binding<PersistentIdentifier?>,
+        save: ((ModelContext) throws -> Void)? = nil,
+        onSetDeleted: () -> Void = {}
+    ) -> Bool {
         let orderedSets = WorkoutDualModeEngine.orderedSets(in: workoutExercise)
         let priorOrders = orderedSets.map { ($0, $0.order) }
         let targets = WorkoutSetTree.deletionTargets(for: exerciseSet, in: workoutExercise)
+        let orderedTargetIDs = targets.sorted { $0.order < $1.order }.map(\.persistentModelID)
         let targetIDs = Set(targets.map(\.persistentModelID))
         let snapshots = SetDeletionUndo.snapshots(for: targets, in: workoutExercise)
         let isSubSet = exerciseSet.setType.isSubSet
@@ -254,12 +358,35 @@ enum FocusStageSetActions {
             focusStageLogger.error(
                 "Failed to persist focus set deletion: \(error.localizedDescription, privacy: .private)"
             )
-            modelContext.rollback()
-            for (set, priorOrder) in priorOrders {
-                set.workoutExercise = workoutExercise
+            for target in targets {
+                target.workoutExercise = nil
+            }
+            let survivingPriorSets = priorOrders.filter {
+                !targetIDs.contains($0.0.persistentModelID)
+            }
+            for (set, priorOrder) in survivingPriorSets {
                 set.order = priorOrder
             }
-            workoutExercise.sets = priorOrders.map(\.0)
+            workoutExercise.sets = survivingPriorSets.map(\.0)
+            let restored = SetDeletionUndo.restore(
+                snapshots,
+                into: workoutExercise,
+                using: modelContext
+            )
+            workoutExercise.sets = (survivingPriorSets.map(\.0) + restored)
+                .sorted { $0.order < $1.order }
+            modelContext.processPendingChanges()
+            if let currentFocused = focusedSetID.wrappedValue {
+                let idMap = Dictionary(
+                    uniqueKeysWithValues: zip(
+                        orderedTargetIDs,
+                        restored.map { $0.persistentModelID }
+                    )
+                )
+                if let mappedFocus = idMap[currentFocused] {
+                    focusedSetID.wrappedValue = mappedFocus
+                }
+            }
             return false
         }
 
@@ -280,16 +407,16 @@ enum FocusStageSetActions {
         )
 
         if let nextSetFocusTarget {
-            focusedSetID = nextSetFocusTarget
-            selectedExerciseID = workoutExercise.persistentModelID
+            focusedSetID.wrappedValue = nextSetFocusTarget
+            selectedExerciseID.wrappedValue = workoutExercise.persistentModelID
         } else {
             let fallback = WorkoutDualModeEngine.syncCursor(
                 selectedExerciseID: workoutExercise.persistentModelID,
                 selectedSetID: nil,
                 in: workout
             )
-            focusedSetID = fallback?.set.persistentModelID
-            selectedExerciseID = fallback?.exercise.persistentModelID
+            focusedSetID.wrappedValue = fallback?.set.persistentModelID
+            selectedExerciseID.wrappedValue = fallback?.exercise.persistentModelID
         }
         onSetDeleted()
         return true
@@ -373,6 +500,7 @@ struct ActiveWorkoutFocusStageView: View {
                                     inserted = FocusStageSetActions.addSubSet(
                                         for: current,
                                         type: type,
+                                        selectedExerciseID: $selectedExerciseID,
                                         using: modelContext,
                                         onStateChanged: onStateChanged
                                     )
@@ -384,7 +512,10 @@ struct ActiveWorkoutFocusStageView: View {
                             onDeleteSet: {
                                 requestDelete(for: current)
                             },
-                            onStateChanged: onStateChanged
+                            onStateChanged: {
+                                selectedExerciseID = current.exercise.persistentModelID
+                                onStateChanged()
+                            }
                         )
                         focusHeroCard(current: current, phase: phase, palette: palette, resolvedLiveZone: resolvedLiveZone)
                     } else {
@@ -502,6 +633,10 @@ struct ActiveWorkoutFocusStageView: View {
                 selectedExerciseID = nextStep.exercise.persistentModelID
             }
         }
+        let onExerciseStateChanged: () -> Void = {
+            selectedExerciseID = current.exercise.persistentModelID
+            onStateChanged()
+        }
         #if DEBUG
         FocusHeroCard(
             step: current,
@@ -515,7 +650,7 @@ struct ActiveWorkoutFocusStageView: View {
             restTimer: restTimer,
             onFocus: onFocusStep,
             onAddSet: onAddSet,
-            onStateChanged: onStateChanged,
+            onStateChanged: onExerciseStateChanged,
             onPersistenceError: { showingPersistenceError = true }
         )
         #else
@@ -530,7 +665,7 @@ struct ActiveWorkoutFocusStageView: View {
             restTimer: restTimer,
             onFocus: onFocusStep,
             onAddSet: onAddSet,
-            onStateChanged: onStateChanged,
+            onStateChanged: onExerciseStateChanged,
             onPersistenceError: { showingPersistenceError = true }
         )
         #endif
@@ -562,8 +697,6 @@ struct ActiveWorkoutFocusStageView: View {
     }
 
     private func requestDelete(for targetStep: FocusStep) {
-        var nextFocusedID = focusedSetID
-        var nextSelectedExerciseID = selectedExerciseID
         var outcome: FocusStageSetActions.FocusDeleteOutcome = .blocked
         withAnimation(reduceMotion ? .linear(duration: 0.12) : .spring(response: 0.30, dampingFraction: 0.85)) {
             outcome = FocusStageSetActions.requestDelete(
@@ -571,8 +704,8 @@ struct ActiveWorkoutFocusStageView: View {
                 in: workout,
                 undoController: undoController,
                 using: modelContext,
-                focusedSetID: &nextFocusedID,
-                selectedExerciseID: &nextSelectedExerciseID,
+                focusedSetID: $focusedSetID,
+                selectedExerciseID: $selectedExerciseID,
                 onSetDeleted: onSetDeleted
             )
         }
@@ -583,8 +716,6 @@ struct ActiveWorkoutFocusStageView: View {
             pendingCascadeDeletion = request
         case .deleted:
             pendingCascadeDeletion = nil
-            focusedSetID = nextFocusedID
-            selectedExerciseID = nextSelectedExerciseID
         case .persistFailed:
             pendingCascadeDeletion = nil
             showingPersistenceError = true
@@ -597,8 +728,6 @@ struct ActiveWorkoutFocusStageView: View {
             return
         }
         let wasDeletable = FocusStageSetActions.canDelete(exerciseSet: request.exerciseSet, in: workoutExercise)
-        var nextFocusedID = focusedSetID
-        var nextSelectedExerciseID = selectedExerciseID
         var didDelete = false
         withAnimation(reduceMotion ? .linear(duration: 0.12) : .spring(response: 0.30, dampingFraction: 0.85)) {
             didDelete = FocusStageSetActions.performDelete(
@@ -608,16 +737,13 @@ struct ActiveWorkoutFocusStageView: View {
                 setNumber: request.setNumber,
                 undoController: undoController,
                 using: modelContext,
-                focusedSetID: &nextFocusedID,
-                selectedExerciseID: &nextSelectedExerciseID,
+                focusedSetID: $focusedSetID,
+                selectedExerciseID: $selectedExerciseID,
                 onSetDeleted: onSetDeleted
             )
         }
         pendingCascadeDeletion = nil
-        if didDelete {
-            focusedSetID = nextFocusedID
-            selectedExerciseID = nextSelectedExerciseID
-        } else if wasDeletable {
+        if !didDelete && wasDeletable {
             showingPersistenceError = true
         }
     }

@@ -119,7 +119,7 @@ struct WorkoutLoggingV2Tests {
         try context.save()
         let controller = SetDeletionUndoController()
         controller.record(snapshots: snapshots, workoutExercise: exercise, message: "deleted", announcement: "deleted")
-        #expect(controller.undo(using: context))
+        #expect(controller.undo(using: context) == .restored)
         #expect((exercise.sets ?? []).count == 3)
     }
 
@@ -673,7 +673,7 @@ struct WorkoutLoggingV2Tests {
         #expect(focusedSetID != secondMain.persistentModelID)
         #expect(try ModelContext(container).fetch(FetchDescriptor<ExerciseSet>()).count == 2)
 
-        #expect(undoController.undo(using: context))
+        #expect(undoController.undo(using: context) == .restored)
         #expect((exercise.sets ?? []).count == 3)
         #expect(try ModelContext(container).fetch(FetchDescriptor<ExerciseSet>()).count == 3)
 
@@ -713,7 +713,7 @@ struct WorkoutLoggingV2Tests {
         #expect((exercise.sets ?? []).count == 1)
         #expect(try ModelContext(container).fetch(FetchDescriptor<ExerciseSet>()).count == 1)
 
-        #expect(undoController.undo(using: context))
+        #expect(undoController.undo(using: context) == .restored)
         #expect((exercise.sets ?? []).count == 3)
         #expect(try ModelContext(container).fetch(FetchDescriptor<ExerciseSet>()).count == 3)
         undoController.clear()
@@ -760,9 +760,13 @@ struct WorkoutLoggingV2Tests {
         #expect(failedOutcome == .persistFailed)
         #expect(undoController.pending == nil)
         #expect(setDeletedNotifyCount == 0)
-        #expect(focusedSetID == leaf.persistentModelID)
-        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).map(\.order) == [0, 1, 2])
-        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).count == 3)
+        let compensatedSets = WorkoutDualModeEngine.orderedSets(in: exercise)
+        #expect(compensatedSets.count == 3)
+        #expect(compensatedSets.map(\.order) == [0, 1, 2])
+        #expect(compensatedSets.last?.weight == 85)
+        #expect(compensatedSets.last?.reps == 6)
+        #expect(compensatedSets.last?.isDeleted == false)
+        #expect(focusedSetID == compensatedSets.last?.persistentModelID)
 
         let freshContext = ModelContext(container)
         let persistedSets = try freshContext.fetch(
@@ -881,6 +885,20 @@ struct WorkoutLoggingV2Tests {
         var state = StartWorkoutRetryState()
         #expect(state.retryCount == 0)
         #expect(state.effectiveMode(environmentMode: .error) == .error)
+        #expect(state.effectiveMode(environmentMode: .live, hasLiveQueryError: true) == .error)
+
+        // 0. Live initial load throwing surfaces .error immediately without incrementing manual retryCount.
+        let initialLoaded = state.performInitialLoadIfNeeded(
+            using: context,
+            environmentMode: .live
+        ) { _ in
+            throw SimulatedFetchFailure()
+        }
+        #expect(!initialLoaded)
+        #expect(state.hasInitialLoadRun)
+        #expect(state.retryCount == 0)
+        #expect(state.reloadFailed)
+        #expect(state.effectiveMode(environmentMode: .live) == .error)
 
         // 1. Throwing reload keeps the error state instead of masking it.
         let failed = state.performReload(using: context) { _ in
@@ -893,6 +911,7 @@ struct WorkoutLoggingV2Tests {
         #expect(state.reloadedResult == nil)
         #expect(state.effectiveMode(environmentMode: .error) == .error)
         #expect(state.effectiveMode(environmentMode: .live) == .error)
+        #expect(state.effectiveMode(environmentMode: .live, hasLiveQueryError: true) == .error)
 
         // 2. Seed real finished workouts (>5 to verify fetchLimit = 5), an unfinished workout (must be excluded),
         //    and workout templates (sorted by name), then run real StartWorkoutReloadResult.fetchFromContext.
@@ -914,6 +933,7 @@ struct WorkoutLoggingV2Tests {
         #expect(!state.reloadFailed)
         #expect(state.hasRecoveredFromError)
         #expect(state.effectiveMode(environmentMode: .error) == .live)
+        #expect(state.effectiveMode(environmentMode: .live, hasLiveQueryError: true) == .live)
 
         let reloaded = try #require(state.reloadedResult)
         #expect(reloaded.recentWorkouts.count == StartWorkoutReloadResult.recentWorkoutFetchLimit)
@@ -921,8 +941,397 @@ struct WorkoutLoggingV2Tests {
         #expect(reloaded.recentWorkouts.first?.startDate == baseDate.addingTimeInterval(5 * 3_600))
         #expect(reloaded.templates.map(\.name) == ["Leg Day", "Push Day"])
 
-        state.syncEnvironmentMode(.populated)
+        state.syncEnvironmentMode(.populated, hasLiveQueryError: false)
         #expect(state.effectiveMode(environmentMode: .populated) == .populated)
         #expect(state.effectiveMode(environmentMode: .error) == .error)
+        #expect(state.effectiveMode(environmentMode: .live, hasLiveQueryError: true) == .error)
+    }
+
+    @Test("Scoped save-failure compensation preserves unrelated unsaved edits across insert, delete, and undo")
+    func saveFailureCompensationPreservesUnrelatedUnsavedEditsAcrossInsertDeleteAndUndo() throws {
+        struct SimulatedSaveFailure: Error {}
+
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let unrelatedSet = ExerciseSet(order: 0, weight: 60, reps: 8, setType: .working)
+        let unrelatedExercise = WorkoutExercise(order: 0, sets: [unrelatedSet])
+        let targetFirst = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working)
+        let targetSecond = ExerciseSet(order: 1, weight: 85, reps: 6, setType: .working)
+        let targetExercise = WorkoutExercise(order: 1, sets: [targetFirst, targetSecond])
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [unrelatedExercise, targetExercise])
+        unrelatedExercise.workout = workout
+        targetExercise.workout = workout
+        unrelatedSet.workoutExercise = unrelatedExercise
+        targetFirst.workoutExercise = targetExercise
+        targetSecond.workoutExercise = targetExercise
+        [unrelatedSet, targetFirst, targetSecond].forEach { context.insert($0) }
+        [unrelatedExercise, targetExercise].forEach { context.insert($0) }
+        context.insert(workout)
+        try context.save()
+
+        // 1. Sub-set + main-set insert save failure preserves unrelated unsaved edits.
+        unrelatedSet.weight = 92.5
+        unrelatedSet.reps = 11
+        targetFirst.weight = 82.5
+
+        let firstTargetStep = try #require(
+            WorkoutDualModeEngine.focusSteps(in: workout).first { $0.set.persistentModelID == targetFirst.persistentModelID }
+        )
+        let failedSubSet = FocusStageSetActions.addSubSet(
+            for: firstTargetStep,
+            type: .dropSet,
+            using: context,
+            save: { _ in throw SimulatedSaveFailure() }
+        )
+        #expect(failedSubSet == nil)
+        #expect(unrelatedSet.weight == 92.5)
+        #expect(unrelatedSet.reps == 11)
+        #expect(targetFirst.weight == 82.5)
+        #expect(WorkoutDualModeEngine.orderedSets(in: targetExercise).count == 2)
+        #expect(WorkoutDualModeEngine.orderedSets(in: targetExercise).map(\.order) == [0, 1])
+
+        let failedMainSet = FocusStageSetActions.addMainSet(
+            in: targetExercise,
+            using: context,
+            save: { _ in throw SimulatedSaveFailure() }
+        )
+        #expect(failedMainSet == nil)
+        #expect(unrelatedSet.weight == 92.5)
+        #expect(unrelatedSet.reps == 11)
+        #expect(targetFirst.weight == 82.5)
+        #expect(WorkoutDualModeEngine.orderedSets(in: targetExercise).count == 2)
+
+        // 2. Delete save failure preserves unrelated unsaved edits and keeps all sets live.
+        unrelatedSet.weight = 95.0
+        unrelatedSet.reps = 12
+        let undoController = SetDeletionUndoController(window: 60)
+        var focusedSetID: PersistentIdentifier? = targetSecond.persistentModelID
+        var selectedExerciseID: PersistentIdentifier? = targetExercise.persistentModelID
+        let secondTargetStep = try #require(
+            WorkoutDualModeEngine.focusSteps(in: workout).first { $0.set.persistentModelID == targetSecond.persistentModelID }
+        )
+        let deleteFailureOutcome = FocusStageSetActions.requestDelete(
+            step: secondTargetStep,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID,
+            save: { _ in throw SimulatedSaveFailure() }
+        )
+        #expect(deleteFailureOutcome == .persistFailed)
+        #expect(undoController.pending == nil)
+        #expect(unrelatedSet.weight == 95.0)
+        #expect(unrelatedSet.reps == 12)
+        #expect(targetFirst.weight == 82.5)
+        let setsAfterFailedDelete = WorkoutDualModeEngine.orderedSets(in: targetExercise)
+        #expect(setsAfterFailedDelete.count == 2)
+        #expect(setsAfterFailedDelete.map(\.order) == [0, 1])
+        #expect(setsAfterFailedDelete.map(\.weight) == [82.5, 85.0])
+
+        // Flush so we have a clean delete snapshot for testing undo save failure.
+        try context.save()
+        let verifyAfterDeleteCompensationSave = ModelContext(container)
+        let persistedBeforeRealDelete = try verifyAfterDeleteCompensationSave.fetch(FetchDescriptor<ExerciseSet>())
+        #expect(persistedBeforeRealDelete.count == 3)
+        #expect(persistedBeforeRealDelete.contains { $0.weight == 95.0 && $0.reps == 12 })
+
+        // Perform a real delete so undoController holds a pending deletion.
+        let liveSecondStep = try #require(
+            WorkoutDualModeEngine.focusSteps(in: workout).last
+        )
+        let realDeleteOutcome = FocusStageSetActions.requestDelete(
+            step: liveSecondStep,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID
+        )
+        #expect(realDeleteOutcome == .deleted)
+        #expect(undoController.pending != nil)
+
+        // 3. Stage an unrelated dirty edit, fail undo save, and verify dirty edit + pending undo survive!
+        unrelatedSet.weight = 102.5
+        unrelatedSet.reps = 14
+        let undoOutcome = undoController.undo(
+            using: context,
+            save: { _ in throw SimulatedSaveFailure() }
+        )
+        #expect(undoOutcome == .saveFailed)
+        #expect(undoController.pending != nil)
+        #expect(unrelatedSet.weight == 102.5)
+        #expect(unrelatedSet.reps == 14)
+        #expect(WorkoutDualModeEngine.orderedSets(in: targetExercise).count == 1)
+
+        // Retrying undo when save succeeds commits BOTH the restored set and the unrelated edit.
+        #expect(undoController.undo(using: context) == .restored)
+        #expect(undoController.pending == nil)
+        let finalVerifyContext = ModelContext(container)
+        let finalPersistedSets = try finalVerifyContext.fetch(FetchDescriptor<ExerciseSet>())
+        #expect(finalPersistedSets.count == 3)
+        #expect(finalPersistedSets.contains { $0.weight == 102.5 && $0.reps == 14 })
+        #expect(finalPersistedSets.contains { $0.weight == 85.0 && $0.reps == 6 })
+    }
+
+    @Test("Undo save failure surfaces persistence error callback, suppresses Watch sync, and stays retryable")
+    func undoSaveFailureSurfacesErrorAndKeepsPendingUndoRetryable() throws {
+        struct SimulatedUndoSaveError: Error {}
+
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let first = ExerciseSet(order: 0, weight: 70, reps: 8, setType: .working)
+        let deleted = ExerciseSet(order: 1, weight: 75, reps: 8, setType: .working)
+        let exercise = WorkoutExercise(order: 0, sets: [first, deleted])
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [exercise])
+        exercise.workout = workout
+        first.workoutExercise = exercise
+        deleted.workoutExercise = exercise
+        context.insert(first)
+        context.insert(deleted)
+        context.insert(exercise)
+        context.insert(workout)
+        try context.save()
+
+        let snapshots = SetDeletionUndo.snapshots(for: [deleted], in: exercise)
+        #expect(WorkoutSetManager.deleteSet(deleted, from: exercise, using: context))
+        try context.save()
+
+        let undoController = SetDeletionUndoController(window: 60)
+        undoController.record(
+            snapshots: snapshots,
+            workoutExercise: exercise,
+            message: "Deleted set 2",
+            announcement: "Deleted set 2"
+        )
+
+        var restoredCallbackCount = 0
+        var saveFailedAlertCount = 0
+        var clearedCallbackCount = 0
+
+        let failedOutcome = ActiveWorkoutView.handleUndoDeletion(
+            undoController: undoController,
+            using: context,
+            save: { _ in throw SimulatedUndoSaveError() },
+            onRestored: { restoredCallbackCount += 1 },
+            onSaveFailed: { saveFailedAlertCount += 1 },
+            onClearedWithoutRestore: { clearedCallbackCount += 1 }
+        )
+        #expect(failedOutcome == .saveFailed)
+        #expect(saveFailedAlertCount == 1)
+        #expect(restoredCallbackCount == 0)
+        #expect(clearedCallbackCount == 0)
+        #expect(undoController.pending != nil)
+        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).count == 1)
+
+        let retriedOutcome = ActiveWorkoutView.handleUndoDeletion(
+            undoController: undoController,
+            using: context,
+            onRestored: { restoredCallbackCount += 1 },
+            onSaveFailed: { saveFailedAlertCount += 1 },
+            onClearedWithoutRestore: { clearedCallbackCount += 1 }
+        )
+        #expect(retriedOutcome == .restored)
+        #expect(restoredCallbackCount == 1)
+        #expect(saveFailedAlertCount == 1)
+        #expect(undoController.pending == nil)
+        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).count == 2)
+    }
+
+    #if !os(macOS)
+    @Test("Focus main-set add saves before Watch sync and suppresses Watch send on save failure")
+    func focusMainSetAddCommitsBeforeWatchSyncAndSuppressesSendOnFailure() async throws {
+        struct SimulatedMainSetSaveError: Error {}
+
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let bench = Exercise(nameEn: "Bench Press", nameZh: "卧推", muscleGroup: .chest, equipment: .barbell)
+        let existingSet = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working)
+        let exercise = WorkoutExercise(order: 0, exercise: bench, sets: [existingSet])
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [exercise])
+        exercise.workout = workout
+        existingSet.workoutExercise = exercise
+        context.insert(bench)
+        context.insert(existingSet)
+        context.insert(exercise)
+        context.insert(workout)
+        try context.save()
+
+        let watchSpy = RecordingWatchSessionManager()
+        let coordinator = ActiveWorkoutCoordinator()
+        coordinator.ensureWorkoutResolved(source: .resume(workout), using: context)
+        coordinator.attachWatchSessionManagerForTesting(watchSpy)
+
+        // Stage an unrelated unsaved edit to confirm failed addMainSet does not roll it back.
+        existingSet.weight = 82.5
+        var persistenceErrorCount = 0
+        let selectedBinding = Binding<PersistentIdentifier?>(
+            get: { coordinator.selectedExerciseID },
+            set: { coordinator.selectedExerciseID = $0 }
+        )
+
+        let failedSet = ActiveWorkoutView.performFocusAddMainSet(
+            in: workout,
+            fallbackExercise: exercise,
+            focusedSetID: coordinator.focusedSetID,
+            selectedExerciseID: selectedBinding,
+            using: context,
+            save: { _ in throw SimulatedMainSetSaveError() },
+            onStateChanged: { coordinator.pushWatchWorkoutStateIfNeeded() },
+            onPersistenceError: { persistenceErrorCount += 1 }
+        )
+        try await Task.sleep(for: .milliseconds(30))
+        #expect(failedSet == nil)
+        #expect(persistenceErrorCount == 1)
+        #expect(existingSet.weight == 82.5)
+        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).count == 1)
+        #expect(await watchSpy.recordedSnapshots().isEmpty)
+
+        let committedSet = ActiveWorkoutView.performFocusAddMainSet(
+            in: workout,
+            fallbackExercise: exercise,
+            focusedSetID: coordinator.focusedSetID,
+            selectedExerciseID: selectedBinding,
+            using: context,
+            onStateChanged: { coordinator.pushWatchWorkoutStateIfNeeded() },
+            onPersistenceError: { persistenceErrorCount += 1 }
+        )
+        #expect(committedSet != nil)
+        #expect(persistenceErrorCount == 1)
+        for _ in 0..<20 where await watchSpy.recordedSnapshots().isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let snapshots = await watchSpy.recordedSnapshots()
+        #expect(snapshots.count == 1)
+        #expect(snapshots.first?.sets.count == 2)
+        #expect(try ModelContext(container).fetch(FetchDescriptor<ExerciseSet>()).count == 2)
+    }
+
+    @Test("Focus delete updates selectedExerciseID binding before firing single Watch state send")
+    func focusDeleteUpdatesSelectedExerciseBindingBeforeSingleWatchSend() async throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let bench = Exercise(nameEn: "Bench Press", nameZh: "Bench Press", muscleGroup: .chest, equipment: .barbell)
+        let row = Exercise(nameEn: "Barbell Row", nameZh: "Barbell Row", muscleGroup: .back, equipment: .barbell)
+        let completedASet = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working, isCompleted: true)
+        let exerciseA = WorkoutExercise(order: 0, exercise: bench, sets: [completedASet])
+        let firstBSet = ExerciseSet(order: 0, weight: 70, reps: 10, setType: .working, isCompleted: false)
+        let secondBSet = ExerciseSet(order: 1, weight: 70, reps: 10, setType: .working, isCompleted: false)
+        let exerciseB = WorkoutExercise(order: 1, exercise: row, sets: [firstBSet, secondBSet])
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [exerciseA, exerciseB])
+        exerciseA.workout = workout
+        exerciseB.workout = workout
+        completedASet.workoutExercise = exerciseA
+        firstBSet.workoutExercise = exerciseB
+        secondBSet.workoutExercise = exerciseB
+        [bench, row].forEach { context.insert($0) }
+        [completedASet, firstBSet, secondBSet].forEach { context.insert($0) }
+        [exerciseA, exerciseB].forEach { context.insert($0) }
+        context.insert(workout)
+        try context.save()
+
+        let watchSpy = RecordingWatchSessionManager()
+        let undoController = SetDeletionUndoController(window: 60)
+        let coordinator = ActiveWorkoutCoordinator(undoController: undoController)
+        coordinator.ensureWorkoutResolved(source: .resume(workout), using: context)
+        coordinator.attachWatchSessionManagerForTesting(watchSpy)
+        // Simulate coordinator still holding Exercise A while Focus fell back to Exercise B.
+        coordinator.selectedExerciseID = exerciseA.persistentModelID
+        coordinator.focusedSetID = nil
+
+        let focusCursor = try #require(
+            WorkoutDualModeEngine.syncCursor(
+                selectedExerciseID: coordinator.selectedExerciseID,
+                selectedSetID: coordinator.focusedSetID,
+                in: workout
+            )
+        )
+        #expect(focusCursor.exercise.persistentModelID == exerciseB.persistentModelID)
+
+        var observedExerciseIDDuringCallback: PersistentIdentifier?
+        let outcome = FocusStageSetActions.requestDelete(
+            step: focusCursor,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: Binding(
+                get: { coordinator.focusedSetID },
+                set: { coordinator.focusedSetID = $0 }
+            ),
+            selectedExerciseID: Binding(
+                get: { coordinator.selectedExerciseID },
+                set: { coordinator.selectedExerciseID = $0 }
+            ),
+            onSetDeleted: {
+                observedExerciseIDDuringCallback = coordinator.selectedExerciseID
+                coordinator.pushWatchWorkoutStateIfNeeded()
+            }
+        )
+        #expect(outcome == .deleted)
+        #expect(observedExerciseIDDuringCallback == exerciseB.persistentModelID)
+        #expect(coordinator.selectedExerciseID == exerciseB.persistentModelID)
+
+        for _ in 0..<20 where await watchSpy.recordedSnapshots().isEmpty {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let snapshots = await watchSpy.recordedSnapshots()
+        #expect(snapshots.count == 1)
+        #expect(snapshots.first?.currentExerciseName == "Barbell Row")
+        #expect(snapshots.first?.sets.count == 1)
+        undoController.clear()
+    }
+    #endif
+
+    #if canImport(UIKit) && !os(macOS)
+    @Test("Live StartWorkoutView surfaces initial fetch error in .live mode without snapshot override")
+    func startWorkoutLiveViewSurfacesInitialFetchError() async throws {
+        struct SimulatedLiveLoadFailure: Error {}
+
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        var liveReloadAttempts = 0
+        let liveView = StartWorkoutView(
+            onReload: { _ in
+                liveReloadAttempts += 1
+                throw SimulatedLiveLoadFailure()
+            },
+            onStart: { _ in }
+        )
+        .modelContainer(container)
+        .designThemePreview()
+
+        let errorImage = try await TK1SnapshotRenderer.render(
+            liveView,
+            size: CGSize(width: 390, height: 844),
+            appearance: .light
+        )
+        #expect(liveReloadAttempts == 1)
+
+        let expectedErrorImage = try await TK1SnapshotRenderer.render(
+            StartWorkoutView(onStart: { _ in })
+                .modelContainer(container)
+                .environment(\.workoutListSnapshotMode, .error)
+                .designThemePreview(),
+            size: CGSize(width: 390, height: 844),
+            appearance: .light
+        )
+        #expect(errorImage.pngData() == expectedErrorImage.pngData())
+    }
+    #endif
+}
+
+#if !os(macOS)
+private actor RecordingWatchSessionManager: WorkoutSessionManaging {
+    private var snapshots: [WorkoutStateSnapshot] = []
+
+    func startSession() async throws {}
+    func endSession(save: Bool) async -> String? { nil }
+
+    func updateWorkoutState(_ snapshot: WorkoutStateSnapshot) async {
+        snapshots.append(snapshot)
+    }
+
+    func recordedSnapshots() -> [WorkoutStateSnapshot] {
+        snapshots
     }
 }
+#endif

@@ -65,6 +65,14 @@ struct SetDeletionAnnouncement: Equatable {
     let message: String
 }
 
+/// Outcome of attempting to restore a pending set deletion.
+enum SetDeletionUndoOutcome: Equatable, Sendable {
+    case restored
+    case nothingPending
+    case parentUnavailable
+    case saveFailed
+}
+
 @MainActor
 @Observable
 final class SetDeletionUndoController {
@@ -108,9 +116,11 @@ final class SetDeletionUndoController {
         startExpiry()
     }
 
-    /// Re-inserts the pending snapshot. Returns false when nothing is pending
-    /// (double-tap, or the window closed between render and touch), or when
-    /// the snapshot's parent exercise no longer exists.
+    /// Re-inserts the pending snapshot. Returns `.nothingPending` when nothing
+    /// is pending, `.parentUnavailable` when the snapshot's parent exercise no
+    /// longer exists, `.saveFailed` when persisting throws (reverting only the
+    /// restored rows without rolling back unrelated dirty context edits and
+    /// keeping the pending undo retryable), or `.restored` on clean commit.
     ///
     /// The parent check is the second half of the fix for "delete a set, then
     /// delete its whole exercise inside the undo window, then tap 撤销":
@@ -123,11 +133,11 @@ final class SetDeletionUndoController {
     func undo(
         using modelContext: ModelContext,
         save: ((ModelContext) throws -> Void)? = nil
-    ) -> Bool {
-        guard let pending else { return false }
+    ) -> SetDeletionUndoOutcome {
+        guard let pending else { return .nothingPending }
         guard Self.canRestore(into: pending.workoutExercise) else {
             clear()
-            return false
+            return .parentUnavailable
         }
         let priorOrders = (pending.workoutExercise.sets ?? [])
             .sorted { $0.order < $1.order }
@@ -147,15 +157,18 @@ final class SetDeletionUndoController {
                 set.workoutExercise = nil
                 modelContext.delete(set)
             }
-            modelContext.rollback()
             for (set, priorOrder) in priorOrders {
                 set.order = priorOrder
             }
             pending.workoutExercise.sets = priorOrders.map(\.0)
-            return false
+            modelContext.processPendingChanges()
+            startExpiry()
+            return .saveFailed
         }
+        pending.workoutExercise.sets = (priorOrders.map(\.0) + restored)
+            .sorted { $0.order < $1.order }
         clear()
-        return true
+        return .restored
     }
 
     /// Whether `workoutExercise` is still a live insertable parent.

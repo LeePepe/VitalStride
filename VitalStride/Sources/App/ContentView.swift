@@ -250,9 +250,7 @@ struct ContentView: View {
             workoutCoordinator.start(source: source, using: modelContext)
         }) {
             StartWorkoutView(
-                onReload: { context in
-                    try StartWorkoutReloadResult.fetchFromContext(context)
-                },
+                onReload: StartWorkoutReloadResult.fetchFromContext,
                 onStart: { source in
                     pendingStartSheetSource = source
                     workoutCoordinator.showingStartOptions = false

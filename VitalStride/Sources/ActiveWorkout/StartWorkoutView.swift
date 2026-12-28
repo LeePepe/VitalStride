@@ -43,22 +43,51 @@ struct StartWorkoutReloadResult {
 
 @MainActor
 struct StartWorkoutRetryState {
+    private(set) var hasInitialLoadRun: Bool = false
     private(set) var retryCount: Int = 0
     private(set) var hasRecoveredFromError: Bool = false
     private(set) var reloadFailed: Bool = false
     private(set) var reloadedResult: StartWorkoutReloadResult?
 
-    func effectiveMode(environmentMode: WorkoutListSnapshotMode) -> WorkoutListSnapshotMode {
+    func effectiveMode(
+        environmentMode: WorkoutListSnapshotMode,
+        hasLiveQueryError: Bool = false
+    ) -> WorkoutListSnapshotMode {
         if environmentMode == .loading {
             return .loading
         }
         if reloadFailed {
             return .error
         }
-        if environmentMode == .error {
+        if environmentMode == .error || hasLiveQueryError {
             return hasRecoveredFromError ? .live : .error
         }
         return environmentMode
+    }
+
+    @discardableResult
+    mutating func performInitialLoadIfNeeded(
+        using modelContext: ModelContext,
+        environmentMode: WorkoutListSnapshotMode,
+        loader: @MainActor (ModelContext) throws -> StartWorkoutReloadResult = StartWorkoutReloadResult.fetchFromContext
+    ) -> Bool {
+        guard !hasInitialLoadRun, environmentMode == .live else {
+            return !reloadFailed
+        }
+        hasInitialLoadRun = true
+        do {
+            let fetched = try loader(modelContext)
+            reloadedResult = fetched
+            reloadFailed = false
+            return true
+        } catch {
+            startWorkoutLogger.error(
+                "Failed initial load of start-workout options: \(error.localizedDescription, privacy: .private)"
+            )
+            reloadFailed = true
+            hasRecoveredFromError = false
+            return false
+        }
     }
 
     @discardableResult
@@ -66,6 +95,7 @@ struct StartWorkoutRetryState {
         using modelContext: ModelContext,
         loader: @MainActor (ModelContext) throws -> StartWorkoutReloadResult = StartWorkoutReloadResult.fetchFromContext
     ) -> Bool {
+        hasInitialLoadRun = true
         retryCount &+= 1
         do {
             let fetched = try loader(modelContext)
@@ -83,8 +113,11 @@ struct StartWorkoutRetryState {
         }
     }
 
-    mutating func syncEnvironmentMode(_ environmentMode: WorkoutListSnapshotMode) {
-        if environmentMode != .error {
+    mutating func syncEnvironmentMode(
+        _ environmentMode: WorkoutListSnapshotMode,
+        hasLiveQueryError: Bool = false
+    ) {
+        if environmentMode != .error && !hasLiveQueryError {
             hasRecoveredFromError = false
         }
     }
@@ -113,8 +146,15 @@ struct StartWorkoutView: View {
         self.onStart = onStart
     }
 
+    private var hasLiveQueryError: Bool {
+        _recentWorkouts.fetchError != nil || _templates.fetchError != nil
+    }
+
     var body: some View {
-        let effectiveMode = retryState.effectiveMode(environmentMode: snapshotMode)
+        let effectiveMode = retryState.effectiveMode(
+            environmentMode: snapshotMode,
+            hasLiveQueryError: hasLiveQueryError
+        )
         let displayedWorkouts = retryState.reloadedResult?.recentWorkouts
             ?? Array(recentWorkouts.prefix(StartWorkoutReloadResult.recentWorkoutFetchLimit))
         let displayedTemplates = retryState.reloadedResult?.templates ?? templates
@@ -218,8 +258,23 @@ struct StartWorkoutView: View {
             }
             }
         }
+        .onAppear {
+            retryState.performInitialLoadIfNeeded(
+                using: modelContext,
+                environmentMode: snapshotMode,
+                loader: onReload
+            )
+        }
         .onChange(of: snapshotMode) { _, updatedMode in
-            retryState.syncEnvironmentMode(updatedMode)
+            retryState.syncEnvironmentMode(updatedMode, hasLiveQueryError: hasLiveQueryError)
+            retryState.performInitialLoadIfNeeded(
+                using: modelContext,
+                environmentMode: updatedMode,
+                loader: onReload
+            )
+        }
+        .onChange(of: hasLiveQueryError) { _, updatedQueryError in
+            retryState.syncEnvironmentMode(snapshotMode, hasLiveQueryError: updatedQueryError)
         }
     }
 
