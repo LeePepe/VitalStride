@@ -129,7 +129,9 @@ run_phase1() {
       "$APP_TARGET_RUNNER" "${build_cmd[@]}"
       ;;
     heavy-lock)
-      CI_HEAVY_LOCK_CLEANUP_PATHS="" python3 "${SCRIPT_DIR}/run-with-heavy-lock.py" xcode "$XCODE_LOCK_SLOTS" "${build_cmd[@]}"
+      # Use ci-heavy-lock --pool xcode directly for multi-slot compilation concurrency
+      # while Phase 2 uses run-with-heavy-lock.py sim 1 for exclusive simulator drain.
+      ci-heavy-lock --pool xcode --slots "$XCODE_LOCK_SLOTS" -- "${build_cmd[@]}"
       ;;
     direct)
       "${build_cmd[@]}"
@@ -174,7 +176,7 @@ if [ "$status" -eq 0 ]; then
   fi
   echo "::endgroup::"
 elif [ "$mode" = "heavy-lock" ] && [ -n "${CI_HEAVY_LOCK_CLEANUP_PATHS:-}" ]; then
-  python3 "${SCRIPT_DIR}/run-with-heavy-lock.py" xcode "$XCODE_LOCK_SLOTS" /usr/bin/true >/dev/null 2>&1 || true
+  python3 "${SCRIPT_DIR}/run-with-heavy-lock.py" sim 1 /usr/bin/true >/dev/null 2>&1 || true
 fi
 
 if [ "$status" -eq 0 ]; then

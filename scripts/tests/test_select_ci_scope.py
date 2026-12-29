@@ -103,6 +103,22 @@ class SelectCIScopeTests(unittest.TestCase):
         for path in ('VitalStride/Resources/Exercises.xcstrings', 'project.yml'):
             with self.subTest(path=path):
                 self.assert_scope(self.select_paths(path), 'run_app_target', 'run_ui_tests')
+        for path in (
+            'Packages/VitalModels/Sources/VitalModels/Models/Exercise.swift',
+            'Packages/VitalModels/Sources/VitalModels/Models/ExerciseSection.swift',
+            'Packages/VitalModels/Sources/VitalModels/Persistence/ModelContainerConfiguration.swift',
+        ):
+            with self.subTest(path=path):
+                self.assert_scope(
+                    self.select_paths(path),
+                    'spm_VitalModels', 'spm_HealthKitService', 'spm_VitalUI',
+                    'run_app_target', 'run_ui_tests', 'run_swiftlint',
+                )
+        self.assert_scope(
+            self.select_paths('Packages/VitalModels/Sources/VitalModels/Models/Workout.swift'),
+            'spm_VitalModels', 'spm_HealthKitService', 'spm_VitalUI',
+            'run_app_target', 'run_swiftlint',
+        )
 
     def test_package_scopes(self):
         cases = {
@@ -212,11 +228,15 @@ class SelectCIScopeTests(unittest.TestCase):
 
     def test_cli_errors_fail_closed(self):
         self.assert_scope(self.select('--base-sha'), full=True, reason='invalid-arguments')
-        self.assert_scope(
-            self.select('--event-name', 'pull_request', '--base-sha', self.base,
-                        '--github-output', str(self.repo), paths=['README.md']),
-            full=True, reason='github-output-error',
+        bad_out = subprocess.run(
+            [
+                sys.executable, '-B', str(SELECTOR), '--event-name', 'pull_request',
+                '--base-sha', self.base, '--github-output', str(self.repo), '--changed-files-stdin',
+            ],
+            cwd=self.repo, env=self.env, input='README.md\n', capture_output=True, text=True,
         )
+        self.assertEqual(1, bad_out.returncode)
+        self.assertIn('failed to write GITHUB_OUTPUT', bad_out.stderr)
 
     def test_empty_git_diff_and_empty_stdin_fail_closed(self):
         for paths in (None, []):
@@ -267,14 +287,22 @@ class SelectCIScopeTests(unittest.TestCase):
 
 class DependencyGraphTests(unittest.TestCase):
     def test_scope_map_matches_transitive_local_manifest_dependencies(self):
-        def local_dependencies(manifest, prefix):
-            return set(re.findall(
-                rf'\.package\s*\(\s*path\s*:\s*"{re.escape(prefix)}([^"/]+)"',
-                manifest.read_text(encoding='utf-8'),
-            ))
+        def local_dependencies(manifest):
+            proc = subprocess.run(
+                ['swift', 'package', '--package-path', str(manifest.parent), 'dump-package'],
+                check=True, capture_output=True, text=True,
+            )
+            payload = json.loads(proc.stdout)
+            deps = set()
+            for entry in payload.get('dependencies', ()):
+                for fs in entry.get('fileSystem', ()):
+                    dep_path = Path(fs['path']).resolve()
+                    if dep_path.parent == (ROOT / 'Packages').resolve():
+                        deps.add(dep_path.name)
+            return deps
 
         dependencies = {
-            manifest.parent.name: local_dependencies(manifest, '../')
+            manifest.parent.name: local_dependencies(manifest)
             for manifest in sorted((ROOT / 'Packages').glob('*/Package.swift'))
         }
 
@@ -296,8 +324,7 @@ class DependencyGraphTests(unittest.TestCase):
 
         for package in SPM_PACKAGES:
             apply_flag([package], f'spm_{package}')
-        apply_flag(local_dependencies(ROOT / 'Prototype/Package.swift', '../Packages/'),
-                   'run_prototype_build')
+        apply_flag(local_dependencies(ROOT / 'Prototype/Package.swift'), 'run_prototype_build')
         project_packages = re.findall(
             r'^    path: Packages/([^/\s]+)\s*$', (ROOT / 'project.yml').read_text(encoding='utf-8'), re.M,
         )

@@ -2,11 +2,16 @@
 """Select expensive CI steps without changing the required check names."""
 
 import argparse
+import fcntl
+import hashlib
 import json
 import os
+import pathlib
 import re
+import shutil
 import subprocess
 import sys
+import time
 
 
 SPM_PACKAGES = (
@@ -39,6 +44,8 @@ UI_TEST_FILES = {
 }
 GLOBAL_FILES = {".github/workflows/ci.yml", "scripts/ci/select-ci-scope.py"}
 PR_EVENTS = {"pull_request", "pull_request_target"}
+WARM_LEASE_TTL_SECONDS = 7200
+WARM_MAX_UNLEASED_DIRS = 2
 
 
 class ScopeError(Exception):
@@ -92,6 +99,8 @@ def classify(paths: list[str]) -> dict:
             catalog
             or path in UI_TEST_FILES
             or path.startswith(("VitalStrideUITests/", "Packages/DesignKit/"))
+            or path.startswith("Packages/VitalModels/Sources/VitalModels/Models/Exercise")
+            or path == "Packages/VitalModels/Sources/VitalModels/Persistence/ModelContainerConfiguration.swift"
             or (path.startswith("VitalStride/") and "ExercisePicker" in path)
         )
 
@@ -144,7 +153,101 @@ def select_scope(args: argparse.Namespace) -> dict:
     return classify([path for path in paths if path])
 
 
+def warm_branch_key(raw: str) -> str:
+    slug = re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip("-")[:32] or "main"
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
+    return f"{slug}-{digest}"
+
+
+def warm_cache_command(argv: list[str]) -> int:
+    if not argv or argv[0] not in {"--warm-acquire", "--warm-release-and-prune"}:
+        return -1
+    if argv[0] == "--warm-acquire":
+        if len(argv) != 4:
+            print("usage: select-ci-scope.py --warm-acquire <scratch_root> <branch_raw> <run_tag>", file=sys.stderr)
+            return 2
+        scratch_root = pathlib.Path(argv[1])
+        raw_branch = argv[2]
+        run_tag = re.sub(r"[^A-Za-z0-9._-]+", "-", argv[3]).strip("-") or "local"
+        warm_root = scratch_root / "DerivedData-ci-warm"
+        lease_dir = scratch_root / "DerivedData-ci-leases"
+        scratch_root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        warm_root.mkdir(parents=True, mode=0o700, exist_ok=True)
+        lease_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+        key = warm_branch_key(raw_branch)
+        target = warm_root / key
+        target.mkdir(parents=True, mode=0o700, exist_ok=True)
+        os.utime(target, None)
+        (lease_dir / f"{key}.{run_tag}.lease").write_text(f"{int(time.time())}\n", encoding="utf-8")
+        print(str(target))
+        return 0
+
+    if len(argv) != 5:
+        print(
+            "usage: select-ci-scope.py --warm-release-and-prune <lock_dir> <scratch_root> <branch_raw> <run_tag>",
+            file=sys.stderr,
+        )
+        return 2
+    lock_dir = pathlib.Path(argv[1])
+    scratch_root = pathlib.Path(argv[2])
+    raw_branch = argv[3]
+    run_tag = re.sub(r"[^A-Za-z0-9._-]+", "-", argv[4]).strip("-") or "local"
+    warm_root = scratch_root / "DerivedData-ci-warm"
+    lease_dir = scratch_root / "DerivedData-ci-leases"
+    lock_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    lease_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    key = warm_branch_key(raw_branch)
+    try:
+        (lease_dir / f"{key}.{run_tag}.lease").unlink()
+    except OSError:
+        pass
+    if (lock_dir / "sim.inflight.json").exists():
+        print("::warning::Skipping warm DerivedData pruning while in-flight simulator state is recorded")
+        return 0
+    if not warm_root.is_dir():
+        return 0
+    fd = os.open(lock_dir / "warm-prune.flock", os.O_CREAT | os.O_RDWR, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        now = time.time()
+        active: set[str] = set()
+        for lease_file in lease_dir.glob("*.lease"):
+            try:
+                st = lease_file.stat()
+            except OSError:
+                continue
+            if (now - st.st_mtime) >= WARM_LEASE_TTL_SECONDS:
+                try:
+                    lease_file.unlink()
+                except OSError:
+                    pass
+                continue
+            parts = lease_file.name.rsplit(".", 2)
+            if len(parts) == 3:
+                active.add(parts[0])
+        dirs = sorted(
+            [p for p in warm_root.iterdir() if p.is_dir() and not p.is_symlink()],
+            key=lambda p: p.stat().st_mtime,
+            reverse=True,
+        )
+        unleased_kept = 0
+        for entry in dirs:
+            if entry.name in active:
+                continue
+            if unleased_kept < WARM_MAX_UNLEASED_DIRS:
+                unleased_kept += 1
+                continue
+            shutil.rmtree(entry, ignore_errors=True)
+    finally:
+        os.close(fd)
+    return 0
+
+
 def main() -> None:
+    warm_rc = warm_cache_command(sys.argv[1:])
+    if warm_rc >= 0:
+        sys.exit(warm_rc)
+
     parser = ScopeArgumentParser(description=__doc__)
     parser.add_argument("--event-name", default=os.environ.get("GITHUB_EVENT_NAME", ""))
     parser.add_argument("--base-sha", default=os.environ.get("CI_BASE_SHA", ""))
@@ -168,8 +271,9 @@ def main() -> None:
                     f"{key}={value if isinstance(value, str) else str(value).lower()}\n"
                     for key, value in sorted(result.items())
                 )
-        except (OSError, ValueError):
-            result = summary("github-output-error", full=True)
+        except (OSError, ValueError) as error:
+            print(f"select-ci-scope: failed to write GITHUB_OUTPUT: {error}", file=sys.stderr)
+            sys.exit(1)
     print(json.dumps(result, indent=2, sort_keys=True))
 
 

@@ -37,44 +37,44 @@ jobs:
         id: scope
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-          if [ -n "${CI_BASE_SHA:-}" ]; then
+          if [ -n "${CI_BASE_SHA:-}" ] && [ -n "${CI_HEAD_SHA:-}" ]; then
             git fetch --no-tags --depth=200 origin "$CI_BASE_SHA" "$CI_HEAD_SHA" "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1 || true
             if ! git merge-base "$CI_BASE_SHA" "$CI_HEAD_SHA" >/dev/null 2>&1; then
               git fetch --no-tags --unshallow origin >/dev/null 2>&1 || true
             fi
           fi
           python3 scripts/ci/select-ci-scope.py --github-output "$GITHUB_OUTPUT"
-          if [ "${{ matrix.package }}" = "VitalModels" ] && [ "$(grep '^spm_VitalModels=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "true" ]; then
-            echo "run_package=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ matrix.package }}" = "HealthKitService" ] && [ "$(grep '^spm_HealthKitService=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "true" ]; then
-            echo "run_package=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ matrix.package }}" = "AIService" ] && [ "$(grep '^spm_AIService=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "true" ]; then
-            echo "run_package=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ matrix.package }}" = "VitalUI" ] && [ "$(grep '^spm_VitalUI=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "true" ]; then
-            echo "run_package=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ matrix.package }}" = "TelemetryKit" ] && [ "$(grep '^spm_TelemetryKit=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "true" ]; then
-            echo "run_package=true" >> "$GITHUB_OUTPUT"
-          elif [ "${{ matrix.package }}" = "DesignKit" ] && [ "$(grep '^spm_DesignKit=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "true" ]; then
-            echo "run_package=true" >> "$GITHUB_OUTPUT"
-          else
+          if [ "${{ matrix.package }}" = "VitalModels" ] && [ "$(grep '^spm_VitalModels=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "false" ]; then
             echo "run_package=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ matrix.package }}" = "HealthKitService" ] && [ "$(grep '^spm_HealthKitService=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "false" ]; then
+            echo "run_package=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ matrix.package }}" = "AIService" ] && [ "$(grep '^spm_AIService=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "false" ]; then
+            echo "run_package=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ matrix.package }}" = "VitalUI" ] && [ "$(grep '^spm_VitalUI=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "false" ]; then
+            echo "run_package=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ matrix.package }}" = "TelemetryKit" ] && [ "$(grep '^spm_TelemetryKit=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "false" ]; then
+            echo "run_package=false" >> "$GITHUB_OUTPUT"
+          elif [ "${{ matrix.package }}" = "DesignKit" ] && [ "$(grep '^spm_DesignKit=' "$GITHUB_OUTPUT" | tail -1 | cut -d= -f2)" = "false" ]; then
+            echo "run_package=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "run_package=true" >> "$GITHUB_OUTPUT"
           fi
       - name: Skip unchanged SPM package (pass-through SUCCESS)
-        if: steps.scope.outputs.run_package != 'true'
+        if: steps.scope.outputs.run_package == 'false'
         run: |
           echo "⏭️ Skipping SPM ${{ matrix.package }} (unchanged in PR scope; reason=${{ steps.scope.outputs.reason }})."
       - name: Verify Xcode
-        if: steps.scope.outputs.run_package == 'true'
+        if: steps.scope.outputs.run_package != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           echo "Using: $(xcode-select -p)"
           xcodebuild -version
           swift --version
       - name: swift build
-        if: steps.scope.outputs.run_package == 'true'
+        if: steps.scope.outputs.run_package != 'false'
         working-directory: Packages/${{ matrix.package }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -87,7 +87,7 @@ jobs:
           fi
           swift build --scratch-path "$SCRATCH_PATH"
       - name: swift test
-        if: steps.scope.outputs.run_package == 'true'
+        if: steps.scope.outputs.run_package != 'false'
         working-directory: Packages/${{ matrix.package }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
@@ -104,7 +104,7 @@ jobs:
             swift test --scratch-path "$SCRATCH_PATH"
           fi
       - name: Clean SPM scratch directory
-        if: always() && steps.scope.outputs.run_package == 'true'
+        if: always() && steps.scope.outputs.run_package != 'false'
         run: |
           LOCK_DIR="${CI_HEAVY_LOCK_DIR:-$HOME/.cache/vitalstride-ci-locks}"
           SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
@@ -137,10 +137,10 @@ jobs:
         id: scope
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-          if [ -n "${CI_BASE_SHA:-}" ]; then
+          if [ -n "${CI_BASE_SHA:-}" ] && [ -n "${CI_HEAD_SHA:-}" ]; then
             git fetch --no-tags --depth=200 origin "$CI_BASE_SHA" "$CI_HEAD_SHA" "+refs/heads/main:refs/remotes/origin/main" >/dev/null 2>&1 || true
             if ! git merge-base "$CI_BASE_SHA" "$CI_HEAD_SHA" >/dev/null 2>&1; then
               git fetch --no-tags --unshallow origin >/dev/null 2>&1 || true
@@ -148,60 +148,50 @@ jobs:
           fi
           python3 scripts/ci/select-ci-scope.py --github-output "$GITHUB_OUTPUT"
       - name: Skip unchanged App target (pass-through SUCCESS)
-        if: steps.scope.outputs.run_app_target != 'true'
+        if: steps.scope.outputs.run_app_target == 'false'
         run: |
           echo "⏭️ Skipping App target (unchanged in PR scope; reason=${{ steps.scope.outputs.reason }})."
       - name: Verify Xcode
-        if: steps.scope.outputs.run_app_target == 'true'
+        if: steps.scope.outputs.run_app_target != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           echo "Using: $(xcode-select -p)"
           xcodebuild -version
       - name: Ensure XcodeGen
-        if: steps.scope.outputs.run_app_target == 'true'
+        if: steps.scope.outputs.run_app_target != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           command -v xcodegen >/dev/null 2>&1 || brew install xcodegen
       - name: Generate project
-        if: steps.scope.outputs.run_app_target == 'true'
+        if: steps.scope.outputs.run_app_target != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           xcodegen generate
       - name: App target runner
-        if: steps.scope.outputs.run_app_target == 'true'
+        if: steps.scope.outputs.run_app_target != 'false'
         env:
           APP_TARGET_REQUIRE_HEAVY_LOCK: "1"
-          APP_TARGET_SKIP_UI_TESTS: ${{ steps.scope.outputs.run_ui_tests == 'true' && '0' || '1' }}
+          APP_TARGET_SKIP_UI_TESTS: ${{ steps.scope.outputs.run_ui_tests == 'false' && '1' || '0' }}
           BRANCH_RAW: ${{ github.head_ref || github.ref_name || 'main' }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
-          WARM_ROOT="${SCRATCH_ROOT}/DerivedData-ci-warm"
-          mkdir -p -m 700 "$SCRATCH_ROOT" "$WARM_ROOT"
-          BRANCH_KEY="$(printf '%s' "$BRANCH_RAW" | tr -cs 'A-Za-z0-9._-' '-' | sed -E 's/^-+//; s/-+$//' | cut -c1-48)"
-          [ -n "$BRANCH_KEY" ] || BRANCH_KEY="main"
-          export APP_TARGET_DERIVED_DATA_PATH="${WARM_ROOT}/${BRANCH_KEY}"
-          mkdir -p -m 700 "$APP_TARGET_DERIVED_DATA_PATH"
-          touch "$APP_TARGET_DERIVED_DATA_PATH"
+          mkdir -p -m 700 "$SCRATCH_ROOT"
+          export APP_TARGET_DERIVED_DATA_PATH="$(python3 scripts/ci/select-ci-scope.py --warm-acquire "$SCRATCH_ROOT" "$BRANCH_RAW" "${{ github.run_id }}-${{ github.run_attempt }}")"
           export APP_TARGET_LOG_PATH="${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
           bash scripts/ci/run-app-target-tests.sh
       - name: Prune warm DerivedData and ephemeral logs
-        if: always() && steps.scope.outputs.run_app_target == 'true'
+        if: always() && steps.scope.outputs.run_app_target != 'false'
+        env:
+          BRANCH_RAW: ${{ github.head_ref || github.ref_name || 'main' }}
         run: |
           LOCK_DIR="${CI_HEAVY_LOCK_DIR:-$HOME/.cache/vitalstride-ci-locks}"
           SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
-          WARM_ROOT="${SCRATCH_ROOT}/DerivedData-ci-warm"
           rm -f "${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
           rm -rf "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" \
                  "${RUNNER_TEMP}"/DerivedData*
-          if [ -f "${LOCK_DIR}/sim.inflight.json" ] || [ -f "${LOCK_DIR}/xcode.inflight.json" ]; then
-            echo "::warning::Skipping warm DerivedData pruning while in-flight xcode/sim state is recorded"
-            exit 0
-          fi
           rm -rf "${SCRATCH_ROOT}"/DerivedData-[0-9]* 2>/dev/null || true
-          if [ -d "$WARM_ROOT" ]; then
-            python3 -c 'import pathlib, shutil, sys; root = pathlib.Path(sys.argv[1]); dirs = sorted([p for p in root.iterdir() if p.is_dir() and not p.is_symlink()], key=lambda p: p.stat().st_mtime, reverse=True); [shutil.rmtree(stale, ignore_errors=True) for stale in dirs[2:]]' "$WARM_ROOT"
-          fi
+          python3 scripts/ci/select-ci-scope.py --warm-release-and-prune "$LOCK_DIR" "$SCRATCH_ROOT" "$BRANCH_RAW" "${{ github.run_id }}-${{ github.run_attempt }}"
 
   # ---- Job C (REQUIRED): lint + policy gates (mirrors pre-push, server-side) ----
   policy:
@@ -217,13 +207,13 @@ jobs:
         id: scope
         env:
           CI_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          CI_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
-          if [ -n "${CI_BASE_SHA:-}" ] && ! git cat-file -e "${CI_BASE_SHA}^{commit}" 2>/dev/null; then
-            git fetch --no-tags origin "$CI_BASE_SHA" "$CI_HEAD_SHA" >/dev/null 2>&1 || true
-          elif [ -n "${CI_HEAD_SHA:-}" ] && ! git cat-file -e "${CI_HEAD_SHA}^{commit}" 2>/dev/null; then
-            git fetch --no-tags origin "$CI_HEAD_SHA" >/dev/null 2>&1 || true
+          if [ -n "${CI_BASE_SHA:-}" ] && [ -n "${CI_HEAD_SHA:-}" ]; then
+            if ! git cat-file -e "${CI_BASE_SHA}^{commit}" 2>/dev/null || ! git cat-file -e "${CI_HEAD_SHA}^{commit}" 2>/dev/null; then
+              git fetch --no-tags origin "$CI_BASE_SHA" "$CI_HEAD_SHA" >/dev/null 2>&1 || true
+            fi
           fi
           python3 scripts/ci/select-ci-scope.py --github-output "$GITHUB_OUTPUT"
       # Secret scan (required): block hardcoded API keys / tokens / passwords.
@@ -238,11 +228,11 @@ jobs:
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           gitleaks detect --no-banner --config .gitleaks.toml --redact
       - name: Skip SwiftLint (no Swift or lint config changes)
-        if: steps.scope.outputs.run_swiftlint != 'true'
+        if: steps.scope.outputs.run_swiftlint == 'false'
         run: |
           echo "⏭️ Skipping SwiftLint (unchanged in PR scope; reason=${{ steps.scope.outputs.reason }})."
       - name: Ensure SwiftLint
-        if: steps.scope.outputs.run_swiftlint == 'true'
+        if: steps.scope.outputs.run_swiftlint != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           command -v swiftlint >/dev/null 2>&1 || brew install swiftlint
@@ -253,7 +243,7 @@ jobs:
       # paid: `swiftlint lint --write-baseline .swiftlint-baseline.json`.
       # Scopes come from .swiftlint.yml `included:` (app targets + Packages).
       - name: SwiftLint --strict (required, blocks on new violations)
-        if: steps.scope.outputs.run_swiftlint == 'true'
+        if: steps.scope.outputs.run_swiftlint != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           swiftlint lint --strict --baseline .swiftlint-baseline.json
@@ -276,28 +266,28 @@ jobs:
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           bash scripts/test-repoinfra.sh
       - name: Skip Prototype layer build (no Prototype or DesignKit changes)
-        if: steps.scope.outputs.run_prototype_build != 'true'
+        if: steps.scope.outputs.run_prototype_build == 'false'
         run: |
           echo "⏭️ Skipping Prototype layer build (unchanged in PR scope; reason=${{ steps.scope.outputs.reason }})."
       - name: Prototype layer build
-        if: steps.scope.outputs.run_prototype_build == 'true'
+        if: steps.scope.outputs.run_prototype_build != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           swift build --package-path Prototype --scratch-path "${RUNNER_TEMP}/spm-Prototype-${{ github.run_id }}-${{ github.run_attempt }}"
       - name: Clean Prototype scratch directory
-        if: always() && steps.scope.outputs.run_prototype_build == 'true'
+        if: always() && steps.scope.outputs.run_prototype_build != 'false'
         run: rm -rf "${RUNNER_TEMP}/spm-Prototype-${{ github.run_id }}-${{ github.run_attempt }}" "Prototype/.build"
       - name: Skip Exercise catalog muscle validation (no catalog changes)
-        if: steps.scope.outputs.run_exercise_catalog != 'true'
+        if: steps.scope.outputs.run_exercise_catalog == 'false'
         run: |
           echo "⏭️ Skipping Exercise catalog muscle validation (unchanged in PR scope; reason=${{ steps.scope.outputs.reason }})."
       - name: Exercise catalog muscle validation
-        if: steps.scope.outputs.run_exercise_catalog == 'true'
+        if: steps.scope.outputs.run_exercise_catalog != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           python3 scripts/validate_exercise_muscles.py
       - name: Skip review contract regressions (no review workflow or CI script changes)
-        if: steps.scope.outputs.run_review_contracts != 'true'
+        if: steps.scope.outputs.run_review_contracts == 'false'
         run: |
           echo "⏭️ Skipping review contract regressions (unchanged in PR scope; reason=${{ steps.scope.outputs.reason }})."
       # Regression coverage for the shared review prompt (scripts/ci/review-prompt.md,
@@ -308,12 +298,12 @@ jobs:
       # TEMP-PRELAUNCH controlled exception and its boundary, and that backtick
       # content survives rendering intact.
       - name: review prompt contract regression
-        if: steps.scope.outputs.run_review_contracts == 'true'
+        if: steps.scope.outputs.run_review_contracts != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           bash scripts/ci/review-prompt.contract.test.sh
       - name: review prompt transport contract
-        if: steps.scope.outputs.run_review_contracts == 'true'
+        if: steps.scope.outputs.run_review_contracts != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           python3 scripts/ci/tests/test_review_prompt.py
@@ -322,14 +312,14 @@ jobs:
       # `cancelled`,日志上长得跟「正在认真审一个大 diff」一模一样。
       # PR #391 因此连挂两次、白等 40 分钟才定位。
       - name: review CLI stdin contract regression
-        if: steps.scope.outputs.run_review_contracts == 'true'
+        if: steps.scope.outputs.run_review_contracts != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           bash scripts/ci/review-cli-stdin.contract.test.sh
       # Large diffs containing multi-byte text must be truncated on a valid
       # UTF-8 boundary so the required gate can render its prompt.
       - name: review UTF-8 truncation contract regression
-        if: steps.scope.outputs.run_review_contracts == 'true'
+        if: steps.scope.outputs.run_review_contracts != 'false'
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           bash scripts/ci/review-utf8-truncation.contract.test.sh

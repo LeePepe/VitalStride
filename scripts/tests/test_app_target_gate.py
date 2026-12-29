@@ -227,8 +227,9 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             app_block,
         )
         self.assertNotIn("sudo xcode-select", app_block)
-        self.assertIn('WARM_ROOT="${SCRATCH_ROOT}/DerivedData-ci-warm"', app_block)
-        self.assertIn('export APP_TARGET_DERIVED_DATA_PATH="${WARM_ROOT}/${BRANCH_KEY}"', app_block)
+        self.assertIn("scripts/ci/select-ci-scope.py --warm-acquire", app_block)
+        self.assertIn("scripts/ci/select-ci-scope.py --warm-release-and-prune", app_block)
+        self.assertIn("APP_TARGET_DERIVED_DATA_PATH=", app_block)
         self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK: \"1\"", app_block)
         self.assertIn("APP_TARGET_SKIP_UI_TESTS:", app_block)
         self.assertNotIn("CI_HEAVY_LOCK_CLEANUP_PATHS=", app_block)
@@ -490,7 +491,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 ],
                 xcodebuild_args.read_text(encoding="utf-8").splitlines(),
             )
-            self.assertTrue((tmp / "locks" / "xcode.flock").exists())
+            self.assertFalse((tmp / "locks" / "xcode.flock").exists())
             self.assertTrue((tmp / "locks" / "sim.flock").exists())
 
             # (b) Nonzero test exit under ci-heavy-lock preserves DerivedData during phase 1, cleans up after phase 2, and preserves failure summary
@@ -962,6 +963,56 @@ class AppTargetGateRunnerTests(unittest.TestCase):
         self.assertEqual(3, text.count("runs-on: ubuntu-latest"))
         for tool in ("xcodegen", "gitleaks", "swiftlint"):
             self.assertIn(f"command -v {tool} >/dev/null 2>&1 || brew install {tool}", text)
+
+    def test_warm_derived_data_collision_resistance_and_leased_lru_pruning(self):
+        helper = ROOT / "scripts" / "ci" / "select-ci-scope.py"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            lock_dir = tmp / "locks"
+            scratch = tmp / "scratch"
+            p_slash = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(scratch), "feature/foo", "100-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            p_dash = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(scratch), "feature-foo", "101-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            self.assertNotEqual(p_slash, p_dash)
+            self.assertTrue(pathlib.Path(p_slash).is_dir())
+            self.assertTrue(pathlib.Path(p_dash).is_dir())
+
+            # Acquire 2 newer branches while feature/foo (100-1) is still actively leased
+            time.sleep(0.02)
+            p_b3 = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(scratch), "branch-3", "102-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            time.sleep(0.02)
+            p_b4 = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(scratch), "branch-4", "103-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+
+            # Release feature-foo, branch-3, branch-4 while feature/foo remains in-flight:
+            # feature/foo MUST survive even though it is oldest; oldest unleased (feature-foo) is evicted!
+            for br, tag in (("feature-foo", "101-1"), ("branch-3", "102-1"), ("branch-4", "103-1")):
+                subprocess.run(
+                    [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), br, tag],
+                    check=True, capture_output=True, text=True,
+                )
+            self.assertTrue(pathlib.Path(p_slash).is_dir(), "actively leased cache must not be pruned mid-run")
+            self.assertFalse(pathlib.Path(p_dash).exists(), "oldest unleased cache should be pruned")
+            self.assertTrue(pathlib.Path(p_b3).is_dir())
+            self.assertTrue(pathlib.Path(p_b4).is_dir())
+
+            # Once feature/foo finishes and releases its lease, max 2 dirs remain
+            subprocess.run(
+                [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), "feature/foo", "100-1"],
+                check=True, capture_output=True, text=True,
+            )
+            remaining = [p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]
+            self.assertEqual(2, len(remaining))
 
 
 if __name__ == "__main__":
