@@ -229,12 +229,6 @@ public struct WorkoutStateSnapshot: Sendable, Codable, Equatable {
     /// Optional end timestamp of an active iPhone rest timer (`restEndsAt > now`
     /// surfaces a live rest countdown pill on Watch Page 1). Nil when idle/skipped.
     public let restEndsAt: Date?
-    /// Terminal signal indicating the workout has ended on the paired iPhone.
-    /// Watch honors this idempotently per `workoutID` to stop its `HKWorkoutSession`.
-    public let isEnded: Bool
-    /// Single-writer HealthKit ownership flag when `isEnded == true`.
-    /// When `false`, Watch terminates its session without saving a competing `HKWorkout`.
-    public let shouldWatchSaveHealthKit: Bool
 
     private enum CodingKeys: String, CodingKey {
         case workoutID
@@ -247,8 +241,6 @@ public struct WorkoutStateSnapshot: Sendable, Codable, Equatable {
         case nextExerciseName
         case nextExerciseSummary
         case restEndsAt
-        case isEnded
-        case shouldWatchSaveHealthKit
     }
 
     public init(
@@ -261,9 +253,7 @@ public struct WorkoutStateSnapshot: Sendable, Codable, Equatable {
         updatedAt: Date,
         nextExerciseName: String? = nil,
         nextExerciseSummary: String? = nil,
-        restEndsAt: Date? = nil,
-        isEnded: Bool = false,
-        shouldWatchSaveHealthKit: Bool = false
+        restEndsAt: Date? = nil
     ) {
         self.workoutID = workoutID
         self.currentExerciseID = currentExerciseID
@@ -275,8 +265,6 @@ public struct WorkoutStateSnapshot: Sendable, Codable, Equatable {
         self.nextExerciseName = nextExerciseName
         self.nextExerciseSummary = nextExerciseSummary
         self.restEndsAt = restEndsAt
-        self.isEnded = isEnded
-        self.shouldWatchSaveHealthKit = shouldWatchSaveHealthKit
     }
 
     public init(from decoder: Decoder) throws {
@@ -291,8 +279,6 @@ public struct WorkoutStateSnapshot: Sendable, Codable, Equatable {
         self.nextExerciseName = try container.decodeIfPresent(String.self, forKey: .nextExerciseName)
         self.nextExerciseSummary = try container.decodeIfPresent(String.self, forKey: .nextExerciseSummary)
         self.restEndsAt = try container.decodeIfPresent(Date.self, forKey: .restEndsAt)
-        self.isEnded = try container.decodeIfPresent(Bool.self, forKey: .isEnded) ?? false
-        self.shouldWatchSaveHealthKit = try container.decodeIfPresent(Bool.self, forKey: .shouldWatchSaveHealthKit) ?? false
     }
 
     public struct PlannedSet: Sendable, Codable, Equatable, Identifiable {

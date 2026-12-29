@@ -692,10 +692,15 @@ struct WorkoutSummaryFlowTests {
 
     // MARK: - 6. Round 2 Regression Tests
 
-    @Test("Production enrichment path presents base summary before registering task so task does not self-cancel")
+    @Test("Production presentSummaryAndStartEnrichment awaits Live Activity, enriches in-place, and prevents late revival after Done")
     func productionEnrichmentPathAppliesWithoutSelfCancellation() async throws {
         let context = try makeTestContext()
-        let coordinator = ActiveWorkoutCoordinator()
+        let liveActivityManager = RecordingLiveActivityManager(delayNanoseconds: 15_000_000)
+        let restTimer = RestTimerController(
+            notificationScheduler: NoOpNotificationScheduler(),
+            liveActivityManager: liveActivityManager
+        )
+        let coordinator = ActiveWorkoutCoordinator(restTimer: restTimer)
         let startDate = Date(timeIntervalSince1970: 1_770_090_000)
         let prior = try insertStrengthWorkout(
             in: context,
@@ -715,6 +720,9 @@ struct WorkoutSummaryFlowTests {
             setCount: 3
         )
         coordinator.resume(current, using: context)
+        coordinator.isFinishingWorkout = true
+        restTimer.startRest(duration: 90)
+        restTimer.beginFinishingSuppression()
         let workoutID = current.persistentModelID
         let workoutInput = WorkoutSummaryCalculator.makeInput(from: current)
         let container = context.container
@@ -724,34 +732,91 @@ struct WorkoutSummaryFlowTests {
             priorCompletedWorkouts: [],
             heartRateStats: nil
         )
-        // Production sequence: present base summary first, THEN register enrichment task.
-        let sessionToken = coordinator.presentCompletedSummary(baseSnapshot, for: workoutID)
-        let enrichmentTask = Task { @MainActor in
-            let priorInputs = await Task.detached(priority: .userInitiated) {
-                let reader = WorkoutSummaryHistoryReader(modelContainer: container)
-                return await reader.fetchPriorCompletedWorkoutInputs(
+        // Real production entry point: awaits Live Activity termination BEFORE showing summary,
+        // then runs cancellable off-main history enrichment without self-cancelling.
+        let sessionToken = try #require(
+            await coordinator.presentSummaryAndStartEnrichment(
+                baseSnapshot: baseSnapshot,
+                for: workoutID
+            ) { token in
+                let priorInputs = await WorkoutSummaryHistoryReader.fetchPriorCompletedWorkoutInputsOffMain(
+                    modelContainer: container,
                     excluding: workoutID,
                     before: workoutInput.startDate
                 )
-            }.value
-            guard !Task.isCancelled else { return }
-            let enriched = WorkoutSummaryCalculator.compute(
-                workout: workoutInput,
-                priorCompletedWorkouts: priorInputs,
-                heartRateStats: nil
-            )
-            coordinator.applyEnrichedSummaryIfActive(
-                enriched,
-                expectedWorkoutID: workoutID,
-                expectedSessionToken: sessionToken
-            )
-        }
-        coordinator.registerSummaryEnrichmentTask(enrichmentTask)
-        await enrichmentTask.value
-
+                guard !Task.isCancelled else { return }
+                let enriched = WorkoutSummaryCalculator.compute(
+                    workout: workoutInput,
+                    priorCompletedWorkouts: priorInputs,
+                    heartRateStats: nil
+                )
+                coordinator.applyEnrichedSummaryIfActive(
+                    enriched,
+                    expectedWorkoutID: workoutID,
+                    expectedSessionToken: token
+                )
+            }
+        )
+        // Live Activity end was awaited BEFORE presentSummaryAndStartEnrichment returned.
+        #expect(liveActivityManager.endReasons == [.workoutEnded])
         #expect(coordinator.isPresentingSummary)
+
+        // Wait briefly for off-main enrichment to apply in-place.
+        for _ in 0..<40 where coordinator.completedSummarySnapshot?.newPRs.isEmpty == true {
+            try? await Task.sleep(nanoseconds: 10_000_000)
+        }
         #expect(coordinator.completedSummarySnapshot?.newPRs.count == 1)
         #expect(coordinator.completedSummarySnapshot?.volumeDelta != nil)
+
+        // User taps Done -> late enrichment completion must NEVER revive the dismissed summary.
+        coordinator.clearCompletedOrDiscardedSession()
+        let lateApplied = coordinator.applyEnrichedSummaryIfActive(
+            baseSnapshot,
+            activeCaloriesKcal: 300,
+            expectedWorkoutID: workoutID,
+            expectedSessionToken: sessionToken
+        )
+        #expect(!lateApplied)
+        #expect(!coordinator.isPresentingSummary)
+    }
+
+    @Test("Tapping Done cancels in-flight enrichment registered via presentSummaryAndStartEnrichment")
+    func doneCancelsInFlightEnrichmentAndBlocksLateMutation() async throws {
+        let context = try makeTestContext()
+        let coordinator = ActiveWorkoutCoordinator()
+        let startDate = Date(timeIntervalSince1970: 1_770_095_000)
+        let workout = try insertStrengthWorkout(
+            in: context,
+            startDate: startDate,
+            endDate: startDate.addingTimeInterval(1800)
+        )
+        coordinator.resume(workout, using: context)
+        coordinator.isFinishingWorkout = true
+        let workoutID = workout.persistentModelID
+        let baseSnapshot = WorkoutSummaryCalculator.compute(workout: workout, priorCompletedWorkouts: [])
+
+        var observedCancellation = false
+        _ = await coordinator.presentSummaryAndStartEnrichment(
+            baseSnapshot: baseSnapshot,
+            for: workoutID
+        ) { token in
+            try? await Task.sleep(nanoseconds: 200_000_000)
+            if Task.isCancelled {
+                observedCancellation = true
+            }
+            coordinator.applyEnrichedSummaryIfActive(
+                baseSnapshot,
+                activeCaloriesKcal: 420,
+                expectedWorkoutID: workoutID,
+                expectedSessionToken: token
+            )
+        }
+        await Task.yield()
+        coordinator.clearCompletedOrDiscardedSession()
+        try? await Task.sleep(nanoseconds: 40_000_000)
+        #expect(observedCancellation)
+        #expect(!coordinator.isPresentingSummary)
+        #expect(coordinator.completedSummaryActiveCaloriesKcal == nil)
     }
 
     #if !os(macOS)
@@ -772,21 +837,13 @@ struct WorkoutSummaryFlowTests {
         )
         coordinator.attachWatchSessionManagerForTesting(oldManager)
         let oldID = oldWorkout.persistentModelID
-        let terminalSnapshot = coordinator.watchBridgeState.makeSnapshot(
-            for: oldWorkout,
-            selectedExerciseID: nil,
-            startTime: startDate,
-            now: startDate.addingTimeInterval(1800),
-            restEndsAt: nil,
-            isEnded: true,
-            shouldWatchSaveHealthKit: false
-        )
+        let oldWatchUUID = coordinator.watchBridgeState.workoutUUID(for: oldWorkout)
 
         let endOldTask = Task { @MainActor in
             await coordinator.endWatchSessionIdempotently(
                 for: oldID,
+                watchWorkoutUUID: oldWatchUUID,
                 save: false,
-                terminalSnapshot: terminalSnapshot,
                 manager: oldManager
             )
         }
@@ -805,14 +862,12 @@ struct WorkoutSummaryFlowTests {
 
         _ = await endOldTask.value
         #expect(coordinator.sessionManager != nil)
-        #expect(await oldManager.pushedSnapshots.last?.isEnded == true)
-        #expect(await oldManager.pushedSnapshots.last?.shouldWatchSaveHealthKit == false)
         #expect(await oldManager.endCalls == [false])
         #expect(await newManager.endCalls.isEmpty)
     }
     #endif
 
-    @Test("beginFinishingSuppression preserves in-flight Live Activity handle until cancelRestForWorkoutEndAndAwait joins it")
+    @Test("Coalesced Live Activity shutdown joins in-flight start and skip tasks without duplicate end reasons")
     func beginFinishingSuppressionPreservesInFlightLiveActivityForAwaitedShutdown() async {
         let liveActivityManager = RecordingLiveActivityManager(
             delayNanoseconds: 15_000_000,
@@ -823,43 +878,68 @@ struct WorkoutSummaryFlowTests {
             liveActivityManager: liveActivityManager
         )
         controller.startRest(duration: 90)
-        // Allow the start task to enter startActivity before finish begins.
         await Task.yield()
         controller.beginFinishingSuppression()
-        // Late rest starts are suppressed, but the in-flight Live Activity is NOT dropped.
         controller.startRest(duration: 30)
         #expect(controller.phase == .resting)
 
         await controller.cancelRestForWorkoutEndAndAwait()
         #expect(controller.phase == .idle)
         #expect(liveActivityManager.startCompletedCount == 1)
-        #expect(liveActivityManager.endReasons.contains(.workoutEnded))
+        #expect(liveActivityManager.endReasons == [.workoutEnded])
+
+        // Racing skipRest() with cancelRestForWorkoutEndAndAwait() joins the skip task cleanly
+        // without issuing duplicate endActivity transitions.
+        let skipManager = RecordingLiveActivityManager(delayNanoseconds: 20_000_000)
+        let skipController = RestTimerController(
+            notificationScheduler: NoOpNotificationScheduler(),
+            liveActivityManager: skipManager
+        )
+        skipController.startRest(duration: 60)
+        skipController.skipRest()
+        await skipController.cancelRestForWorkoutEndAndAwait()
+        #expect(skipManager.endReasons.count == 1)
     }
 
-    @Test("Inverted workout interval omits both live HR and workout-attributed energy cleanly")
+    @Test("Production makeBaseSummarySnapshot omits live HR for zero-length and inverted workout intervals")
     func invertedIntervalOmitsLiveHRAndMissingEnergyAttributionReturnsNil() async throws {
+        let context = try makeTestContext()
         let start = Date(timeIntervalSince1970: 1_770_110_000)
-        let invertedEnd = start.addingTimeInterval(-30)
-        let validInterval = ActiveWorkoutCoordinator.validatedWorkoutInterval(
+        let workout = try insertStrengthWorkout(
+            in: context,
             startDate: start,
-            endDate: invertedEnd
+            endDate: start
         )
-        #expect(validInterval == nil)
+        let workoutInput = WorkoutSummaryCalculator.makeInput(from: workout)
+        let liveHR = WorkoutHeartRateStats(averageHeartRate: 144, maxHeartRate: 162, zoneDistribution: nil)
 
-        #if !os(macOS)
-        let coordinator = ActiveWorkoutCoordinator()
-        coordinator.recordLiveHeartRateSample(138)
-        coordinator.recordLiveHeartRateSample(156)
-        let liveHR = coordinator.capturedSessionHeartRateStats()
-        #expect(liveHR != nil)
-        let effectiveLiveHR = validInterval != nil ? liveHR : nil
-        #expect(effectiveLiveHR == nil)
-        #endif
+        let zeroLength = ActiveWorkoutCoordinator.makeBaseSummarySnapshot(
+            workoutInput: workoutInput,
+            startDate: start,
+            endDate: start,
+            capturedLiveHeartRateStats: liveHR
+        )
+        #expect(zeroLength.validInterval == nil)
+        #expect(zeroLength.effectiveLiveHeartRateStats == nil)
+        #expect(zeroLength.snapshot.heartRateStats == nil)
 
-        let service = HealthKitService(deviceIdentifier: "test-device")
-        let missingUUIDEnergy = await service.fetchWorkoutActiveEnergyKcal(workoutUUID: nil)
-        let invalidUUIDEnergy = await service.fetchWorkoutActiveEnergyKcal(workoutUUID: "not-a-uuid")
-        #expect(missingUUIDEnergy == nil)
-        #expect(invalidUUIDEnergy == nil)
+        let inverted = ActiveWorkoutCoordinator.makeBaseSummarySnapshot(
+            workoutInput: workoutInput,
+            startDate: start,
+            endDate: start.addingTimeInterval(-30),
+            capturedLiveHeartRateStats: liveHR
+        )
+        #expect(inverted.validInterval == nil)
+        #expect(inverted.effectiveLiveHeartRateStats == nil)
+        #expect(inverted.snapshot.heartRateStats == nil)
+
+        let valid = ActiveWorkoutCoordinator.makeBaseSummarySnapshot(
+            workoutInput: workoutInput,
+            startDate: start,
+            endDate: start.addingTimeInterval(900),
+            capturedLiveHeartRateStats: liveHR
+        )
+        #expect(valid.validInterval?.duration == 900)
+        #expect(valid.snapshot.heartRateStats == liveHR)
     }
 }

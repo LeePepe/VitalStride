@@ -133,6 +133,7 @@ public actor PhoneWorkoutSessionManager: WorkoutSessionManaging {
     private nonisolated let logger: Logger
 
     private var isSessionActive = false
+    private var activeWorkoutID: UUID?
     private var hrContinuations: [UUID: AsyncStream<LiveHeartRatePayload>.Continuation] = [:]
     private var connectionContinuations: [UUID: AsyncStream<WatchConnectionState>.Continuation] = [:]
     private var setCompletedContinuations: [UUID: AsyncStream<SetCompletedEvent>.Continuation] = [:]
@@ -164,8 +165,13 @@ public actor PhoneWorkoutSessionManager: WorkoutSessionManaging {
     // MARK: WorkoutSessionManaging
 
     public func startSession() async throws {
+        try await startSession(workoutID: nil)
+    }
+
+    public func startSession(workoutID: UUID?) async throws {
         let wasActive = isSessionActive
         isSessionActive = true
+        activeWorkoutID = workoutID
         forwardedHRCount = 0
         if wasActive {
             logger.info("phone_workout_session_start_skipped reason=already_active")
@@ -176,9 +182,19 @@ public actor PhoneWorkoutSessionManager: WorkoutSessionManaging {
 
     @discardableResult
     public func endSession(save: Bool) async -> String? {
+        await endSession(workoutID: nil, save: save)
+    }
+
+    @discardableResult
+    public func endSession(workoutID: UUID?, save: Bool) async -> String? {
+        if let workoutID, let activeWorkoutID, activeWorkoutID != workoutID {
+            logger.info("phone_workout_session_end_skipped reason=stale_workout_owner")
+            return nil
+        }
         let wasActive = isSessionActive
         let count = forwardedHRCount
         isSessionActive = false
+        activeWorkoutID = nil
         forwardedHRCount = 0
         if wasActive {
             logger.info(

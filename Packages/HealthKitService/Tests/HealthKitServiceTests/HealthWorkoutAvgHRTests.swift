@@ -41,9 +41,20 @@ private actor AvgHRMockState {
     private var averageBPM: Double?
     private var capturedTypeIdentifier: String?
     private var capturedPredicateFormat: String?
+    private var workoutSamples: [HKSample] = []
+    private var capturedSampleQueryLimit: Int?
 
     func setAverageBPM(_ value: Double?) {
         averageBPM = value
+    }
+
+    func setWorkoutSamples(_ samples: [HKSample]) {
+        workoutSamples = samples
+    }
+
+    func recordAndFetchWorkoutSamples(limit: Int) -> [HKSample] {
+        capturedSampleQueryLimit = limit
+        return workoutSamples
     }
 
     /// Records the incoming query parameters (as Sendable snapshots) and
@@ -60,6 +71,7 @@ private actor AvgHRMockState {
 
     func snapshotCapturedTypeIdentifier() -> String? { capturedTypeIdentifier }
     func snapshotCapturedPredicateFormat() -> String? { capturedPredicateFormat }
+    func snapshotCapturedSampleQueryLimit() -> Int? { capturedSampleQueryLimit }
 }
 
 // MARK: - Focused mock for avg-HR queries
@@ -80,12 +92,20 @@ private final class AvgHRMockStore: HealthStoreProviding {
         await state.setAverageBPM(value)
     }
 
+    func setWorkoutSamples(_ samples: [HKSample]) async {
+        await state.setWorkoutSamples(samples)
+    }
+
     func capturedQuantityTypeIdentifier() async -> String? {
         await state.snapshotCapturedTypeIdentifier()
     }
 
     func capturedPredicateFormat() async -> String? {
         await state.snapshotCapturedPredicateFormat()
+    }
+
+    func capturedSampleQueryLimit() async -> Int? {
+        await state.snapshotCapturedSampleQueryLimit()
     }
 
     // MARK: HealthStoreProviding conformance (unused stubs)
@@ -124,7 +144,9 @@ private final class AvgHRMockStore: HealthStoreProviding {
         type: HKSampleType,
         predicate: NSPredicate?,
         limit: Int
-    ) async throws -> [HKSample] { [] }
+    ) async throws -> [HKSample] {
+        await state.recordAndFetchWorkoutSamples(limit: limit)
+    }
 
     func delete(_ objects: [HKObject]) async throws {}
 
@@ -171,6 +193,55 @@ private func makeService(store: AvgHRMockStore) -> HealthKitService {
 }
 
 // MARK: - Tests
+
+@Suite("HealthKitService.fetchWorkoutActiveEnergyKcal(workoutUUID:)")
+struct HealthWorkoutAttributedEnergyTests {
+    @Test("Returns exact rounded kcal when matched HKWorkout has attributed activeEnergyBurned statistics")
+    func returnsAttributedActiveEnergyWhenPresent() async {
+        let store = AvgHRMockStore()
+        let start = Date(timeIntervalSince1970: 1_770_200_000)
+        let end = start.addingTimeInterval(2400)
+        let energy = HKQuantity(unit: .kilocalorie(), doubleValue: 312.6)
+        let workout = HKWorkout(
+            activityType: .traditionalStrengthTraining,
+            start: start,
+            end: end,
+            workoutEvents: nil,
+            totalEnergyBurned: energy,
+            totalDistance: nil,
+            device: nil,
+            metadata: nil
+        )
+        await store.setWorkoutSamples([workout])
+        let service = makeService(store: store)
+
+        let kcal = await service.fetchWorkoutActiveEnergyKcal(workoutUUID: workout.uuid.uuidString)
+        #expect(kcal == 313)
+        #expect(await store.capturedSampleQueryLimit() == 1)
+    }
+
+    @Test("Returns nil when matched HKWorkout has no attributed activeEnergyBurned statistics")
+    func returnsNilWhenMatchedWorkoutHasNoEnergyStatistics() async {
+        let store = AvgHRMockStore()
+        let workout = makeWorkout(activity: .traditionalStrengthTraining)
+        await store.setWorkoutSamples([workout])
+        let service = makeService(store: store)
+
+        let kcal = await service.fetchWorkoutActiveEnergyKcal(workoutUUID: workout.uuid.uuidString)
+        #expect(kcal == nil)
+        #expect(await store.capturedSampleQueryLimit() == 1)
+    }
+
+    @Test("Returns nil without querying when workoutUUID is nil or malformed")
+    func returnsNilForNilOrInvalidUUID() async {
+        let store = AvgHRMockStore()
+        let service = makeService(store: store)
+
+        #expect(await service.fetchWorkoutActiveEnergyKcal(workoutUUID: nil) == nil)
+        #expect(await service.fetchWorkoutActiveEnergyKcal(workoutUUID: "not-a-uuid") == nil)
+        #expect(await store.capturedSampleQueryLimit() == nil)
+    }
+}
 
 @Suite("HealthKitService.averageHeartRate(for:)")
 struct HealthWorkoutAvgHRTests {

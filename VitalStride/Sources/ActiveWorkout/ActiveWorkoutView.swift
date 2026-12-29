@@ -1818,50 +1818,87 @@ struct ActiveWorkoutView: View {
         let workoutInput = WorkoutSummaryCalculator.makeInput(from: workout)
         let container = modelContext.container
         #if !os(macOS)
+        pushWatchWorkoutStateIfNeeded()
         let workoutStartDate = startTime
         let workoutEndDate = workout.endDate ?? finishDate
-        let validInterval = ActiveWorkoutCoordinator.validatedWorkoutInterval(
+        let basePlan = ActiveWorkoutCoordinator.makeBaseSummarySnapshot(
+            workoutInput: workoutInput,
             startDate: workoutStartDate,
-            endDate: workoutEndDate
+            endDate: workoutEndDate,
+            capturedLiveHeartRateStats: coordinator.capturedSessionHeartRateStats()
         )
-        let capturedLiveHRStats = validInterval != nil
-            ? coordinator.capturedSessionHeartRateStats()
-            : nil
-        let terminalWatchSnapshot = coordinator.watchBridgeState.makeSnapshot(
-            for: workout,
-            selectedExerciseID: selectedExerciseID,
-            startTime: startTime,
-            now: finishDate,
-            restEndsAt: nil,
-            isEnded: true,
-            shouldWatchSaveHealthKit: false
-        )
+        let baseSnapshot = basePlan.snapshot
+        let validInterval = basePlan.validInterval
+        let capturedLiveHRStats = basePlan.effectiveLiveHeartRateStats
+        let watchWorkoutUUID = coordinator.watchBridgeState.workoutUUID(for: workout)
         let manager = sessionManager
         let service = healthKitService
         let sampleCount = receivedHRSampleCount
-        let alreadyMirroredToHealthKit = workout.healthKitUUID != nil
-        let baseSnapshot = WorkoutSummaryCalculator.compute(
-            workout: workoutInput,
-            priorCompletedWorkouts: [],
-            heartRateStats: capturedLiveHRStats
-        )
-        let sessionToken = coordinator.presentCompletedSummary(
-            baseSnapshot,
-            for: workoutID
-        )
-        let enrichmentTask = Task { @MainActor in
-            await restTimer.cancelRestForWorkoutEndAndAwait()
-            guard !Task.isCancelled else { return }
 
-            let historyEnrichmentTask = Task { @MainActor in
-                let priorInputs = await Task.detached(priority: .userInitiated) {
-                    let historyReader = WorkoutSummaryHistoryReader(modelContainer: container)
-                    return await historyReader.fetchPriorCompletedWorkoutInputs(
-                        excluding: workoutID,
-                        before: workoutInput.startDate
-                    )
-                }.value
-                guard !Task.isCancelled else { return priorInputs }
+        // Required finish cleanup (Watch session end + HealthKit mirroring) runs in an
+        // uncancellable task so tapping Done on the summary never aborts HealthKit persistence.
+        let requiredCleanupTask = Task<String?, Never> { @MainActor in
+            TelemetryService.shared.trackNonisolated(
+                .watchHeartRateStreamEvent(event: "session_ended", sampleCount: sampleCount)
+            )
+            if workout.healthKitUUID != nil {
+                _ = await coordinator.endWatchSessionIdempotently(
+                    for: workoutID,
+                    watchWorkoutUUID: watchWorkoutUUID,
+                    save: false,
+                    manager: manager
+                )
+                return workout.healthKitUUID
+            }
+            let sessionUUID = await coordinator.endWatchSessionIdempotently(
+                for: workoutID,
+                watchWorkoutUUID: watchWorkoutUUID,
+                save: true,
+                manager: manager
+            )
+            let resolvedUUID: String?
+            let saveSource: TelemetryIdentifier
+            if let sessionUUID {
+                resolvedUUID = sessionUUID
+                saveSource = "watch_session"
+            } else {
+                resolvedUUID = await service.saveStrengthWorkout(
+                    startDate: workoutStartDate,
+                    endDate: workoutEndDate
+                )
+                saveSource = "phone_builder"
+            }
+            if let resolvedUUID {
+                workout.healthKitUUID = resolvedUUID
+                // MY-1088: pre-existing behavior, tracked separately.
+                // swiftlint:disable:next silent_model_save
+                try? modelContext.save()
+                TelemetryService.shared.trackNonisolated(
+                    .healthKitWorkoutSaved(source: saveSource, status: "success")
+                )
+            } else {
+                let authStatus = (try? await service.authorizationStatus())
+                let statusIdentifier: TelemetryIdentifier = authStatus == .shouldRequest
+                    ? "skipped_unauthorized"
+                    : "failed"
+                TelemetryService.shared.trackNonisolated(
+                    .healthKitWorkoutSaved(source: saveSource, status: statusIdentifier)
+                )
+            }
+            return resolvedUUID
+        }
+
+        Task { @MainActor in
+            _ = await coordinator.presentSummaryAndStartEnrichment(
+                baseSnapshot: baseSnapshot,
+                for: workoutID
+            ) { sessionToken in
+                let priorInputs = await WorkoutSummaryHistoryReader.fetchPriorCompletedWorkoutInputsOffMain(
+                    modelContainer: container,
+                    excluding: workoutID,
+                    before: workoutInput.startDate
+                )
+                guard !Task.isCancelled else { return }
                 let historySnapshot = WorkoutSummaryCalculator.compute(
                     workout: workoutInput,
                     priorCompletedWorkouts: priorInputs,
@@ -1872,94 +1909,42 @@ struct ActiveWorkoutView: View {
                     expectedWorkoutID: workoutID,
                     expectedSessionToken: sessionToken
                 )
-                return priorInputs
+
+                async let loadedHRTask: WorkoutHeartRateStats? = {
+                    guard let validInterval else { return nil }
+                    return await WorkoutHeartRateStats.load(
+                        startDate: validInterval.start,
+                        endDate: validInterval.end
+                    ) { dateRange in
+                        try await service.fetchData(for: .heartRate, dateRange: dateRange).dataPoints
+                    }
+                }()
+                let resolvedHealthKitUUID = await requiredCleanupTask.value
+                guard !Task.isCancelled else { return }
+                async let activeCaloriesTask: Int? = {
+                    guard validInterval != nil else { return nil }
+                    return await service.fetchWorkoutActiveEnergyKcal(workoutUUID: resolvedHealthKitUUID)
+                }()
+
+                let (loadedHRStats, activeCaloriesKcal) = await (
+                    loadedHRTask,
+                    activeCaloriesTask
+                )
+                guard !Task.isCancelled else { return }
+                let resolvedHRStats = validInterval != nil ? (loadedHRStats ?? capturedLiveHRStats) : nil
+                let enrichedSnapshot = WorkoutSummaryCalculator.compute(
+                    workout: workoutInput,
+                    priorCompletedWorkouts: priorInputs,
+                    heartRateStats: resolvedHRStats
+                )
+                coordinator.applyEnrichedSummaryIfActive(
+                    enrichedSnapshot,
+                    activeCaloriesKcal: activeCaloriesKcal,
+                    expectedWorkoutID: workoutID,
+                    expectedSessionToken: sessionToken
+                )
             }
-            defer { historyEnrichmentTask.cancel() }
-
-            TelemetryService.shared.trackNonisolated(
-                .watchHeartRateStreamEvent(event: "session_ended", sampleCount: sampleCount)
-            )
-            let sessionUUID = await coordinator.endWatchSessionIdempotently(
-                for: workoutID,
-                save: false,
-                terminalSnapshot: terminalWatchSnapshot,
-                manager: manager
-            )
-
-            var resolvedHealthKitUUID = workout.healthKitUUID
-            if workout.healthKitUUID != nil {
-                // Already mirrored — skip duplicate HealthKit write while still enriching summary.
-            } else if !alreadyMirroredToHealthKit {
-                let resolvedUUID: String?
-                let saveSource: TelemetryIdentifier
-                if let sessionUUID {
-                    resolvedUUID = sessionUUID
-                    saveSource = "watch_session"
-                } else {
-                    resolvedUUID = await service.saveStrengthWorkout(
-                        startDate: workoutStartDate,
-                        endDate: workoutEndDate
-                    )
-                    saveSource = "phone_builder"
-                }
-                if let resolvedUUID {
-                    workout.healthKitUUID = resolvedUUID
-                    resolvedHealthKitUUID = resolvedUUID
-                    // MY-1088: pre-existing behavior, tracked separately.
-                    // swiftlint:disable:next silent_model_save
-                    try? modelContext.save()
-                    TelemetryService.shared.trackNonisolated(
-                        .healthKitWorkoutSaved(source: saveSource, status: "success")
-                    )
-                } else {
-                    let authStatus = (try? await service.authorizationStatus())
-                    let statusIdentifier: TelemetryIdentifier = authStatus == .shouldRequest
-                        ? "skipped_unauthorized"
-                        : "failed"
-                    TelemetryService.shared.trackNonisolated(
-                        .healthKitWorkoutSaved(source: saveSource, status: statusIdentifier)
-                    )
-                }
-            }
-
-            guard !Task.isCancelled else { return }
-            let priorInputs = await historyEnrichmentTask.value
-            guard !Task.isCancelled else { return }
-
-            async let loadedHRTask: WorkoutHeartRateStats? = {
-                guard let validInterval else { return nil }
-                return await WorkoutHeartRateStats.load(
-                    startDate: validInterval.start,
-                    endDate: validInterval.end
-                ) { dateRange in
-                    try await service.fetchData(for: .heartRate, dateRange: dateRange).dataPoints
-                }
-            }()
-            let workoutUUIDForEnergy = resolvedHealthKitUUID
-            async let activeCaloriesTask: Int? = {
-                guard validInterval != nil else { return nil }
-                return await service.fetchWorkoutActiveEnergyKcal(workoutUUID: workoutUUIDForEnergy)
-            }()
-
-            let (loadedHRStats, activeCaloriesKcal) = await (
-                loadedHRTask,
-                activeCaloriesTask
-            )
-            guard !Task.isCancelled else { return }
-            let resolvedHRStats = validInterval != nil ? (loadedHRStats ?? capturedLiveHRStats) : nil
-            let enrichedSnapshot = WorkoutSummaryCalculator.compute(
-                workout: workoutInput,
-                priorCompletedWorkouts: priorInputs,
-                heartRateStats: resolvedHRStats
-            )
-            coordinator.applyEnrichedSummaryIfActive(
-                enrichedSnapshot,
-                activeCaloriesKcal: activeCaloriesKcal,
-                expectedWorkoutID: workoutID,
-                expectedSessionToken: sessionToken
-            )
         }
-        coordinator.registerSummaryEnrichmentTask(enrichmentTask)
         return
         #else
         let baseSnapshot = WorkoutSummaryCalculator.compute(
@@ -1967,33 +1952,29 @@ struct ActiveWorkoutView: View {
             priorCompletedWorkouts: [],
             heartRateStats: nil
         )
-        let sessionToken = coordinator.presentCompletedSummary(
-            baseSnapshot,
-            for: workoutID
-        )
-        let enrichmentTask = Task { @MainActor in
-            await restTimer.cancelRestForWorkoutEndAndAwait()
-            guard !Task.isCancelled else { return }
-            let priorInputs = await Task.detached(priority: .userInitiated) {
-                let historyReader = WorkoutSummaryHistoryReader(modelContainer: container)
-                return await historyReader.fetchPriorCompletedWorkoutInputs(
+        Task { @MainActor in
+            _ = await coordinator.presentSummaryAndStartEnrichment(
+                baseSnapshot: baseSnapshot,
+                for: workoutID
+            ) { sessionToken in
+                let priorInputs = await WorkoutSummaryHistoryReader.fetchPriorCompletedWorkoutInputsOffMain(
+                    modelContainer: container,
                     excluding: workoutID,
                     before: workoutInput.startDate
                 )
-            }.value
-            guard !Task.isCancelled else { return }
-            let enrichedSnapshot = WorkoutSummaryCalculator.compute(
-                workout: workoutInput,
-                priorCompletedWorkouts: priorInputs,
-                heartRateStats: nil
-            )
-            coordinator.applyEnrichedSummaryIfActive(
-                enrichedSnapshot,
-                expectedWorkoutID: workoutID,
-                expectedSessionToken: sessionToken
-            )
+                guard !Task.isCancelled else { return }
+                let enrichedSnapshot = WorkoutSummaryCalculator.compute(
+                    workout: workoutInput,
+                    priorCompletedWorkouts: priorInputs,
+                    heartRateStats: nil
+                )
+                coordinator.applyEnrichedSummaryIfActive(
+                    enrichedSnapshot,
+                    expectedWorkoutID: workoutID,
+                    expectedSessionToken: sessionToken
+                )
+            }
         }
-        coordinator.registerSummaryEnrichmentTask(enrichmentTask)
         #endif
     }
 
@@ -2052,9 +2033,7 @@ final class ActiveWorkoutWatchBridgeState {
         selectedExerciseID: PersistentIdentifier?,
         startTime: Date,
         now: Date = Date(),
-        restEndsAt: Date? = nil,
-        isEnded: Bool = false,
-        shouldWatchSaveHealthKit: Bool = false
+        restEndsAt: Date? = nil
     ) -> WorkoutStateSnapshot {
         let orderedExercises = (workout.exercises ?? []).sorted { $0.order < $1.order }
         let currentExercise: WorkoutExercise? =
@@ -2107,9 +2086,7 @@ final class ActiveWorkoutWatchBridgeState {
             updatedAt: now,
             nextExerciseName: nextExerciseName,
             nextExerciseSummary: nextExerciseSummary,
-            restEndsAt: restEndsAt,
-            isEnded: isEnded,
-            shouldWatchSaveHealthKit: shouldWatchSaveHealthKit
+            restEndsAt: restEndsAt
         )
     }
 

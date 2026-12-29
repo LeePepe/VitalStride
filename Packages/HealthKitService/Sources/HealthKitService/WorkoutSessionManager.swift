@@ -12,6 +12,13 @@ public protocol WorkoutSessionManaging: Sendable {
     func startSession() async throws
     @discardableResult
     func endSession(save: Bool) async -> String?
+    /// Optional workout-keyed start so shared phone-side session managers can
+    /// track which workout currently owns HR forwarding.
+    func startSession(workoutID: UUID?) async throws
+    /// Optional workout-keyed end so a delayed termination from an older workout
+    /// never deactivates a newer workout's session on a shared manager actor.
+    @discardableResult
+    func endSession(workoutID: UUID?, save: Bool) async -> String?
 
     /// Realtime HR samples pushed by the paired Watch during an active workout.
     /// On the watchOS-side manager this is a finished stream (Watch produces HR
@@ -86,6 +93,15 @@ public protocol WorkoutSessionManaging: Sendable {
 }
 
 extension WorkoutSessionManaging {
+    public func startSession(workoutID: UUID?) async throws {
+        try await startSession()
+    }
+
+    @discardableResult
+    public func endSession(workoutID: UUID?, save: Bool) async -> String? {
+        await endSession(save: save)
+    }
+
     public var watchToPhoneSender: any WatchToPhoneSending {
         NoopWatchToPhoneSender()
     }

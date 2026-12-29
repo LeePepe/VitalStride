@@ -23,7 +23,8 @@ final class RestTimerController {
     private let liveActivityManager: any RestLiveActivityManaging
     private let telemetry: TelemetryService
     private var restGeneration = 0
-    private var liveActivityStartTask: Task<Void, Never>?
+    private var liveActivityTask: Task<Void, Never>?
+    private var hasActiveOrPendingLiveActivity = false
 
     init(
         completedDisplayDuration: TimeInterval = 2,
@@ -51,9 +52,17 @@ final class RestTimerController {
                 notificationScheduler.cancelPendingRestNotification()
             }
         }
-        liveActivityStartTask?.cancel()
-        liveActivityStartTask = Task { [weak self] in
-            guard let self, !Task.isCancelled, self.restGeneration == generation, self.phase == .resting else {
+        let previousTask = liveActivityTask
+        hasActiveOrPendingLiveActivity = true
+        liveActivityTask = Task { [weak self] in
+            if let previousTask {
+                await previousTask.value
+            }
+            guard let self,
+                  !Task.isCancelled,
+                  !self.isSuppressedForWorkoutEnd,
+                  self.restGeneration == generation,
+                  self.phase == .resting else {
                 return
             }
             await self.liveActivityManager.startActivity(
@@ -61,7 +70,10 @@ final class RestTimerController {
                 endDate: endDate
             )
             if Task.isCancelled || self.restGeneration != generation || self.phase != .resting {
-                guard self.phase != .resting else { return }
+                guard self.phase != .resting,
+                      !self.isSuppressedForWorkoutEnd,
+                      self.hasActiveOrPendingLiveActivity else { return }
+                self.hasActiveOrPendingLiveActivity = false
                 await self.liveActivityManager.endActivity(
                     reason: self.phase == .completed ? .completed : .skipped
                 )
@@ -109,15 +121,25 @@ final class RestTimerController {
 
     func skipRest() {
         restGeneration += 1
-        liveActivityStartTask?.cancel()
-        liveActivityStartTask = nil
+        let previousTask = liveActivityTask
+        previousTask?.cancel()
         let wasResting = phase == .resting
+        let hadActivity = hasActiveOrPendingLiveActivity || wasResting || restEndDate != nil
         restEndDate = nil
         restTotalDuration = nil
         phase = .idle
         notificationScheduler.cancelPendingRestNotification()
-        Task {
-            await liveActivityManager.endActivity(reason: .skipped)
+        if hadActivity {
+            liveActivityTask = Task { [weak self] in
+                if let previousTask {
+                    await previousTask.value
+                }
+                guard let self,
+                      !self.isSuppressedForWorkoutEnd,
+                      self.hasActiveOrPendingLiveActivity else { return }
+                self.hasActiveOrPendingLiveActivity = false
+                await self.liveActivityManager.endActivity(reason: .skipped)
+            }
         }
         logger.info("rest_notification_cancelled reason=skip")
         if wasResting {
@@ -128,16 +150,21 @@ final class RestTimerController {
     func cancelRestForWorkoutEnd() {
         isSuppressedForWorkoutEnd = true
         restGeneration += 1
-        liveActivityStartTask?.cancel()
-        liveActivityStartTask = nil
+        let previousTask = liveActivityTask
+        previousTask?.cancel()
         notificationScheduler.cancelPendingRestNotification()
-        let hadRestState = phase == .resting || restEndDate != nil
+        let hadRestState = phase == .resting || restEndDate != nil || hasActiveOrPendingLiveActivity
         restEndDate = nil
         restTotalDuration = nil
         phase = .idle
         if hadRestState {
-            Task {
-                await liveActivityManager.endActivity(reason: .workoutEnded)
+            liveActivityTask = Task { [weak self] in
+                if let previousTask {
+                    await previousTask.value
+                }
+                guard let self, self.hasActiveOrPendingLiveActivity else { return }
+                self.hasActiveOrPendingLiveActivity = false
+                await self.liveActivityManager.endActivity(reason: .workoutEnded)
             }
             logger.info("rest_notification_cancelled reason=workout_ended")
         }
@@ -149,18 +176,19 @@ final class RestTimerController {
     func cancelRestForWorkoutEndAndAwait() async {
         isSuppressedForWorkoutEnd = true
         restGeneration += 1
-        let pendingStart = liveActivityStartTask
-        liveActivityStartTask?.cancel()
-        liveActivityStartTask = nil
+        let pendingTask = liveActivityTask
+        pendingTask?.cancel()
+        liveActivityTask = nil
         notificationScheduler.cancelPendingRestNotification()
-        let hadRestState = phase == .resting || restEndDate != nil || pendingStart != nil
+        let hadRestState = phase == .resting || restEndDate != nil || hasActiveOrPendingLiveActivity
         restEndDate = nil
         restTotalDuration = nil
         phase = .idle
-        if let pendingStart {
-            await pendingStart.value
+        if let pendingTask {
+            await pendingTask.value
         }
-        if hadRestState {
+        if hadRestState, hasActiveOrPendingLiveActivity {
+            hasActiveOrPendingLiveActivity = false
             await liveActivityManager.endActivity(reason: .workoutEnded)
             logger.info("rest_notification_cancelled reason=workout_ended")
         }
@@ -194,10 +222,21 @@ final class RestTimerController {
         }
         guard restEndDate == restEnd else { return }
         restGeneration += 1
-        liveActivityStartTask?.cancel()
-        liveActivityStartTask = nil
+        let previousTask = liveActivityTask
+        previousTask?.cancel()
         phase = .completed
-        await liveActivityManager.endActivity(reason: .completed)
+        let endTask = Task { [weak self] in
+            if let previousTask {
+                await previousTask.value
+            }
+            guard let self,
+                  !self.isSuppressedForWorkoutEnd,
+                  self.hasActiveOrPendingLiveActivity else { return }
+            self.hasActiveOrPendingLiveActivity = false
+            await self.liveActivityManager.endActivity(reason: .completed)
+        }
+        liveActivityTask = endTask
+        await endTask.value
         telemetry.trackNonisolated(.restTimerCompleted)
         do {
             try await Task.sleep(for: .seconds(completedDisplayDuration))
