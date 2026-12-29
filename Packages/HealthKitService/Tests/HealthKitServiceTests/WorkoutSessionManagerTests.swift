@@ -199,7 +199,6 @@ struct PhoneWorkoutSessionManagerOwnershipTests {
         let workoutB = UUID()
 
         let stream = await sharedManager.observeLiveWorkoutHeartRate()
-        var iterator = stream.makeAsyncIterator()
 
         try await sharedManager.startSession(workoutID: workoutA)
         try await sharedManager.startSession(workoutID: workoutB)
@@ -215,7 +214,19 @@ struct PhoneWorkoutSessionManagerOwnershipTests {
         let dict = try WatchConnectivityCodec.encodeDictionary(.liveHeartRate(payload))
         sharedManager.sessionDidReceiveMessage(dict)
 
-        let received = await iterator.next()
+        let received: LiveHeartRatePayload? = await withTaskGroup(of: LiveHeartRatePayload?.self) { group in
+            group.addTask {
+                var localIterator = stream.makeAsyncIterator()
+                return await localIterator.next()
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(1))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
         #expect(received?.bpm == 146)
 
         // Ending Workout B properly deactivates forwarding.

@@ -197,7 +197,7 @@ private func makeService(store: AvgHRMockStore) -> HealthKitService {
 @Suite("HealthKitService.fetchWorkoutActiveEnergyKcal(workoutUUID:)")
 struct HealthWorkoutAttributedEnergyTests {
     @Test("Returns exact rounded kcal when matched HKWorkout has attributed activeEnergyBurned statistics")
-    func returnsAttributedActiveEnergyWhenPresent() async {
+    func returnsAttributedActiveEnergyWhenPresent() async throws {
         let store = AvgHRMockStore()
         let start = Date(timeIntervalSince1970: 1_770_200_000)
         let end = start.addingTimeInterval(2400)
@@ -212,6 +212,9 @@ struct HealthWorkoutAttributedEnergyTests {
             device: nil,
             metadata: nil
         )
+        let activeEnergyType = HKQuantityType(.activeEnergyBurned)
+        let attributedSum = try #require(workout.statistics(for: activeEnergyType)?.sumQuantity())
+        #expect(attributedSum.doubleValue(for: .kilocalorie()) == 312.6)
         await store.setWorkoutSamples([workout])
         let service = makeService(store: store)
 
