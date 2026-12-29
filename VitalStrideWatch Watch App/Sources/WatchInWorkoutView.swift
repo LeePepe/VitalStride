@@ -46,6 +46,9 @@ struct WatchInWorkoutView: View {
                 viewModel.endAndSaveWorkout(onEnded: notifyEnded)
             }
         )
+        .onAppear {
+            viewModel.onRemoteSessionEnded = onSessionEnded
+        }
     }
 }
 

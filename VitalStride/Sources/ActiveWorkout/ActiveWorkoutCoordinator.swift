@@ -93,6 +93,7 @@ final class ActiveWorkoutCoordinator {
 
     #if !os(macOS)
     private(set) var sessionManager: (any WorkoutSessionManaging)?
+    private var activeWatchWorkoutID: PersistentIdentifier?
     let watchBridgeState = ActiveWorkoutWatchBridgeState()
     private(set) var currentHeartRate: Double?
     private(set) var heartRateReceivedAt: Date?
@@ -184,6 +185,7 @@ final class ActiveWorkoutCoordinator {
     #if !os(macOS)
     func attachWatchSessionManagerForTesting(_ manager: (any WorkoutSessionManaging)?) {
         sessionManager = manager
+        activeWatchWorkoutID = manager == nil ? nil : workout?.persistentModelID
     }
     #endif
 
@@ -305,7 +307,26 @@ final class ActiveWorkoutCoordinator {
 
         #if !os(macOS)
         if let manager = sessionManager {
-            Task { await manager.endSession(save: false) }
+            let discardedWorkout = workout
+            let discardedSelectedExerciseID = selectedExerciseID
+            let discardedStartTime = startTime
+            let terminalSnapshot = discardedWorkout.map { active in
+                watchBridgeState.makeSnapshot(
+                    for: active,
+                    selectedExerciseID: discardedSelectedExerciseID,
+                    startTime: discardedStartTime,
+                    now: Date(),
+                    restEndsAt: nil,
+                    isEnded: true,
+                    shouldWatchSaveHealthKit: false
+                )
+            }
+            Task {
+                if let terminalSnapshot {
+                    await manager.updateWorkoutState(terminalSnapshot)
+                }
+                await manager.endSession(save: false)
+            }
         }
         #endif
 
@@ -343,6 +364,7 @@ final class ActiveWorkoutCoordinator {
         showingDuplicateSessionAlert = false
         #if !os(macOS)
         sessionManager = nil
+        activeWatchWorkoutID = nil
         currentHeartRate = nil
         heartRateReceivedAt = nil
         hrConnectionState = .unsupported
@@ -436,23 +458,32 @@ final class ActiveWorkoutCoordinator {
     }
 
     #if !os(macOS)
-    /// Signals Watch termination cleanly: if a Watch workout session is active,
-    /// sends an idempotent `endSession(save:)` at most once per `workoutID`.
     /// Idempotently terminates the paired Watch workout session for `workoutID` across
-    /// every finish branch (including when `healthKitUUID != nil`), ensuring `endSession`
-    /// runs at most once per workout.
+    /// every finish branch (including when `healthKitUUID != nil`), sending a workout-keyed
+    /// terminal `WorkoutStateSnapshot` (`isEnded = true`, `shouldWatchSaveHealthKit = false`)
+    /// before ending the phone-side session and only clearing `sessionManager` if this
+    /// workout still owns it.
     @discardableResult
     func endWatchSessionIdempotently(
         for workoutID: PersistentIdentifier,
         save: Bool,
+        terminalSnapshot: WorkoutStateSnapshot? = nil,
         manager: (any WorkoutSessionManaging)? = nil
     ) async -> String? {
         guard !terminatedWatchWorkoutIDs.contains(workoutID) else { return nil }
         terminatedWatchWorkoutIDs.insert(workoutID)
         let targetManager = manager ?? sessionManager
-        let sessionUUID = await targetManager?.endSession(save: save)
-        if sessionManager != nil {
+        if activeWatchWorkoutID == workoutID {
             sessionManager = nil
+            activeWatchWorkoutID = nil
+        }
+        if let terminalSnapshot {
+            await targetManager?.updateWorkoutState(terminalSnapshot)
+        }
+        let sessionUUID = await targetManager?.endSession(save: save)
+        if activeWatchWorkoutID == workoutID {
+            sessionManager = nil
+            activeWatchWorkoutID = nil
         }
         return sessionUUID
     }
@@ -594,6 +625,7 @@ final class ActiveWorkoutCoordinator {
         userMaxHeartRate = healthKitService.resolveUserMaxHeartRate()
         guard !Self.isRunningUnderXCTest, sessionManager == nil else { return }
         sessionManager = healthKitService.makeWorkoutSessionManager()
+        activeWatchWorkoutID = workout?.persistentModelID
         pushWatchWorkoutStateIfNeeded()
     }
 
@@ -602,9 +634,13 @@ final class ActiveWorkoutCoordinator {
         let manager: any WorkoutSessionManaging
         if let existing = sessionManager {
             manager = existing
+            if activeWatchWorkoutID == nil {
+                activeWatchWorkoutID = workout?.persistentModelID
+            }
         } else {
             let created = healthKitService.makeWorkoutSessionManager()
             sessionManager = created
+            activeWatchWorkoutID = workout?.persistentModelID
             manager = created
         }
 

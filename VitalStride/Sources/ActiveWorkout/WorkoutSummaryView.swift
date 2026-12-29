@@ -290,9 +290,8 @@ struct WorkoutSummaryView: View {
     let onDone: () -> Void
 
     @State private var templateSaveController: WorkoutSummaryTemplateSaveController
+    @State private var templateSheetDetent: PresentationDetent = .medium
 
-    private static let bottomDockScrollInset: CGFloat = 112
-    private static let accessibilityBottomDockScrollInset: CGFloat = 168
     private static let prCardRadius: CGFloat = 18
 
     private static var isRunningUnderXCTest: Bool {
@@ -336,14 +335,13 @@ struct WorkoutSummaryView: View {
     }
 
     var body: some View {
-        ZStack(alignment: .bottom) {
-            ScrollView(.vertical, showsIndicators: false) {
-                summaryScrollContent
-            }
-            .background(palette.canvas.ignoresSafeArea())
-
+        ScrollView(.vertical, showsIndicators: false) {
+            summaryScrollContent
+        }
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             floatingBottomDualActionCapsule
                 .padding(.horizontal, 24)
+                .padding(.top, Space.xs)
                 .padding(.bottom, 16)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
@@ -351,7 +349,8 @@ struct WorkoutSummaryView: View {
         .sheet(isPresented: $templateSaveController.isSheetPresented) {
             templateNamingSheet
                 .presentationDetents(
-                    dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large]
+                    [.medium, .large],
+                    selection: $templateSheetDetent
                 )
                 .presentationDragIndicator(.visible)
         }
@@ -373,12 +372,7 @@ struct WorkoutSummaryView: View {
         }
         .padding(.horizontal, Space.md)
         .padding(.top, Space.md)
-        .padding(
-            .bottom,
-            dynamicTypeSize.isAccessibilitySize
-                ? Self.accessibilityBottomDockScrollInset
-                : Self.bottomDockScrollInset
-        )
+        .padding(.bottom, Space.md)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -940,6 +934,7 @@ struct WorkoutSummaryView: View {
         let isSaved = templateSaveController.isSaved
         if canSaveAsTemplate {
             Button {
+                templateSheetDetent = dynamicTypeSize.isAccessibilitySize ? .large : .medium
                 templateSaveController.presentSheet(prefillName: derivedTitle)
             } label: {
                 HStack(spacing: 6) {

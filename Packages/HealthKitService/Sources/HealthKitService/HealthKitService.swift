@@ -1578,6 +1578,41 @@ public final class HealthKitService: Sendable {
         }
     }
 
+    /// Fetches workout-attributed active energy burned (kcal) from the saved `HKWorkout`
+    /// identified by `workoutUUID` using `HKWorkout.statistics(for: .activeEnergyBurned)`.
+    /// Returns `nil` when HealthKit is unavailable, the UUID is invalid, or attributed
+    /// statistics are absent — never summing raw overlapping multi-source samples.
+    ///
+    /// Privacy (Constitution §I): never logs energy values.
+    public func fetchWorkoutActiveEnergyKcal(workoutUUID: String?) async -> Int? {
+        guard let workoutUUID,
+              let uuid = UUID(uuidString: workoutUUID),
+              type(of: healthStore).isHealthDataAvailable else {
+            return nil
+        }
+        let predicate = HKQuery.predicateForObject(with: uuid)
+        do {
+            let samples = try await healthStore.executeSampleQuery(
+                type: HKWorkoutType.workoutType(),
+                predicate: predicate,
+                limit: 1
+            )
+            guard let workout = samples.first as? HKWorkout,
+                  let kcal = workout
+                    .statistics(for: HKQuantityType(.activeEnergyBurned))?
+                    .sumQuantity()?
+                    .doubleValue(for: .kilocalorie()),
+                  kcal.isFinite,
+                  kcal > 0 else {
+                return nil
+            }
+            let rounded = Int(kcal.rounded())
+            return rounded > 0 ? rounded : nil
+        } catch {
+            return nil
+        }
+    }
+
     /// Best-effort attempt to wake/launch the paired Apple Watch workout app
     /// with a strength-training configuration. Failures are logged privately
     /// and never block phone-side workout execution.

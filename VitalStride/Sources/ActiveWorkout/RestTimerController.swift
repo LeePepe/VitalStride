@@ -166,6 +166,13 @@ final class RestTimerController {
         }
     }
 
+    /// Suppresses new rest timer starts while `finishWorkout()` persists to SwiftData,
+    /// keeping any active or in-flight Live Activity handle intact so
+    /// `cancelRestForWorkoutEndAndAwait()` can join and terminate it cleanly.
+    func beginFinishingSuppression() {
+        isSuppressedForWorkoutEnd = true
+    }
+
     func resetWorkoutEndSuppression() {
         isSuppressedForWorkoutEnd = false
     }

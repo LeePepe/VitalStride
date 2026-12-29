@@ -240,9 +240,42 @@ struct BundledLicenseDetailView: View {
         .designThemePreview()
 }
 
-#Preview(String(localized: "致谢", comment: "")) {
+#Preview("Acknowledgements · Light") {
     NavigationStack {
         AcknowledgementsView()
     }
     .designThemePreview()
+    .preferredColorScheme(.light)
 }
+
+#Preview("Acknowledgements · Dark") {
+    NavigationStack {
+        AcknowledgementsView()
+    }
+    .designThemePreview()
+    .preferredColorScheme(.dark)
+}
+
+#if os(iOS)
+#Preview("MIT License Detail · Light") {
+    NavigationStack {
+        BundledLicenseDetailView(
+            title: "gossamr/swift-body-highlighter",
+            resourceName: "swift-body-highlighter-MIT"
+        )
+    }
+    .designThemePreview()
+    .preferredColorScheme(.light)
+}
+
+#Preview("MIT License Detail · Dark") {
+    NavigationStack {
+        BundledLicenseDetailView(
+            title: "gossamr/swift-body-highlighter",
+            resourceName: "swift-body-highlighter-MIT"
+        )
+    }
+    .designThemePreview()
+    .preferredColorScheme(.dark)
+}
+#endif

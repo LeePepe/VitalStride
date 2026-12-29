@@ -84,6 +84,12 @@ public final class WatchWorkoutViewModel: ObservableObject {
     /// Last-seen workoutID from an inbound snapshot. `sendCompleteSet`
     /// refuses to fire when nil (no workout to attribute the event to).
     private var currentWorkoutID: UUID?
+    /// Workout IDs already terminated via an inbound terminal snapshot from iPhone
+    /// so duplicate application-context deliveries never re-trigger `endSession`.
+    private var endedWorkoutIDs: Set<UUID> = []
+    /// Optional lifecycle callback invoked when an inbound terminal snapshot ends
+    /// the Watch session so `StrengthWorkoutView` exits `.active`.
+    public var onRemoteSessionEnded: (@MainActor () -> Void)?
 
     // MARK: Init
 
@@ -279,6 +285,23 @@ public final class WatchWorkoutViewModel: ObservableObject {
         logger.info(
             "watch_vm_state_applied setCount=\(snapshot.sets.count, privacy: .public) progress=\(snapshot.progress.completedSetCount, privacy: .public)/\(snapshot.progress.totalSetCount, privacy: .public)"
         )
+        guard snapshot.isEnded else { return }
+        guard !endedWorkoutIDs.contains(snapshot.workoutID),
+              display.saving != .saving,
+              display.saving != .finished else {
+            return
+        }
+        endedWorkoutIDs.insert(snapshot.workoutID)
+        display = display.with(saving: .saving)
+        let manager = self.manager
+        let shouldSave = snapshot.shouldWatchSaveHealthKit
+        Task { [weak self] in
+            _ = await manager.endSession(save: shouldSave)
+            guard let self else { return }
+            self.display = self.display.with(saving: .finished)
+            self.logger.info("watch_vm_remote_end_completed saved=\(shouldSave, privacy: .public)")
+            self.onRemoteSessionEnded?()
+        }
     }
 
     private func applyInboundConfig(_ config: WatchScreenConfig) {
