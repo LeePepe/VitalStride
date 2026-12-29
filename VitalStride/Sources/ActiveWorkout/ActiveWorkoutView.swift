@@ -356,7 +356,14 @@ struct ActiveWorkoutView: View {
                 ),
                 isPresented: $showingFinishErrorAlert
             ) {
-                Button(String(localized: "好", comment: "OK"), role: .cancel) {}
+                Button(
+                    String(
+                        localized: "workout_summary.finish_error.ok",
+                        table: "WorkoutSummary",
+                        comment: "Dismiss finish save error alert"
+                    ),
+                    role: .cancel
+                ) {}
             } message: {
                 Text(
                     String(

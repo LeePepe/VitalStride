@@ -1,6 +1,7 @@
 import Testing
 import Foundation
 import HealthKit
+import os
 @testable import HealthKitService
 
 /// Tests for the average heart rate path added in MY-1358.
@@ -192,6 +193,34 @@ private func makeService(store: AvgHRMockStore) -> HealthKitService {
     HealthKitService(healthStore: store, deviceIdentifier: "avg-hr-tests")
 }
 
+// MARK: - Attributed Active Energy Test Doubles
+
+private struct StubEnergyStatistics: WorkoutEnergyStatisticsValue {
+    let quantity: HKQuantity?
+
+    func sumQuantity() -> HKQuantity? {
+        quantity
+    }
+}
+
+private final class StubWorkoutEnergyProvider: WorkoutEnergyStatisticsProviding {
+    private let statisticsByType: [HKQuantityType: StubEnergyStatistics]
+    private let queriedTypesLock = OSAllocatedUnfairLock<[HKQuantityType]>(initialState: [])
+
+    init(statisticsByType: [HKQuantityType: StubEnergyStatistics]) {
+        self.statisticsByType = statisticsByType
+    }
+
+    var queriedTypes: [HKQuantityType] {
+        queriedTypesLock.withLock { $0 }
+    }
+
+    func energyStatistics(for quantityType: HKQuantityType) -> (any WorkoutEnergyStatisticsValue)? {
+        queriedTypesLock.withLock { $0.append(quantityType) }
+        return statisticsByType[quantityType]
+    }
+}
+
 // MARK: - Tests
 
 @Suite("HealthKitService.fetchWorkoutActiveEnergyKcal(workoutUUID:)")
@@ -199,31 +228,34 @@ struct HealthWorkoutAttributedEnergyTests {
     @Test("Returns exact rounded kcal when matched HKWorkout has attributed activeEnergyBurned statistics")
     func returnsAttributedActiveEnergyWhenPresent() async throws {
         let store = AvgHRMockStore()
-        let start = Date(timeIntervalSince1970: 1_770_200_000)
-        let end = start.addingTimeInterval(2400)
         let energy = HKQuantity(unit: .kilocalorie(), doubleValue: 312.6)
-        let workout = makeWorkout(
-            activity: .traditionalStrengthTraining,
-            start: start,
-            duration: end.timeIntervalSince(start)
-        )
         let activeEnergyType = HKQuantityType(.activeEnergyBurned)
-        #expect(workout.statistics(for: activeEnergyType)?.sumQuantity() == nil)
+        let basalEnergyType = HKQuantityType(.basalEnergyBurned)
+        let workout = makeWorkout(activity: .traditionalStrengthTraining)
+        let provider = StubWorkoutEnergyProvider(statisticsByType: [
+            activeEnergyType: StubEnergyStatistics(quantity: energy),
+            basalEnergyType: StubEnergyStatistics(
+                quantity: HKQuantity(unit: .kilocalorie(), doubleValue: 999.0)
+            ),
+        ])
+        let attributedSum = try #require(provider.energyStatistics(for: activeEnergyType)?.sumQuantity())
+        #expect(attributedSum.doubleValue(for: .kilocalorie()) == 312.6)
         await store.setWorkoutSamples([workout])
         let targetUUID = workout.uuid
-        let attributedLookup: @Sendable (HKWorkout) -> HKQuantity? = { candidate in
-            candidate.uuid == targetUUID ? energy : nil
-        }
-        let attributedSum = try #require(attributedLookup(workout))
-        #expect(attributedSum.doubleValue(for: .kilocalorie()) == 312.6)
         let service = HealthKitService(
             healthStore: store,
             deviceIdentifier: "avg-hr-tests",
-            attributedActiveEnergyQuantity: attributedLookup
+            resolveWorkoutEnergyProvider: { candidate in
+                if candidate.uuid == targetUUID {
+                    return provider
+                }
+                return candidate
+            }
         )
 
         let kcal = await service.fetchWorkoutActiveEnergyKcal(workoutUUID: workout.uuid.uuidString)
         #expect(kcal == 313)
+        #expect(provider.queriedTypes.last == activeEnergyType)
         #expect(await store.capturedSampleQueryLimit() == 1)
     }
 

@@ -111,15 +111,23 @@ final class RestTimerController {
                     notificationScheduler.cancelPendingRestNotification()
                 }
             }
-            Task { [weak self] in
+            let previousTask = liveActivityTask
+            liveActivityTask = Task { [weak self] in
+                if let previousTask {
+                    await previousTask.value
+                }
                 guard let self,
+                      !Task.isCancelled,
+                      !self.isSuppressedForWorkoutEnd,
                       self.restGeneration == generation,
                       self.liveActivitySessionID == sessionID,
                       self.activeLiveActivitySessionID == sessionID,
-                      self.phase == .resting else { return }
+                      self.phase == .resting,
+                      let latestEndDate = self.restEndDate,
+                      let latestDuration = self.restTotalDuration else { return }
                 await self.liveActivityManager.updateActivity(
-                    endDate: newEnd,
-                    totalDuration: newTotal
+                    endDate: latestEndDate,
+                    totalDuration: latestDuration
                 )
             }
             logger.info(

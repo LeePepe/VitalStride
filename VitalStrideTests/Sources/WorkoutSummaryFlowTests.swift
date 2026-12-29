@@ -14,13 +14,29 @@ struct WorkoutSummaryFlowTests {
 
     @MainActor
     private final class AsyncGate {
-        private struct TimeoutError: Error {}
+        struct TimeoutError: Error, CustomStringConvertible {
+            let timeout: Duration
+            var description: String { "AsyncGate timed out after \(timeout)" }
+        }
+        enum WaitOutcome: Equatable {
+            case opened
+            case cancelled
+            case timedOut
+        }
         private var isOpen = false
         private var waiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
 
-        func wait() async {
-            if isOpen { return }
-            _ = try? await wait(timeout: .seconds(2))
+        @discardableResult
+        func waitRecordingTimeout(timeout: Duration = .seconds(2)) async -> WaitOutcome {
+            do {
+                try await wait(timeout: timeout)
+                return .opened
+            } catch is CancellationError {
+                return .cancelled
+            } catch {
+                Issue.record("AsyncGate timed out after \(timeout)")
+                return .timedOut
+            }
         }
 
         func wait(timeout: Duration = .seconds(2)) async throws {
@@ -35,7 +51,7 @@ struct WorkoutSummaryFlowTests {
                     waiters[waiterID] = continuation
                     Task { @MainActor [weak self] in
                         try? await Task.sleep(for: timeout)
-                        self?.failWaiter(id: waiterID, error: TimeoutError())
+                        self?.failWaiter(id: waiterID, error: TimeoutError(timeout: timeout))
                     }
                 }
             } onCancel: {
@@ -63,13 +79,21 @@ struct WorkoutSummaryFlowTests {
 
     @MainActor
     private final class GatedLiveActivityManager: RestLiveActivityManaging {
+        struct ActivityUpdate: Equatable {
+            let activityToken: Int
+            let totalDuration: TimeInterval
+        }
+
         private(set) var startedDurations: [TimeInterval] = []
-        private(set) var updatedDurations: [TimeInterval] = []
+        private(set) var startedActivityTokens: [Int] = []
+        private(set) var updates: [ActivityUpdate] = []
         private(set) var endReasons: [RestLiveActivityEndReason] = []
         private var startGates: [TimeInterval: AsyncGate] = [:]
         private var startEnteredGates: [TimeInterval: AsyncGate] = [:]
         private var endEnteredGate: AsyncGate?
         private var endReleaseGate: AsyncGate?
+        private var nextActivityToken = 0
+        private var currentActivityToken: Int?
 
         func gateStart(forDuration duration: TimeInterval, entered: AsyncGate, release: AsyncGate) {
             startEnteredGates[duration] = entered
@@ -84,20 +108,29 @@ struct WorkoutSummaryFlowTests {
         func startActivity(totalDuration: TimeInterval, endDate: Date) async {
             startEnteredGates[totalDuration]?.open()
             if let release = startGates[totalDuration] {
-                await release.wait()
+                await release.waitRecordingTimeout()
             }
+            nextActivityToken += 1
+            currentActivityToken = nextActivityToken
+            startedActivityTokens.append(nextActivityToken)
             startedDurations.append(totalDuration)
         }
 
         func updateActivity(endDate: Date, totalDuration: TimeInterval) async {
-            updatedDurations.append(totalDuration)
+            updates.append(
+                ActivityUpdate(
+                    activityToken: currentActivityToken ?? -1,
+                    totalDuration: totalDuration
+                )
+            )
         }
 
         func endActivity(reason: RestLiveActivityEndReason) async {
             endEnteredGate?.open()
             if let release = endReleaseGate {
-                await release.wait()
+                await release.waitRecordingTimeout()
             }
+            currentActivityToken = nil
             endReasons.append(reason)
         }
     }
@@ -139,18 +172,30 @@ struct WorkoutSummaryFlowTests {
         private(set) var pushedSnapshots: [WorkoutStateSnapshot] = []
         private let returnedUUID: String?
         private let endDelayNanoseconds: UInt64
+        private let endEnteredGate: AsyncGate?
+        private let endReleaseGate: AsyncGate?
 
         init(
             returnedUUID: String? = "watch-hk-uuid-123",
-            endDelayNanoseconds: UInt64 = 0
+            endDelayNanoseconds: UInt64 = 0,
+            endEnteredGate: AsyncGate? = nil,
+            endReleaseGate: AsyncGate? = nil
         ) {
             self.returnedUUID = returnedUUID
             self.endDelayNanoseconds = endDelayNanoseconds
+            self.endEnteredGate = endEnteredGate
+            self.endReleaseGate = endReleaseGate
         }
 
         func startSession() async throws {}
         @discardableResult
         func endSession(save: Bool) async -> String? {
+            if let endEnteredGate {
+                await endEnteredGate.open()
+            }
+            if let endReleaseGate {
+                await endReleaseGate.waitRecordingTimeout()
+            }
             if endDelayNanoseconds > 0 {
                 try? await Task.sleep(nanoseconds: endDelayNanoseconds)
             }
@@ -894,7 +939,8 @@ struct WorkoutSummaryFlowTests {
             for: workoutID
         ) { token in
             enrichmentStarted.open()
-            try? await enrichmentRelease.wait(timeout: .seconds(2))
+            let outcome = await enrichmentRelease.waitRecordingTimeout(timeout: .seconds(2))
+            #expect(outcome != .timedOut)
             if Task.isCancelled {
                 observedCancellation = true
             }
@@ -927,9 +973,12 @@ struct WorkoutSummaryFlowTests {
             endDate: startDate.addingTimeInterval(1800)
         )
         coordinator.resume(oldWorkout, using: context)
+        let endEntered = AsyncGate()
+        let endRelease = AsyncGate()
         let oldManager = RecordingWatchSessionManager(
             returnedUUID: nil,
-            endDelayNanoseconds: 60_000_000
+            endEnteredGate: endEntered,
+            endReleaseGate: endRelease
         )
         coordinator.attachWatchSessionManagerForTesting(oldManager)
         let oldID = oldWorkout.persistentModelID
@@ -944,8 +993,8 @@ struct WorkoutSummaryFlowTests {
             )
         }
 
-        // Yield so old termination starts awaiting, then user taps Done and starts a new workout.
-        await Task.yield()
+        // Handshake deterministically on old termination entering endSession before swapping workouts.
+        try await endEntered.wait(timeout: .seconds(2))
         coordinator.clearCompletedOrDiscardedSession()
         let newWorkout = try insertStrengthWorkout(
             in: context,
@@ -956,6 +1005,7 @@ struct WorkoutSummaryFlowTests {
         let newManager = RecordingWatchSessionManager(returnedUUID: "new-watch-uuid")
         coordinator.attachWatchSessionManagerForTesting(newManager)
 
+        endRelease.open()
         _ = await endOldTask.value
         #expect(coordinator.sessionManager != nil)
         #expect(await oldManager.endCalls == [false])
@@ -1041,10 +1091,13 @@ struct WorkoutSummaryFlowTests {
     @Test("Queued skip-A followed by start-B and adjust-B starts B with adjusted duration and ends on finish")
     func queuedSkipAStartBAdjustBStartsBWithAdjustedTimingAndEndsOnFinish() async throws {
         let gatedManager = GatedLiveActivityManager()
+        let restAEntered = AsyncGate()
+        let restARelease = AsyncGate()
         let skipAEntered = AsyncGate()
         let skipARelease = AsyncGate()
         let restBEntered = AsyncGate()
         let restBRelease = AsyncGate()
+        gatedManager.gateStart(forDuration: 60, entered: restAEntered, release: restARelease)
         gatedManager.gateEnd(entered: skipAEntered, release: skipARelease)
         gatedManager.gateStart(forDuration: 105, entered: restBEntered, release: restBRelease)
 
@@ -1053,18 +1106,26 @@ struct WorkoutSummaryFlowTests {
             liveActivityManager: gatedManager
         )
 
-        // Rest A is active and skipped; while skip-A is executing, Rest B starts (90s)
-        // and is adjusted by +15s (to 105s) before B's serialized start runs.
+        // Handshake on Rest A actually starting before skipping A.
         controller.startRest(duration: 60)
+        try await restAEntered.wait(timeout: .seconds(2))
+        restARelease.open()
         controller.skipRest()
         try await skipAEntered.wait(timeout: .seconds(2))
 
+        // While skip-A is suspended, Rest B starts (90s) and is adjusted by +15s (105s).
+        // Serialized adjust must never target Rest A's active token (1).
         controller.startRest(duration: 90)
         controller.adjustRest(by: 15)
+        #expect(gatedManager.updates.isEmpty)
 
         // Release skip-A so B's queued start runs with B's adjusted 105s duration.
         skipARelease.open()
         try await restBEntered.wait(timeout: .seconds(2))
+        restBRelease.open()
+
+        // Adjust B again (+15s -> 120s) and verify the serialized update targets B's token (2), never A (1).
+        controller.adjustRest(by: 15)
 
         let finishEntered = AsyncGate()
         let finishTask = Task { @MainActor in
@@ -1072,11 +1133,12 @@ struct WorkoutSummaryFlowTests {
             await controller.cancelRestForWorkoutEndAndAwait()
         }
         try await finishEntered.wait(timeout: .seconds(2))
-        restBRelease.open()
         await finishTask.value
 
         #expect(controller.phase == .idle)
-        #expect(gatedManager.startedDurations == [105])
+        #expect(gatedManager.startedDurations == [60, 105])
+        #expect(gatedManager.startedActivityTokens == [1, 2])
+        #expect(gatedManager.updates.allSatisfy { $0.activityToken == 2 })
         #expect(gatedManager.endReasons == [.skipped, .workoutEnded])
     }
 
