@@ -348,6 +348,7 @@ public final class HealthKitService: Sendable {
     private let healthStore: any HealthStoreProviding
     private let anchorStore: HealthKitAnchorStore
     private let deviceIdentifier: String
+    private let attributedActiveEnergyQuantity: @Sendable (HKWorkout) -> HKQuantity?
     private let logger: Logger
     private let signposter: OSSignposter
     private let purgeEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
@@ -445,6 +446,23 @@ public final class HealthKitService: Sendable {
         self.healthStore = healthStore
         self.anchorStore = anchorStore
         self.deviceIdentifier = deviceIdentifier
+        self.attributedActiveEnergyQuantity = { workout in
+            workout.statistics(for: HKQuantityType(.activeEnergyBurned))?.sumQuantity()
+        }
+        self.logger = Logger(subsystem: "com.vitalstride", category: "HealthKitService")
+        self.signposter = OSSignposter(subsystem: "com.vitalstride", category: "HealthKitService")
+    }
+
+    internal init(
+        healthStore: any HealthStoreProviding,
+        anchorStore: HealthKitAnchorStore = HealthKitAnchorStore(),
+        deviceIdentifier: String,
+        attributedActiveEnergyQuantity: @escaping @Sendable (HKWorkout) -> HKQuantity?
+    ) {
+        self.healthStore = healthStore
+        self.anchorStore = anchorStore
+        self.deviceIdentifier = deviceIdentifier
+        self.attributedActiveEnergyQuantity = attributedActiveEnergyQuantity
         self.logger = Logger(subsystem: "com.vitalstride", category: "HealthKitService")
         self.signposter = OSSignposter(subsystem: "com.vitalstride", category: "HealthKitService")
     }
@@ -1598,9 +1616,7 @@ public final class HealthKitService: Sendable {
                 limit: 1
             )
             guard let workout = samples.first as? HKWorkout,
-                  let kcal = workout
-                    .statistics(for: HKQuantityType(.activeEnergyBurned))?
-                    .sumQuantity()?
+                  let kcal = attributedActiveEnergyQuantity(workout)?
                     .doubleValue(for: .kilocalorie()),
                   kcal.isFinite,
                   kcal > 0 else {

@@ -14,20 +14,46 @@ struct WorkoutSummaryFlowTests {
 
     @MainActor
     private final class AsyncGate {
+        private struct TimeoutError: Error {}
         private var isOpen = false
-        private var waiters: [CheckedContinuation<Void, Never>] = []
+        private var waiters: [UUID: CheckedContinuation<Void, any Error>] = [:]
 
         func wait() async {
             if isOpen { return }
-            await withCheckedContinuation { continuation in
-                waiters.append(continuation)
+            _ = try? await wait(timeout: .seconds(2))
+        }
+
+        func wait(timeout: Duration = .seconds(2)) async throws {
+            if isOpen { return }
+            let waiterID = UUID()
+            try await withTaskCancellationHandler {
+                try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, any Error>) in
+                    if isOpen {
+                        continuation.resume()
+                        return
+                    }
+                    waiters[waiterID] = continuation
+                    Task { @MainActor [weak self] in
+                        try? await Task.sleep(for: timeout)
+                        self?.failWaiter(id: waiterID, error: TimeoutError())
+                    }
+                }
+            } onCancel: {
+                Task { @MainActor [weak self] in
+                    self?.failWaiter(id: waiterID, error: CancellationError())
+                }
             }
+        }
+
+        private func failWaiter(id: UUID, error: any Error) {
+            guard let continuation = waiters.removeValue(forKey: id) else { return }
+            continuation.resume(throwing: error)
         }
 
         func open() {
             guard !isOpen else { return }
             isOpen = true
-            let pending = waiters
+            let pending = Array(waiters.values)
             waiters.removeAll()
             for waiter in pending {
                 waiter.resume()
@@ -38,13 +64,21 @@ struct WorkoutSummaryFlowTests {
     @MainActor
     private final class GatedLiveActivityManager: RestLiveActivityManaging {
         private(set) var startedDurations: [TimeInterval] = []
+        private(set) var updatedDurations: [TimeInterval] = []
         private(set) var endReasons: [RestLiveActivityEndReason] = []
         private var startGates: [TimeInterval: AsyncGate] = [:]
         private var startEnteredGates: [TimeInterval: AsyncGate] = [:]
+        private var endEnteredGate: AsyncGate?
+        private var endReleaseGate: AsyncGate?
 
         func gateStart(forDuration duration: TimeInterval, entered: AsyncGate, release: AsyncGate) {
             startEnteredGates[duration] = entered
             startGates[duration] = release
+        }
+
+        func gateEnd(entered: AsyncGate, release: AsyncGate) {
+            endEnteredGate = entered
+            endReleaseGate = release
         }
 
         func startActivity(totalDuration: TimeInterval, endDate: Date) async {
@@ -55,9 +89,15 @@ struct WorkoutSummaryFlowTests {
             startedDurations.append(totalDuration)
         }
 
-        func updateActivity(endDate: Date, totalDuration: TimeInterval) async {}
+        func updateActivity(endDate: Date, totalDuration: TimeInterval) async {
+            updatedDurations.append(totalDuration)
+        }
 
         func endActivity(reason: RestLiveActivityEndReason) async {
+            endEnteredGate?.open()
+            if let release = endReleaseGate {
+                await release.wait()
+            }
             endReasons.append(reason)
         }
     }
@@ -854,7 +894,7 @@ struct WorkoutSummaryFlowTests {
             for: workoutID
         ) { token in
             enrichmentStarted.open()
-            await enrichmentRelease.wait()
+            try? await enrichmentRelease.wait(timeout: .seconds(2))
             if Task.isCancelled {
                 observedCancellation = true
             }
@@ -866,10 +906,10 @@ struct WorkoutSummaryFlowTests {
             )
             enrichmentCompleted.open()
         }
-        await enrichmentStarted.wait()
+        try await enrichmentStarted.wait(timeout: .seconds(2))
         coordinator.clearCompletedOrDiscardedSession()
         enrichmentRelease.open()
-        await enrichmentCompleted.wait()
+        try await enrichmentCompleted.wait(timeout: .seconds(2))
         #expect(observedCancellation)
         #expect(!coordinator.isPresentingSummary)
         #expect(coordinator.completedSummaryActiveCaloriesKcal == nil)
@@ -924,24 +964,31 @@ struct WorkoutSummaryFlowTests {
     #endif
 
     @Test("Coalesced Live Activity shutdown joins in-flight start and skip tasks without duplicate end reasons")
-    func beginFinishingSuppressionPreservesInFlightLiveActivityForAwaitedShutdown() async {
-        let liveActivityManager = RecordingLiveActivityManager(
-            delayNanoseconds: 15_000_000,
-            startDelayNanoseconds: 25_000_000
-        )
+    func beginFinishingSuppressionPreservesInFlightLiveActivityForAwaitedShutdown() async throws {
+        let liveActivityManager = GatedLiveActivityManager()
+        let startEntered = AsyncGate()
+        let startRelease = AsyncGate()
+        liveActivityManager.gateStart(forDuration: 90, entered: startEntered, release: startRelease)
         let controller = RestTimerController(
             notificationScheduler: NoOpNotificationScheduler(),
             liveActivityManager: liveActivityManager
         )
         controller.startRest(duration: 90)
-        await Task.yield()
+        try await startEntered.wait(timeout: .seconds(2))
         controller.beginFinishingSuppression()
         controller.startRest(duration: 30)
         #expect(controller.phase == .resting)
 
-        await controller.cancelRestForWorkoutEndAndAwait()
+        let finishStarted = AsyncGate()
+        let finishTask = Task { @MainActor in
+            finishStarted.open()
+            await controller.cancelRestForWorkoutEndAndAwait()
+        }
+        try await finishStarted.wait(timeout: .seconds(2))
+        startRelease.open()
+        await finishTask.value
         #expect(controller.phase == .idle)
-        #expect(liveActivityManager.startCompletedCount == 1)
+        #expect(liveActivityManager.startedDurations == [90])
         #expect(liveActivityManager.endReasons == [.workoutEnded])
 
         // Racing skipRest() with cancelRestForWorkoutEndAndAwait() joins the skip task cleanly
@@ -958,7 +1005,7 @@ struct WorkoutSummaryFlowTests {
     }
 
     @Test("Queued skip-A followed by start-B preserves B Live Activity ownership for finish shutdown")
-    func queuedSkipAFollowedByStartBEndsRestBLiveActivityOnFinish() async {
+    func queuedSkipAFollowedByStartBEndsRestBLiveActivityOnFinish() async throws {
         let gatedManager = GatedLiveActivityManager()
         let restBEntered = AsyncGate()
         let restBRelease = AsyncGate()
@@ -975,17 +1022,62 @@ struct WorkoutSummaryFlowTests {
         controller.startRest(duration: 90)
 
         // Wait deterministically until Rest B's serialized startActivity is executing.
-        await restBEntered.wait()
+        try await restBEntered.wait(timeout: .seconds(2))
 
+        let finishEntered = AsyncGate()
         let finishTask = Task { @MainActor in
+            finishEntered.open()
             await controller.cancelRestForWorkoutEndAndAwait()
         }
+        try await finishEntered.wait(timeout: .seconds(2))
         restBRelease.open()
         await finishTask.value
 
         #expect(controller.phase == .idle)
         #expect(gatedManager.startedDurations == [90])
-        #expect(gatedManager.endReasons == [.workoutEnded])
+        #expect(gatedManager.endReasons == [.skipped, .workoutEnded])
+    }
+
+    @Test("Queued skip-A followed by start-B and adjust-B starts B with adjusted duration and ends on finish")
+    func queuedSkipAStartBAdjustBStartsBWithAdjustedTimingAndEndsOnFinish() async throws {
+        let gatedManager = GatedLiveActivityManager()
+        let skipAEntered = AsyncGate()
+        let skipARelease = AsyncGate()
+        let restBEntered = AsyncGate()
+        let restBRelease = AsyncGate()
+        gatedManager.gateEnd(entered: skipAEntered, release: skipARelease)
+        gatedManager.gateStart(forDuration: 105, entered: restBEntered, release: restBRelease)
+
+        let controller = RestTimerController(
+            notificationScheduler: NoOpNotificationScheduler(),
+            liveActivityManager: gatedManager
+        )
+
+        // Rest A is active and skipped; while skip-A is executing, Rest B starts (90s)
+        // and is adjusted by +15s (to 105s) before B's serialized start runs.
+        controller.startRest(duration: 60)
+        controller.skipRest()
+        try await skipAEntered.wait(timeout: .seconds(2))
+
+        controller.startRest(duration: 90)
+        controller.adjustRest(by: 15)
+
+        // Release skip-A so B's queued start runs with B's adjusted 105s duration.
+        skipARelease.open()
+        try await restBEntered.wait(timeout: .seconds(2))
+
+        let finishEntered = AsyncGate()
+        let finishTask = Task { @MainActor in
+            finishEntered.open()
+            await controller.cancelRestForWorkoutEndAndAwait()
+        }
+        try await finishEntered.wait(timeout: .seconds(2))
+        restBRelease.open()
+        await finishTask.value
+
+        #expect(controller.phase == .idle)
+        #expect(gatedManager.startedDurations == [105])
+        #expect(gatedManager.endReasons == [.skipped, .workoutEnded])
     }
 
     @Test("Production makeBaseSummarySnapshot omits live HR for zero-length and inverted workout intervals")

@@ -202,21 +202,25 @@ struct HealthWorkoutAttributedEnergyTests {
         let start = Date(timeIntervalSince1970: 1_770_200_000)
         let end = start.addingTimeInterval(2400)
         let energy = HKQuantity(unit: .kilocalorie(), doubleValue: 312.6)
-        let workout = HKWorkout(
-            activityType: .traditionalStrengthTraining,
+        let workout = makeWorkout(
+            activity: .traditionalStrengthTraining,
             start: start,
-            end: end,
-            workoutEvents: nil,
-            totalEnergyBurned: energy,
-            totalDistance: nil,
-            device: nil,
-            metadata: nil
+            duration: end.timeIntervalSince(start)
         )
         let activeEnergyType = HKQuantityType(.activeEnergyBurned)
-        let attributedSum = try #require(workout.statistics(for: activeEnergyType)?.sumQuantity())
-        #expect(attributedSum.doubleValue(for: .kilocalorie()) == 312.6)
+        #expect(workout.statistics(for: activeEnergyType)?.sumQuantity() == nil)
         await store.setWorkoutSamples([workout])
-        let service = makeService(store: store)
+        let targetUUID = workout.uuid
+        let attributedLookup: @Sendable (HKWorkout) -> HKQuantity? = { candidate in
+            candidate.uuid == targetUUID ? energy : nil
+        }
+        let attributedSum = try #require(attributedLookup(workout))
+        #expect(attributedSum.doubleValue(for: .kilocalorie()) == 312.6)
+        let service = HealthKitService(
+            healthStore: store,
+            deviceIdentifier: "avg-hr-tests",
+            attributedActiveEnergyQuantity: attributedLookup
+        )
 
         let kcal = await service.fetchWorkoutActiveEnergyKcal(workoutUUID: workout.uuid.uuidString)
         #expect(kcal == 313)

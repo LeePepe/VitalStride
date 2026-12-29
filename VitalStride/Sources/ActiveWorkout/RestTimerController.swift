@@ -23,8 +23,9 @@ final class RestTimerController {
     private let liveActivityManager: any RestLiveActivityManaging
     private let telemetry: TelemetryService
     private var restGeneration = 0
+    private var liveActivitySessionID: UInt64 = 0
     private var liveActivityTask: Task<Void, Never>?
-    private var activeLiveActivityGeneration: Int?
+    private var activeLiveActivitySessionID: UInt64?
 
     init(
         completedDisplayDuration: TimeInterval = 2,
@@ -42,6 +43,8 @@ final class RestTimerController {
         guard !isSuppressedForWorkoutEnd else { return }
         restGeneration += 1
         let generation = restGeneration
+        liveActivitySessionID += 1
+        let sessionID = liveActivitySessionID
         let endDate = Date().addingTimeInterval(duration)
         restEndDate = endDate
         restTotalDuration = duration
@@ -53,7 +56,9 @@ final class RestTimerController {
             }
         }
         let previousTask = liveActivityTask
-        activeLiveActivityGeneration = generation
+        if activeLiveActivitySessionID == nil {
+            activeLiveActivitySessionID = sessionID
+        }
         liveActivityTask = Task { [weak self] in
             if let previousTask {
                 await previousTask.value
@@ -61,20 +66,22 @@ final class RestTimerController {
             guard let self,
                   !Task.isCancelled,
                   !self.isSuppressedForWorkoutEnd,
-                  self.restGeneration == generation,
-                  self.phase == .resting else {
+                  self.liveActivitySessionID == sessionID,
+                  self.phase == .resting,
+                  let latestEndDate = self.restEndDate,
+                  let latestDuration = self.restTotalDuration else {
                 return
             }
-            self.activeLiveActivityGeneration = generation
+            self.activeLiveActivitySessionID = sessionID
             await self.liveActivityManager.startActivity(
-                totalDuration: duration,
-                endDate: endDate
+                totalDuration: latestDuration,
+                endDate: latestEndDate
             )
-            if Task.isCancelled || self.restGeneration != generation || self.phase != .resting {
+            if Task.isCancelled || self.liveActivitySessionID != sessionID || self.phase != .resting {
                 guard self.phase != .resting,
                       !self.isSuppressedForWorkoutEnd,
-                      self.activeLiveActivityGeneration == generation else { return }
-                self.activeLiveActivityGeneration = nil
+                      self.activeLiveActivitySessionID == sessionID else { return }
+                self.activeLiveActivitySessionID = nil
                 await self.liveActivityManager.endActivity(
                     reason: self.phase == .completed ? .completed : .skipped
                 )
@@ -95,6 +102,7 @@ final class RestTimerController {
         if remaining > 0 {
             restGeneration += 1
             let generation = restGeneration
+            let sessionID = liveActivitySessionID
             Task {
                 await notificationScheduler.scheduleRestComplete(
                     afterSeconds: remaining
@@ -104,7 +112,11 @@ final class RestTimerController {
                 }
             }
             Task { [weak self] in
-                guard let self, self.restGeneration == generation, self.phase == .resting else { return }
+                guard let self,
+                      self.restGeneration == generation,
+                      self.liveActivitySessionID == sessionID,
+                      self.activeLiveActivitySessionID == sessionID,
+                      self.phase == .resting else { return }
                 await self.liveActivityManager.updateActivity(
                     endDate: newEnd,
                     totalDuration: newTotal
@@ -121,12 +133,13 @@ final class RestTimerController {
     }
 
     func skipRest() {
-        let targetGeneration = activeLiveActivityGeneration
+        let targetSessionID = activeLiveActivitySessionID
         restGeneration += 1
+        liveActivitySessionID += 1
         let previousTask = liveActivityTask
         previousTask?.cancel()
         let wasResting = phase == .resting
-        let hadActivity = targetGeneration != nil || wasResting || restEndDate != nil
+        let hadActivity = targetSessionID != nil || wasResting || restEndDate != nil
         restEndDate = nil
         restTotalDuration = nil
         phase = .idle
@@ -138,11 +151,11 @@ final class RestTimerController {
                 }
                 guard let self,
                       !self.isSuppressedForWorkoutEnd,
-                      let currentGeneration = self.activeLiveActivityGeneration,
-                      targetGeneration == nil || currentGeneration == targetGeneration else {
+                      let currentSessionID = self.activeLiveActivitySessionID,
+                      targetSessionID == nil || currentSessionID == targetSessionID else {
                     return
                 }
-                self.activeLiveActivityGeneration = nil
+                self.activeLiveActivitySessionID = nil
                 await self.liveActivityManager.endActivity(reason: .skipped)
             }
         }
@@ -155,10 +168,11 @@ final class RestTimerController {
     func cancelRestForWorkoutEnd() {
         isSuppressedForWorkoutEnd = true
         restGeneration += 1
+        liveActivitySessionID += 1
         let previousTask = liveActivityTask
         previousTask?.cancel()
         notificationScheduler.cancelPendingRestNotification()
-        let hadRestState = phase == .resting || restEndDate != nil || activeLiveActivityGeneration != nil
+        let hadRestState = phase == .resting || restEndDate != nil || activeLiveActivitySessionID != nil
         restEndDate = nil
         restTotalDuration = nil
         phase = .idle
@@ -167,8 +181,8 @@ final class RestTimerController {
                 if let previousTask {
                     await previousTask.value
                 }
-                guard let self, self.activeLiveActivityGeneration != nil else { return }
-                self.activeLiveActivityGeneration = nil
+                guard let self, self.activeLiveActivitySessionID != nil else { return }
+                self.activeLiveActivitySessionID = nil
                 await self.liveActivityManager.endActivity(reason: .workoutEnded)
             }
             logger.info("rest_notification_cancelled reason=workout_ended")
@@ -181,19 +195,20 @@ final class RestTimerController {
     func cancelRestForWorkoutEndAndAwait() async {
         isSuppressedForWorkoutEnd = true
         restGeneration += 1
+        liveActivitySessionID += 1
         let pendingTask = liveActivityTask
         pendingTask?.cancel()
         liveActivityTask = nil
         notificationScheduler.cancelPendingRestNotification()
-        let hadRestState = phase == .resting || restEndDate != nil || activeLiveActivityGeneration != nil
+        let hadRestState = phase == .resting || restEndDate != nil || activeLiveActivitySessionID != nil
         restEndDate = nil
         restTotalDuration = nil
         phase = .idle
         if let pendingTask {
             await pendingTask.value
         }
-        if hadRestState, activeLiveActivityGeneration != nil {
-            activeLiveActivityGeneration = nil
+        if hadRestState, activeLiveActivitySessionID != nil {
+            activeLiveActivitySessionID = nil
             await liveActivityManager.endActivity(reason: .workoutEnded)
             logger.info("rest_notification_cancelled reason=workout_ended")
         }
@@ -226,8 +241,9 @@ final class RestTimerController {
             } catch { return }
         }
         guard restEndDate == restEnd else { return }
-        let targetGeneration = activeLiveActivityGeneration
+        let targetSessionID = activeLiveActivitySessionID
         restGeneration += 1
+        liveActivitySessionID += 1
         let previousTask = liveActivityTask
         previousTask?.cancel()
         phase = .completed
@@ -237,11 +253,11 @@ final class RestTimerController {
             }
             guard let self,
                   !self.isSuppressedForWorkoutEnd,
-                  let currentGeneration = self.activeLiveActivityGeneration,
-                  targetGeneration == nil || currentGeneration == targetGeneration else {
+                  let currentSessionID = self.activeLiveActivitySessionID,
+                  targetSessionID == nil || currentSessionID == targetSessionID else {
                 return
             }
-            self.activeLiveActivityGeneration = nil
+            self.activeLiveActivitySessionID = nil
             await self.liveActivityManager.endActivity(reason: .completed)
         }
         liveActivityTask = endTask
