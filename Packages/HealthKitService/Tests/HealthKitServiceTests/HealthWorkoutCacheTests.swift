@@ -177,17 +177,29 @@ final class BarrierPreparedWorkoutProvider: WorkoutPreparedDataProviding, Workou
         let gate: Bool
     }
 
+    private struct EntryState {
+        var unconsumedArrivals: [String: Int] = [:]
+        var waiters: [String: [UUID: CheckedContinuation<Void, Never>]] = [:]
+        var cancelledWaiters: Set<UUID> = []
+    }
+
+    private struct GateState {
+        var releasedPermits: [String: Int] = [:]
+        var waiters: [String: [UUID: CheckedContinuation<Void, any Error>]] = [:]
+        var cancelledWaiters: Set<UUID> = []
+    }
+
     private let preparedQueue: Mutex<[String: [QueuedPrepared]]>
-    private let continuations: Mutex<[String: [CheckedContinuation<Void, any Error>]]>
-    private let releasedGates: Mutex<[String: Int]>
+    private let gateState: Mutex<GateState>
+    private let entryState: Mutex<EntryState>
     private let acceptedState: Mutex<[PreparedWorkoutFetch]>
     private let rejectedState: Mutex<[PreparedWorkoutFetch]>
     private let latestAcceptedCheckpointState: Mutex<WorkoutAnchorCheckpoint?>
 
     init() {
         self.preparedQueue = Mutex([:])
-        self.continuations = Mutex([:])
-        self.releasedGates = Mutex([:])
+        self.gateState = Mutex(GateState())
+        self.entryState = Mutex(EntryState())
         self.acceptedState = Mutex([])
         self.rejectedState = Mutex([])
         self.latestAcceptedCheckpointState = Mutex(nil)
@@ -198,10 +210,68 @@ final class BarrierPreparedWorkoutProvider: WorkoutPreparedDataProviding, Workou
         preparedQueue.withLock { $0[key, default: []].append(.init(prepared: prepared, gate: gate)) }
     }
 
+    func waitUntilEntered(for range: DateInterval?) async {
+        let key = Self.key(for: range)
+        let waiterID = UUID()
+        defer {
+            entryState.withLock { state in
+                _ = state.cancelledWaiters.remove(waiterID)
+            }
+        }
+        await withTaskCancellationHandler(operation: {
+            await withCheckedContinuation { continuation in
+                let resumeImmediately = entryState.withLock { state in
+                    if state.cancelledWaiters.remove(waiterID) != nil {
+                        return true
+                    }
+                    if let count = state.unconsumedArrivals[key], count > 0 {
+                        state.unconsumedArrivals[key] = count - 1
+                        return true
+                    }
+                    state.waiters[key, default: [:]][waiterID] = continuation
+                    return false
+                }
+                if resumeImmediately {
+                    continuation.resume(returning: ())
+                }
+            }
+        }, onCancel: {
+            let removed = self.entryState.withLock { state -> CheckedContinuation<Void, Never>? in
+                if let continuation = state.waiters[key]?.removeValue(forKey: waiterID) {
+                    if state.waiters[key]?.isEmpty == true {
+                        state.waiters[key] = nil
+                    }
+                    return continuation
+                }
+                state.cancelledWaiters.insert(waiterID)
+                return nil
+            }
+            removed?.resume(returning: ())
+        })
+    }
+
+    private func recordEntry(forKey key: String) {
+        let waiter = entryState.withLock { state -> CheckedContinuation<Void, Never>? in
+            if var keyWaiters = state.waiters[key], let firstKey = keyWaiters.keys.first {
+                let continuation = keyWaiters.removeValue(forKey: firstKey)
+                state.waiters[key] = keyWaiters.isEmpty ? nil : keyWaiters
+                return continuation
+            }
+            state.unconsumedArrivals[key, default: 0] += 1
+            return nil
+        }
+        waiter?.resume(returning: ())
+    }
+
     func release(for range: DateInterval?) {
         let key = Self.key(for: range)
-        releasedGates.withLock { $0[key, default: 0] += 1 }
-        let toResume = continuations.withLock { $0.removeValue(forKey: key) ?? [] }
+        let toResume = gateState.withLock { state -> [CheckedContinuation<Void, any Error>] in
+            if let keyWaiters = state.waiters.removeValue(forKey: key), !keyWaiters.isEmpty {
+                return Array(keyWaiters.values)
+            }
+            state.releasedPermits[key, default: 0] += 1
+            return []
+        }
         for continuation in toResume {
             continuation.resume(returning: ())
         }
@@ -228,6 +298,8 @@ final class BarrierPreparedWorkoutProvider: WorkoutPreparedDataProviding, Workou
             do {
                 if queued.gate {
                     try await awaitGateForKey(key)
+                } else {
+                    recordEntry(forKey: key)
                 }
                 return queued.prepared
             } catch {
@@ -236,6 +308,7 @@ final class BarrierPreparedWorkoutProvider: WorkoutPreparedDataProviding, Workou
             }
         }
 
+        recordEntry(forKey: key)
         return PreparedWorkoutFetch(workouts: [], deletedObjectIDs: [], source: .baselineSnapshot, checkpoint: nil)
     }
 
@@ -252,6 +325,8 @@ final class BarrierPreparedWorkoutProvider: WorkoutPreparedDataProviding, Workou
             do {
                 if queued.gate {
                     try await awaitGateForKey(key)
+                } else {
+                    recordEntry(forKey: key)
                 }
                 return queued.prepared
             } catch {
@@ -260,32 +335,60 @@ final class BarrierPreparedWorkoutProvider: WorkoutPreparedDataProviding, Workou
             }
         }
 
+        recordEntry(forKey: key)
         return PreparedWorkoutFetch(workouts: [], deletedObjectIDs: [], source: .anchoredChanges, checkpoint: nil)
     }
 
     private func awaitGateForKey(_ key: String) async throws {
+        let waiterID = UUID()
+        defer {
+            gateState.withLock { state in
+                _ = state.cancelledWaiters.remove(waiterID)
+            }
+        }
         try await withTaskCancellationHandler(operation: {
             try await withCheckedThrowingContinuation { continuation in
-                let resumeImmediately = releasedGates.withLock { state in
-                    guard let count = state[key], count > 0 else {
-                        return false
+                enum GateAction {
+                    case resumeReleased
+                    case resumeCancelled
+                    case parked
+                }
+
+                let action = gateState.withLock { state -> GateAction in
+                    if state.cancelledWaiters.remove(waiterID) != nil {
+                        return .resumeCancelled
                     }
-                    state[key] = count - 1
-                    return true
+                    if let count = state.releasedPermits[key], count > 0 {
+                        state.releasedPermits[key] = count - 1
+                        return .resumeReleased
+                    }
+                    state.waiters[key, default: [:]][waiterID] = continuation
+                    return .parked
                 }
 
-                if resumeImmediately {
+                recordEntry(forKey: key)
+
+                switch action {
+                case .resumeReleased:
                     continuation.resume(returning: ())
-                    return
+                case .resumeCancelled:
+                    continuation.resume(throwing: CancellationError())
+                case .parked:
+                    break
                 }
-
-                continuations.withLock { $0[key, default: []].append(continuation) }
             }
         }, onCancel: {
-            let waiting = self.continuations.withLock { $0.removeValue(forKey: key) ?? [] }
-            for continuation in waiting {
-                continuation.resume(throwing: CancellationError())
+            let removed = self.gateState.withLock { state -> CheckedContinuation<Void, any Error>? in
+                if let continuation = state.waiters[key]?.removeValue(forKey: waiterID) {
+                    if state.waiters[key]?.isEmpty == true {
+                        state.waiters[key] = nil
+                    }
+                    return continuation
+                }
+                state.cancelledWaiters.insert(waiterID)
+                return nil
             }
+            removed?.resume(throwing: CancellationError())
         })
     }
 
@@ -367,6 +470,15 @@ private func makeCheckpoint(
         anchor: HKQueryAnchor(fromValue: value),
         lastSyncDate: Date()
     )
+}
+
+private func waitUntilWorkoutMisses(
+    atLeast expected: Int,
+    in cache: HealthDataCache
+) async {
+    while await cache.workoutTelemetry().misses < expected, !Task.isCancelled {
+        await Task.yield()
+    }
 }
 
 // MARK: - Tests
@@ -522,9 +634,11 @@ struct HealthWorkoutCacheTests {
         let olderTask = Task {
             try await cache.workoutData(in: olderRange)
         }
+        await provider.waitUntilEntered(for: olderRange)
         let newerTask = Task {
             try await cache.workoutData(in: newerRange)
         }
+        await provider.waitUntilEntered(for: newerRange)
 
         provider.release(for: newerRange)
         let newestResult = try await newerTask.value
@@ -618,9 +732,9 @@ struct HealthWorkoutCacheTests {
         )
 
         let first = Task { try await cache.workoutData(in: range) }
-        await Task.yield()
+        await provider.waitUntilEntered(for: range)
         let second = Task { try await cache.refreshWorkouts(in: range) }
-        await Task.yield()
+        await provider.waitUntilEntered(for: range)
 
         provider.release(for: range)
 
@@ -665,9 +779,9 @@ struct HealthWorkoutCacheTests {
         )
 
         let staleRequest = Task { try await cache.workoutData(in: range) }
-        await Task.yield()
+        await provider.waitUntilEntered(for: range)
         let refreshRequest = Task { try await cache.refreshWorkouts(in: range) }
-        await Task.yield()
+        await provider.waitUntilEntered(for: range)
 
         provider.release(for: range)
         let refreshed = try await refreshRequest.value
@@ -723,13 +837,14 @@ struct HealthWorkoutCacheTests {
 
         let accepted = try await cache.workoutData(in: range)
         #expect(accepted.count == 1)
+        await provider.waitUntilEntered(for: range)
 
         provider.register(stalePrepared, for: range, gate: true)
         provider.register(newerPrepared, for: range, gate: false)
         let staleRequest = Task { try await cache.refreshWorkouts(in: range) }
-        await Task.yield()
+        await provider.waitUntilEntered(for: range)
         let supersedingRequest = Task { try await cache.refreshWorkouts(in: range) }
-        await Task.yield()
+        await provider.waitUntilEntered(for: range)
         provider.release(for: range)
 
         do {
@@ -805,10 +920,10 @@ struct HealthWorkoutCacheTests {
         )
 
         let ownerTask = Task { try await cache.workoutData(in: range) }
-        await Task.yield()
+        await provider.waitUntilEntered(for: range)
         let waiterTask = Task { try await cache.workoutData(in: range) }
+        await waitUntilWorkoutMisses(atLeast: 2, in: cache)
         waiterTask.cancel()
-        await Task.yield()
         provider.release(for: range)
 
         let ownerResult = try await ownerTask.value
@@ -842,9 +957,9 @@ struct HealthWorkoutCacheTests {
         )
 
         let ownerTask = Task { try await cache.workoutData(in: range) }
-        await Task.yield()
+        await provider.waitUntilEntered(for: range)
         let waiterTask = Task { try await cache.workoutData(in: range) }
-        await Task.yield()
+        await waitUntilWorkoutMisses(atLeast: 2, in: cache)
 
         ownerTask.cancel()
         provider.release(for: range)
@@ -887,6 +1002,7 @@ struct HealthWorkoutCacheTests {
         let first = try await cache.workoutData()
         #expect(first.count == 1)
         #expect(await cache.hasWorkoutCache())
+        await provider.waitUntilEntered(for: nil)
 
         let failingPrepared = PreparedWorkoutFetch(
             workouts: [makeWorkout(date: Date())],
@@ -898,7 +1014,7 @@ struct HealthWorkoutCacheTests {
         provider.register(failingPrepared, for: nil, gate: true)
 
         let refreshTask = Task { try await cache.refreshWorkouts() }
-        await Task.yield()
+        await provider.waitUntilEntered(for: nil)
         refreshTask.cancel()
         provider.release(for: nil)
 
