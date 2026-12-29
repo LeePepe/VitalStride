@@ -1275,33 +1275,33 @@ struct WorkoutSummaryCalculatorTests {
         #expect(snapshot.exerciseRecaps[0].bestSetReps == 2)
     }
 
-    @Test("Explicit NaN or Infinity unilateral right weight contributes 0 instead of duplicating left weight")
+    @Test("Explicit NaN, Infinity, or negative unilateral right weight contributes 0 instead of duplicating left weight")
     func distinguishesInvalidRightWeightFromAbsentOnUnilateralSet() {
-        let invalidRight = WorkoutSummaryExerciseInput(
-            order: 0,
-            exerciseID: "db_press",
-            exerciseName: "Single-Arm Press",
-            primaryMuscle: .shoulders,
-            equipment: .dumbbell,
-            sets: [
-                WorkoutSummarySetInput(
-                    order: 0,
-                    weightKg: 20,
-                    reps: 5,
-                    isUnilateral: true,
-                    weightRightKg: .nan
-                ),
-                WorkoutSummarySetInput(
-                    order: 1,
-                    weightKg: 20,
-                    reps: 5,
-                    isUnilateral: true,
-                    weightRightKg: .infinity
-                ),
-            ]
-        )
+        for invalidWeight in [Double.nan, Double.infinity, -1.0] {
+            let invalidRight = WorkoutSummaryExerciseInput(
+                order: 0,
+                exerciseID: "db_press",
+                exerciseName: "Single-Arm Press",
+                primaryMuscle: .shoulders,
+                equipment: .dumbbell,
+                sets: [
+                    WorkoutSummarySetInput(
+                        order: 0,
+                        weightKg: 20,
+                        reps: 5,
+                        isUnilateral: true,
+                        weightRightKg: invalidWeight
+                    ),
+                ]
+            )
+            let invalidSnapshot = WorkoutSummaryCalculator.compute(
+                workout: makeInput(exercises: [invalidRight])
+            )
+            #expect(invalidSnapshot.totalWorkingVolumeKg == 100.0)
+        }
+
         let absentRight = WorkoutSummaryExerciseInput(
-            order: 1,
+            order: 0,
             exerciseID: "db_row",
             exerciseName: "Single-Arm Row",
             primaryMuscle: .back,
@@ -1317,12 +1317,7 @@ struct WorkoutSummaryCalculatorTests {
             ]
         )
 
-        let invalidSnapshot = WorkoutSummaryCalculator.compute(workout: makeInput(exercises: [invalidRight]))
         let absentSnapshot = WorkoutSummaryCalculator.compute(workout: makeInput(exercises: [absentRight]))
-
-        // Explicit NaN / Infinity right weight: each set contributes only left (20*5 = 100), total = 200.
-        #expect(invalidSnapshot.totalWorkingVolumeKg == 200.0)
-        // Absent (nil) right weight remains symmetric: 20*5 + 20*5 = 200 for a single set.
         #expect(absentSnapshot.totalWorkingVolumeKg == 200.0)
     }
 
@@ -1358,8 +1353,8 @@ struct WorkoutSummaryCalculatorTests {
         #expect(reversed.exerciseRecaps[0].bestSetWeightKg == 100.000001)
 
         // Very large finite values must not overflow comparator keys or collapse distinct values.
-        let hugeBase = 1e300
-        let hugeHigher = hugeBase * (1.0 + 1e-12)
+        let hugeBase = 1e305
+        let hugeHigher = 1.0001e305
         let chestHuge = WorkoutSummaryExerciseInput(
             order: 0,
             exerciseID: "huge_chest",
@@ -1377,7 +1372,36 @@ struct WorkoutSummaryCalculatorTests {
         let hugeForward = WorkoutSummaryCalculator.compute(workout: makeInput(exercises: [chestHuge, backHuge]))
         let hugeReversed = WorkoutSummaryCalculator.compute(workout: makeInput(exercises: [backHuge, chestHuge]))
 
+        #expect(hugeForward.totalWorkingVolumeKg.isFinite)
+        #expect(hugeReversed.totalWorkingVolumeKg.isFinite)
         #expect(hugeForward.muscleShares.map(\.muscleGroup) == [.back, .chest])
         #expect(hugeReversed.muscleShares.map(\.muscleGroup) == [.back, .chest])
+
+        let hugeSetLow = WorkoutSummarySetInput(order: 0, weightKg: hugeBase, reps: 1, isCompleted: true)
+        let hugeSetHigh = WorkoutSummarySetInput(order: 1, weightKg: hugeHigher, reps: 1, isCompleted: true)
+        let hugeBestForward = WorkoutSummaryCalculator.compute(
+            workout: makeInput(exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "huge_lift",
+                    exerciseName: "Huge Lift",
+                    primaryMuscle: .legs,
+                    sets: [hugeSetLow, hugeSetHigh]
+                ),
+            ])
+        )
+        let hugeBestReversed = WorkoutSummaryCalculator.compute(
+            workout: makeInput(exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "huge_lift",
+                    exerciseName: "Huge Lift",
+                    primaryMuscle: .legs,
+                    sets: [hugeSetHigh, hugeSetLow]
+                ),
+            ])
+        )
+        #expect(hugeBestForward.exerciseRecaps[0].bestSetWeightKg == hugeHigher)
+        #expect(hugeBestReversed.exerciseRecaps[0].bestSetWeightKg == hugeHigher)
     }
 }
