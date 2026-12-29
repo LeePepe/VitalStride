@@ -357,11 +357,11 @@ def reap_unlocked_pool_inflight(lock_dir: str, scratch_root: str, pool: str, *, 
             finally:
                 os.close(cfd)
         # Multi-slot pool: sync mirror file from remaining slot files under mirror lock.
-        # Note: if exclude_slot is currently active, _sync_pool_mirror reads its slot file;
-        # if exclude_slot hasn't written its slot file yet (or already removed it), only
-        # clear the mirror when no other slot flock is active!
+        # Note: any *.slot-*.inflight.json belongs to a multi-slot pool (even when slot_indices == {1}),
+        # so always pass max(2, max(slot_indices)) so _sync_pool_mirror never returns early on slot_count <= 1!
+        # Also verify the mirror itself if no slot-*.inflight.json files remain!
         if not any_active or any(lock_path.glob(f"{pool}.slot-*.inflight.json")):
-            _sync_pool_mirror(lock_dir, pool, max(slot_indices))
+            _sync_pool_mirror(lock_dir, pool, max(2, max(slot_indices)))
         if os.path.lexists(single_state):
             any_active = True
         return any_active

@@ -1204,6 +1204,39 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             warm_dirs = [p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]
             self.assertEqual(2, len(warm_dirs), "warm DerivedData must be pruned to max 2 dirs without unbounded growth")
 
+            # Case 2b: Stale slot-1-ONLY case (xcode.slot-1.inflight.json + xcode.inflight.json, NO slot-2 file!):
+            # reap_unlocked_pool_inflight must NOT hit slot_count <= 1 early return; it must clear BOTH files,
+            # return False, and let --warm-release-and-prune release/prune cleanly!
+            import importlib.util
+            hl_spec = importlib.util.spec_from_file_location("run_with_heavy_lock_test", lock_helper)
+            hl_mod = importlib.util.module_from_spec(hl_spec)
+            hl_spec.loader.exec_module(hl_mod)
+            (lock_dir / "xcode.slot-2.inflight.json").unlink(missing_ok=True)
+            (lock_dir / "xcode.slot-1.inflight.json").write_text(stale_payload, encoding="utf-8")
+            (lock_dir / "xcode.inflight.json").write_text(stale_payload, encoding="utf-8")
+            self.assertFalse(
+                hl_mod.reap_unlocked_pool_inflight(str(lock_dir), str(scratch), "xcode"),
+                "reap_unlocked_pool_inflight must return False after reaping stale slot-1-only state",
+            )
+            self.assertFalse((lock_dir / "xcode.slot-1.inflight.json").exists())
+            self.assertFalse((lock_dir / "xcode.inflight.json").exists(), "stale slot-1-only mirror must be cleared")
+
+            p_slot1_only = subprocess.run(
+                [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/88/merge", "201-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            (lock_dir / "xcode.slot-1.inflight.json").write_text(stale_payload, encoding="utf-8")
+            (lock_dir / "xcode.inflight.json").write_text(stale_payload, encoding="utf-8")
+            subprocess.run(
+                [sys.executable, str(scope_helper), "--warm-release-and-prune", str(lock_dir), str(scratch), "refs/pull/88/merge", "201-1"],
+                check=True, capture_output=True, text=True,
+            )
+            self.assertFalse((lock_dir / "xcode.slot-1.inflight.json").exists())
+            self.assertFalse((lock_dir / "xcode.inflight.json").exists())
+            self.assertEqual([], list((scratch / "DerivedData-ci-leases").glob("*.lease")))
+            self.assertEqual(2, len([p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]))
+            _ = p_slot1_only
+
             # Case 3 (Companion negative test): A LIVE/LOCKED slot-2 inflight state is NOT reaped
             # by either a serial slot-1 run or --warm-release-and-prune, and STILL blocks lease release/pruning!
             slot1_hold = os.open(lock_dir / "xcode.slot-1.flock", os.O_CREAT | os.O_RDWR, 0o600)
