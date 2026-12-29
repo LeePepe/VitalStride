@@ -880,7 +880,7 @@ struct WorkoutLoggingV2Tests {
         #expect(setsAfterUndoB[2].isCompleted)
     }
 
-    @Test("Failed Focus delete preserves a pre-existing ModelContext UndoManager and its undo stack")
+    @Test("Failed Focus delete keeps bounded UndoManager (levelsOfUndo = 1), redo stack, and open parent group completely untouched")
     func failedFocusDeletePreservesPreExistingContextUndoManagerStack() throws {
         struct SimulatedSaveFailure: Error {}
         final class PriorUndoMarker: NSObject {
@@ -902,14 +902,19 @@ struct WorkoutLoggingV2Tests {
         context.insert(workout)
         try context.save()
 
+        // 1. Bounded UndoManager (levelsOfUndo = 1) already full with 1 prior undo action:
         let existingUndoManager = UndoManager()
         existingUndoManager.groupsByEvent = false
+        existingUndoManager.levelsOfUndo = 1
         context.undoManager = existingUndoManager
         let marker = PriorUndoMarker()
 
         // Push a pre-existing user undo group (both a SwiftData model edit and a custom target action) onto existingUndoManager.
         existingUndoManager.beginUndoGrouping()
-        existingUndoManager.registerUndo(withTarget: marker) { $0.didUndoPriorAction = true }
+        existingUndoManager.registerUndo(withTarget: marker) { target in
+            target.didUndoPriorAction = true
+            existingUndoManager.registerUndo(withTarget: target) { $0.didUndoPriorAction = false }
+        }
         setB.weight = 95.0
         setB.reps = 10
         context.processPendingChanges()
@@ -940,18 +945,80 @@ struct WorkoutLoggingV2Tests {
         #expect(existingUndoManager.canUndo)
         #expect(!marker.didUndoPriorAction)
         #expect(!setA.isDeleted)
+        #expect(setA.persistentModelID == originalAID)
         #expect(context.deletedModelsArray.isEmpty)
         #expect(setB.weight == 95.0)
         #expect(setB.reps == 10)
 
-        // Undoing once on existingUndoManager must pop the pre-existing user edit cleanly!
+        // Undoing once on bounded (levelsOfUndo = 1) existingUndoManager must pop the un-evicted prior edit cleanly
+        // and populate the redo stack!
         existingUndoManager.undo()
         context.processPendingChanges()
         #expect(marker.didUndoPriorAction)
         #expect(setB.weight == 85.0)
         #expect(setB.reps == 6)
+        #expect(existingUndoManager.canRedo)
         #expect(!setA.isDeleted)
         #expect(WorkoutDualModeEngine.orderedSets(in: exercise).map(\.order) == [0, 1])
+
+        // 2. Existing redo stack must stay 100% intact across a failed Focus delete!
+        let stepAForRedoCheck = try #require(
+            WorkoutDualModeEngine.focusSteps(in: workout).first { $0.set.persistentModelID == originalAID }
+        )
+        let redoPreservedOutcome = FocusStageSetActions.requestDelete(
+            step: stepAForRedoCheck,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID,
+            save: { _ in throw SimulatedSaveFailure() }
+        )
+        #expect(redoPreservedOutcome == .persistFailed)
+        #expect(existingUndoManager.canRedo)
+        #expect(!setA.isDeleted)
+        #expect(context.deletedModelsArray.isEmpty)
+        existingUndoManager.redo()
+        context.processPendingChanges()
+        #expect(!marker.didUndoPriorAction)
+        #expect(setB.weight == 95.0)
+        #expect(setB.reps == 10)
+
+        // 3. Pre-existing UndoManager with an already-open parent group (groupingLevel == 1) must stay at groupingLevel == 1!
+        let openGroupUndoManager = UndoManager()
+        context.undoManager = openGroupUndoManager
+        setB.weight = 102.5
+        context.processPendingChanges()
+        #expect(openGroupUndoManager.groupingLevel == 1)
+
+        let stepAForOpenGroupCheck = try #require(
+            WorkoutDualModeEngine.focusSteps(in: workout).first { $0.set.persistentModelID == originalAID }
+        )
+        let openGroupOutcome = FocusStageSetActions.requestDelete(
+            step: stepAForOpenGroupCheck,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID,
+            save: { _ in throw SimulatedSaveFailure() }
+        )
+        #expect(openGroupOutcome == .persistFailed)
+        #expect(context.undoManager === openGroupUndoManager)
+        #expect(openGroupUndoManager.groupingLevel == 1)
+        #expect(!setA.isDeleted)
+        #expect(setA.persistentModelID == originalAID)
+        #expect(context.deletedModelsArray.isEmpty)
+        #expect(setB.weight == 102.5)
+
+        // Drain the runloop so NSUndoManager's automatic event-grouping observer closes its group naturally.
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        #expect(openGroupUndoManager.groupingLevel == 0)
+        openGroupUndoManager.undo()
+        context.processPendingChanges()
+        RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+        #expect(setB.weight == 95.0)
+        #expect(!setA.isDeleted)
     }
 
     @Test("Focus stage top menu refuses deleting the last remaining set in an exercise")

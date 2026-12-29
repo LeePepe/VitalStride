@@ -355,71 +355,42 @@ enum FocusStageSetActions {
 
         modelContext.processPendingChanges()
         let existingUndoManager = modelContext.undoManager
-        let activeUndoManager = existingUndoManager ?? UndoManager()
-        let savedGroupsByEvent = activeUndoManager.groupsByEvent
-        if existingUndoManager == nil {
-            modelContext.undoManager = activeUndoManager
+        existingUndoManager?.disableUndoRegistration()
+        defer {
+            existingUndoManager?.enableUndoRegistration()
         }
-        let didPersistDelete: Bool = {
-            let baseGroupingLevel = activeUndoManager.groupingLevel
-            activeUndoManager.groupsByEvent = false
-            defer {
-                while activeUndoManager.groupingLevel > baseGroupingLevel {
-                    activeUndoManager.endUndoGrouping()
-                }
-                activeUndoManager.groupsByEvent = savedGroupsByEvent
-                if existingUndoManager == nil {
-                    modelContext.undoManager = nil
-                }
-            }
 
-            activeUndoManager.beginUndoGrouping()
-            let didStageDelete = WorkoutSetManager.deleteSet(
-                exerciseSet,
-                from: workoutExercise,
-                using: modelContext
+        guard WorkoutSetManager.deleteSet(
+            exerciseSet,
+            from: workoutExercise,
+            using: modelContext
+        ) else {
+            return false
+        }
+        modelContext.processPendingChanges()
+
+        do {
+            try (save ?? { try $0.save() })(modelContext)
+        } catch {
+            focusStageLogger.error(
+                "Failed to persist focus set deletion: \(error.localizedDescription, privacy: .private)"
             )
-            if didStageDelete {
-                modelContext.processPendingChanges()
-            }
-            while activeUndoManager.groupingLevel > baseGroupingLevel {
-                activeUndoManager.endUndoGrouping()
-            }
-            guard didStageDelete else {
-                if activeUndoManager.canUndo {
-                    activeUndoManager.undoNestedGroup()
+            for target in targets {
+                modelContext.insert(target)
+                if target.workoutExercise !== workoutExercise {
+                    target.workoutExercise = workoutExercise
                 }
-                return false
             }
-
-            do {
-                try (save ?? { try $0.save() })(modelContext)
-                return true
-            } catch {
-                focusStageLogger.error(
-                    "Failed to persist focus set deletion: \(error.localizedDescription, privacy: .private)"
-                )
-                if activeUndoManager.canUndo {
-                    activeUndoManager.undoNestedGroup()
-                    modelContext.processPendingChanges()
+            for (set, priorOrder) in priorOrders {
+                if set.workoutExercise !== workoutExercise {
+                    set.workoutExercise = workoutExercise
                 }
-                activeUndoManager.disableUndoRegistration()
-                defer { activeUndoManager.enableUndoRegistration() }
-                for (set, priorOrder) in priorOrders {
-                    if set.workoutExercise !== workoutExercise {
-                        set.workoutExercise = workoutExercise
-                    }
-                    if set.order != priorOrder {
-                        set.order = priorOrder
-                    }
+                if set.order != priorOrder {
+                    set.order = priorOrder
                 }
-                workoutExercise.sets = priorOrders.map(\.0)
-                modelContext.processPendingChanges()
-                return false
             }
-        }()
-
-        guard didPersistDelete else {
+            workoutExercise.sets = priorOrders.map(\.0)
+            modelContext.processPendingChanges()
             return false
         }
 
