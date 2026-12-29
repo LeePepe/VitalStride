@@ -4,6 +4,7 @@
 import argparse
 import fcntl
 import hashlib
+import importlib.util
 import json
 import os
 import pathlib
@@ -162,13 +163,38 @@ def warm_branch_key(raw: str, *, isolated_tag: str = "") -> str:
     return f"ref-{slug}-{digest}"
 
 
-def _has_app_target_inflight(lock_dir: pathlib.Path) -> bool:
+_HEAVY_LOCK_MOD = None
+
+
+def _heavy_lock_helper():
+    global _HEAVY_LOCK_MOD
+    if _HEAVY_LOCK_MOD is None:
+        helper_path = pathlib.Path(__file__).resolve().with_name("run-with-heavy-lock.py")
+        spec = importlib.util.spec_from_file_location("run_with_heavy_lock", helper_path)
+        if spec is None or spec.loader is None:
+            raise RuntimeError(f"cannot load {helper_path}")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        _HEAVY_LOCK_MOD = mod
+    return _HEAVY_LOCK_MOD
+
+
+def _has_app_target_inflight(lock_dir: pathlib.Path, scratch_root: pathlib.Path) -> bool:
+    try:
+        reaper = _heavy_lock_helper().reap_unlocked_pool_inflight
+    except Exception:
+        reaper = None
+    active = False
     for prefix in ("xcode", "sim"):
-        if (lock_dir / f"{prefix}.inflight.json").exists():
-            return True
-        if any(lock_dir.glob(f"{prefix}.slot-*.inflight.json")):
-            return True
-    return False
+        if reaper is not None:
+            if reaper(str(lock_dir), str(scratch_root), prefix):
+                active = True
+        else:
+            if (lock_dir / f"{prefix}.inflight.json").exists():
+                active = True
+            elif any(lock_dir.glob(f"{prefix}.slot-*.inflight.json")):
+                active = True
+    return active
 
 
 def _active_lease_map(lease_dir: pathlib.Path, now: float, *, inflight: bool = False) -> dict[str, set[str]]:
@@ -226,7 +252,7 @@ def warm_cache_command(argv: list[str]) -> int:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             now = time.time()
-            inflight = _has_app_target_inflight(lock_dir)
+            inflight = _has_app_target_inflight(lock_dir, scratch_root)
             active = _active_lease_map(lease_dir, now, inflight=inflight)
             holders = active.get(base_key, set())
             if not holders or holders == {run_tag}:
@@ -268,7 +294,7 @@ def warm_cache_command(argv: list[str]) -> int:
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         now = time.time()
-        if _has_app_target_inflight(lock_dir):
+        if _has_app_target_inflight(lock_dir, scratch_root):
             # Retain lease while either xcode build or simulator test PGIDs are undrained;
             # once both pools drain on a subsequent release-and-prune, sweep abandoned leases!
             for lease_file in list(lease_dir.glob(f"*.{run_tag}.lease")):

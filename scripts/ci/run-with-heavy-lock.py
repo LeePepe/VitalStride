@@ -5,6 +5,7 @@ import fcntl
 import json
 import os
 import pathlib
+import re
 import shutil
 import signal
 import stat
@@ -235,11 +236,183 @@ def _run_child_worker() -> int:
     return rc
 
 
-def _acquire_pool_slot(lock_dir: str, pool: str, slot_count: int) -> tuple[int, str, str]:
+def _reap_locked_state_file(state_path: str, scratch_root: str) -> bool:
+    """Verify and reap a stale inflight state file while its slot/pool flock is held.
+
+    Returns True if state_path is clean/removed, False if undrained or unverifiable (fail-closed).
+    """
+    if not os.path.lexists(state_path):
+        return True
+    if os.path.islink(state_path):
+        print(f"run-with-heavy-lock: symlinked state file {state_path}; refusing to proceed", file=sys.stderr)
+        return False
+    try:
+        st = os.lstat(state_path)
+        if st.st_uid != os.geteuid():
+            print(f"run-with-heavy-lock: state file {state_path} not owned by current user", file=sys.stderr)
+            return False
+        with open(state_path, "r", encoding="utf-8") as fh:
+            prior = json.load(fh)
+        if not isinstance(prior, dict):
+            raise ValueError("inflight payload is not an object")
+        raw_pgid = prior.get("pgid", 0)
+        stale_pgid = int(raw_pgid) if raw_pgid is not None else 0
+        stale_token = str(prior.get("token") or "")
+    except (OSError, ValueError, TypeError):
+        print(f"run-with-heavy-lock: corrupt in-flight state file {state_path}; refusing to proceed", file=sys.stderr)
+        return False
+
+    if stale_pgid < 0:
+        return False
+    if stale_pgid > 0:
+        match = _group_matches_token(stale_pgid, stale_token)
+        if match is None:
+            print(
+                f"run-with-heavy-lock: cannot verify identity of live PGID {stale_pgid}; refusing to signal or proceed",
+                file=sys.stderr,
+            )
+            return False
+        if match is True:
+            print(
+                f"run-with-heavy-lock: prior verified process group {stale_pgid} still alive; blocking until exit",
+                file=sys.stderr,
+            )
+            if not _terminate_verified_pgid(stale_pgid, stale_token):
+                print(
+                    f"run-with-heavy-lock: prior process group {stale_pgid} refused to exit",
+                    file=sys.stderr,
+                )
+                return False
+
+    prior_cleanup = prior.get("cleanup_paths")
+    if isinstance(prior_cleanup, list):
+        if not _cleanup_list([str(x) for x in prior_cleanup], scratch_root):
+            return False
+    try:
+        os.remove(state_path)
+    except OSError:
+        return False
+    return True
+
+
+def reap_unlocked_pool_inflight(lock_dir: str, scratch_root: str, pool: str, *, exclude_slot: int = 0) -> bool:
+    """Opportunistically reap unlocked stale slot/pool inflight files and return True if any remain active."""
+    lock_path = pathlib.Path(lock_dir)
+    if not lock_path.is_dir():
+        return False
+
+    slot_indices: set[int] = set()
+    slot_re = re.compile(rf"^{re.escape(pool)}\.slot-([1-9][0-9]*)\.inflight\.json$")
+    try:
+        entries = list(lock_path.iterdir())
+    except OSError:
+        return True
+    for entry in entries:
+        m = slot_re.match(entry.name)
+        if m:
+            slot_indices.add(int(m.group(1)))
+
+    any_active = False
+    for idx in sorted(slot_indices):
+        slot_state = os.path.join(lock_dir, f"{pool}.slot-{idx}.inflight.json")
+        if idx == exclude_slot:
+            if os.path.lexists(slot_state):
+                any_active = True
+            continue
+        flock_file = os.path.join(lock_dir, f"{pool}.slot-{idx}.flock")
+        try:
+            sfd = os.open(flock_file, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        except OSError:
+            any_active = True
+            continue
+        try:
+            try:
+                fcntl.flock(sfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                # Slot is actively held by a live run-with-heavy-lock.py owner!
+                any_active = True
+                continue
+            if not _reap_locked_state_file(slot_state, scratch_root):
+                any_active = True
+        finally:
+            os.close(sfd)
+
+    single_state = os.path.join(lock_dir, f"{pool}.inflight.json")
+    if slot_indices:
+        # Also verify whether any OTHER slot-*.flock (even one whose slot-k.inflight.json hasn't been written yet)
+        # is currently held before clearing the pool mirror!
+        for cand_flock in sorted(lock_path.glob(f"{pool}.slot-*.flock")):
+            m = re.match(rf"^{re.escape(pool)}\.slot-([1-9][0-9]*)\.flock$", cand_flock.name)
+            if m and int(m.group(1)) == exclude_slot:
+                continue
+            try:
+                cfd = os.open(str(cand_flock), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            except OSError:
+                any_active = True
+                continue
+            try:
+                fcntl.flock(cfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                any_active = True
+            finally:
+                os.close(cfd)
+        # Multi-slot pool: sync mirror file from remaining slot files under mirror lock.
+        # Note: if exclude_slot is currently active, _sync_pool_mirror reads its slot file;
+        # if exclude_slot hasn't written its slot file yet (or already removed it), only
+        # clear the mirror when no other slot flock is active!
+        if not any_active or any(lock_path.glob(f"{pool}.slot-*.inflight.json")):
+            _sync_pool_mirror(lock_dir, pool, max(slot_indices))
+        if os.path.lexists(single_state):
+            any_active = True
+        return any_active
+
+    if not os.path.lexists(single_state) or exclude_slot < 0:
+        return os.path.lexists(single_state)
+
+    # Check whether any slot-*.flock OR single-slot <pool>.flock is currently held BEFORE touching <pool>.inflight.json!
+    held_fds: list[int] = []
+    try:
+        slot_flocks = sorted(str(p) for p in lock_path.glob(f"{pool}.slot-*.flock"))
+        pool_flock = os.path.join(lock_dir, f"{pool}.flock")
+        for cand_flock in [*slot_flocks, pool_flock]:
+            try:
+                cfd = os.open(cand_flock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+            except OSError:
+                return True
+            try:
+                fcntl.flock(cfd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                held_fds.append(cfd)
+            except BlockingIOError:
+                os.close(cfd)
+                return True
+
+        mfd = os.open(
+            os.path.join(lock_dir, f"{pool}.mirror.flock"),
+            os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
+            0o600,
+        )
+        try:
+            fcntl.flock(mfd, fcntl.LOCK_EX)
+            if any(lock_path.glob(f"{pool}.slot-*.inflight.json")):
+                return True
+            if not _reap_locked_state_file(single_state, scratch_root):
+                return True
+        finally:
+            os.close(mfd)
+    finally:
+        for hfd in held_fds:
+            try:
+                os.close(hfd)
+            except OSError:
+                pass
+    return os.path.lexists(single_state)
+
+
+def _acquire_pool_slot(lock_dir: str, pool: str, slot_count: int) -> tuple[int, str, int]:
     if slot_count <= 1:
         fd = os.open(os.path.join(lock_dir, f"{pool}.flock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
         fcntl.flock(fd, fcntl.LOCK_EX)
-        return fd, os.path.join(lock_dir, f"{pool}.inflight.json"), f"{pool}.inflight.json"
+        return fd, os.path.join(lock_dir, f"{pool}.inflight.json"), 0
 
     fds: list[int] = []
     for idx in range(1, slot_count + 1):
@@ -258,7 +431,7 @@ def _acquire_pool_slot(lock_dir: str, pool: str, slot_count: int) -> tuple[int, 
                     if other_fd != fd:
                         os.close(other_fd)
                 fname = f"{pool}.slot-{idx}.inflight.json"
-                return fd, os.path.join(lock_dir, fname), fname
+                return fd, os.path.join(lock_dir, fname), idx
             except BlockingIOError:
                 continue
         time.sleep(0.1)
@@ -281,13 +454,15 @@ def _sync_pool_mirror(lock_dir: str, pool: str, slot_count: int, active_payload:
     if slot_count <= 1:
         return
     mirror = os.path.join(lock_dir, f"{pool}.inflight.json")
+    lock_path = pathlib.Path(lock_dir)
 
     def _update() -> None:
         if active_payload is not None:
             _write_state_atomic(mirror, active_payload)
             return
-        for i in range(1, slot_count + 1):
-            candidate = os.path.join(lock_dir, f"{pool}.slot-{i}.inflight.json")
+        candidates = sorted(lock_path.glob(f"{pool}.slot-*.inflight.json"))
+        for candidate_path in candidates:
+            candidate = str(candidate_path)
             if os.path.lexists(candidate) and not os.path.islink(candidate):
                 try:
                     with open(candidate, "r", encoding="utf-8") as fh:
@@ -346,51 +521,12 @@ def main() -> int:
         cleanup_paths.append(validated_p)
 
     orig_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
-    fd, state_path, _ = _acquire_pool_slot(lock_dir, pool, slot_count)
+    fd, state_path, acquired_slot = _acquire_pool_slot(lock_dir, pool, slot_count)
     try:
-        if os.path.lexists(state_path):
-            if os.path.islink(state_path):
-                print("run-with-heavy-lock: symlinked state file; refusing to proceed", file=sys.stderr)
-                return 1
-            try:
-                st = os.lstat(state_path)
-                if st.st_uid != os.geteuid():
-                    print("run-with-heavy-lock: state file not owned by current user", file=sys.stderr)
-                    return 1
-                with open(state_path, "r", encoding="utf-8") as fh:
-                    prior = json.load(fh)
-            except (OSError, ValueError):
-                print("run-with-heavy-lock: corrupt in-flight state file; refusing to proceed", file=sys.stderr)
-                return 1
-            stale_pgid = int(prior.get("pgid") or 0)
-            stale_token = str(prior.get("token") or "")
-            if stale_pgid > 0:
-                match = _group_matches_token(stale_pgid, stale_token)
-                if match is None:
-                    print(
-                        f"run-with-heavy-lock: cannot verify identity of live PGID {stale_pgid}; refusing to signal or proceed",
-                        file=sys.stderr,
-                    )
-                    return 1
-                if match is True:
-                    print(
-                        f"run-with-heavy-lock: prior verified process group {stale_pgid} still alive; blocking until exit",
-                        file=sys.stderr,
-                    )
-                    if not _terminate_verified_pgid(stale_pgid, stale_token):
-                        print(
-                            f"run-with-heavy-lock: prior process group {stale_pgid} refused to exit",
-                            file=sys.stderr,
-                        )
-                        return 1
-            prior_cleanup = prior.get("cleanup_paths")
-            if isinstance(prior_cleanup, list):
-                if not _cleanup_list([str(x) for x in prior_cleanup], scratch_root):
-                    return 1
-            try:
-                os.remove(state_path)
-            except OSError:
-                return 1
+        if not _reap_locked_state_file(state_path, scratch_root):
+            return 1
+        if slot_count > 1:
+            reap_unlocked_pool_inflight(lock_dir, scratch_root, pool, exclude_slot=acquired_slot)
             _sync_pool_mirror(lock_dir, pool, slot_count)
 
         def _spawn_gated() -> None:
@@ -456,6 +592,8 @@ def main() -> int:
                     try:
                         if os.path.lexists(state_path):
                             os.remove(state_path)
+                        if slot_count > 1:
+                            reap_unlocked_pool_inflight(lock_dir, scratch_root, pool, exclude_slot=acquired_slot)
                         _sync_pool_mirror(lock_dir, pool, slot_count)
                     except OSError:
                         rc = 1

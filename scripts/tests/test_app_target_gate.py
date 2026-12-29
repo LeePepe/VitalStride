@@ -1,3 +1,4 @@
+import fcntl
 import os
 import pathlib
 import re
@@ -1046,31 +1047,39 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/99/merge", "100-5"],
                 check=True, capture_output=True, text=True,
             ).stdout.strip()
-            # If EITHER sim.inflight.json OR xcode.inflight.json (or xcode.slot-*.inflight.json) exists,
-            # release-and-prune retains the lease EVEN past WARM_LEASE_TTL_SECONDS AND skips LRU pruning!
-            for inflight_name, run_tag, ref_for_tag, orig_dir in (
-                ("sim.inflight.json", "100-2", "refs/pull/1/merge", p_overlap),
-                ("xcode.inflight.json", "100-3", "refs/pull/1/merge#100-2", p_hash_ref),
-                ("xcode.slot-1.inflight.json", "100-5", "refs/pull/99/merge", p_slot),
+            # If EITHER sim.inflight.json OR xcode.inflight.json (or xcode.slot-*.inflight.json) is
+            # actively locked by a live holder, release-and-prune retains the lease EVEN past
+            # WARM_LEASE_TTL_SECONDS AND skips LRU pruning!
+            for inflight_name, flock_name, run_tag, ref_for_tag, orig_dir in (
+                ("sim.inflight.json", "sim.flock", "100-2", "refs/pull/1/merge", p_overlap),
+                ("xcode.inflight.json", "xcode.slot-1.flock", "100-3", "refs/pull/1/merge#100-2", p_hash_ref),
+                ("xcode.slot-2.inflight.json", "xcode.slot-2.flock", "100-5", "refs/pull/99/merge", p_slot),
             ):
                 inflight_file = lock_dir / inflight_name
-                inflight_file.write_text("{}", encoding="utf-8")
-                subprocess.run(
-                    [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref_for_tag, run_tag],
-                    check=True, capture_output=True, text=True,
-                )
-                undrained_leases = list((scratch / "DerivedData-ci-leases").glob(f"*.{run_tag}.lease"))
-                self.assertEqual(1, len(undrained_leases), f"{inflight_name} must prevent premature lease release")
-                expired_ts = time.time() - 10_000
-                os.utime(undrained_leases[0], (expired_ts, expired_ts))
-                p_rerun_while_inflight = subprocess.run(
-                    [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), ref_for_tag, f"{run_tag}-rerun"],
-                    check=True, capture_output=True, text=True,
-                ).stdout.strip()
-                self.assertNotEqual(orig_dir, p_rerun_while_inflight, f"{inflight_name} must prevent cache reuse while undrained")
-                self.assertTrue(pathlib.Path(orig_dir).is_dir(), f"{inflight_name} must prevent LRU pruning of undrained DerivedData")
-                self.assertTrue(undrained_leases[0].exists(), f"undrained lease must not expire via TTL while {inflight_name} exists")
-                inflight_file.unlink()
+                inflight_file.write_text('{"pgid": 99999999, "token": "live-tok"}', encoding="utf-8")
+                held_fd = os.open(lock_dir / flock_name, os.O_CREAT | os.O_RDWR, 0o600)
+                fcntl.flock(held_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    subprocess.run(
+                        [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref_for_tag, run_tag],
+                        check=True, capture_output=True, text=True,
+                    )
+                    undrained_leases = list((scratch / "DerivedData-ci-leases").glob(f"*.{run_tag}.lease"))
+                    self.assertEqual(1, len(undrained_leases), f"locked {inflight_name} must prevent premature lease release")
+                    expired_ts = time.time() - 10_000
+                    os.utime(undrained_leases[0], (expired_ts, expired_ts))
+                    p_rerun_while_inflight = subprocess.run(
+                        [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), ref_for_tag, f"{run_tag}-rerun"],
+                        check=True, capture_output=True, text=True,
+                    ).stdout.strip()
+                    self.assertNotEqual(orig_dir, p_rerun_while_inflight, f"locked {inflight_name} must prevent cache reuse while undrained")
+                    self.assertTrue(pathlib.Path(orig_dir).is_dir(), f"locked {inflight_name} must prevent LRU pruning of undrained DerivedData")
+                    self.assertTrue(undrained_leases[0].exists(), f"undrained lease must not expire via TTL while locked {inflight_name} exists")
+                    self.assertTrue(inflight_file.exists(), f"locked {inflight_name} must NOT be reaped while flock is held")
+                finally:
+                    fcntl.flock(held_fd, fcntl.LOCK_UN)
+                    os.close(held_fd)
+                    inflight_file.unlink(missing_ok=True)
                 subprocess.run(
                     [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref_for_tag, f"{run_tag}-rerun"],
                     check=True, capture_output=True, text=True,
@@ -1121,6 +1130,148 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             )
             remaining = [p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]
             self.assertEqual(2, len(remaining))
+
+    def test_stale_slot_2_inflight_is_reaped_by_serial_slot_1_and_warm_prune_while_live_slot_2_is_preserved(self):
+        scope_helper = ROOT / "scripts" / "ci" / "select-ci-scope.py"
+        lock_helper = ROOT / "scripts" / "ci" / "run-with-heavy-lock.py"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            lock_dir = tmp / "locks"
+            scratch = tmp / "scratch"
+            lock_dir.mkdir(mode=0o700)
+            scratch.mkdir(mode=0o700)
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            fake_lock = fake_bin / "ci-heavy-lock"
+            fake_lock.write_text(
+                "#!/usr/bin/env bash\n"
+                "while [ $# -gt 0 ]; do\n"
+                "  if [ \"$1\" = \"--\" ]; then shift; break; fi\n"
+                "  shift\n"
+                "done\n"
+                "exec \"$@\"\n",
+                encoding="utf-8",
+            )
+            fake_lock.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+            env["CI_HEAVY_LOCK_DIR"] = str(lock_dir)
+            env["CI_LOCK_MANAGED_SCRATCH_DIR"] = str(scratch)
+
+            # Spawn a short-lived process group to get a guaranteed-dead PGID
+            dead_proc = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+            dead_proc.wait(timeout=5)
+            dead_pgid = dead_proc.pid
+
+            # Case 1: SIGKILLed slot-2 run leaves stale xcode.slot-2.inflight.json + xcode.inflight.json
+            # (with no active flock on slot-2). A subsequent serial xcode/2 run acquires slot-1 ONLY,
+            # opportunistically reaps stale slot-2, and clears xcode.inflight.json!
+            stale_payload = f'{{"pgid": {dead_pgid}, "token": "dead-slot2-token", "cleanup_paths": []}}'
+            (lock_dir / "xcode.slot-2.inflight.json").write_text(stale_payload, encoding="utf-8")
+            (lock_dir / "xcode.inflight.json").write_text(stale_payload, encoding="utf-8")
+
+            res_serial = subprocess.run(
+                [sys.executable, str(lock_helper), "xcode", "2", "/usr/bin/true"],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(0, res_serial.returncode, res_serial.stderr)
+            self.assertFalse((lock_dir / "xcode.slot-2.inflight.json").exists(), "serial slot-1 run must reap unlocked dead slot-2")
+            self.assertFalse((lock_dir / "xcode.inflight.json").exists(), "_sync_pool_mirror must clear stale xcode.inflight.json")
+
+            # Case 2: Even if NO subsequent xcode lock is acquired, --warm-release-and-prune reaps
+            # an unlocked dead slot-2 inflight file directly, releases leases, and enforces max-2 LRU!
+            for idx in range(1, 5):
+                subprocess.run(
+                    [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), f"refs/pull/{idx}/merge", f"200-{idx}"],
+                    check=True, capture_output=True, text=True,
+                )
+                time.sleep(0.02)
+            (lock_dir / "xcode.slot-2.inflight.json").write_text(stale_payload, encoding="utf-8")
+            (lock_dir / "xcode.inflight.json").write_text(stale_payload, encoding="utf-8")
+
+            for idx in range(1, 5):
+                subprocess.run(
+                    [sys.executable, str(scope_helper), "--warm-release-and-prune", str(lock_dir), str(scratch), f"refs/pull/{idx}/merge", f"200-{idx}"],
+                    check=True, capture_output=True, text=True,
+                )
+            self.assertFalse((lock_dir / "xcode.slot-2.inflight.json").exists(), "--warm-release-and-prune must reap unlocked dead slot-2")
+            self.assertFalse((lock_dir / "xcode.inflight.json").exists(), "--warm-release-and-prune must clear stale mirror")
+            self.assertEqual([], list((scratch / "DerivedData-ci-leases").glob("*.lease")))
+            warm_dirs = [p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]
+            self.assertEqual(2, len(warm_dirs), "warm DerivedData must be pruned to max 2 dirs without unbounded growth")
+
+            # Case 3 (Companion negative test): A LIVE/LOCKED slot-2 inflight state is NOT reaped
+            # by either a serial slot-1 run or --warm-release-and-prune, and STILL blocks lease release/pruning!
+            slot1_hold = os.open(lock_dir / "xcode.slot-1.flock", os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(slot1_hold, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            slot2_ready = tmp / "slot2-live.ready"
+            slot2_release = tmp / "slot2-live.release"
+            live_slot2 = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(lock_helper),
+                    "xcode",
+                    "2",
+                    "/bin/sh",
+                    "-c",
+                    f"touch {slot2_ready}; while [ ! -f {slot2_release} ]; do sleep 0.02; done",
+                ],
+                cwd=ROOT,
+                env=env,
+            )
+            try:
+                deadline = time.monotonic() + 5.0
+                while not slot2_ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(slot2_ready.exists(), "live runner must acquire slot-2 while slot-1 is held")
+                # Release slot-1 so slot-1 is free while slot-2 remains actively locked!
+                fcntl.flock(slot1_hold, fcntl.LOCK_UN)
+                os.close(slot1_hold)
+                slot1_hold = -1
+
+                p_live_ref = subprocess.run(
+                    [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/50/merge", "300-1"],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+                p_extra = subprocess.run(
+                    [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/51/merge", "300-2"],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+                # Run a serial slot-1 job while slot-2 is live: must NOT reap slot-2!
+                res_slot1 = subprocess.run(
+                    [sys.executable, str(lock_helper), "xcode", "2", "/usr/bin/true"],
+                    cwd=ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(0, res_slot1.returncode, res_slot1.stderr)
+                self.assertTrue((lock_dir / "xcode.slot-2.inflight.json").exists(), "live slot-2 inflight must NOT be reaped by slot-1")
+                self.assertTrue((lock_dir / "xcode.inflight.json").exists(), "mirror must remain present while slot-2 is live")
+
+                # Run --warm-release-and-prune while slot-2 is live: must retain leases and skip pruning!
+                for ref, tag in (("refs/pull/50/merge", "300-1"), ("refs/pull/51/merge", "300-2")):
+                    subprocess.run(
+                        [sys.executable, str(scope_helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref, tag],
+                        check=True, capture_output=True, text=True,
+                    )
+                self.assertTrue((lock_dir / "xcode.slot-2.inflight.json").exists(), "live slot-2 must survive warm-release-and-prune")
+                self.assertEqual(1, len(list((scratch / "DerivedData-ci-leases").glob("*.300-1.lease"))))
+                self.assertTrue(pathlib.Path(p_live_ref).is_dir())
+                self.assertTrue(pathlib.Path(p_extra).is_dir())
+                self.assertGreaterEqual(len([p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]), 3)
+            finally:
+                if slot1_hold >= 0:
+                    fcntl.flock(slot1_hold, fcntl.LOCK_UN)
+                    os.close(slot1_hold)
+                slot2_release.touch(exist_ok=True)
+                live_slot2.wait(timeout=5)
 
 
 if __name__ == "__main__":
