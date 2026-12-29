@@ -988,16 +988,25 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertTrue(pathlib.Path(p_overlap).name.startswith("iso-"))
             self.assertTrue(pathlib.Path(p_hash_ref).name.startswith("ref-"))
 
-            # If sim.inflight.json exists, release-and-prune retains the lease so a rerun cannot reuse an undrained cache
+            # If sim.inflight.json exists, release-and-prune retains the lease EVEN past WARM_LEASE_TTL_SECONDS
             (lock_dir / "sim.inflight.json").write_text("{}", encoding="utf-8")
             subprocess.run(
                 [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-2"],
                 check=True, capture_output=True, text=True,
             )
-            self.assertEqual(1, len(list((scratch / "DerivedData-ci-leases").glob("*.100-2.lease"))))
+            undrained_leases = list((scratch / "DerivedData-ci-leases").glob("*.100-2.lease"))
+            self.assertEqual(1, len(undrained_leases))
+            expired_ts = time.time() - 10_000
+            os.utime(undrained_leases[0], (expired_ts, expired_ts))
+            p_rerun_while_inflight = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-4"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            self.assertNotEqual(p_overlap, p_rerun_while_inflight)
+            self.assertTrue(undrained_leases[0].exists(), "undrained lease must not expire via TTL while sim.inflight.json exists")
             (lock_dir / "sim.inflight.json").unlink()
 
-            for ref, tag in (("refs/pull/1/merge", "100-2"), ("refs/pull/1/merge#100-2", "100-3")):
+            for ref, tag in (("refs/pull/1/merge", "100-2"), ("refs/pull/1/merge#100-2", "100-3"), ("refs/pull/1/merge", "100-4")):
                 subprocess.run(
                     [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref, tag],
                     check=True, capture_output=True, text=True,

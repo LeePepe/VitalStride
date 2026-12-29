@@ -162,14 +162,25 @@ def warm_branch_key(raw: str, *, isolated_tag: str = "") -> str:
     return f"ref-{slug}-{digest}"
 
 
-def _active_lease_map(lease_dir: pathlib.Path, now: float) -> dict[str, set[str]]:
+def _active_lease_map(lease_dir: pathlib.Path, now: float, *, sim_inflight: bool = False) -> dict[str, set[str]]:
     active: dict[str, set[str]] = {}
     for lease_file in lease_dir.glob("*.lease"):
+        undrained_marker = lease_file.with_suffix(".lease.undrained")
+        if undrained_marker.exists() and not sim_inflight:
+            try:
+                undrained_marker.unlink()
+            except OSError:
+                pass
+            try:
+                lease_file.unlink()
+            except OSError:
+                pass
+            continue
         try:
             st = lease_file.stat()
         except OSError:
             continue
-        if (now - st.st_mtime) >= WARM_LEASE_TTL_SECONDS:
+        if (now - st.st_mtime) >= WARM_LEASE_TTL_SECONDS and not (sim_inflight or undrained_marker.exists()):
             try:
                 lease_file.unlink()
             except OSError:
@@ -206,7 +217,8 @@ def warm_cache_command(argv: list[str]) -> int:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             now = time.time()
-            active = _active_lease_map(lease_dir, now)
+            sim_inflight = (lock_dir / "sim.inflight.json").exists()
+            active = _active_lease_map(lease_dir, now, sim_inflight=sim_inflight)
             holders = active.get(base_key, set())
             if not holders or holders == {run_tag}:
                 key = base_key
@@ -273,7 +285,7 @@ def warm_cache_command(argv: list[str]) -> int:
         if not warm_root.is_dir():
             return 0
         now = time.time()
-        active = _active_lease_map(lease_dir, now)
+        active = _active_lease_map(lease_dir, now, sim_inflight=False)
         dirs = sorted(
             [p for p in warm_root.iterdir() if p.is_dir() and not p.is_symlink()],
             key=lambda p: p.stat().st_mtime,
