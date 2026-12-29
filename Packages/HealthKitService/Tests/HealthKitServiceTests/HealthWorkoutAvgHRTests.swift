@@ -259,6 +259,33 @@ struct HealthWorkoutAttributedEnergyTests {
         #expect(await store.capturedSampleQueryLimit() == 1)
     }
 
+    @Test("Returns nil without trapping when attributed activeEnergyBurned exceeds Int range")
+    func returnsNilWhenAttributedActiveEnergyExceedsIntRange() async {
+        let store = AvgHRMockStore()
+        let overflowEnergy = HKQuantity(unit: .kilocalorie(), doubleValue: 1e30)
+        let activeEnergyType = HKQuantityType(.activeEnergyBurned)
+        let workout = makeWorkout(activity: .traditionalStrengthTraining)
+        let provider = StubWorkoutEnergyProvider(statisticsByType: [
+            activeEnergyType: StubEnergyStatistics(quantity: overflowEnergy),
+        ])
+        await store.setWorkoutSamples([workout])
+        let targetUUID = workout.uuid
+        let service = HealthKitService(
+            healthStore: store,
+            deviceIdentifier: "avg-hr-tests",
+            resolveWorkoutEnergyProvider: { candidate in
+                if candidate.uuid == targetUUID {
+                    return provider
+                }
+                return candidate
+            }
+        )
+
+        let kcal = await service.fetchWorkoutActiveEnergyKcal(workoutUUID: workout.uuid.uuidString)
+        #expect(kcal == nil)
+        #expect(provider.queriedTypes == [activeEnergyType])
+    }
+
     @Test("Returns nil when matched HKWorkout has no attributed activeEnergyBurned statistics")
     func returnsNilWhenMatchedWorkoutHasNoEnergyStatistics() async {
         let store = AvgHRMockStore()

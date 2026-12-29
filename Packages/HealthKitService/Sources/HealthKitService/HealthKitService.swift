@@ -1650,11 +1650,12 @@ public final class HealthKitService: Sendable {
             .sumQuantity()?
             .doubleValue(for: .kilocalorie()),
               kcal.isFinite,
-              kcal > 0 else {
+              kcal > 0,
+              let rounded = Int(exactly: kcal.rounded()),
+              rounded > 0 else {
             return nil
         }
-        let rounded = Int(kcal.rounded())
-        return rounded > 0 ? rounded : nil
+        return rounded
     }
 
     /// Best-effort attempt to wake/launch the paired Apple Watch workout app

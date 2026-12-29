@@ -90,6 +90,7 @@ struct WorkoutSummaryFlowTests {
         private(set) var endReasons: [RestLiveActivityEndReason] = []
         private var startGates: [TimeInterval: AsyncGate] = [:]
         private var startEnteredGates: [TimeInterval: AsyncGate] = [:]
+        private var updateRecordedGates: [TimeInterval: AsyncGate] = [:]
         private var endEnteredGate: AsyncGate?
         private var endReleaseGate: AsyncGate?
         private var nextActivityToken = 0
@@ -98,6 +99,10 @@ struct WorkoutSummaryFlowTests {
         func gateStart(forDuration duration: TimeInterval, entered: AsyncGate, release: AsyncGate) {
             startEnteredGates[duration] = entered
             startGates[duration] = release
+        }
+
+        func gateUpdate(forDuration duration: TimeInterval, recorded: AsyncGate) {
+            updateRecordedGates[duration] = recorded
         }
 
         func gateEnd(entered: AsyncGate, release: AsyncGate) {
@@ -123,6 +128,7 @@ struct WorkoutSummaryFlowTests {
                     totalDuration: totalDuration
                 )
             )
+            updateRecordedGates[totalDuration]?.open()
         }
 
         func endActivity(reason: RestLiveActivityEndReason) async {
@@ -1097,9 +1103,11 @@ struct WorkoutSummaryFlowTests {
         let skipARelease = AsyncGate()
         let restBEntered = AsyncGate()
         let restBRelease = AsyncGate()
+        let restBUpdateRecorded = AsyncGate()
         gatedManager.gateStart(forDuration: 60, entered: restAEntered, release: restARelease)
         gatedManager.gateEnd(entered: skipAEntered, release: skipARelease)
         gatedManager.gateStart(forDuration: 105, entered: restBEntered, release: restBRelease)
+        gatedManager.gateUpdate(forDuration: 120, recorded: restBUpdateRecorded)
 
         let controller = RestTimerController(
             notificationScheduler: NoOpNotificationScheduler(),
@@ -1126,6 +1134,7 @@ struct WorkoutSummaryFlowTests {
 
         // Adjust B again (+15s -> 120s) and verify the serialized update targets B's token (2), never A (1).
         controller.adjustRest(by: 15)
+        try await restBUpdateRecorded.wait(timeout: .seconds(2))
 
         let finishEntered = AsyncGate()
         let finishTask = Task { @MainActor in
@@ -1138,7 +1147,9 @@ struct WorkoutSummaryFlowTests {
         #expect(controller.phase == .idle)
         #expect(gatedManager.startedDurations == [60, 105])
         #expect(gatedManager.startedActivityTokens == [1, 2])
-        #expect(gatedManager.updates.allSatisfy { $0.activityToken == 2 })
+        #expect(gatedManager.updates == [
+            GatedLiveActivityManager.ActivityUpdate(activityToken: 2, totalDuration: 120)
+        ])
         #expect(gatedManager.endReasons == [.skipped, .workoutEnded])
     }
 
