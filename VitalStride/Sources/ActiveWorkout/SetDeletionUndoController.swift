@@ -1,4 +1,3 @@
-// swiftlint:disable no_hardcoded_chinese
 // Undo-after-delete controller + bottom-snackbar arbitration (MY-1420 / MY-1422).
 //
 // Deletion is immediate and real (see `DeletedSetSnapshot` for why a deferred
@@ -15,8 +14,11 @@
 
 import Foundation
 import Observation
+import os
 import SwiftData
 import VitalModels
+
+private let setDeletionUndoLogger = Logger(subsystem: "com.vitalstride", category: "SetDeletionUndo")
 
 /// How long a delete stays undoable. Longer than the 3s DesignKit default:
 /// during a set the user's eyes leave the screen (rack, bar, mirror), so a
@@ -63,6 +65,14 @@ struct SetDeletionAnnouncement: Equatable {
     let message: String
 }
 
+/// Outcome of attempting to restore a pending set deletion.
+enum SetDeletionUndoOutcome: Equatable, Sendable {
+    case restored
+    case nothingPending
+    case parentUnavailable
+    case saveFailed
+}
+
 @MainActor
 @Observable
 final class SetDeletionUndoController {
@@ -106,9 +116,11 @@ final class SetDeletionUndoController {
         startExpiry()
     }
 
-    /// Re-inserts the pending snapshot. Returns false when nothing is pending
-    /// (double-tap, or the window closed between render and touch), or when
-    /// the snapshot's parent exercise no longer exists.
+    /// Re-inserts the pending snapshot. Returns `.nothingPending` when nothing
+    /// is pending, `.parentUnavailable` when the snapshot's parent exercise no
+    /// longer exists, `.saveFailed` when persisting throws (reverting only the
+    /// restored rows without rolling back unrelated dirty context edits and
+    /// keeping the pending undo retryable), or `.restored` on clean commit.
     ///
     /// The parent check is the second half of the fix for "delete a set, then
     /// delete its whole exercise inside the undo window, then tap 撤销":
@@ -118,19 +130,45 @@ final class SetDeletionUndoController {
     /// rows to a deleted `WorkoutExercise` — orphaned data at best, a
     /// SwiftData runtime failure at worst.
     @discardableResult
-    func undo(using modelContext: ModelContext) -> Bool {
-        guard let pending else { return false }
+    func undo(
+        using modelContext: ModelContext,
+        save: ((ModelContext) throws -> Void)? = nil
+    ) -> SetDeletionUndoOutcome {
+        guard let pending else { return .nothingPending }
         guard Self.canRestore(into: pending.workoutExercise) else {
             clear()
-            return false
+            return .parentUnavailable
         }
-        SetDeletionUndo.restore(
+        let priorOrders = (pending.workoutExercise.sets ?? [])
+            .sorted { $0.order < $1.order }
+            .map { ($0, $0.order) }
+        let restored = SetDeletionUndo.restore(
             pending.snapshots,
             into: pending.workoutExercise,
             using: modelContext
         )
+        do {
+            try (save ?? { try $0.save() })(modelContext)
+        } catch {
+            setDeletionUndoLogger.error(
+                "Failed to persist set deletion undo: \(error.localizedDescription, privacy: .private)"
+            )
+            for set in restored {
+                set.workoutExercise = nil
+                modelContext.delete(set)
+            }
+            for (set, priorOrder) in priorOrders {
+                set.order = priorOrder
+            }
+            pending.workoutExercise.sets = priorOrders.map(\.0)
+            modelContext.processPendingChanges()
+            startExpiry()
+            return .saveFailed
+        }
+        pending.workoutExercise.sets = (priorOrders.map(\.0) + restored)
+            .sorted { $0.order < $1.order }
         clear()
-        return true
+        return .restored
     }
 
     /// Whether `workoutExercise` is still a live insertable parent.

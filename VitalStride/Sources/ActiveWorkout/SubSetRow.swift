@@ -16,10 +16,8 @@ struct SubSetRow: View {
 
     let exerciseSet: ExerciseSet
     let weightUnit: WeightUnit
-    let isLast: Bool
     let parentSetNumber: Int
     let exercise: Exercise?
-    let recentWeightKg: Double?
     let onToggleCompleted: (_ wasCompleted: Bool) -> Void
     let onValueChanged: () -> Void
     let onDelete: () -> Void
@@ -36,10 +34,8 @@ struct SubSetRow: View {
     init(
         exerciseSet: ExerciseSet,
         weightUnit: WeightUnit,
-        isLast: Bool,
         parentSetNumber: Int,
         exercise: Exercise?,
-        recentWeightKg: Double?,
         onToggleCompleted: @escaping (_ wasCompleted: Bool) -> Void,
         onValueChanged: @escaping () -> Void = {},
         onDelete: @escaping () -> Void,
@@ -47,10 +43,8 @@ struct SubSetRow: View {
     ) {
         self.exerciseSet = exerciseSet
         self.weightUnit = weightUnit
-        self.isLast = isLast
         self.parentSetNumber = parentSetNumber
         self.exercise = exercise
-        self.recentWeightKg = recentWeightKg
         self.onToggleCompleted = onToggleCompleted
         self.onValueChanged = onValueChanged
         self.onDelete = onDelete
@@ -233,9 +227,7 @@ struct SubSetRow: View {
             field: field,
             exercise: exercise,
             setType: exerciseSet.setType,
-            recentWeightKg: recentWeightKg,
-            onLeftAction: { action in handleLeftAction(action, field: field) },
-            onPresetReps: { weightKg, reps in applyPreset(weightKg: weightKg, reps: reps) },
+            onLeftAction: handleLeftAction,
             onFocusChange: { newField in
                 if let newField {
                     focusedField = newField
@@ -353,7 +345,7 @@ struct SubSetRow: View {
         )
     }
 
-    private func handleLeftAction(_ action: LeftKeyAction, field: SetField) {
+    private func handleLeftAction(_ action: LeftKeyAction) {
         switch action {
         case .toggleUnilateral:
             toggleWeightModePreservingKeyboardFocus()
@@ -373,44 +365,9 @@ struct SubSetRow: View {
             }
         case .addDropSet:
             onAddSubSet(.dropSet)
-        case .addPyramidSet:
-            onAddSubSet(.pyramid)
-        case .decreaseWeightFive:
-            adjustWeight(by: -5, field: field)
-        case .decreaseWeightTwoPointFive:
-            adjustWeight(by: -2.5, field: field)
-        case .increaseWeightTwoPointFive:
-            adjustWeight(by: 2.5, field: field)
-        case .increaseWeightFive:
-            adjustWeight(by: 5, field: field)
-        default:
+        case .setWarmup, .applyAISuggestion:
             break
         }
-    }
-
-    private func adjustWeight(by delta: Double, field: SetField) {
-        let isRight = field == .weightRight && exerciseSet.isUnilateral
-        let currentKg = isRight ? (exerciseSet.weightRight ?? exerciseSet.weight) : exerciseSet.weight
-        let conversion = weightUnit == .lb ? 2.20462 : 1
-        let updatedDisplay = max(0, currentKg * conversion + delta)
-        let updatedKg = weightUnit == .lb ? updatedDisplay / conversion : updatedDisplay
-        if isRight {
-            exerciseSet.weightRight = updatedKg
-        } else {
-            exerciseSet.weight = updatedKg
-        }
-        refreshInputText(preservingFocusedField: nil)
-    }
-
-    private func applyPreset(weightKg: Double?, reps: Int) {
-        if let weightKg {
-            exerciseSet.weight = weightKg
-            if exerciseSet.isUnilateral {
-                exerciseSet.weightRight = weightKg
-            }
-        }
-        exerciseSet.reps = reps
-        refreshInputText()
     }
 
     private func applyHintIfNeeded() {

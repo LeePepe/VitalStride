@@ -15,14 +15,12 @@ private struct WorkoutKeyboardPreview: View {
                 field: .weight,
                 setType: .working,
                 exercise: nil,
-                recentWeightKg: 40,
                 suggestedWeightKg: 42.5,
                 suggestedReps: 8,
                 theme: Theme(seed: .teal, neutral: .slate, isDark: false),
                 cornerStrategy: .safeAreaYielded,
                 onKeyPress: { _ in },
                 onLeftAction: { _ in },
-                onPresetReps: { _, _ in },
                 onDone: {}
             )
             .frame(height: WorkoutNumericKeyboard.intrinsicContentHeight)
