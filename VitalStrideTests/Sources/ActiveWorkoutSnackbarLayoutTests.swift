@@ -12,21 +12,13 @@ import UIKit
 @Suite("ActiveWorkout Dual Independent Overlay & Rest Snackbar Layout (TIA-1136)", .serialized)
 @MainActor
 struct ActiveWorkoutDualOverlayLayoutTests {
-    @Test("ActiveWorkoutLayoutDemoVariant covers V01..V04 with orthogonal feedback placement")
+    @Test("ActiveWorkoutLayoutDemoVariant locks to production V02 glass cockpit default")
     func layoutDemoVariantsContract() {
         let variants = ActiveWorkoutLayoutDemoVariant.allCases
-        #expect(variants.count == 4)
-        #expect(variants.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
-
-        #expect(ActiveWorkoutLayoutDemoVariant.v01CleanStream.usesBottomFeedbackDock)
+        #expect(variants == [.v02GlassCockpit])
+        #expect(variants.map(\.shortCode) == ["V02"])
         #expect(ActiveWorkoutLayoutDemoVariant.v02GlassCockpit.usesBottomFeedbackDock)
-        #expect(ActiveWorkoutLayoutDemoVariant.v03HeroChronoTopToast.usesTopToastFeedback)
-        #expect(ActiveWorkoutLayoutDemoVariant.v04InlineSetRest.usesInlineRestFeedback)
-
-        #expect(!ActiveWorkoutLayoutDemoVariant.v01CleanStream.hidesSystemNavigationBarInTiledMode)
         #expect(ActiveWorkoutLayoutDemoVariant.v02GlassCockpit.hidesSystemNavigationBarInTiledMode)
-        #expect(!ActiveWorkoutLayoutDemoVariant.v03HeroChronoTopToast.hidesSystemNavigationBarInTiledMode)
-        #expect(ActiveWorkoutLayoutDemoVariant.v04InlineSetRest.hidesSystemNavigationBarInTiledMode)
     }
 
     @Test("ActiveWorkoutFABContainer and AnimationPolicy preserve single animation owner")
@@ -51,12 +43,15 @@ struct ActiveWorkoutDualOverlayLayoutTests {
             let addBarBottom = ActiveWorkoutSnackbarLayout.addExerciseBottomPadding(
                 effectiveKeyboardBottomOverlap: overlap
             )
-            let snackbarBottom = ActiveWorkoutSnackbarLayout.snackbarBottomPadding(
-                effectiveKeyboardBottomOverlap: overlap
-            )
             #expect(addBarBottom == overlap + 8)
-            #expect(snackbarBottom == overlap + 8 + 48 + 8)
-            #expect(snackbarBottom - addBarBottom == 56)
+            for mode in [WorkoutDisplayMode.tiled, .focus] {
+                let snackbarBottom = ActiveWorkoutSnackbarLayout.snackbarBottomPadding(
+                    displayMode: mode,
+                    effectiveKeyboardBottomOverlap: overlap
+                )
+                #expect(snackbarBottom == overlap + 8 + 48 + 8)
+                #expect(snackbarBottom - addBarBottom == 56)
+            }
         }
 
         // Negative noise clamps safely to 0
@@ -102,7 +97,10 @@ struct ActiveWorkoutDualOverlayLayoutTests {
 
     @Test("Dock variants keep mode ownership out of More and expose one bottom toggle")
     func dockVariantContract() throws {
-        #expect(WorkoutDockToggleVariant.allCases.map(\.shortCode) == ["V01", "V02", "V03", "V04"])
+        #expect(WorkoutDockToggleVariant.allCases == [.v01SingleIconOrbToggle])
+        #expect(WorkoutDockToggleVariant.allCases.map(\.shortCode) == ["V01"])
+        #expect(FocusStageLayoutVariant.allCases == [.v01MinimalGiantChrono])
+        #expect(EmptyWorkoutStageVariant.allCases == [.v01MinimalCenteredHint])
         let root = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()
             .deletingLastPathComponent()
@@ -178,6 +176,163 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         #expect(fitting.width >= 44 * 3 + 12)
     }
 
+    @Test("Focus mode undo snackbar floats above bottom dock without overlapping leading controls")
+    func focusModeUndoSnackbarFloatsAboveBottomDock() async throws {
+        let priorDisplayMode = UserDefaults.standard.string(forKey: "activeWorkoutDisplayMode")
+        defer {
+            if let priorDisplayMode {
+                UserDefaults.standard.set(priorDisplayMode, forKey: "activeWorkoutDisplayMode")
+            } else {
+                UserDefaults.standard.removeObject(forKey: "activeWorkoutDisplayMode")
+            }
+        }
+        UserDefaults.standard.set(WorkoutDisplayMode.focus.rawValue, forKey: "activeWorkoutDisplayMode")
+
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = container.mainContext
+        let firstSet = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working)
+        let deletedSet = ExerciseSet(order: 1, weight: 80, reps: 8, setType: .working)
+        let workoutExercise = WorkoutExercise(order: 0, sets: [firstSet, deletedSet])
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [workoutExercise])
+        workoutExercise.workout = workout
+        firstSet.workoutExercise = workoutExercise
+        deletedSet.workoutExercise = workoutExercise
+        context.insert(firstSet)
+        context.insert(deletedSet)
+        context.insert(workoutExercise)
+        context.insert(workout)
+        try context.save()
+
+        let undoController = SetDeletionUndoController(window: 60)
+        let coordinator = ActiveWorkoutCoordinator(undoController: undoController)
+        coordinator.ensureWorkoutResolved(source: .resume(workout), using: context)
+        var focusedSetID: PersistentIdentifier? = deletedSet.persistentModelID
+        var selectedExerciseID: PersistentIdentifier? = workoutExercise.persistentModelID
+        let steps = WorkoutDualModeEngine.focusSteps(in: workout)
+        let targetStep = try #require(steps.first { $0.set.persistentModelID == deletedSet.persistentModelID })
+        let outcome = FocusStageSetActions.requestDelete(
+            step: targetStep,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID
+        )
+        #expect(outcome == .deleted)
+        let recordedPending = try #require(undoController.pending)
+        coordinator.selectedExerciseID = selectedExerciseID
+        coordinator.focusedSetID = focusedSetID
+
+        var safeAreaBottom: CGFloat = 0
+        let makeFocusView = {
+            ActiveWorkoutView(
+                coordinator: coordinator,
+                source: .resume(workout)
+            )
+            .modelContainer(container)
+            .transaction { $0.disablesAnimations = true }
+            .designThemePreview()
+        }
+
+        let withSnackbarImage = try await TK1SnapshotRenderer.render(
+            makeFocusView(),
+            size: CGSize(width: 390, height: 844),
+            appearance: .dark
+        ) { hostView in
+            safeAreaBottom = hostView.safeAreaInsets.bottom
+        }
+
+        undoController.clear()
+        #expect(recordedPending.message.isEmpty == false)
+
+        let withoutSnackbarImage = try await TK1SnapshotRenderer.render(
+            makeFocusView(),
+            size: CGSize(width: 390, height: 844),
+            appearance: .dark
+        )
+
+        let withCG = try #require(withSnackbarImage.cgImage)
+        let withoutCG = try #require(withoutSnackbarImage.cgImage)
+        #expect(withCG.width == withoutCG.width)
+        #expect(withCG.height == withoutCG.height)
+
+        let width = withCG.width
+        let height = withCG.height
+        let scale = CGFloat(height) / 844.0
+        let bytesPerRow = width * 4
+        let colorSpace = CGColorSpaceCreateDeviceRGB()
+        let bitmapInfo = CGImageAlphaInfo.premultipliedLast.rawValue
+        var withBytes = [UInt8](repeating: 0, count: height * bytesPerRow)
+        var withoutBytes = [UInt8](repeating: 0, count: height * bytesPerRow)
+
+        withBytes.withUnsafeMutableBytes { ptr in
+            if let ctx = CGContext(
+                data: ptr.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            ) {
+                ctx.draw(withCG, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+        }
+        withoutBytes.withUnsafeMutableBytes { ptr in
+            if let ctx = CGContext(
+                data: ptr.baseAddress,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: bytesPerRow,
+                space: colorSpace,
+                bitmapInfo: bitmapInfo
+            ) {
+                ctx.draw(withoutCG, in: CGRect(x: 0, y: 0, width: width, height: height))
+            }
+        }
+
+        let dockTopY = 844.0 - safeAreaBottom - (
+            ActiveWorkoutSnackbarLayout.floatingBottomGap + ActiveWorkoutSnackbarLayout.floatingAddExerciseHeight
+        )
+        let dockBottomY = 844.0 - safeAreaBottom - ActiveWorkoutSnackbarLayout.floatingBottomGap
+        let scanStartY = dockTopY - 64.0
+        let scanStartRow = Int((scanStartY * scale).rounded(.down))
+        let dockTopRow = Int((dockTopY * scale).rounded(.down))
+        let dockBottomRow = Int((dockBottomY * scale).rounded(.up))
+
+        var snackbarChangedPixels = 0
+        var dockChangedPixels = 0
+        var minDiffRow = height
+        var maxDiffRow = 0
+
+        for row in scanStartRow..<height {
+            let rowOffset = row * bytesPerRow
+            for col in 0..<width {
+                let idx = rowOffset + col * 4
+                let dr = abs(Int(withBytes[idx]) - Int(withoutBytes[idx]))
+                let dg = abs(Int(withBytes[idx + 1]) - Int(withoutBytes[idx + 1]))
+                let db = abs(Int(withBytes[idx + 2]) - Int(withoutBytes[idx + 2]))
+                if max(dr, max(dg, db)) >= 20 {
+                    snackbarChangedPixels += 1
+                    minDiffRow = min(minDiffRow, row)
+                    maxDiffRow = max(maxDiffRow, row)
+                    if row >= dockTopRow && row <= dockBottomRow {
+                        dockChangedPixels += 1
+                    }
+                }
+            }
+        }
+
+        let snackbarMaxYPt = CGFloat(maxDiffRow) / scale
+        let snackbarMinYPt = CGFloat(minDiffRow) / scale
+        #expect(snackbarChangedPixels > 1_000)
+        #expect(dockChangedPixels == 0)
+        #expect(snackbarMaxYPt <= dockTopY - 2.0)
+        #expect(snackbarMinYPt >= scanStartY)
+    }
+
+    #if DEBUG
     @Test("Add Exercise overlay frame and icon position have 0px jump when Snackbar appears or disappears")
     func addExerciseZeroPixelJumpAcrossSnackbarTransitions() async throws {
         func findView(withAccessibilityIdentifier id: String, in root: UIView) -> UIView? {
@@ -198,7 +353,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
 
             let idlePreview = ActiveWorkoutPreview(
                 largeMode: false,
-                initialVariant: .v01CleanStream,
+                initialVariant: .v02GlassCockpit,
                 initialSimulationAction: .none,
                 initialKeyboardVisible: keyboardVisible
             )
@@ -214,7 +369,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
 
             let restPreview = ActiveWorkoutPreview(
                 largeMode: false,
-                initialVariant: .v01CleanStream,
+                initialVariant: .v02GlassCockpit,
                 initialSimulationAction: .rest60s,
                 initialKeyboardVisible: keyboardVisible
             )
@@ -233,7 +388,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
 
             let undoPreview = ActiveWorkoutPreview(
                 largeMode: false,
-                initialVariant: .v01CleanStream,
+                initialVariant: .v02GlassCockpit,
                 initialSimulationAction: .undoBanner,
                 initialKeyboardVisible: keyboardVisible
             )
@@ -263,26 +418,21 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         }
     }
 
-    @Test("All 4 Dock variants render distinct mode toggles in both tiled and focus modes")
+    @Test("Dock V01 renders mode toggle cleanly in both tiled and focus modes")
     func dockVariantsExposeModeToggleInBothModes() async throws {
+        let v01Tiled = try await TK1SnapshotRenderer.render(
+            ActiveWorkoutPreview(largeMode: false, initialVariant: .v02GlassCockpit, dockToggleVariant: .v01SingleIconOrbToggle),
+            size: CGSize(width: 390, height: 844),
+            appearance: .light
+        )
         let v01Focus = try await TK1SnapshotRenderer.render(
             ActiveWorkoutPreview(largeMode: true, initialVariant: .v02GlassCockpit, dockToggleVariant: .v01SingleIconOrbToggle),
             size: CGSize(width: 390, height: 844),
             appearance: .light
         )
-        let v03Focus = try await TK1SnapshotRenderer.render(
-            ActiveWorkoutPreview(largeMode: true, initialVariant: .v02GlassCockpit, dockToggleVariant: .v03HeaderRightTogglePureDock),
-            size: CGSize(width: 390, height: 844),
-            appearance: .light
-        )
-        let v04Tiled = try await TK1SnapshotRenderer.render(
-            ActiveWorkoutPreview(largeMode: false, initialVariant: .v02GlassCockpit, dockToggleVariant: .v04DetachedGlassOrbs),
-            size: CGSize(width: 390, height: 844),
-            appearance: .light
-        )
-        // V03 in focus mode preserves workoutTopChrome with the trailing mode toggle, so its PNG differs from V01 focus
-        #expect(v01Focus.pngData() != v03Focus.pngData())
-        #expect((v04Tiled.pngData()?.count ?? 0) > 15_000)
+        #expect(v01Tiled.pngData() != v01Focus.pngData())
+        #expect((v01Tiled.pngData()?.count ?? 0) > 15_000)
+        #expect((v01Focus.pngData()?.count ?? 0) > 15_000)
     }
 
     @Test("Export TK1 390x844 visual evidence for all redesigned surfaces")
@@ -335,10 +485,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         }
 
         for (name, focusVariant) in [
-            ("focus-v01-giant-chrono-390x844.png", FocusStageLayoutVariant.v01MinimalGiantChrono),
-            ("focus-v02-dual-glass-390x844.png", FocusStageLayoutVariant.v02DualGlassCockpit),
-            ("focus-v03-kinetic-ring-390x844.png", FocusStageLayoutVariant.v03KineticRingSplit),
-            ("focus-v04-swiss-dial-390x844.png", FocusStageLayoutVariant.v04SwissEditorialDial)
+            ("focus-v01-giant-chrono-390x844.png", FocusStageLayoutVariant.v01MinimalGiantChrono)
         ] {
             let view = ActiveWorkoutPreview(
                 largeMode: true,
@@ -363,10 +510,7 @@ struct ActiveWorkoutDualOverlayLayoutTests {
         }
 
         let dockVariants: [(String, WorkoutDockToggleVariant)] = [
-            ("v01", .v01SingleIconOrbToggle),
-            ("v02", .v02DualIconSlidingPill),
-            ("v03", .v03HeaderRightTogglePureDock),
-            ("v04", .v04DetachedGlassOrbs)
+            ("v01", .v01SingleIconOrbToggle)
         ]
         for (variantName, variant) in dockVariants {
             for (modeName, focusMode) in [("tiled", false), ("focus", true)] {
@@ -384,5 +528,6 @@ struct ActiveWorkoutDualOverlayLayoutTests {
             }
         }
     }
+    #endif
     #endif
 }

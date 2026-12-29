@@ -249,10 +249,13 @@ struct ContentView: View {
             pendingStartSheetSource = nil
             workoutCoordinator.start(source: source, using: modelContext)
         }) {
-            StartWorkoutView { source in
-                pendingStartSheetSource = source
-                workoutCoordinator.showingStartOptions = false
-            }
+            StartWorkoutView(
+                onReload: StartWorkoutReloadResult.fetchFromContext,
+                onStart: { source in
+                    pendingStartSheetSource = source
+                    workoutCoordinator.showingStartOptions = false
+                }
+            )
         }
         .alert(
             String(

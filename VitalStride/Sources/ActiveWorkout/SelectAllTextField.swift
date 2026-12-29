@@ -23,16 +23,10 @@ struct SelectAllTextField: UIViewRepresentable {
     /// Set type of the row being edited — controls left-column key enablement
     /// (pyramid/dropSet only available for `.working`).
     var setType: SetType = .working
-    /// Most recent same-exercise weight (kg) used as preset fallback when the
-    /// exercise has no seeded default for the tapped bucket.
-    var recentWeightKg: Double?
     var suggestedWeightKg: Double?
     var suggestedReps: Int?
     /// Called when a left-column function key fires.
     var onLeftAction: ((LeftKeyAction) -> Void)?
-    /// Called when a right-column preset key fires. `weightKg` is nil when no
-    /// value is available and the caller MUST preserve the existing input.
-    var onPresetReps: ((Double?, Int) -> Void)?
     var onFocusChange: ((SetField?) -> Void)?
 
     func makeUIView(context: Context) -> UITextField {
@@ -72,11 +66,9 @@ struct SelectAllTextField: UIViewRepresentable {
             field: field,
             setType: setType,
             exercise: exercise,
-            recentWeightKg: recentWeightKg,
             suggestedWeightKg: suggestedWeightKg,
             suggestedReps: suggestedReps,
             onLeftAction: onLeftAction,
-            onPresetReps: onPresetReps,
             onFocusChange: onFocusChange
         )
         if useCustomKeyboard {
@@ -91,11 +83,9 @@ struct SelectAllTextField: UIViewRepresentable {
             field: field,
             setType: setType,
             exercise: exercise,
-            recentWeightKg: recentWeightKg,
             suggestedWeightKg: suggestedWeightKg,
             suggestedReps: suggestedReps,
             onLeftAction: onLeftAction,
-            onPresetReps: onPresetReps,
             onFocusChange: onFocusChange
         )
     }
@@ -107,11 +97,9 @@ struct SelectAllTextField: UIViewRepresentable {
         private var field: SetField
         private var setType: SetType
         private var exercise: Exercise?
-        private var recentWeightKg: Double?
         private var suggestedWeightKg: Double?
         private var suggestedReps: Int?
         private var onLeftAction: ((LeftKeyAction) -> Void)?
-        private var onPresetReps: ((Double?, Int) -> Void)?
         private var onFocusChange: ((SetField?) -> Void)?
 
         private weak var textField: UITextField?
@@ -122,22 +110,18 @@ struct SelectAllTextField: UIViewRepresentable {
             field: SetField,
             setType: SetType,
             exercise: Exercise?,
-            recentWeightKg: Double?,
             suggestedWeightKg: Double?,
             suggestedReps: Int?,
             onLeftAction: ((LeftKeyAction) -> Void)?,
-            onPresetReps: ((Double?, Int) -> Void)?,
             onFocusChange: ((SetField?) -> Void)? = nil
         ) {
             self.text = text
             self.field = field
             self.setType = setType
             self.exercise = exercise
-            self.recentWeightKg = recentWeightKg
             self.suggestedWeightKg = suggestedWeightKg
             self.suggestedReps = suggestedReps
             self.onLeftAction = onLeftAction
-            self.onPresetReps = onPresetReps
             self.onFocusChange = onFocusChange
         }
 
@@ -164,21 +148,17 @@ struct SelectAllTextField: UIViewRepresentable {
             field: SetField,
             setType: SetType,
             exercise: Exercise?,
-            recentWeightKg: Double?,
             suggestedWeightKg: Double?,
             suggestedReps: Int?,
             onLeftAction: ((LeftKeyAction) -> Void)?,
-            onPresetReps: ((Double?, Int) -> Void)?,
             onFocusChange: ((SetField?) -> Void)? = nil
         ) {
             self.field = field
             self.setType = setType
             self.exercise = exercise
-            self.recentWeightKg = recentWeightKg
             self.suggestedWeightKg = suggestedWeightKg
             self.suggestedReps = suggestedReps
             self.onLeftAction = onLeftAction
-            self.onPresetReps = onPresetReps
             self.onFocusChange = onFocusChange
         }
 
@@ -191,7 +171,6 @@ struct SelectAllTextField: UIViewRepresentable {
                 field: field,
                 setType: setType,
                 exercise: exercise,
-                recentWeightKg: recentWeightKg,
                 suggestedWeightKg: suggestedWeightKg,
                 suggestedReps: suggestedReps,
                 onKeyPress: { [weak self, weak textField] key in
@@ -200,9 +179,6 @@ struct SelectAllTextField: UIViewRepresentable {
                 },
                 onLeftAction: { [weak self] action in
                     self?.onLeftAction?(action)
-                },
-                onPresetReps: { [weak self] weightKg, reps in
-                    self?.onPresetReps?(weightKg, reps)
                 },
                 onDone: { [weak textField] in
                     textField?.resignFirstResponder()
@@ -217,13 +193,12 @@ struct SelectAllTextField: UIViewRepresentable {
 
         /// Re-push the current row context into the retained keyboard so the
         /// SwiftUI content view redraws with the right field / setType /
-        /// exercise / recent-weight values.
+        /// exercise values.
         func refreshCustomKeyboardContextIfInstalled() {
             installedKeyboard?.update(
                 field: field,
                 setType: setType,
                 exercise: exercise,
-                recentWeightKg: recentWeightKg,
                 suggestedWeightKg: suggestedWeightKg,
                 suggestedReps: suggestedReps
             )

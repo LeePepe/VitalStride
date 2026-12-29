@@ -5,13 +5,20 @@ import SwiftUI
 import VitalModels
 import VitalUI
 
-struct CascadeDeletionRequest: Identifiable {
+struct CascadeDeletionRequest: Identifiable, Equatable {
     let exerciseSet: ExerciseSet
     let setNumber: Int
     let childCount: Int
     let childKind: SubSetChildKind
 
     var id: PersistentIdentifier { exerciseSet.persistentModelID }
+
+    static func == (lhs: CascadeDeletionRequest, rhs: CascadeDeletionRequest) -> Bool {
+        lhs.id == rhs.id
+            && lhs.setNumber == rhs.setNumber
+            && lhs.childCount == rhs.childCount
+            && lhs.childKind == rhs.childKind
+    }
 }
 
 struct ActiveExerciseSectionInteraction: Sendable {
@@ -54,7 +61,6 @@ struct ActiveExerciseSection: View {
     let onSetDeleted: () -> Void
     let onStateChanged: () -> Void
     let onReplace: () -> Void
-    let onSubstitute: () -> Void
     let onDelete: () -> Void
     let undoController: SetDeletionUndoController
 
@@ -66,7 +72,6 @@ struct ActiveExerciseSection: View {
         onSetDeleted: @escaping () -> Void,
         onStateChanged: @escaping () -> Void = {},
         onReplace: @escaping () -> Void,
-        onSubstitute: @escaping () -> Void,
         onDelete: @escaping () -> Void,
         undoController: SetDeletionUndoController
     ) {
@@ -77,7 +82,6 @@ struct ActiveExerciseSection: View {
         self.onSetDeleted = onSetDeleted
         self.onStateChanged = onStateChanged
         self.onReplace = onReplace
-        self.onSubstitute = onSubstitute
         self.onDelete = onDelete
         self.undoController = undoController
     }
@@ -94,8 +98,6 @@ struct ActiveExerciseSection: View {
     struct RowContext {
         let exerciseSet: ExerciseSet
         let mainSetNumber: Int
-        let isLastSubSet: Bool
-        let recentWeightKg: Double?
     }
 
     private var rowContexts: [RowContext] {
@@ -110,20 +112,14 @@ struct ActiveExerciseSection: View {
         var contexts: [RowContext] = []
         contexts.reserveCapacity(sets.count)
         var mainsBefore = 0
-        var lastMainWeight: Double?
-        for i in 0..<sets.count {
-            let set = sets[i]
+        for set in sets {
             let isSub = set.setType.isSubSet
-            let isLastSub = isSub && (i + 1 >= sets.count || !sets[i + 1].setType.isSubSet)
             contexts.append(RowContext(
                 exerciseSet: set,
-                mainSetNumber: isSub ? max(0, mainsBefore - 1) : mainsBefore,
-                isLastSubSet: isLastSub,
-                recentWeightKg: lastMainWeight
+                mainSetNumber: isSub ? max(0, mainsBefore - 1) : mainsBefore
             ))
             if !isSub {
                 mainsBefore += 1
-                if set.weight > 0 { lastMainWeight = set.weight }
             }
         }
         return contexts
@@ -154,10 +150,8 @@ struct ActiveExerciseSection: View {
                                     SubSetRow(
                                         exerciseSet: exerciseSet,
                                         weightUnit: weightUnit,
-                                        isLast: ctx.isLastSubSet,
                                         parentSetNumber: ctx.mainSetNumber,
                                         exercise: workoutExercise.exercise,
-                                        recentWeightKg: ctx.recentWeightKg,
                                         onToggleCompleted: { wasCompleted in
                                             if !wasCompleted { onSetCompleted(exerciseSet) }
                                             onStateChanged()
@@ -177,7 +171,6 @@ struct ActiveExerciseSection: View {
                                         weightUnit: weightUnit,
                                         canDelete: canDelete,
                                         exercise: workoutExercise.exercise,
-                                        recentWeightKg: ctx.recentWeightKg,
                                         onToggleCompleted: { wasCompleted in
                                             if !wasCompleted { onSetCompleted(exerciseSet) }
                                             onStateChanged()
@@ -289,7 +282,13 @@ struct ActiveExerciseSection: View {
         .frame(maxWidth: .infinity, minHeight: 28)
         .transaction { $0.animation = nil }
         .accessibilityElement(children: .combine)
-        .accessibilityLabel(String(localized: "组序、上次、重量、次数、完成", comment: "Set table column headers"))
+        .accessibilityLabel(
+            String(
+                localized: "active_workout.table_header.a11y",
+                defaultValue: "Set, Weight, Reps, Done, More",
+                comment: "Set table column headers"
+            )
+        )
     }
 
     private var exerciseSubtitle: String? {
@@ -538,7 +537,6 @@ struct ActiveExerciseSection: View {
         )
         focusedRowID = focusTarget
         onSetDeleted()
-        onStateChanged()
     }
 
     private func displaySetNumber(of exerciseSet: ExerciseSet) -> Int {
