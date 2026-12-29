@@ -1,4 +1,3 @@
-// swiftlint:disable no_hardcoded_chinese
 import DesignKit
 import SwiftUI
 import VitalModels
@@ -26,11 +25,6 @@ enum SetField: String, Equatable, Sendable, CaseIterable {
         case .reps: false
         }
     }
-
-    /// Whether this field represents a weight value (either left or right).
-    var isWeightField: Bool {
-        self == .weight || self == .weightRight
-    }
 }
 
 /// Left-column function-key actions. The keyboard only reports them via a
@@ -47,11 +41,6 @@ enum LeftKeyAction: String, Equatable, Sendable, CaseIterable {
     case addSet
     case toggleWeightUnit
     case applyAISuggestion
-    case decreaseWeightFive
-    case decreaseWeightTwoPointFive
-    case increaseWeightTwoPointFive
-    case increaseWeightFive
-    case addPyramidSet
 }
 
 enum KeyboardBottomCornerStrategy: String, CaseIterable, Sendable {
@@ -87,7 +76,6 @@ struct WorkoutNumericKeyboardContentView: View {
     let field: SetField
     let setType: SetType
     let exercise: Exercise?
-    let recentWeightKg: Double?
     let suggestedWeightKg: Double?
     let suggestedReps: Int?
     /// Explicit theme injected by the enclosing `WorkoutNumericKeyboard`
@@ -99,11 +87,9 @@ struct WorkoutNumericKeyboardContentView: View {
     let cornerStrategy: KeyboardBottomCornerStrategy
     let onKeyPress: @MainActor (NumericKeypadKey) -> Void
     let onLeftAction: @MainActor (LeftKeyAction) -> Void
-    let onPresetReps: @MainActor (_ weightKg: Double?, _ reps: Int) -> Void
     let onDone: @MainActor () -> Void
     @State private var selectionFeedbackTrigger = 0
 
-    static let doneButtonBackgroundUIColor = UIColor.tintColor
     static let doneButtonForegroundUIColor = UIColor { traits in
         let background = UIColor.tintColor.resolvedColor(with: traits)
         var red: CGFloat = 0
@@ -129,41 +115,27 @@ struct WorkoutNumericKeyboardContentView: View {
         String(localized: "workout.keyboard.weight_unit", defaultValue: "kg / lb", comment: "Toggle between kilogram and pound display units")
     }
 
-    static func repsPresetTitle(_ reps: Int) -> String {
-        switch reps {
-        case 5: return String(localized: "workout.keyboard.reps_5", defaultValue: "5 reps", comment: "Repetition preset")
-        case 8: return String(localized: "workout.keyboard.reps_8", defaultValue: "8 reps", comment: "Repetition preset")
-        case 10: return String(localized: "workout.keyboard.reps_10", defaultValue: "10 reps", comment: "Repetition preset")
-        case 12: return String(localized: "workout.keyboard.reps_12", defaultValue: "12 reps", comment: "Repetition preset")
-        default: return String(localized: "workout.keyboard.reps_15", defaultValue: "15 reps", comment: "Repetition preset")
-        }
-    }
-
     init(
         field: SetField,
         setType: SetType,
         exercise: Exercise?,
-        recentWeightKg: Double?,
         suggestedWeightKg: Double? = nil,
         suggestedReps: Int? = nil,
         theme: Theme = Theme(seed: .teal, neutral: .slate),
         cornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded,
         onKeyPress: @escaping @MainActor (NumericKeypadKey) -> Void,
         onLeftAction: @escaping @MainActor (LeftKeyAction) -> Void,
-        onPresetReps: @escaping @MainActor (_ weightKg: Double?, _ reps: Int) -> Void,
         onDone: @escaping @MainActor () -> Void
     ) {
         self.field = field
         self.setType = setType
         self.exercise = exercise
-        self.recentWeightKg = recentWeightKg
         self.suggestedWeightKg = suggestedWeightKg
         self.suggestedReps = suggestedReps
         self.theme = theme
         self.cornerStrategy = cornerStrategy
         self.onKeyPress = onKeyPress
         self.onLeftAction = onLeftAction
-        self.onPresetReps = onPresetReps
         self.onDone = onDone
     }
 
@@ -313,13 +285,11 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
     private var field: SetField
     private var setType: SetType
     private var exercise: Exercise?
-    private var recentWeightKg: Double?
     private var suggestedWeightKg: Double?
     private var suggestedReps: Int?
     private let cornerStrategy: KeyboardBottomCornerStrategy
     private let onKeyPress: @MainActor (NumericKeypadKey) -> Void
     private let onLeftAction: @MainActor (LeftKeyAction) -> Void
-    private let onPresetReps: @MainActor (_ weightKg: Double?, _ reps: Int) -> Void
     private let onDone: @MainActor () -> Void
 
     /// SwiftUI hosting controller — retained so its view stays anchored while
@@ -335,37 +305,27 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
 
     var enableInputClicksWhenVisible: Bool { true }
 
-    // Retained for source compatibility with existing snapshot helpers. The
-    // keyboard's production styling uses semantic system colors instead.
-    static func resolveTheme(isDark: Bool) -> Theme {
-        Theme(seed: .teal, neutral: .slate, isDark: isDark)
-    }
-
     // MARK: Init
 
     init(
         field: SetField,
         setType: SetType,
         exercise: Exercise?,
-        recentWeightKg: Double?,
         suggestedWeightKg: Double? = nil,
         suggestedReps: Int? = nil,
         cornerStrategy: KeyboardBottomCornerStrategy = .safeAreaYielded,
         onKeyPress: @escaping @MainActor (NumericKeypadKey) -> Void,
         onLeftAction: @escaping @MainActor (LeftKeyAction) -> Void,
-        onPresetReps: @escaping @MainActor (_ weightKg: Double?, _ reps: Int) -> Void,
         onDone: @escaping @MainActor () -> Void
     ) {
         self.field = field
         self.setType = setType
         self.exercise = exercise
-        self.recentWeightKg = recentWeightKg
         self.suggestedWeightKg = suggestedWeightKg
         self.suggestedReps = suggestedReps
         self.cornerStrategy = cornerStrategy
         self.onKeyPress = onKeyPress
         self.onLeftAction = onLeftAction
-        self.onPresetReps = onPresetReps
         self.onDone = onDone
 
         // Build content view with wrappers that also emit the standard input
@@ -379,10 +339,6 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
             UIDevice.current.playInputClick()
             onLeftAction(action)
         }
-        let clickingPreset: @MainActor (Double?, Int) -> Void = { weight, reps in
-            UIDevice.current.playInputClick()
-            onPresetReps(weight, reps)
-        }
         let clickingDone: @MainActor () -> Void = {
             UIDevice.current.playInputClick()
             onDone()
@@ -392,13 +348,11 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
             field: field,
             setType: setType,
             exercise: exercise,
-            recentWeightKg: recentWeightKg,
             suggestedWeightKg: suggestedWeightKg,
             suggestedReps: suggestedReps,
             cornerStrategy: cornerStrategy,
             onKeyPress: clickingKeyPress,
             onLeftAction: clickingLeft,
-            onPresetReps: clickingPreset,
             onDone: clickingDone
         )
         self.host = UIHostingController(rootView: content)
@@ -412,10 +366,8 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
             field: .weight,
             setType: .working,
             exercise: nil,
-            recentWeightKg: nil,
             onKeyPress: { _ in },
             onLeftAction: { _ in },
-            onPresetReps: { _, _ in },
             onDone: {}
         )
         self.frame = frame
@@ -532,14 +484,12 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         field: SetField,
         setType: SetType,
         exercise: Exercise?,
-        recentWeightKg: Double?,
         suggestedWeightKg: Double? = nil,
         suggestedReps: Int? = nil
     ) {
         self.field = field
         self.setType = setType
         self.exercise = exercise
-        self.recentWeightKg = recentWeightKg
         self.suggestedWeightKg = suggestedWeightKg
         self.suggestedReps = suggestedReps
 
@@ -552,14 +502,12 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
             field: field,
             setType: setType,
             exercise: exercise,
-            recentWeightKg: recentWeightKg,
             suggestedWeightKg: suggestedWeightKg,
             suggestedReps: suggestedReps,
             theme: existing.theme,
             cornerStrategy: cornerStrategy,
             onKeyPress: existing.onKeyPress,
             onLeftAction: existing.onLeftAction,
-            onPresetReps: existing.onPresetReps,
             onDone: existing.onDone
         )
         let background = UIColor.secondarySystemBackground
@@ -591,13 +539,11 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         field: .weight,
         setType: .working,
         exercise: nil,
-        recentWeightKg: 40,
         suggestedWeightKg: nil,
         suggestedReps: nil,
         theme: Theme(seed: .teal, neutral: .slate, isDark: false),
         onKeyPress: { _ in },
         onLeftAction: { _ in },
-        onPresetReps: { _, _ in },
         onDone: {}
     )
     .frame(height: 300)
@@ -608,13 +554,11 @@ final class WorkoutNumericKeyboard: UIView, UIInputViewAudioFeedback {
         field: .reps,
         setType: .warmup,
         exercise: nil,
-        recentWeightKg: nil,
         suggestedWeightKg: nil,
         suggestedReps: nil,
         theme: Theme(seed: .teal, neutral: .slate, isDark: false),
         onKeyPress: { _ in },
         onLeftAction: { _ in },
-        onPresetReps: { _, _ in },
         onDone: {}
     )
     .frame(height: 300)

@@ -144,6 +144,12 @@ final class ActiveWorkoutCoordinator {
         self.restCompletedPresenter = restCompletedPresenter
     }
 
+    #if !os(macOS)
+    func attachWatchSessionManagerForTesting(_ manager: (any WorkoutSessionManaging)?) {
+        sessionManager = manager
+    }
+    #endif
+
     // MARK: - Session Lifecycle & Duplicate-Session Guard
 
     /// Entry point for "+" FAB or "Start Workout" CTAs.
