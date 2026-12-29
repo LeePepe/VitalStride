@@ -47,6 +47,9 @@ packages:
   Sentry:
     url: https://github.com/getsentry/sentry-cocoa
     from: "8.0.0"
+  BodyHighlighter:
+    url: https://github.com/gossamr/swift-body-highlighter.git
+    version: "0.2.1"
 
 schemes:
   VitalStride:
@@ -128,6 +131,7 @@ targets:
       - package: FlightKit
       - package: MicroRSIKit
       - package: Sentry
+      - package: BodyHighlighter
       - sdk: HealthKit.framework
       - target: VitalStrideWidgets
       - target: "VitalStrideWatch Watch App"
@@ -334,6 +338,7 @@ targets:
           - "exercises-catalog.json"
           - "exercises-search-aliases.json"
           - "Exercises.xcstrings"
+          - "WorkoutSummary.xcstrings"
           - "ExerciseMedia"
           - "ExerciseMediaAnimated"
     dependencies:
