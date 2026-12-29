@@ -172,26 +172,26 @@ jobs:
         env:
           APP_TARGET_REQUIRE_HEAVY_LOCK: "1"
           APP_TARGET_SKIP_UI_TESTS: ${{ steps.scope.outputs.run_ui_tests == 'false' && '1' || '0' }}
-          BRANCH_RAW: ${{ github.head_ref || github.ref_name || 'main' }}
+          CACHE_REF_RAW: ${{ github.ref }}
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
+          LOCK_DIR="${CI_HEAVY_LOCK_DIR:-$HOME/.cache/vitalstride-ci-locks}"
           SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
-          mkdir -p -m 700 "$SCRATCH_ROOT"
-          export APP_TARGET_DERIVED_DATA_PATH="$(python3 scripts/ci/select-ci-scope.py --warm-acquire "$SCRATCH_ROOT" "$BRANCH_RAW" "${{ github.run_id }}-${{ github.run_attempt }}")"
+          mkdir -p -m 700 "$LOCK_DIR" "$SCRATCH_ROOT"
+          export APP_TARGET_DERIVED_DATA_PATH="$(python3 scripts/ci/select-ci-scope.py --warm-acquire "$LOCK_DIR" "$SCRATCH_ROOT" "$CACHE_REF_RAW" "${{ github.run_id }}-${{ github.run_attempt }}")"
           export APP_TARGET_LOG_PATH="${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
           bash scripts/ci/run-app-target-tests.sh
       - name: Prune warm DerivedData and ephemeral logs
         if: always() && steps.scope.outputs.run_app_target != 'false'
         env:
-          BRANCH_RAW: ${{ github.head_ref || github.ref_name || 'main' }}
+          CACHE_REF_RAW: ${{ github.ref }}
         run: |
           LOCK_DIR="${CI_HEAVY_LOCK_DIR:-$HOME/.cache/vitalstride-ci-locks}"
           SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
           rm -f "${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
           rm -rf "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" \
                  "${RUNNER_TEMP}"/DerivedData*
-          rm -rf "${SCRATCH_ROOT}"/DerivedData-[0-9]* 2>/dev/null || true
-          python3 scripts/ci/select-ci-scope.py --warm-release-and-prune "$LOCK_DIR" "$SCRATCH_ROOT" "$BRANCH_RAW" "${{ github.run_id }}-${{ github.run_attempt }}"
+          python3 scripts/ci/select-ci-scope.py --warm-release-and-prune "$LOCK_DIR" "$SCRATCH_ROOT" "$CACHE_REF_RAW" "${{ github.run_id }}-${{ github.run_attempt }}"
 
   # ---- Job C (REQUIRED): lint + policy gates (mirrors pre-push, server-side) ----
   policy:

@@ -971,34 +971,45 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             lock_dir = tmp / "locks"
             scratch = tmp / "scratch"
             p_slash = subprocess.run(
-                [sys.executable, str(helper), "--warm-acquire", str(scratch), "feature/foo", "100-1"],
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-1"],
                 check=True, capture_output=True, text=True,
             ).stdout.strip()
+            # Overlapping run on the same ref gets an isolated directory instead of sharing mutable build products
+            p_overlap = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-2"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            self.assertNotEqual(p_slash, p_overlap)
+            subprocess.run(
+                [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-2"],
+                check=True, capture_output=True, text=True,
+            )
+
             p_dash = subprocess.run(
-                [sys.executable, str(helper), "--warm-acquire", str(scratch), "feature-foo", "101-1"],
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs-pull-1-merge", "101-1"],
                 check=True, capture_output=True, text=True,
             ).stdout.strip()
             self.assertNotEqual(p_slash, p_dash)
             self.assertTrue(pathlib.Path(p_slash).is_dir())
             self.assertTrue(pathlib.Path(p_dash).is_dir())
 
-            # Acquire 2 newer branches while feature/foo (100-1) is still actively leased
+            # Acquire 2 newer branches while refs/pull/1/merge (100-1) is still actively leased
             time.sleep(0.02)
             p_b3 = subprocess.run(
-                [sys.executable, str(helper), "--warm-acquire", str(scratch), "branch-3", "102-1"],
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/3/merge", "102-1"],
                 check=True, capture_output=True, text=True,
             ).stdout.strip()
             time.sleep(0.02)
             p_b4 = subprocess.run(
-                [sys.executable, str(helper), "--warm-acquire", str(scratch), "branch-4", "103-1"],
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/4/merge", "103-1"],
                 check=True, capture_output=True, text=True,
             ).stdout.strip()
 
-            # Release feature-foo, branch-3, branch-4 while feature/foo remains in-flight:
-            # feature/foo MUST survive even though it is oldest; oldest unleased (feature-foo) is evicted!
-            for br, tag in (("feature-foo", "101-1"), ("branch-3", "102-1"), ("branch-4", "103-1")):
+            # Release refs-pull-1-merge, 3, 4 while refs/pull/1/merge remains in-flight:
+            # refs/pull/1/merge MUST survive even though it is oldest; oldest unleased dirs are evicted!
+            for ref, tag in (("refs-pull-1-merge", "101-1"), ("refs/pull/3/merge", "102-1"), ("refs/pull/4/merge", "103-1")):
                 subprocess.run(
-                    [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), br, tag],
+                    [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref, tag],
                     check=True, capture_output=True, text=True,
                 )
             self.assertTrue(pathlib.Path(p_slash).is_dir(), "actively leased cache must not be pruned mid-run")
@@ -1006,9 +1017,9 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertTrue(pathlib.Path(p_b3).is_dir())
             self.assertTrue(pathlib.Path(p_b4).is_dir())
 
-            # Once feature/foo finishes and releases its lease, max 2 dirs remain
+            # Once refs/pull/1/merge finishes and releases its lease, max 2 dirs remain
             subprocess.run(
-                [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), "feature/foo", "100-1"],
+                [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-1"],
                 check=True, capture_output=True, text=True,
             )
             remaining = [p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]

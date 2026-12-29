@@ -159,72 +159,96 @@ def warm_branch_key(raw: str) -> str:
     return f"{slug}-{digest}"
 
 
+def _active_lease_map(lease_dir: pathlib.Path, now: float) -> dict[str, set[str]]:
+    active: dict[str, set[str]] = {}
+    for lease_file in lease_dir.glob("*.lease"):
+        try:
+            st = lease_file.stat()
+        except OSError:
+            continue
+        if (now - st.st_mtime) >= WARM_LEASE_TTL_SECONDS:
+            try:
+                lease_file.unlink()
+            except OSError:
+                pass
+            continue
+        parts = lease_file.name.rsplit(".", 2)
+        if len(parts) == 3:
+            active.setdefault(parts[0], set()).add(parts[1])
+    return active
+
+
 def warm_cache_command(argv: list[str]) -> int:
     if not argv or argv[0] not in {"--warm-acquire", "--warm-release-and-prune"}:
         return -1
     if argv[0] == "--warm-acquire":
-        if len(argv) != 4:
-            print("usage: select-ci-scope.py --warm-acquire <scratch_root> <branch_raw> <run_tag>", file=sys.stderr)
+        if len(argv) != 5:
+            print(
+                "usage: select-ci-scope.py --warm-acquire <lock_dir> <scratch_root> <ref_raw> <run_tag>",
+                file=sys.stderr,
+            )
             return 2
-        scratch_root = pathlib.Path(argv[1])
-        raw_branch = argv[2]
-        run_tag = re.sub(r"[^A-Za-z0-9._-]+", "-", argv[3]).strip("-") or "local"
+        lock_dir = pathlib.Path(argv[1])
+        scratch_root = pathlib.Path(argv[2])
+        raw_ref = argv[3]
+        run_tag = re.sub(r"[^A-Za-z0-9._-]+", "-", argv[4]).strip("-") or "local"
         warm_root = scratch_root / "DerivedData-ci-warm"
         lease_dir = scratch_root / "DerivedData-ci-leases"
+        lock_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
         scratch_root.mkdir(parents=True, mode=0o700, exist_ok=True)
         warm_root.mkdir(parents=True, mode=0o700, exist_ok=True)
         lease_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
-        key = warm_branch_key(raw_branch)
-        target = warm_root / key
-        target.mkdir(parents=True, mode=0o700, exist_ok=True)
-        os.utime(target, None)
-        (lease_dir / f"{key}.{run_tag}.lease").write_text(f"{int(time.time())}\n", encoding="utf-8")
-        print(str(target))
+        base_key = warm_branch_key(raw_ref)
+        fd = os.open(lock_dir / "warm-prune.flock", os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            now = time.time()
+            active = _active_lease_map(lease_dir, now)
+            holders = active.get(base_key, set())
+            if holders and holders != {run_tag}:
+                key = warm_branch_key(f"{raw_ref}#{run_tag}")
+            else:
+                key = base_key
+            target = warm_root / key
+            target.mkdir(parents=True, mode=0o700, exist_ok=True)
+            os.utime(target, None)
+            (lease_dir / f"{key}.{run_tag}.lease").write_text(f"{int(now)}\n", encoding="utf-8")
+            print(str(target))
+        finally:
+            os.close(fd)
         return 0
 
     if len(argv) != 5:
         print(
-            "usage: select-ci-scope.py --warm-release-and-prune <lock_dir> <scratch_root> <branch_raw> <run_tag>",
+            "usage: select-ci-scope.py --warm-release-and-prune <lock_dir> <scratch_root> <ref_raw> <run_tag>",
             file=sys.stderr,
         )
         return 2
     lock_dir = pathlib.Path(argv[1])
     scratch_root = pathlib.Path(argv[2])
-    raw_branch = argv[3]
+    raw_ref = argv[3]
     run_tag = re.sub(r"[^A-Za-z0-9._-]+", "-", argv[4]).strip("-") or "local"
     warm_root = scratch_root / "DerivedData-ci-warm"
     lease_dir = scratch_root / "DerivedData-ci-leases"
     lock_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     lease_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
-    key = warm_branch_key(raw_branch)
-    try:
-        (lease_dir / f"{key}.{run_tag}.lease").unlink()
-    except OSError:
-        pass
-    if (lock_dir / "sim.inflight.json").exists():
-        print("::warning::Skipping warm DerivedData pruning while in-flight simulator state is recorded")
-        return 0
-    if not warm_root.is_dir():
-        return 0
+    base_key = warm_branch_key(raw_ref)
+    isolated_key = warm_branch_key(f"{raw_ref}#{run_tag}")
     fd = os.open(lock_dir / "warm-prune.flock", os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        now = time.time()
-        active: set[str] = set()
-        for lease_file in lease_dir.glob("*.lease"):
+        for candidate_key in (base_key, isolated_key):
             try:
-                st = lease_file.stat()
+                (lease_dir / f"{candidate_key}.{run_tag}.lease").unlink()
             except OSError:
-                continue
-            if (now - st.st_mtime) >= WARM_LEASE_TTL_SECONDS:
-                try:
-                    lease_file.unlink()
-                except OSError:
-                    pass
-                continue
-            parts = lease_file.name.rsplit(".", 2)
-            if len(parts) == 3:
-                active.add(parts[0])
+                pass
+        if (lock_dir / "sim.inflight.json").exists():
+            print("::warning::Skipping warm DerivedData pruning while in-flight simulator state is recorded")
+            return 0
+        if not warm_root.is_dir():
+            return 0
+        now = time.time()
+        active = _active_lease_map(lease_dir, now)
         dirs = sorted(
             [p for p in warm_root.iterdir() if p.is_dir() and not p.is_symlink()],
             key=lambda p: p.stat().st_mtime,
