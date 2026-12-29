@@ -16,7 +16,10 @@ struct WorkoutSummarySnapshot: Sendable, Equatable {
     let workingSetCount: Int
     let exerciseCount: Int
     let dominantMuscleGroups: [MuscleGroup]
-    let muscleDistribution: [WorkoutSummaryMuscleShare]
+    let muscleShares: [WorkoutSummaryMuscleShare]
+    var muscleDistribution: [WorkoutSummaryMuscleShare] {
+        muscleShares
+    }
     let newPRs: [WorkoutSummaryPR]
     let volumeDelta: WorkoutSummaryVolumeDelta?
     let exerciseRecaps: [WorkoutSummaryExerciseRecap]
@@ -113,50 +116,63 @@ struct WorkoutSummaryVolumeDelta: Sendable, Equatable {
 
 struct WorkoutSummarySetInput: Sendable, Equatable {
     let order: Int
-    let weightKg: Double
+    let weightKg: Double?
     let reps: Int
     let setType: SetType
     let isCompleted: Bool
+    let isAssisted: Bool
     let isUnilateral: Bool
     let weightRightKg: Double?
 
     init(
         order: Int = 0,
-        weightKg: Double,
+        weightKg: Double?,
         reps: Int,
         setType: SetType = .working,
         isCompleted: Bool = true,
+        isAssisted: Bool = false,
         isUnilateral: Bool = false,
         weightRightKg: Double? = nil
     ) {
         self.order = order
-        self.weightKg = weightKg
+        self.weightKg = Self.normalizedOptionalWeight(weightKg)
         self.reps = reps
         self.setType = setType
         self.isCompleted = isCompleted
+        self.isAssisted = isAssisted
         self.isUnilateral = isUnilateral
-        self.weightRightKg = weightRightKg
+        self.weightRightKg = Self.normalizedOptionalWeight(weightRightKg)
+    }
+
+    private static func normalizedOptionalWeight(_ value: Double?) -> Double? {
+        guard let value, value.isFinite else { return nil }
+        return value
     }
 }
 
 struct WorkoutSummaryExerciseInput: Sendable, Equatable {
+    let rowID: String
     let order: Int
-    let exerciseID: String
+    let exerciseID: String?
     let exerciseName: String
-    let primaryMuscle: MuscleGroup
+    let primaryMuscle: MuscleGroup?
     let equipment: Equipment
     let sets: [WorkoutSummarySetInput]
 
     init(
+        rowID: String? = nil,
         order: Int,
-        exerciseID: String,
+        exerciseID: String?,
         exerciseName: String,
-        primaryMuscle: MuscleGroup,
+        primaryMuscle: MuscleGroup?,
         equipment: Equipment = .barbell,
         sets: [WorkoutSummarySetInput]
     ) {
+        let normalizedID = exerciseID?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let canonicalID = (normalizedID?.isEmpty == false) ? normalizedID : nil
+        self.rowID = rowID ?? "\(order):\(canonicalID ?? "unresolved")"
         self.order = order
-        self.exerciseID = exerciseID
+        self.exerciseID = canonicalID
         self.exerciseName = exerciseName
         self.primaryMuscle = primaryMuscle
         self.equipment = equipment
@@ -194,6 +210,9 @@ struct WorkoutSummaryWorkoutInput: Sendable, Equatable {
 enum WorkoutSummaryCalculator {
     static let prComparisonEpsilon: Double = 1e-6
     static let maxDominantMuscleGroups: Int = 2
+
+    /// Quantization scale (1e-4 kg) used for deterministic strict-weak-ordering tie-breaks.
+    private static let canonicalWeightQuantum: Double = 10_000.0
 
     private static let muscleGroupOrder: [MuscleGroup: Int] = Dictionary(
         uniqueKeysWithValues: MuscleGroup.allCases.enumerated().map { ($0.element, $0.offset) }
@@ -243,10 +262,16 @@ enum WorkoutSummaryCalculator {
     /// Projects a SwiftData `Workout` into an immutable, actor-safe `WorkoutSummaryWorkoutInput`.
     static func makeInput(from workout: Workout) -> WorkoutSummaryWorkoutInput {
         let sortedExercises = (workout.exercises ?? []).sorted { $0.order < $1.order }
-        let exerciseInputs: [WorkoutSummaryExerciseInput] = sortedExercises.compactMap { workoutExercise in
-            guard let exercise = workoutExercise.exercise else { return nil }
-            let exerciseID = resolvedExerciseID(for: exercise)
-            let displayName = resolvedExerciseName(for: exercise, fallbackID: exerciseID)
+        let exerciseInputs: [WorkoutSummaryExerciseInput] = sortedExercises.map { workoutExercise in
+            let exercise = workoutExercise.exercise
+            let exerciseID = exercise.map { resolvedExerciseID(for: $0) }
+            let displayName: String = if let exercise, let exerciseID {
+                resolvedExerciseName(for: exercise, fallbackID: exerciseID)
+            } else {
+                ""
+            }
+            let equipment = exercise?.equipment ?? .barbell
+            let isAssisted = equipment == .assisted
             let sortedSets = (workoutExercise.sets ?? []).sorted { $0.order < $1.order }
             let setInputs = sortedSets.map { exerciseSet in
                 WorkoutSummarySetInput(
@@ -255,16 +280,18 @@ enum WorkoutSummaryCalculator {
                     reps: exerciseSet.reps,
                     setType: exerciseSet.setType,
                     isCompleted: exerciseSet.isCompleted,
+                    isAssisted: isAssisted,
                     isUnilateral: exerciseSet.isUnilateral,
                     weightRightKg: exerciseSet.weightRight
                 )
             }
             return WorkoutSummaryExerciseInput(
+                rowID: String(describing: workoutExercise.persistentModelID),
                 order: workoutExercise.order,
                 exerciseID: exerciseID,
                 exerciseName: displayName,
-                primaryMuscle: exercise.muscleGroup,
-                equipment: exercise.equipment,
+                primaryMuscle: exercise?.muscleGroup,
+                equipment: equipment,
                 sets: setInputs
             )
         }
@@ -280,20 +307,18 @@ enum WorkoutSummaryCalculator {
     }
 
     /// Canonical exercise identifier matching `TrainingAnalyticsWorkoutReader.resolvedExerciseID(for:)`.
+    /// Canonical exercise identifier for PR comparison:
+    /// - Built-in catalog exercises (`!isCustom` with non-empty `presetId`) use their canonical `presetId`.
+    /// - Custom exercises (and exercises without a `presetId`) use their stable SwiftData
+    ///   `persistentModelID` (matching `PreviousSetLookup`'s identity semantics) so two distinct
+    ///   same-named custom exercises never merge and renaming a custom exercise preserves its PR history.
     static func resolvedExerciseID(for exercise: Exercise) -> String {
-        if let presetId = exercise.presetId?.trimmingCharacters(in: .whitespacesAndNewlines),
+        if !exercise.isCustom,
+           let presetId = exercise.presetId?.trimmingCharacters(in: .whitespacesAndNewlines),
            !presetId.isEmpty {
-            return presetId
+            return "preset:\(presetId)"
         }
-        let normalizedEn = exercise.nameEn.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        if !normalizedEn.isEmpty {
-            return "custom:\(normalizedEn)"
-        }
-        let normalizedZh = exercise.nameZh.trimmingCharacters(in: .whitespacesAndNewlines)
-        if !normalizedZh.isEmpty {
-            return "custom:\(normalizedZh)"
-        }
-        return String(describing: exercise.persistentModelID)
+        return "model:\(String(describing: exercise.persistentModelID))"
     }
 
     // MARK: Pure Value-Type Entry Points
@@ -307,19 +332,19 @@ enum WorkoutSummaryCalculator {
         let resolvedEndDate = workout.endDate ?? workout.startDate
         let durationSeconds = max(0.0, resolvedEndDate.timeIntervalSince(workout.startDate))
         let isWorkoutFinished = workout.endDate != nil
-        let sortedExercises = workout.exercises.sorted { $0.order < $1.order }
+        let sortedExercises = sortedExerciseRows(workout.exercises)
 
         let qualifiedPriorWorkouts = filteredPriorWorkouts(
             priorCompletedWorkouts,
             excluding: workout
         )
-        let newPRs = detectPersonalRecords(
-            workout: workout,
+        let prResolution = resolvePersonalRecords(
+            sortedExercises: sortedExercises,
+            isCurrentFinished: isWorkoutFinished,
             qualifiedPriorWorkouts: qualifiedPriorWorkouts
         )
-        let prDeltaByExerciseID = Dictionary(
-            uniqueKeysWithValues: newPRs.map { ($0.exerciseID, $0.deltaKg) }
-        )
+        let newPRs = prResolution.records
+        let prDeltaByWinningRowIndex = prResolution.deltaByWinningRowIndex
 
         var totalWorkingVolumeKg = 0.0
         var totalWorkingSetCount = 0
@@ -328,28 +353,36 @@ enum WorkoutSummaryCalculator {
         var recaps: [WorkoutSummaryExerciseRecap] = []
         recaps.reserveCapacity(sortedExercises.count)
 
-        for exercise in sortedExercises {
+        for (rowIndex, exercise) in sortedExercises.enumerated() {
             let workingSets = exercise.sets.filter {
                 isCompletedWorkingSet($0, isWorkoutFinished: isWorkoutFinished)
             }
             let hasAnyCompletedSet = exercise.sets.contains { isWorkoutFinished || $0.isCompleted }
-            if hasAnyCompletedSet {
+            if hasAnyCompletedSet && exercise.exerciseID != nil {
                 exercisesWithCompletedSets += 1
             }
 
-            let exerciseVolume = workingSets.reduce(0.0) { $0 + sanitizedVolume(for: $1) }
-            totalWorkingVolumeKg += exerciseVolume
+            let exerciseVolume = sumFiniteVolumes(workingSets.map { sanitizedVolume(for: $0) })
+            totalWorkingVolumeKg = safeAddFinite(totalWorkingVolumeKg, exerciseVolume)
             totalWorkingSetCount += workingSets.count
 
-            if !workingSets.isEmpty {
-                var accumulator = muscleAccumulators[exercise.primaryMuscle] ?? MuscleAccumulator()
+            if !workingSets.isEmpty, let primaryMuscle = exercise.primaryMuscle {
+                var accumulator = muscleAccumulators[primaryMuscle] ?? MuscleAccumulator()
                 accumulator.workingSetCount += workingSets.count
-                accumulator.volumeKg += exerciseVolume
-                muscleAccumulators[exercise.primaryMuscle] = accumulator
+                accumulator.volumeKg = safeAddFinite(accumulator.volumeKg, exerciseVolume)
+                muscleAccumulators[primaryMuscle] = accumulator
+            }
+
+            guard let exerciseID = exercise.exerciseID,
+                  let primaryMuscle = exercise.primaryMuscle else {
+                continue
             }
 
             let bestSet = bestWorkingSet(in: workingSets)
-            let bestOneRepMax = bestEstimatedOneRepMax(in: workingSets)
+            let bestOneRepMax = bestEstimatedOneRepMax(
+                in: workingSets,
+                exerciseEquipment: exercise.equipment
+            )
             let isBodyweightOnly = computeIsBodyweightOnly(
                 equipment: exercise.equipment,
                 workingSets: workingSets
@@ -357,30 +390,32 @@ enum WorkoutSummaryCalculator {
 
             recaps.append(
                 WorkoutSummaryExerciseRecap(
+                    id: exercise.rowID,
                     order: exercise.order,
-                    exerciseID: exercise.exerciseID,
+                    exerciseID: exerciseID,
                     exerciseName: exercise.exerciseName,
-                    primaryMuscle: exercise.primaryMuscle,
+                    primaryMuscle: primaryMuscle,
                     completedWorkingSets: workingSets.count,
                     bestSetWeightKg: bestSet?.weightKg,
                     bestSetReps: bestSet?.reps,
                     bestEstimatedOneRepMax: bestOneRepMax,
                     isBodyweightOnly: isBodyweightOnly,
-                    prDeltaKg: prDeltaByExerciseID[exercise.exerciseID]
+                    prDeltaKg: prDeltaByWinningRowIndex[rowIndex]
                 )
             )
         }
 
+        let resolvedExerciseRowsCount = recaps.count
         let exerciseCount = exercisesWithCompletedSets > 0
             ? exercisesWithCompletedSets
-            : sortedExercises.count
+            : resolvedExerciseRowsCount
 
-        let muscleDistribution = buildMuscleDistribution(
+        let muscleShares = buildMuscleDistribution(
             from: muscleAccumulators,
             totalWorkingSets: totalWorkingSetCount
         )
         let dominantMuscleGroups = Array(
-            muscleDistribution.prefix(maxDominantMuscleGroups).map(\.muscleGroup)
+            muscleShares.prefix(maxDominantMuscleGroups).map(\.muscleGroup)
         )
 
         let volumeDelta = computeVolumeDelta(
@@ -397,7 +432,7 @@ enum WorkoutSummaryCalculator {
             workingSetCount: totalWorkingSetCount,
             exerciseCount: exerciseCount,
             dominantMuscleGroups: dominantMuscleGroups,
-            muscleDistribution: muscleDistribution,
+            muscleShares: muscleShares,
             newPRs: newPRs,
             volumeDelta: volumeDelta,
             exerciseRecaps: recaps,
@@ -417,10 +452,12 @@ enum WorkoutSummaryCalculator {
             priorCompletedWorkouts,
             excluding: workout
         )
-        return detectPersonalRecords(
-            workout: workout,
+        let sortedExercises = sortedExerciseRows(workout.exercises)
+        return resolvePersonalRecords(
+            sortedExercises: sortedExercises,
+            isCurrentFinished: workout.endDate != nil,
             qualifiedPriorWorkouts: qualifiedPrior
-        )
+        ).records
     }
 
     // MARK: - Internal Calculations
@@ -431,11 +468,28 @@ enum WorkoutSummaryCalculator {
     }
 
     private struct CurrentExerciseBest {
+        let rowIndex: Int
         let order: Int
         let exerciseID: String
         let exerciseName: String
         let primaryMuscle: MuscleGroup
         let bestOneRepMax: Double
+    }
+
+    private struct PRResolution {
+        let records: [WorkoutSummaryPR]
+        let deltaByWinningRowIndex: [Int: Double]
+    }
+
+    private static func sortedExerciseRows(
+        _ exercises: [WorkoutSummaryExerciseInput]
+    ) -> [WorkoutSummaryExerciseInput] {
+        exercises.sorted { lhs, rhs in
+            if lhs.order != rhs.order {
+                return lhs.order < rhs.order
+            }
+            return lhs.rowID < rhs.rowID
+        }
     }
 
     private static func resolvedExerciseName(for exercise: Exercise, fallbackID: String) -> String {
@@ -450,73 +504,78 @@ enum WorkoutSummaryCalculator {
         _ candidates: [WorkoutSummaryWorkoutInput],
         excluding current: WorkoutSummaryWorkoutInput
     ) -> [WorkoutSummaryWorkoutInput] {
-        let currentEnd = current.endDate ?? current.startDate
         return candidates.filter { candidate in
             guard candidate.workoutID != current.workoutID else { return false }
             guard candidate.source != .healthkit else { return false }
             guard let candidateEnd = candidate.endDate else { return false }
             guard candidateEnd >= candidate.startDate else { return false }
-            if candidate.startDate > current.startDate {
-                return false
-            }
-            if candidate.startDate == current.startDate && candidateEnd >= currentEnd {
-                return false
-            }
-            return true
+            return candidate.startDate < current.startDate && candidateEnd <= current.startDate
         }
     }
 
-    private static func detectPersonalRecords(
-        workout: WorkoutSummaryWorkoutInput,
+    private static func resolvePersonalRecords(
+        sortedExercises: [WorkoutSummaryExerciseInput],
+        isCurrentFinished: Bool,
         qualifiedPriorWorkouts: [WorkoutSummaryWorkoutInput]
-    ) -> [WorkoutSummaryPR] {
-        let isCurrentFinished = workout.endDate != nil
-        let sortedExercises = workout.exercises.sorted { $0.order < $1.order }
-
-        // Aggregate current workout's best 1RM per canonical exerciseID (handles duplicate rows).
+    ) -> PRResolution {
+        // Aggregate current workout's best 1RM per canonical exerciseID, tracking the winning row index.
         var currentBestsByID: [String: CurrentExerciseBest] = [:]
-        for exercise in sortedExercises {
-            let exerciseID = exercise.exerciseID.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !exerciseID.isEmpty else { continue }
+        for (rowIndex, exercise) in sortedExercises.enumerated() {
+            guard let exerciseID = exercise.exerciseID,
+                  let primaryMuscle = exercise.primaryMuscle else {
+                continue
+            }
             let workingSets = exercise.sets.filter {
                 isCompletedWorkingSet($0, isWorkoutFinished: isCurrentFinished)
             }
-            guard let best1RM = bestEstimatedOneRepMax(in: workingSets), best1RM > 0 else {
+            guard let best1RM = bestEstimatedOneRepMax(
+                in: workingSets,
+                exerciseEquipment: exercise.equipment
+            ), best1RM > 0 else {
                 continue
             }
             if let existing = currentBestsByID[exerciseID] {
                 if best1RM > existing.bestOneRepMax {
                     currentBestsByID[exerciseID] = CurrentExerciseBest(
-                        order: existing.order,
+                        rowIndex: rowIndex,
+                        order: exercise.order,
                         exerciseID: exerciseID,
-                        exerciseName: existing.exerciseName,
-                        primaryMuscle: existing.primaryMuscle,
+                        exerciseName: exercise.exerciseName,
+                        primaryMuscle: primaryMuscle,
                         bestOneRepMax: best1RM
                     )
                 }
             } else {
                 currentBestsByID[exerciseID] = CurrentExerciseBest(
+                    rowIndex: rowIndex,
                     order: exercise.order,
                     exerciseID: exerciseID,
                     exerciseName: exercise.exerciseName,
-                    primaryMuscle: exercise.primaryMuscle,
+                    primaryMuscle: primaryMuscle,
                     bestOneRepMax: best1RM
                 )
             }
         }
 
-        guard !currentBestsByID.isEmpty else { return [] }
+        guard !currentBestsByID.isEmpty else {
+            return PRResolution(records: [], deltaByWinningRowIndex: [:])
+        }
 
         // Compute prior best 1RM for each exerciseID present in the current workout.
         var priorBestByID: [String: Double] = [:]
         for priorWorkout in qualifiedPriorWorkouts {
             for priorExercise in priorWorkout.exercises {
-                let exerciseID = priorExercise.exerciseID.trimmingCharacters(in: .whitespacesAndNewlines)
-                guard currentBestsByID[exerciseID] != nil else { continue }
+                guard let exerciseID = priorExercise.exerciseID,
+                      currentBestsByID[exerciseID] != nil else {
+                    continue
+                }
                 let workingSets = priorExercise.sets.filter {
                     isCompletedWorkingSet($0, isWorkoutFinished: true)
                 }
-                guard let candidateBest = bestEstimatedOneRepMax(in: workingSets), candidateBest > 0 else {
+                guard let candidateBest = bestEstimatedOneRepMax(
+                    in: workingSets,
+                    exerciseEquipment: priorExercise.equipment
+                ), candidateBest > 0 else {
                     continue
                 }
                 if let existing = priorBestByID[exerciseID] {
@@ -528,12 +587,14 @@ enum WorkoutSummaryCalculator {
         }
 
         var records: [(order: Int, pr: WorkoutSummaryPR)] = []
+        var entries: [(order: Int, pr: WorkoutSummaryPR)] = []
+        var deltaByWinningRowIndex: [Int: Double] = [:]
         for (exerciseID, currentBest) in currentBestsByID {
-            guard let priorBest = priorBestByID[exerciseID], priorBest > 0 else {
+            guard let priorBest = priorBestByID[exerciseID], priorBest.isFinite, priorBest > 0 else {
                 continue
             }
             let delta = currentBest.bestOneRepMax - priorBest
-            guard delta > prComparisonEpsilon else { continue }
+            guard delta.isFinite, delta > prComparisonEpsilon else { continue }
             let prRecord = WorkoutSummaryPR(
                 exerciseID: exerciseID,
                 exerciseName: currentBest.exerciseName,
@@ -543,13 +604,16 @@ enum WorkoutSummaryCalculator {
                 deltaKg: delta,
                 isFirstRecord: false
             )
-            records.append((order: currentBest.order, pr: prRecord))
+            entries.append((order: currentBest.order, pr: prRecord))
+            deltaByWinningRowIndex[currentBest.rowIndex] = delta
         }
 
-        return records
+        let sortedRecords = entries
             .sorted { lhs, rhs in
-                if abs(lhs.pr.deltaKg - rhs.pr.deltaKg) > prComparisonEpsilon {
-                    return lhs.pr.deltaKg > rhs.pr.deltaKg
+                let lhsDelta = quantizedKey(lhs.pr.deltaKg)
+                let rhsDelta = quantizedKey(rhs.pr.deltaKg)
+                if lhsDelta != rhsDelta {
+                    return lhsDelta > rhsDelta
                 }
                 if lhs.order != rhs.order {
                     return lhs.order < rhs.order
@@ -557,6 +621,11 @@ enum WorkoutSummaryCalculator {
                 return lhs.pr.exerciseID < rhs.pr.exerciseID
             }
             .map(\.pr)
+
+        return PRResolution(
+            records: sortedRecords,
+            deltaByWinningRowIndex: deltaByWinningRowIndex
+        )
     }
 
     private static func isCompletedWorkingSet(
@@ -566,8 +635,13 @@ enum WorkoutSummaryCalculator {
         (isWorkoutFinished || set.isCompleted) && set.setType != .warmup
     }
 
-    private static func sanitizedWeight(_ weight: Double) -> Double {
-        guard weight.isFinite, weight > 0 else { return 0.0 }
+    private static func quantizedKey(_ value: Double) -> Double {
+        guard value.isFinite else { return 0.0 }
+        return (value * canonicalWeightQuantum).rounded()
+    }
+
+    private static func sanitizedWeight(_ weight: Double?) -> Double {
+        guard let weight, weight.isFinite, weight > 0 else { return 0.0 }
         return weight
     }
 
@@ -575,35 +649,87 @@ enum WorkoutSummaryCalculator {
         max(0, reps)
     }
 
-    /// Matches `WorkoutExercise.workingVolume` semantics while guarding against NaN/Inf/negative values.
+    private static func safeProduct(_ lhs: Double, _ rhs: Double) -> Double {
+        let product = lhs * rhs
+        return product.isFinite && product > 0 ? product : 0.0
+    }
+
+    private static func safeAddFinite(_ lhs: Double, _ rhs: Double) -> Double {
+        guard lhs.isFinite, rhs.isFinite else {
+            return lhs.isFinite ? lhs : (rhs.isFinite ? rhs : 0.0)
+        }
+        let sum = lhs + rhs
+        return sum.isFinite ? sum : lhs
+    }
+
+    private static func sumFiniteVolumes(_ volumes: [Double]) -> Double {
+        volumes.reduce(0.0) { safeAddFinite($0, $1) }
+    }
+
+    /// Matches `WorkoutExercise.workingVolume` semantics while guarding against NaN/Inf/negative
+    /// and overflowed products.
     private static func sanitizedVolume(for set: WorkoutSummarySetInput) -> Double {
         let reps = Double(sanitizedReps(set.reps))
         guard reps > 0 else { return 0.0 }
         let leftWeight = sanitizedWeight(set.weightKg)
+        let leftVolume = safeProduct(leftWeight, reps)
         if set.isUnilateral {
             let rightWeight = sanitizedWeight(set.weightRightKg ?? set.weightKg)
-            return leftWeight * reps + rightWeight * reps
+            let rightVolume = safeProduct(rightWeight, reps)
+            return safeAddFinite(leftVolume, rightVolume)
         }
-        return leftWeight * reps
+        return leftVolume
     }
 
-    /// Matches `ExerciseSet.isOneRepMaxCandidate` and `ExerciseSet.estimatedOneRepMax`
-    /// (`setType == .working && (1...12).contains(reps) && weight > 0`, Epley formula)
-    /// while guarding non-finite weights.
-    private static func estimatedOneRepMax(for set: WorkoutSummarySetInput) -> Double? {
+    /// Authoritative post-workout summary 1RM policy:
+    /// - Restricts to completed `.working` sets in `1...12` reps (matching `ExerciseSet.isOneRepMaxCandidate`).
+    /// - Excludes assisted sets (`set.isAssisted || exerciseEquipment == .assisted`) so assistance
+    ///   weights never produce bogus strength PRs.
+    /// - Uses `ExerciseSet.estimatedOneRepMax` (Epley formula: `weight * (1 + reps / 30)`).
+    /// - Evaluates BOTH left and right sides on unilateral sets and takes the maximum single-side
+    ///   estimate so right-side-only progression is never missed.
+    private static func estimatedOneRepMax(
+        for set: WorkoutSummarySetInput,
+        exerciseEquipment: Equipment
+    ) -> Double? {
         guard set.setType == .working,
-              (1...12).contains(set.reps),
-              set.weightKg.isFinite,
-              set.weightKg > 0 else {
+              !set.isAssisted,
+              exerciseEquipment != .assisted,
+              (1...12).contains(set.reps) else {
             return nil
         }
-        let estimate = set.weightKg * (1.0 + Double(set.reps) / 30.0)
+        let leftEstimate = singleSideEstimatedOneRepMax(weightKg: set.weightKg, reps: set.reps)
+        if set.isUnilateral {
+            let rightWeight = set.weightRightKg ?? set.weightKg
+            let rightEstimate = singleSideEstimatedOneRepMax(weightKg: rightWeight, reps: set.reps)
+            switch (leftEstimate, rightEstimate) {
+            case let (left?, right?):
+                return max(left, right)
+            case let (left?, nil):
+                return left
+            case let (nil, right?):
+                return right
+            case (nil, nil):
+                return nil
+            }
+        }
+        return leftEstimate
+    }
+
+    private static func singleSideEstimatedOneRepMax(weightKg: Double?, reps: Int) -> Double? {
+        guard let weightKg, weightKg.isFinite, weightKg > 0 else { return nil }
+        let candidate = ExerciseSet(weight: weightKg, reps: reps, setType: .working)
+        guard candidate.isOneRepMaxCandidate else { return nil }
+        let estimate = candidate.estimatedOneRepMax
         return estimate.isFinite && estimate > 0 ? estimate : nil
     }
 
-    private static func bestEstimatedOneRepMax(in workingSets: [WorkoutSummarySetInput]) -> Double? {
+    private static func bestEstimatedOneRepMax(
+        in workingSets: [WorkoutSummarySetInput],
+        exerciseEquipment: Equipment
+    ) -> Double? {
         workingSets
-            .compactMap { estimatedOneRepMax(for: $0) }
+            .compactMap { estimatedOneRepMax(for: $0, exerciseEquipment: exerciseEquipment) }
             .max()
     }
 
@@ -611,32 +737,51 @@ enum WorkoutSummaryCalculator {
         var bestCandidate: (weightKg: Double, reps: Int, oneRepMax: Double, volume: Double)?
 
         for set in workingSets {
-            let weight = sanitizedWeight(set.weightKg)
+            let leftWeight = sanitizedWeight(set.weightKg)
+            let effectiveWeight: Double = if set.isUnilateral {
+                max(leftWeight, sanitizedWeight(set.weightRightKg ?? set.weightKg))
+            } else {
+                leftWeight
+            }
             let reps = sanitizedReps(set.reps)
-            guard reps > 0 || weight > 0 else { continue }
-            let oneRM = estimatedOneRepMax(for: set) ?? 0.0
+            guard reps > 0 || effectiveWeight > 0 else { continue }
+            let oneRM = estimatedOneRepMax(for: set, exerciseEquipment: .barbell) ?? 0.0
             let volume = sanitizedVolume(for: set)
 
             if let current = bestCandidate {
                 let isBetter: Bool
-                if abs(oneRM - current.oneRepMax) > prComparisonEpsilon {
-                    isBetter = oneRM > current.oneRepMax
-                } else if abs(weight - current.weightKg) > prComparisonEpsilon {
-                    isBetter = weight > current.weightKg
+                let candidateOneRMKey = quantizedKey(oneRM)
+                let currentOneRMKey = quantizedKey(current.oneRepMax)
+                let candidateWeightKey = quantizedKey(effectiveWeight)
+                let currentWeightKey = quantizedKey(current.weightKg)
+                if candidateOneRMKey != currentOneRMKey {
+                    isBetter = candidateOneRMKey > currentOneRMKey
+                } else if candidateWeightKey != currentWeightKey {
+                    isBetter = candidateWeightKey > currentWeightKey
                 } else if reps != current.reps {
                     isBetter = reps > current.reps
                 } else {
-                    isBetter = volume > current.volume
+                    isBetter = quantizedKey(volume) > quantizedKey(current.volume)
                 }
                 if isBetter {
-                    bestCandidate = (weight, reps, oneRM, volume)
+                    bestCandidate = (effectiveWeight, reps, oneRM, volume)
                 }
             } else {
-                bestCandidate = (weight, reps, oneRM, volume)
+                bestCandidate = (effectiveWeight, reps, oneRM, volume)
             }
         }
 
         return bestCandidate.map { ($0.weightKg, $0.reps) }
+    }
+
+    private static func hasExternalLoad(_ set: WorkoutSummarySetInput) -> Bool {
+        if sanitizedWeight(set.weightKg) > 0.0 {
+            return true
+        }
+        if set.isUnilateral {
+            return sanitizedWeight(set.weightRightKg ?? set.weightKg) > 0.0
+        }
+        return false
     }
 
     private static func computeIsBodyweightOnly(
@@ -644,11 +789,11 @@ enum WorkoutSummaryCalculator {
         workingSets: [WorkoutSummarySetInput]
     ) -> Bool {
         if equipment == .bodyweight {
-            return workingSets.allSatisfy { sanitizedWeight($0.weightKg) == 0.0 }
+            return workingSets.allSatisfy { !hasExternalLoad($0) }
         }
         guard !workingSets.isEmpty else { return false }
         return workingSets.allSatisfy {
-            sanitizedWeight($0.weightKg) == 0.0 && sanitizedReps($0.reps) > 0
+            !hasExternalLoad($0) && sanitizedReps($0.reps) > 0
         }
     }
 
@@ -662,8 +807,10 @@ enum WorkoutSummaryCalculator {
             if lhs.value.workingSetCount != rhs.value.workingSetCount {
                 return lhs.value.workingSetCount > rhs.value.workingSetCount
             }
-            if abs(lhs.value.volumeKg - rhs.value.volumeKg) > prComparisonEpsilon {
-                return lhs.value.volumeKg > rhs.value.volumeKg
+            let lhsVol = quantizedKey(lhs.value.volumeKg)
+            let rhsVol = quantizedKey(rhs.value.volumeKg)
+            if lhsVol != rhsVol {
+                return lhsVol > rhsVol
             }
             let lhsRank = muscleGroupOrder[lhs.key] ?? Int.max
             let rhsRank = muscleGroupOrder[rhs.key] ?? Int.max
@@ -686,7 +833,9 @@ enum WorkoutSummaryCalculator {
         primaryDominantMuscle: MuscleGroup?,
         qualifiedPriorWorkouts: [WorkoutSummaryWorkoutInput]
     ) -> WorkoutSummaryVolumeDelta? {
-        guard currentVolumeKg > 0, let targetMuscle = primaryDominantMuscle else {
+        guard currentVolumeKg.isFinite,
+              currentVolumeKg > 0,
+              let targetMuscle = primaryDominantMuscle else {
             return nil
         }
 
@@ -696,17 +845,26 @@ enum WorkoutSummaryCalculator {
             }
             let lhsEnd = lhs.endDate ?? lhs.startDate
             let rhsEnd = rhs.endDate ?? rhs.startDate
-            return lhsEnd > rhsEnd
+            if lhsEnd != rhsEnd {
+                return lhsEnd > rhsEnd
+            }
+            return lhs.workoutID < rhs.workoutID
         }
 
         for prior in sortedPrior {
             let (priorVolume, priorPrimaryMuscle) = summarizeVolumeAndPrimaryMuscle(for: prior)
-            guard priorVolume > 0, priorPrimaryMuscle == targetMuscle else { continue }
+            guard priorVolume.isFinite,
+                  priorVolume > 0,
+                  priorPrimaryMuscle == targetMuscle else {
+                continue
+            }
+            let delta = currentVolumeKg - priorVolume
+            guard delta.isFinite else { continue }
             return WorkoutSummaryVolumeDelta(
                 comparableMuscleGroup: targetMuscle,
                 previousWorkoutStartDate: prior.startDate,
                 previousVolumeKg: priorVolume,
-                deltaKg: currentVolumeKg - priorVolume
+                deltaKg: delta
             )
         }
 
@@ -725,14 +883,16 @@ enum WorkoutSummaryCalculator {
                 isCompletedWorkingSet($0, isWorkoutFinished: true)
             }
             guard !workingSets.isEmpty else { continue }
-            let volume = workingSets.reduce(0.0) { $0 + sanitizedVolume(for: $1) }
-            totalVolume += volume
+            let volume = sumFiniteVolumes(workingSets.map { sanitizedVolume(for: $0) })
+            totalVolume = safeAddFinite(totalVolume, volume)
             totalWorkingSets += workingSets.count
 
-            var accumulator = accumulators[exercise.primaryMuscle] ?? MuscleAccumulator()
-            accumulator.workingSetCount += workingSets.count
-            accumulator.volumeKg += volume
-            accumulators[exercise.primaryMuscle] = accumulator
+            if let primaryMuscle = exercise.primaryMuscle {
+                var accumulator = accumulators[primaryMuscle] ?? MuscleAccumulator()
+                accumulator.workingSetCount += workingSets.count
+                accumulator.volumeKg = safeAddFinite(accumulator.volumeKg, volume)
+                accumulators[primaryMuscle] = accumulator
+            }
         }
 
         let distribution = buildMuscleDistribution(

@@ -674,10 +674,524 @@ struct WorkoutSummaryCalculatorTests {
         #expect(snapshot.workingSetCount == currentWorkout.completedWorkingSetCount)
         #expect(snapshot.durationSeconds == 3_000)
         #expect(snapshot.newPRs.count == 1)
-        #expect(snapshot.newPRs[0].exerciseID == "barbell_bench_press")
+        #expect(snapshot.newPRs[0].exerciseID == "preset:barbell_bench_press")
         #expect(abs(snapshot.newPRs[0].currentBest1RM - (currentBench.bestEstimatedOneRepMax ?? 0)) < 1e-9)
         #expect(snapshot.volumeDelta?.previousVolumeKg == priorWorkout.overallWorkingVolume)
         #expect(snapshot.exerciseRecaps.count == 2)
         #expect(snapshot.exerciseRecaps[1].isBodyweightOnly == true)
+        #expect(snapshot.muscleShares == snapshot.muscleDistribution)
+    }
+
+    // MARK: - Round 1 Review Hardening Tests
+
+    @Test("Nil Exercise relationship stays in core volume and working set totals without muscle or PR attribution")
+    @MainActor
+    func preservesNilExerciseSetsInCoreTotals() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+
+        let bench = Exercise(
+            nameEn: "Bench Press",
+            nameZh: "Bench Press",
+            muscleGroup: .chest,
+            equipment: .barbell,
+            presetId: "bench_press"
+        )
+        context.insert(bench)
+
+        let start = Self.baseDate
+        let workout = Workout(
+            type: .strength,
+            startDate: start,
+            endDate: start.addingTimeInterval(1_800)
+        )
+        let resolvedRow = WorkoutExercise(order: 0, exercise: bench, sets: [
+            ExerciseSet(order: 0, weight: 80, reps: 10, setType: .working, isCompleted: true),
+        ])
+        let orphanRow = WorkoutExercise(order: 1, exercise: nil, sets: [
+            ExerciseSet(order: 0, weight: 50, reps: 10, setType: .working, isCompleted: true),
+            ExerciseSet(order: 1, weight: 20, reps: 10, setType: .warmup, isCompleted: true),
+        ])
+        resolvedRow.workout = workout
+        orphanRow.workout = workout
+        workout.exercises = [resolvedRow, orphanRow]
+        context.insert(workout)
+        try context.save()
+
+        let snapshot = WorkoutSummaryCalculator.compute(workout: workout)
+
+        // Core totals match Workout.overallWorkingVolume (800 + 500 = 1300) and completedWorkingSetCount (2).
+        #expect(snapshot.totalWorkingVolumeKg == workout.overallWorkingVolume)
+        #expect(snapshot.workingSetCount == workout.completedWorkingSetCount)
+        #expect(snapshot.totalWorkingVolumeKg == 1_300.0)
+        #expect(snapshot.workingSetCount == 2)
+        // Unresolved row is omitted from muscleShares, PRs, and recaps.
+        #expect(snapshot.exerciseRecaps.count == 1)
+        #expect(snapshot.muscleShares.count == 1)
+        #expect(snapshot.muscleShares[0].muscleGroup == .chest)
+        #expect(snapshot.muscleShares[0].workingSetCount == 1)
+        #expect(snapshot.newPRs.isEmpty)
+    }
+
+    @Test("Custom exercises use persistent identity: same-named customs do not merge, renamed custom retains PR history")
+    @MainActor
+    func customExerciseIdentityDoesNotMergeAndSurvivesRename() throws {
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+
+        let customA = Exercise(
+            nameEn: "My Press",
+            nameZh: "My Press",
+            muscleGroup: .chest,
+            equipment: .dumbbell,
+            isCustom: true
+        )
+        let customB = Exercise(
+            nameEn: "My Press",
+            nameZh: "My Press",
+            muscleGroup: .chest,
+            equipment: .dumbbell,
+            isCustom: true
+        )
+        context.insert(customA)
+        context.insert(customB)
+
+        let priorStart = Self.baseDate.addingTimeInterval(-86_400 * 3)
+        let priorWorkout = Workout(
+            type: .strength,
+            startDate: priorStart,
+            endDate: priorStart.addingTimeInterval(2_400)
+        )
+        let priorRowA = WorkoutExercise(order: 0, exercise: customA, sets: [
+            ExerciseSet(order: 0, weight: 60, reps: 5, setType: .working, isCompleted: true),
+        ])
+        priorRowA.workout = priorWorkout
+        priorWorkout.exercises = [priorRowA]
+        context.insert(priorWorkout)
+        try context.save()
+
+        // Rename customA before the second workout; it must still match priorRowA.
+        customA.nameEn = "Incline My Press"
+        customA.nameZh = "Incline My Press"
+
+        let currentStart = Self.baseDate
+        let currentWorkout = Workout(
+            type: .strength,
+            startDate: currentStart,
+            endDate: currentStart.addingTimeInterval(2_400)
+        )
+        let currentRowA = WorkoutExercise(order: 0, exercise: customA, sets: [
+            ExerciseSet(order: 0, weight: 70, reps: 5, setType: .working, isCompleted: true),
+        ])
+        // customB has the original name "My Press" and heavier weight, but zero prior history.
+        let currentRowB = WorkoutExercise(order: 1, exercise: customB, sets: [
+            ExerciseSet(order: 0, weight: 90, reps: 5, setType: .working, isCompleted: true),
+        ])
+        currentRowA.workout = currentWorkout
+        currentRowB.workout = currentWorkout
+        currentWorkout.exercises = [currentRowA, currentRowB]
+        context.insert(currentWorkout)
+        try context.save()
+
+        let snapshot = WorkoutSummaryCalculator.compute(
+            workout: currentWorkout,
+            priorCompletedWorkouts: [priorWorkout]
+        )
+
+        #expect(snapshot.newPRs.count == 1)
+        #expect(snapshot.newPRs[0].exerciseID == WorkoutSummaryCalculator.resolvedExerciseID(for: customA))
+        #expect(snapshot.newPRs[0].exerciseName == "Incline My Press")
+        #expect(snapshot.exerciseRecaps[0].prDeltaKg != nil)
+        #expect(snapshot.exerciseRecaps[1].prDeltaKg == nil)
+    }
+
+    @Test("1RM policy evaluates unilateral right-side progression and excludes assisted and uncompleted sets")
+    func enforcesUnilateralRightSideAndAssistedOneRMExclusions() {
+        let prior = makeInput(
+            id: "prior-1rm",
+            startOffsetSeconds: -86_400 * 2,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "db_row",
+                    exerciseName: "Single-Arm Row",
+                    primaryMuscle: .back,
+                    equipment: .dumbbell,
+                    sets: [
+                        WorkoutSummarySetInput(
+                            order: 0,
+                            weightKg: 24,
+                            reps: 8,
+                            setType: .working,
+                            isCompleted: true,
+                            isUnilateral: true,
+                            weightRightKg: 24
+                        ),
+                    ]
+                ),
+                WorkoutSummaryExerciseInput(
+                    order: 1,
+                    exerciseID: "assisted_pullup",
+                    exerciseName: "Assisted Pull-Up",
+                    primaryMuscle: .back,
+                    equipment: .assisted,
+                    sets: [
+                        WorkoutSummarySetInput(
+                            order: 0,
+                            weightKg: 30,
+                            reps: 8,
+                            setType: .working,
+                            isCompleted: true,
+                            isAssisted: true
+                        ),
+                    ]
+                ),
+            ]
+        )
+
+        // Right side progresses from 24 kg -> 30 kg while left stays at 24 kg.
+        // Assisted pull-up increases assistance weight 30 -> 45 kg and must NOT trigger a PR.
+        let current = makeInput(
+            id: "current-1rm",
+            startOffsetSeconds: 0,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "db_row",
+                    exerciseName: "Single-Arm Row",
+                    primaryMuscle: .back,
+                    equipment: .dumbbell,
+                    sets: [
+                        WorkoutSummarySetInput(
+                            order: 0,
+                            weightKg: 24,
+                            reps: 8,
+                            setType: .working,
+                            isCompleted: true,
+                            isUnilateral: true,
+                            weightRightKg: 30
+                        ),
+                    ]
+                ),
+                WorkoutSummaryExerciseInput(
+                    order: 1,
+                    exerciseID: "assisted_pullup",
+                    exerciseName: "Assisted Pull-Up",
+                    primaryMuscle: .back,
+                    equipment: .assisted,
+                    sets: [
+                        WorkoutSummarySetInput(
+                            order: 0,
+                            weightKg: 45,
+                            reps: 8,
+                            setType: .working,
+                            isCompleted: true,
+                            isAssisted: true
+                        ),
+                    ]
+                ),
+            ]
+        )
+
+        let snapshot = WorkoutSummaryCalculator.compute(
+            workout: current,
+            priorCompletedWorkouts: [prior]
+        )
+
+        #expect(snapshot.newPRs.count == 1)
+        #expect(snapshot.newPRs[0].exerciseID == "db_row")
+        let expectedCurrent1RM = 30.0 * (1.0 + 8.0 / 30.0)
+        let expectedPrior1RM = 24.0 * (1.0 + 8.0 / 30.0)
+        #expect(abs(snapshot.newPRs[0].currentBest1RM - expectedCurrent1RM) < 1e-9)
+        #expect(abs(snapshot.newPRs[0].deltaKg - (expectedCurrent1RM - expectedPrior1RM)) < 1e-9)
+        #expect(snapshot.exerciseRecaps[1].bestEstimatedOneRepMax == nil)
+        #expect(snapshot.exerciseRecaps[1].prDeltaKg == nil)
+
+        // Uncompleted set on an in-progress workout must also be excluded from 1RM PRs.
+        let inProgress = makeInput(
+            id: "in-progress-1rm",
+            startOffsetSeconds: 0,
+            durationSeconds: nil,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "db_row",
+                    exerciseName: "Single-Arm Row",
+                    primaryMuscle: .back,
+                    equipment: .dumbbell,
+                    sets: [
+                        WorkoutSummarySetInput(
+                            order: 0,
+                            weightKg: 40,
+                            reps: 8,
+                            setType: .working,
+                            isCompleted: false
+                        ),
+                    ]
+                ),
+            ]
+        )
+        let inProgressPRs = WorkoutSummaryCalculator.detectPersonalRecords(
+            workout: inProgress,
+            priorCompletedWorkouts: [prior]
+        )
+        #expect(inProgressPRs.isEmpty)
+    }
+
+    @Test("Strict chronology excludes overlapping prior workouts ending after current.startDate and equal-start sessions")
+    func enforcesStrictPriorChronologyBoundary() {
+        let validPrior = makeInput(
+            id: "valid-prior",
+            startOffsetSeconds: -7_200,
+            durationSeconds: 3_600, // ends at -3600 <= 0
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "bench",
+                    exerciseName: "Bench Press",
+                    primaryMuscle: .chest,
+                    sets: [WorkoutSummarySetInput(order: 0, weightKg: 80, reps: 5)] // vol = 400
+                ),
+            ]
+        )
+        // Started earlier (-1800) but ended AFTER current.startDate (+900) — must be excluded.
+        let overlappingPrior = makeInput(
+            id: "overlapping-prior",
+            startOffsetSeconds: -1_800,
+            durationSeconds: 2_700,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "bench",
+                    exerciseName: "Bench Press",
+                    primaryMuscle: .chest,
+                    sets: [WorkoutSummarySetInput(order: 0, weightKg: 140, reps: 5)] // vol = 700
+                ),
+            ]
+        )
+        // Equal startDate (0) ending earlier than current — must still be excluded.
+        let equalStartSession = makeInput(
+            id: "equal-start",
+            startOffsetSeconds: 0,
+            durationSeconds: 600,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "bench",
+                    exerciseName: "Bench Press",
+                    primaryMuscle: .chest,
+                    sets: [WorkoutSummarySetInput(order: 0, weightKg: 150, reps: 5)]
+                ),
+            ]
+        )
+        let current = makeInput(
+            id: "current",
+            startOffsetSeconds: 0,
+            durationSeconds: 3_600,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "bench",
+                    exerciseName: "Bench Press",
+                    primaryMuscle: .chest,
+                    sets: [WorkoutSummarySetInput(order: 0, weightKg: 90, reps: 5)] // vol = 450
+                ),
+            ]
+        )
+
+        let snapshot = WorkoutSummaryCalculator.compute(
+            workout: current,
+            priorCompletedWorkouts: [overlappingPrior, equalStartSession, validPrior]
+        )
+
+        #expect(snapshot.newPRs.count == 1)
+        #expect(abs(snapshot.newPRs[0].previousBest1RM - 80.0 * (1.0 + 5.0 / 30.0)) < 1e-6)
+        #expect(snapshot.volumeDelta?.previousVolumeKg == 400.0)
+        #expect(snapshot.volumeDelta?.deltaKg == 50.0)
+    }
+
+    @Test("Deterministic strict-weak-ordering tie-breakers hold regardless of input order")
+    func maintainsDeterministicOrderingRegardlessOfInputOrder() {
+        let priorA = makeInput(
+            id: "prior-a",
+            startOffsetSeconds: -7_200,
+            durationSeconds: 3_600,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "bench",
+                    exerciseName: "Bench Press",
+                    primaryMuscle: .chest,
+                    sets: [WorkoutSummarySetInput(order: 0, weightKg: 80, reps: 5)] // vol = 400
+                ),
+            ]
+        )
+        let priorB = makeInput(
+            id: "prior-b",
+            startOffsetSeconds: -7_200,
+            durationSeconds: 3_600,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "bench",
+                    exerciseName: "Bench Press",
+                    primaryMuscle: .chest,
+                    sets: [WorkoutSummarySetInput(order: 0, weightKg: 70, reps: 5)] // vol = 350
+                ),
+            ]
+        )
+        let current = makeInput(
+            id: "current",
+            startOffsetSeconds: 0,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "bench",
+                    exerciseName: "Bench Press",
+                    primaryMuscle: .chest,
+                    sets: [WorkoutSummarySetInput(order: 0, weightKg: 90, reps: 5)]
+                ),
+            ]
+        )
+
+        let forward = WorkoutSummaryCalculator.compute(workout: current, priorCompletedWorkouts: [priorA, priorB])
+        let reversed = WorkoutSummaryCalculator.compute(workout: current, priorCompletedWorkouts: [priorB, priorA])
+
+        // Identical timestamps deterministically select "prior-a" over "prior-b" via workoutID tiebreaker.
+        #expect(forward == reversed)
+        #expect(forward.volumeDelta?.previousVolumeKg == 400.0)
+    }
+
+    @Test("Guards extreme finite weights against overflow to Infinity or NaN delta")
+    func guardsExtremeFiniteValuesAgainstOverflow() {
+        let prior = makeInput(
+            id: "prior-huge",
+            startOffsetSeconds: -86_400,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "huge",
+                    exerciseName: "Huge Lift",
+                    primaryMuscle: .legs,
+                    sets: [
+                        WorkoutSummarySetInput(order: 0, weightKg: Double.greatestFiniteMagnitude, reps: 10),
+                    ]
+                ),
+            ]
+        )
+        let current = makeInput(
+            id: "current-huge",
+            startOffsetSeconds: 0,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "huge",
+                    exerciseName: "Huge Lift",
+                    primaryMuscle: .legs,
+                    sets: [
+                        WorkoutSummarySetInput(order: 0, weightKg: Double.greatestFiniteMagnitude, reps: 10),
+                        WorkoutSummarySetInput(order: 1, weightKg: 100, reps: 5),
+                    ]
+                ),
+            ]
+        )
+
+        let snapshot = WorkoutSummaryCalculator.compute(workout: current, priorCompletedWorkouts: [prior])
+
+        #expect(snapshot.totalWorkingVolumeKg.isFinite)
+        #expect(!snapshot.totalWorkingVolumeKg.isNaN)
+        #expect(snapshot.totalWorkingVolumeKg == 500.0)
+        if let delta = snapshot.volumeDelta {
+            #expect(delta.deltaKg.isFinite)
+            #expect(!delta.deltaKg.isNaN)
+        }
+    }
+
+    @Test("Unilateral bodyweight classification checks both sides and normalizes nil primary load")
+    func classifiesUnilateralBodyweightUsingBothSides() {
+        let unilateralRightLoaded = WorkoutSummaryExerciseInput(
+            order: 0,
+            exerciseID: "pistol_squat",
+            exerciseName: "Pistol Squat",
+            primaryMuscle: .legs,
+            equipment: .bodyweight,
+            sets: [
+                WorkoutSummarySetInput(
+                    order: 0,
+                    weightKg: nil,
+                    reps: 8,
+                    isUnilateral: true,
+                    weightRightKg: 12
+                ),
+            ]
+        )
+        let pureBodyweightNilLoad = WorkoutSummaryExerciseInput(
+            order: 1,
+            exerciseID: "air_squat",
+            exerciseName: "Air Squat",
+            primaryMuscle: .legs,
+            equipment: .bodyweight,
+            sets: [
+                WorkoutSummarySetInput(order: 0, weightKg: nil, reps: 15),
+            ]
+        )
+        let workout = makeInput(exercises: [unilateralRightLoaded, pureBodyweightNilLoad])
+        let snapshot = WorkoutSummaryCalculator.compute(workout: workout)
+
+        #expect(snapshot.exerciseRecaps[0].isBodyweightOnly == false)
+        #expect(snapshot.exerciseRecaps[0].bestSetWeightKg == 12)
+        #expect(snapshot.exerciseRecaps[1].isBodyweightOnly == true)
+        #expect(snapshot.exerciseRecaps[1].bestSetWeightKg == 0)
+    }
+
+    @Test("Attaches prDeltaKg only to the winning duplicate row and normalizes whitespace in exerciseID")
+    func attributesPRDeltaOnlyToWinningDuplicateRowWithWhitespaceID() {
+        let prior = makeInput(
+            id: "prior-dup",
+            startOffsetSeconds: -86_400,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    order: 0,
+                    exerciseID: "  bench_press  ",
+                    exerciseName: "Bench Press",
+                    primaryMuscle: .chest,
+                    sets: [WorkoutSummarySetInput(order: 0, weightKg: 80, reps: 5)]
+                ),
+            ]
+        )
+        let current = makeInput(
+            id: "current-dup",
+            startOffsetSeconds: 0,
+            exercises: [
+                WorkoutSummaryExerciseInput(
+                    rowID: "row-lower",
+                    order: 0,
+                    exerciseID: "bench_press",
+                    exerciseName: "Bench Press",
+                    primaryMuscle: .chest,
+                    sets: [WorkoutSummarySetInput(order: 0, weightKg: 85, reps: 5)]
+                ),
+                WorkoutSummaryExerciseInput(
+                    rowID: "row-winner",
+                    order: 1,
+                    exerciseID: " bench_press\n",
+                    exerciseName: "Bench Press",
+                    primaryMuscle: .chest,
+                    sets: [WorkoutSummarySetInput(order: 0, weightKg: 95, reps: 5)]
+                ),
+            ]
+        )
+
+        let snapshot = WorkoutSummaryCalculator.compute(
+            workout: current,
+            priorCompletedWorkouts: [prior]
+        )
+
+        #expect(snapshot.newPRs.count == 1)
+        #expect(snapshot.newPRs[0].exerciseID == "bench_press")
+        #expect(snapshot.exerciseRecaps.count == 2)
+        #expect(snapshot.exerciseRecaps[0].prDeltaKg == nil)
+        #expect(snapshot.exerciseRecaps[1].prDeltaKg != nil)
+        #expect(abs((snapshot.exerciseRecaps[1].prDeltaKg ?? 0) - snapshot.newPRs[0].deltaKg) < 1e-9)
     }
 }
