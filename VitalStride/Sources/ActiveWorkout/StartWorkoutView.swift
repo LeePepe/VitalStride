@@ -55,11 +55,8 @@ struct StartWorkoutRetryState {
         if environmentMode == .loading {
             return .loading
         }
-        if reloadFailed {
-            return .error
-        }
         if environmentMode == .error || hasLiveQueryError {
-            return hasRecoveredFromError ? .live : .error
+            return (!reloadFailed && hasRecoveredFromError) ? .live : .error
         }
         return environmentMode
     }
@@ -129,10 +126,9 @@ struct StartWorkoutRetryState {
         hasLiveQueryError: Bool = false
     ) {
         if environmentMode != .error && !hasLiveQueryError {
+            reloadFailed = false
             hasRecoveredFromError = false
-            if !reloadFailed {
-                reloadedResult = nil
-            }
+            reloadedResult = nil
         }
     }
 }

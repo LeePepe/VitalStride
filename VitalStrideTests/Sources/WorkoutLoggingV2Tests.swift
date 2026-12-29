@@ -880,6 +880,80 @@ struct WorkoutLoggingV2Tests {
         #expect(setsAfterUndoB[2].isCompleted)
     }
 
+    @Test("Failed Focus delete preserves a pre-existing ModelContext UndoManager and its undo stack")
+    func failedFocusDeletePreservesPreExistingContextUndoManagerStack() throws {
+        struct SimulatedSaveFailure: Error {}
+        final class PriorUndoMarker: NSObject {
+            var didUndoPriorAction = false
+        }
+
+        let container = try ModelContainerConfiguration.makeTestContainer()
+        let context = ModelContext(container)
+        let setA = ExerciseSet(order: 0, weight: 80, reps: 8, setType: .working)
+        let setB = ExerciseSet(order: 1, weight: 85, reps: 6, setType: .working)
+        let exercise = WorkoutExercise(order: 0, sets: [setA, setB])
+        let workout = Workout(type: .strength, startDate: Date(), exercises: [exercise])
+        exercise.workout = workout
+        [setA, setB].forEach {
+            $0.workoutExercise = exercise
+            context.insert($0)
+        }
+        context.insert(exercise)
+        context.insert(workout)
+        try context.save()
+
+        let existingUndoManager = UndoManager()
+        existingUndoManager.groupsByEvent = false
+        context.undoManager = existingUndoManager
+        let marker = PriorUndoMarker()
+
+        // Push a pre-existing user undo group (both a SwiftData model edit and a custom target action) onto existingUndoManager.
+        existingUndoManager.beginUndoGrouping()
+        existingUndoManager.registerUndo(withTarget: marker) { $0.didUndoPriorAction = true }
+        setB.weight = 95.0
+        setB.reps = 10
+        context.processPendingChanges()
+        while existingUndoManager.groupingLevel > 0 {
+            existingUndoManager.endUndoGrouping()
+        }
+        #expect(existingUndoManager.canUndo)
+
+        let originalAID = setA.persistentModelID
+        let undoController = SetDeletionUndoController(window: 60)
+        var focusedSetID: PersistentIdentifier? = originalAID
+        var selectedExerciseID: PersistentIdentifier? = exercise.persistentModelID
+        let stepA = try #require(
+            WorkoutDualModeEngine.focusSteps(in: workout).first { $0.set.persistentModelID == originalAID }
+        )
+        let outcome = FocusStageSetActions.requestDelete(
+            step: stepA,
+            in: workout,
+            undoController: undoController,
+            using: context,
+            focusedSetID: &focusedSetID,
+            selectedExerciseID: &selectedExerciseID,
+            save: { _ in throw SimulatedSaveFailure() }
+        )
+        #expect(outcome == .persistFailed)
+        #expect(context.undoManager === existingUndoManager)
+        #expect(!existingUndoManager.groupsByEvent)
+        #expect(existingUndoManager.canUndo)
+        #expect(!marker.didUndoPriorAction)
+        #expect(!setA.isDeleted)
+        #expect(context.deletedModelsArray.isEmpty)
+        #expect(setB.weight == 95.0)
+        #expect(setB.reps == 10)
+
+        // Undoing once on existingUndoManager must pop the pre-existing user edit cleanly!
+        existingUndoManager.undo()
+        context.processPendingChanges()
+        #expect(marker.didUndoPriorAction)
+        #expect(setB.weight == 85.0)
+        #expect(setB.reps == 6)
+        #expect(!setA.isDeleted)
+        #expect(WorkoutDualModeEngine.orderedSets(in: exercise).map(\.order) == [0, 1])
+    }
+
     @Test("Focus stage top menu refuses deleting the last remaining set in an exercise")
     func focusStageMenuRefusesDeletingLastRemainingSet() throws {
         let container = try ModelContainerConfiguration.makeTestContainer()
@@ -1011,8 +1085,35 @@ struct WorkoutLoggingV2Tests {
         #expect(!state.hasRecoveredFromError)
         #expect(state.reloadedResult == nil)
         #expect(state.effectiveMode(environmentMode: .error) == .error)
-        #expect(state.effectiveMode(environmentMode: .live) == .error)
         #expect(state.effectiveMode(environmentMode: .live, hasLiveQueryError: true) == .error)
+
+        // 1b. If live @Query subsequently recovers to healthy (no snapshot/query error), live workouts & templates
+        //     are authoritative and render immediately instead of staying stuck on a stale failed Retry!
+        let healthyLiveWorkout = Workout(
+            type: .strength,
+            startDate: Date(timeIntervalSince1970: 1_700_099_000),
+            endDate: Date(timeIntervalSince1970: 1_700_100_800)
+        )
+        #expect(state.effectiveMode(environmentMode: .live, hasLiveQueryError: false) == .live)
+        #expect(
+            state.resolvedWorkouts(
+                liveWorkouts: [healthyLiveWorkout],
+                environmentMode: .live,
+                hasLiveQueryError: false
+            ).map(\.startDate) == [healthyLiveWorkout.startDate]
+        )
+        #expect(
+            state.resolvedTemplates(
+                liveTemplates: [liveInitialTemplate],
+                environmentMode: .live,
+                hasLiveQueryError: false
+            ).map(\.name) == ["Full Body"]
+        )
+        var clearedAfterFailedRetry = state
+        clearedAfterFailedRetry.syncEnvironmentMode(.live, hasLiveQueryError: false)
+        #expect(!clearedAfterFailedRetry.reloadFailed)
+        #expect(!clearedAfterFailedRetry.hasRecoveredFromError)
+        #expect(clearedAfterFailedRetry.reloadedResult == nil)
 
         // 2. Seed real finished workouts (>5 to verify fetchLimit = 5), an unfinished workout (must be excluded),
         //    and workout templates (sorted by name), then run real StartWorkoutReloadResult.fetchFromContext.

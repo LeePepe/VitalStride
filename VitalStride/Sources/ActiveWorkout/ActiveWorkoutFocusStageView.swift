@@ -348,20 +348,32 @@ enum FocusStageSetActions {
             isSubSet: orderedSets.map { $0.setType.isSubSet }
         ).map { orderedSets[$0].persistentModelID }
 
+        guard orderedSets.contains(where: { $0.persistentModelID == exerciseSet.persistentModelID }),
+              orderedSets.count - targets.count >= 1 else {
+            return false
+        }
+
         modelContext.processPendingChanges()
-        let previousUndoManager = modelContext.undoManager
-        let deleteStepUndoManager = UndoManager()
-        deleteStepUndoManager.groupsByEvent = false
-        modelContext.undoManager = deleteStepUndoManager
+        let existingUndoManager = modelContext.undoManager
+        let activeUndoManager = existingUndoManager ?? UndoManager()
+        let savedGroupsByEvent = activeUndoManager.groupsByEvent
+        if existingUndoManager == nil {
+            modelContext.undoManager = activeUndoManager
+        }
         let didPersistDelete: Bool = {
+            let baseGroupingLevel = activeUndoManager.groupingLevel
+            activeUndoManager.groupsByEvent = false
             defer {
-                while deleteStepUndoManager.groupingLevel > 0 {
-                    deleteStepUndoManager.endUndoGrouping()
+                while activeUndoManager.groupingLevel > baseGroupingLevel {
+                    activeUndoManager.endUndoGrouping()
                 }
-                modelContext.undoManager = previousUndoManager
+                activeUndoManager.groupsByEvent = savedGroupsByEvent
+                if existingUndoManager == nil {
+                    modelContext.undoManager = nil
+                }
             }
 
-            deleteStepUndoManager.beginUndoGrouping()
+            activeUndoManager.beginUndoGrouping()
             let didStageDelete = WorkoutSetManager.deleteSet(
                 exerciseSet,
                 from: workoutExercise,
@@ -370,10 +382,13 @@ enum FocusStageSetActions {
             if didStageDelete {
                 modelContext.processPendingChanges()
             }
-            while deleteStepUndoManager.groupingLevel > 0 {
-                deleteStepUndoManager.endUndoGrouping()
+            while activeUndoManager.groupingLevel > baseGroupingLevel {
+                activeUndoManager.endUndoGrouping()
             }
             guard didStageDelete else {
+                if activeUndoManager.canUndo {
+                    activeUndoManager.undoNestedGroup()
+                }
                 return false
             }
 
@@ -384,10 +399,12 @@ enum FocusStageSetActions {
                 focusStageLogger.error(
                     "Failed to persist focus set deletion: \(error.localizedDescription, privacy: .private)"
                 )
-                if deleteStepUndoManager.canUndo {
-                    deleteStepUndoManager.undoNestedGroup()
+                if activeUndoManager.canUndo {
+                    activeUndoManager.undoNestedGroup()
                     modelContext.processPendingChanges()
                 }
+                activeUndoManager.disableUndoRegistration()
+                defer { activeUndoManager.enableUndoRegistration() }
                 for (set, priorOrder) in priorOrders {
                     if set.workoutExercise !== workoutExercise {
                         set.workoutExercise = workoutExercise
