@@ -178,7 +178,9 @@ jobs:
           LOCK_DIR="${CI_HEAVY_LOCK_DIR:-$HOME/.cache/vitalstride-ci-locks}"
           SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
           mkdir -p -m 700 "$LOCK_DIR" "$SCRATCH_ROOT"
-          export APP_TARGET_DERIVED_DATA_PATH="$(python3 scripts/ci/select-ci-scope.py --warm-acquire "$LOCK_DIR" "$SCRATCH_ROOT" "$CACHE_REF_RAW" "${{ github.run_id }}-${{ github.run_attempt }}")"
+          APP_TARGET_DERIVED_DATA_PATH="$(python3 scripts/ci/select-ci-scope.py --warm-acquire "$LOCK_DIR" "$SCRATCH_ROOT" "$CACHE_REF_RAW" "${{ github.run_id }}-${{ github.run_attempt }}")" || exit 1
+          [ -n "$APP_TARGET_DERIVED_DATA_PATH" ] || exit 1
+          export APP_TARGET_DERIVED_DATA_PATH
           export APP_TARGET_LOG_PATH="${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
           bash scripts/ci/run-app-target-tests.sh
       - name: Prune warm DerivedData and ephemeral logs

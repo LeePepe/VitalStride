@@ -153,10 +153,13 @@ def select_scope(args: argparse.Namespace) -> dict:
     return classify([path for path in paths if path])
 
 
-def warm_branch_key(raw: str) -> str:
+def warm_branch_key(raw: str, *, isolated_tag: str = "") -> str:
     slug = re.sub(r"[^A-Za-z0-9._-]+", "-", raw).strip("-")[:32] or "main"
-    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:12]
-    return f"{slug}-{digest}"
+    if isolated_tag:
+        digest = hashlib.sha256(f"iso\0{raw}\0{isolated_tag}".encode("utf-8")).hexdigest()[:12]
+        return f"iso-{slug}-{digest}"
+    digest = hashlib.sha256(f"ref\0{raw}".encode("utf-8")).hexdigest()[:12]
+    return f"ref-{slug}-{digest}"
 
 
 def _active_lease_map(lease_dir: pathlib.Path, now: float) -> dict[str, set[str]]:
@@ -205,10 +208,18 @@ def warm_cache_command(argv: list[str]) -> int:
             now = time.time()
             active = _active_lease_map(lease_dir, now)
             holders = active.get(base_key, set())
-            if holders and holders != {run_tag}:
-                key = warm_branch_key(f"{raw_ref}#{run_tag}")
-            else:
+            if not holders or holders == {run_tag}:
                 key = base_key
+            else:
+                seq = 0
+                while True:
+                    suffix = run_tag if seq == 0 else f"{run_tag}-{seq}"
+                    candidate = warm_branch_key(raw_ref, isolated_tag=suffix)
+                    cand_holders = active.get(candidate, set())
+                    if not cand_holders or cand_holders == {run_tag}:
+                        key = candidate
+                        break
+                    seq += 1
             target = warm_root / key
             target.mkdir(parents=True, mode=0o700, exist_ok=True)
             os.utime(target, None)
@@ -232,19 +243,33 @@ def warm_cache_command(argv: list[str]) -> int:
     lease_dir = scratch_root / "DerivedData-ci-leases"
     lock_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
     lease_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
-    base_key = warm_branch_key(raw_ref)
-    isolated_key = warm_branch_key(f"{raw_ref}#{run_tag}")
     fd = os.open(lock_dir / "warm-prune.flock", os.O_CREAT | os.O_RDWR, 0o600)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
-        for candidate_key in (base_key, isolated_key):
+        now = time.time()
+        inflight_path = lock_dir / "sim.inflight.json"
+        if inflight_path.exists():
+            # Record run_tag inside sim.inflight.json or preserve lease until sim.inflight.json is drained;
+            # once sim.inflight.json is gone on any subsequent release-and-prune, sweep abandoned leases recorded before drain!
+            for lease_file in list(lease_dir.glob(f"*.{run_tag}.lease")):
+                lease_file.with_suffix(".lease.undrained").write_text(f"{int(now)}\n", encoding="utf-8")
+            print("::warning::Retaining warm DerivedData lease and skipping pruning while in-flight simulator state is recorded")
+            return 0
+        for lease_file in list(lease_dir.glob(f"*.{run_tag}.lease")) + list(lease_dir.glob(f"*.{run_tag}.lease.undrained")):
             try:
-                (lease_dir / f"{candidate_key}.{run_tag}.lease").unlink()
+                lease_file.unlink()
             except OSError:
                 pass
-        if (lock_dir / "sim.inflight.json").exists():
-            print("::warning::Skipping warm DerivedData pruning while in-flight simulator state is recorded")
-            return 0
+        for marker in list(lease_dir.glob("*.lease.undrained")):
+            base_lease = marker.with_suffix("")
+            try:
+                base_lease.unlink()
+            except OSError:
+                pass
+            try:
+                marker.unlink()
+            except OSError:
+                pass
         if not warm_root.is_dir():
             return 0
         now = time.time()

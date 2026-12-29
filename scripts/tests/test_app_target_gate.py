@@ -974,16 +974,34 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-1"],
                 check=True, capture_output=True, text=True,
             ).stdout.strip()
-            # Overlapping run on the same ref gets an isolated directory instead of sharing mutable build products
+            # Overlapping run on the same ref gets a disjoint-namespace isolated directory
             p_overlap = subprocess.run(
                 [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-2"],
                 check=True, capture_output=True, text=True,
             ).stdout.strip()
+            p_hash_ref = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/1/merge#100-2", "100-3"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
             self.assertNotEqual(p_slash, p_overlap)
+            self.assertNotEqual(p_overlap, p_hash_ref)
+            self.assertTrue(pathlib.Path(p_overlap).name.startswith("iso-"))
+            self.assertTrue(pathlib.Path(p_hash_ref).name.startswith("ref-"))
+
+            # If sim.inflight.json exists, release-and-prune retains the lease so a rerun cannot reuse an undrained cache
+            (lock_dir / "sim.inflight.json").write_text("{}", encoding="utf-8")
             subprocess.run(
                 [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-2"],
                 check=True, capture_output=True, text=True,
             )
+            self.assertEqual(1, len(list((scratch / "DerivedData-ci-leases").glob("*.100-2.lease"))))
+            (lock_dir / "sim.inflight.json").unlink()
+
+            for ref, tag in (("refs/pull/1/merge", "100-2"), ("refs/pull/1/merge#100-2", "100-3")):
+                subprocess.run(
+                    [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref, tag],
+                    check=True, capture_output=True, text=True,
+                )
 
             p_dash = subprocess.run(
                 [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs-pull-1-merge", "101-1"],
