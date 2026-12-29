@@ -12,9 +12,20 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "ci" / "run-app-target-tests.sh"
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
-EXPECTED_ARGV = [
+EXPECTED_BUILD_ARGV = [
     "xcodebuild",
-    "test",
+    "build-for-testing",
+    "-project",
+    "VitalStride.xcodeproj",
+    "-scheme",
+    "VitalStride",
+    "-destination",
+    "platform=iOS Simulator,name=iPhone 17",
+    "-skipPackagePluginValidation",
+]
+EXPECTED_TEST_ARGV = [
+    "xcodebuild",
+    "test-without-building",
     "-project",
     "VitalStride.xcodeproj",
     "-scheme",
@@ -109,15 +120,15 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 self.assertIn("Starting App target tests", output)
                 self.assertIn("fake failure progress", output)
                 self.assertIn("App target tests failed with exit status 42", output)
-                self.assertIn("::group::App target test output", output)
+                self.assertIn("::group::App target build-for-testing output", output)
+                self.assertNotIn("::group::App target test-without-building output", output)
                 self.assertIn("::group::App target failure summary", output)
                 self.assertEqual(output.count("::group::"), 2)
                 self.assertEqual(output.count("::endgroup::"), 2)
                 self.assertEqual(42, proc.returncode)
                 self.assertEqual("1\n", count.read_text(encoding="utf-8"))
                 recorded = args.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(EXPECTED_ARGV, recorded)
-                self.assertEqual(1, recorded.count("-skip-testing:VitalStrideTests/OverviewHealthSnapshotTests/loadAllMetrics"))
+                self.assertEqual(EXPECTED_BUILD_ARGV, recorded)
             finally:
                 release.touch(exist_ok=True)
                 if proc.poll() is None:
@@ -147,7 +158,9 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 "fi\n"
                 "next=$((current + 1))\n"
                 "printf '%s\\n' \"$next\" > \"$count_file\"\n"
-                "printf '%s\\n' \"$@\" > \"$args_file\"\n"
+                "printf '===CALL %s===\\n' \"$next\" >> \"$args_file\"\n"
+                "printf '%s\\n' \"$@\" >> \"$args_file\"\n"
+                "if [ \"$next\" -eq 1 ]; then echo 'fake build progress'; exit 0; fi\n"
                 "echo 'fake success progress'\n"
                 "while [ ! -f \"$release_file\" ]; do sleep 0.05; done\n"
                 "exit 0\n",
@@ -176,15 +189,20 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 remaining, _ = proc.communicate(timeout=10)
                 output += remaining
                 self.assertEqual(0, proc.returncode)
-                self.assertEqual("1\n", count.read_text(encoding="utf-8"))
+                self.assertEqual("2\n", count.read_text(encoding="utf-8"))
                 self.assertIn("Starting App target tests", output)
                 self.assertIn("App target tests passed", output)
+                self.assertIn("fake build progress", output)
                 self.assertIn("fake success progress", output)
-                self.assertIn("::group::App target test output", output)
-                self.assertEqual(output.count("::group::"), 1)
-                self.assertEqual(output.count("::endgroup::"), 1)
+                self.assertIn("::group::App target build-for-testing output", output)
+                self.assertIn("::group::App target test-without-building output", output)
+                self.assertEqual(output.count("::group::"), 2)
+                self.assertEqual(output.count("::endgroup::"), 2)
                 recorded = args.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(EXPECTED_ARGV, recorded)
+                self.assertEqual(
+                    ["===CALL 1===", *EXPECTED_BUILD_ARGV, "===CALL 2===", *EXPECTED_TEST_ARGV],
+                    recorded,
+                )
             finally:
                 release.touch(exist_ok=True)
                 if proc.poll() is None:
@@ -209,10 +227,11 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             app_block,
         )
         self.assertNotIn("sudo xcode-select", app_block)
-        self.assertIn("APP_TARGET_DERIVED_DATA_PATH=", app_block)
+        self.assertIn('WARM_ROOT="${SCRATCH_ROOT}/DerivedData-ci-warm"', app_block)
+        self.assertIn('export APP_TARGET_DERIVED_DATA_PATH="${WARM_ROOT}/${BRANCH_KEY}"', app_block)
         self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK: \"1\"", app_block)
-        self.assertIn('export CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}"', app_block)
-        self.assertNotIn('CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}:${APP_TARGET_LOG_PATH}"', app_block)
+        self.assertIn("APP_TARGET_SKIP_UI_TESTS:", app_block)
+        self.assertNotIn("CI_HEAVY_LOCK_CLEANUP_PATHS=", app_block)
         self.assertIn("${RUNNER_TEMP}/DerivedData", app_block)
         self.assertEqual(1, app_block.count("bash scripts/ci/run-app-target-tests.sh"))
         self.assertNotIn("continue-on-error", app_block)
@@ -250,7 +269,8 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             fake_xcodebuild = fake_bin / "xcodebuild"
             fake_xcodebuild.write_text(
                 "#!/usr/bin/env bash\n"
-                "printf '%s\\n' \"$@\" > \"${APP_TARGET_ARGS_FILE}\"\n"
+                "printf '===PHASE===\\n' >> \"${APP_TARGET_ARGS_FILE}\"\n"
+                "printf '%s\\n' \"$@\" >> \"${APP_TARGET_ARGS_FILE}\"\n"
                 "exit 0\n",
                 encoding="utf-8",
             )
@@ -261,6 +281,8 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             env = os.environ.copy()
             env.pop("APP_TARGET_RUNNER", None)
             env.pop("APP_TARGET_DESTINATION", None)
+            env.pop("GITHUB_ACTIONS", None)
+            env.pop("APP_TARGET_SKIP_UI_TESTS", None)
             env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
             env["APP_TARGET_ARGS_FILE"] = str(args)
             env["APP_TARGET_DERIVED_DATA_PATH"] = str(derived)
@@ -278,7 +300,19 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             recorded = args.read_text(encoding="utf-8").splitlines()
             self.assertEqual(
                 [
-                    "test",
+                    "===PHASE===",
+                    "build-for-testing",
+                    "-project",
+                    "VitalStride.xcodeproj",
+                    "-scheme",
+                    "VitalStride",
+                    "-destination",
+                    "platform=iOS Simulator,id=UDID-27-17",
+                    "-derivedDataPath",
+                    str(derived),
+                    "-skipPackagePluginValidation",
+                    "===PHASE===",
+                    "test-without-building",
                     "-project",
                     "VitalStride.xcodeproj",
                     "-scheme",
@@ -292,6 +326,36 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 ],
                 recorded,
             )
+
+            # Dedicated CI simulator preference + APP_TARGET_SKIP_UI_TESTS=1
+            fake_xcrun.write_text(
+                "#!/usr/bin/env bash\n"
+                "cat <<'EOF'\n"
+                "{\n"
+                '  "devices": {\n'
+                '    "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [\n'
+                '      {"name": "iPhone 17", "udid": "UDID-27-17", "isAvailable": true},\n'
+                '      {"name": "CI-VS-iPhone-17", "udid": "UDID-CI-17", "isAvailable": true}\n'
+                "    ]\n"
+                "  }\n"
+                "}\n"
+                "EOF\n",
+                encoding="utf-8",
+            )
+            args.unlink()
+            ci_env = dict(env, GITHUB_ACTIONS="true", APP_TARGET_SKIP_UI_TESTS="1")
+            res_ci = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=ci_env,
+                timeout=10,
+            )
+            self.assertEqual(0, res_ci.returncode, res_ci.stdout + res_ci.stderr)
+            recorded_ci = args.read_text(encoding="utf-8").splitlines()
+            self.assertIn("platform=iOS Simulator,id=UDID-CI-17", recorded_ci)
+            self.assertEqual(1, recorded_ci.count("-skip-testing:VitalStrideUITests"))
 
     def test_ci_heavy_lock_wrapping_and_direct_fallback(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -316,10 +380,19 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 "#!/usr/bin/env bash\n"
                 "count_file=\"${APP_TARGET_XCODEBUILD_COUNT_FILE}\"\n"
                 "if [ -f \"$count_file\" ]; then current=$(cat \"$count_file\"); else current=0; fi\n"
-                "printf '%s\\n' \"$((current + 1))\" > \"$count_file\"\n"
-                "printf '%s\\n' \"$@\" > \"${APP_TARGET_XCODEBUILD_ARGS_FILE}\"\n"
-                "if [ \"${APP_TARGET_XCODEBUILD_EXIT:-0}\" != \"0\" ]; then echo 'Testing failed: synthetic lock failure'; fi\n"
-                "exit \"${APP_TARGET_XCODEBUILD_EXIT:-0}\"\n",
+                "next=$((current + 1))\n"
+                "printf '%s\\n' \"$next\" > \"$count_file\"\n"
+                "printf '===XCODEBUILD %s===\\n' \"$next\" >> \"${APP_TARGET_XCODEBUILD_ARGS_FILE}\"\n"
+                "printf '%s\\n' \"$@\" >> \"${APP_TARGET_XCODEBUILD_ARGS_FILE}\"\n"
+                "if [ \"$1\" = \"test-without-building\" ] && [ \"${APP_TARGET_XCODEBUILD_EXIT:-0}\" != \"0\" ]; then\n"
+                "  echo 'Testing failed: synthetic lock failure'\n"
+                "  exit \"${APP_TARGET_XCODEBUILD_EXIT:-0}\"\n"
+                "fi\n"
+                "if [ \"$1\" = \"build-for-testing\" ] && [ \"${APP_TARGET_BUILD_EXIT:-0}\" != \"0\" ]; then\n"
+                "  echo 'BUILD FAILED: synthetic build lock failure'\n"
+                "  exit \"${APP_TARGET_BUILD_EXIT:-0}\"\n"
+                "fi\n"
+                "exit 0\n",
                 encoding="utf-8",
             )
             fake_xcodebuild.chmod(0o755)
@@ -328,7 +401,8 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             fake_lock = fake_bin / "ci-heavy-lock"
             fake_lock.write_text(
                 "#!/usr/bin/env bash\n"
-                "printf '%s\\n' \"$@\" > \"${APP_TARGET_LOCK_ARGS_FILE}\"\n"
+                "printf '===LOCK===\\n' >> \"${APP_TARGET_LOCK_ARGS_FILE}\"\n"
+                "printf '%s\\n' \"$@\" >> \"${APP_TARGET_LOCK_ARGS_FILE}\"\n"
                 "while [ $# -gt 0 ]; do\n"
                 "  if [ \"$1\" = \"--\" ]; then shift; break; fi\n"
                 "  shift\n"
@@ -343,6 +417,8 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             base_env.pop("APP_TARGET_DESTINATION", None)
             base_env.pop("APP_TARGET_DERIVED_DATA_PATH", None)
             base_env.pop("APP_TARGET_REQUIRE_HEAVY_LOCK", None)
+            base_env.pop("GITHUB_ACTIONS", None)
+            base_env.pop("APP_TARGET_SKIP_UI_TESTS", None)
             base_env["CI_HEAVY_LOCK_DIR"] = str(tmp / "locks")
             base_env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
             base_env["APP_TARGET_LOCK_ARGS_FILE"] = str(lock_args)
@@ -350,9 +426,20 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             base_env["APP_TARGET_XCODEBUILD_COUNT_FILE"] = str(xcodebuild_count)
             base_env["APP_TARGET_LOG_PATH"] = str(tmp / "with-lock.log")
 
-            expected_xcodebuild = [
+            expected_build = [
                 "xcodebuild",
-                "test",
+                "build-for-testing",
+                "-project",
+                "VitalStride.xcodeproj",
+                "-scheme",
+                "VitalStride",
+                "-destination",
+                "platform=iOS Simulator,id=UDID-LOCK-17",
+                "-skipPackagePluginValidation",
+            ]
+            expected_test = [
+                "xcodebuild",
+                "test-without-building",
                 "-project",
                 "VitalStride.xcodeproj",
                 "-scheme",
@@ -363,7 +450,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 "-skip-testing:VitalStrideTests/OverviewHealthSnapshotTests/loadAllMetrics",
             ]
 
-            # (a) Fake ci-heavy-lock present on PATH forwards to xcodebuild once and returns 0
+            # (a) Fake ci-heavy-lock splits phase 1 (xcode 2) and phase 2 (sim 1)
             res_locked = subprocess.run(
                 ["bash", str(SCRIPT)],
                 cwd=ROOT,
@@ -373,20 +460,43 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(0, res_locked.returncode, res_locked.stdout + res_locked.stderr)
-            self.assertIn("Lock: enabled (flock + ci-heavy-lock --pool sim --slots 1)", res_locked.stdout)
+            self.assertIn("Lock: enabled (build: xcode/2, test: sim/1)", res_locked.stdout)
             self.assertEqual(
-                ["--pool", "sim", "--slots", "1", "--", *expected_xcodebuild],
+                [
+                    "===LOCK===",
+                    "--pool",
+                    "xcode",
+                    "--slots",
+                    "2",
+                    "--",
+                    *expected_build,
+                    "===LOCK===",
+                    "--pool",
+                    "sim",
+                    "--slots",
+                    "1",
+                    "--",
+                    *expected_test,
+                ],
                 lock_args.read_text(encoding="utf-8").splitlines(),
             )
-            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertEqual("2\n", xcodebuild_count.read_text(encoding="utf-8"))
             self.assertEqual(
-                expected_xcodebuild[1:],
+                [
+                    "===XCODEBUILD 1===",
+                    *expected_build[1:],
+                    "===XCODEBUILD 2===",
+                    *expected_test[1:],
+                ],
                 xcodebuild_args.read_text(encoding="utf-8").splitlines(),
             )
+            self.assertTrue((tmp / "locks" / "xcode.flock").exists())
             self.assertTrue((tmp / "locks" / "sim.flock").exists())
 
-            # (b) Nonzero exit under ci-heavy-lock executes once, cleans DerivedData, and preserves failure summary from log
+            # (b) Nonzero test exit under ci-heavy-lock preserves DerivedData during phase 1, cleans up after phase 2, and preserves failure summary
             xcodebuild_count.unlink()
+            xcodebuild_args.unlink()
+            lock_args.unlink()
             scratch_root = tmp / "managed-scratch"
             scratch_root.mkdir(mode=0o700)
             derived_cleanup_dir = scratch_root / "DerivedData-cleanup"
@@ -406,12 +516,13 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(37, res_locked_fail.returncode)
-            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertEqual("2\n", xcodebuild_count.read_text(encoding="utf-8"))
             self.assertFalse(derived_cleanup_dir.exists())
             self.assertIn("Testing failed: synthetic lock failure", res_locked_fail.stdout)
 
             # (c) APP_TARGET_REQUIRE_HEAVY_LOCK=1 rejects APP_TARGET_RUNNER override even when ci-heavy-lock exists
             xcodebuild_count.unlink()
+            xcodebuild_args.unlink()
             conflict_env = dict(base_env)
             conflict_env["APP_TARGET_REQUIRE_HEAVY_LOCK"] = "1"
             conflict_env["APP_TARGET_RUNNER"] = "/usr/bin/true"
@@ -445,7 +556,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK=1", res_missing_req.stderr)
             self.assertFalse(xcodebuild_count.exists())
 
-            # (e) ci-heavy-lock absent + portable invocation -> clean fallback to direct xcodebuild
+            # (e) ci-heavy-lock absent + portable invocation -> clean fallback to direct 2-phase xcodebuild
             base_env["APP_TARGET_LOG_PATH"] = str(tmp / "without-lock.log")
             res_direct = subprocess.run(
                 ["bash", str(SCRIPT)],
@@ -457,9 +568,14 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             )
             self.assertEqual(0, res_direct.returncode, res_direct.stdout + res_direct.stderr)
             self.assertIn("Lock: unavailable (direct execution)", res_direct.stdout)
-            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertEqual("2\n", xcodebuild_count.read_text(encoding="utf-8"))
             self.assertEqual(
-                expected_xcodebuild[1:],
+                [
+                    "===XCODEBUILD 1===",
+                    *expected_build[1:],
+                    "===XCODEBUILD 2===",
+                    *expected_test[1:],
+                ],
                 xcodebuild_args.read_text(encoding="utf-8").splitlines(),
             )
 
