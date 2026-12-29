@@ -123,6 +123,7 @@ struct WorkoutSummarySetInput: Sendable, Equatable {
     let isAssisted: Bool
     let isUnilateral: Bool
     let weightRightKg: Double?
+    let hasExplicitRightWeight: Bool
 
     init(
         order: Int = 0,
@@ -142,6 +143,7 @@ struct WorkoutSummarySetInput: Sendable, Equatable {
         self.isAssisted = isAssisted
         self.isUnilateral = isUnilateral
         self.weightRightKg = Self.normalizedOptionalWeight(weightRightKg)
+        self.hasExplicitRightWeight = weightRightKg != nil
     }
 
     private static func normalizedOptionalWeight(_ value: Double?) -> Double? {
@@ -210,9 +212,6 @@ struct WorkoutSummaryWorkoutInput: Sendable, Equatable {
 enum WorkoutSummaryCalculator {
     static let prComparisonEpsilon: Double = 1e-6
     static let maxDominantMuscleGroups: Int = 2
-
-    /// Quantization scale (1e-4 kg) used for deterministic strict-weak-ordering tie-breaks.
-    private static let canonicalWeightQuantum: Double = 10_000.0
 
     private static let muscleGroupOrder: [MuscleGroup: Int] = Dictionary(
         uniqueKeysWithValues: MuscleGroup.allCases.enumerated().map { ($0.element, $0.offset) }
@@ -378,7 +377,10 @@ enum WorkoutSummaryCalculator {
                 continue
             }
 
-            let bestSet = bestWorkingSet(in: workingSets)
+            let bestSet = bestWorkingSet(
+                in: workingSets,
+                exerciseEquipment: exercise.equipment
+            )
             let bestOneRepMax = bestEstimatedOneRepMax(
                 in: workingSets,
                 exerciseEquipment: exercise.equipment
@@ -610,10 +612,8 @@ enum WorkoutSummaryCalculator {
 
         let sortedRecords = entries
             .sorted { lhs, rhs in
-                let lhsDelta = quantizedKey(lhs.pr.deltaKg)
-                let rhsDelta = quantizedKey(rhs.pr.deltaKg)
-                if lhsDelta != rhsDelta {
-                    return lhsDelta > rhsDelta
+                if lhs.pr.deltaKg != rhs.pr.deltaKg {
+                    return lhs.pr.deltaKg > rhs.pr.deltaKg
                 }
                 if lhs.order != rhs.order {
                     return lhs.order < rhs.order
@@ -635,9 +635,11 @@ enum WorkoutSummaryCalculator {
         (isWorkoutFinished || set.isCompleted) && set.setType != .warmup
     }
 
-    private static func quantizedKey(_ value: Double) -> Double {
-        guard value.isFinite else { return 0.0 }
-        return (value * canonicalWeightQuantum).rounded()
+    private static func effectiveRightWeight(for set: WorkoutSummarySetInput) -> Double? {
+        if set.hasExplicitRightWeight {
+            return set.weightRightKg
+        }
+        return set.weightKg
     }
 
     private static func sanitizedWeight(_ weight: Double?) -> Double {
@@ -674,25 +676,19 @@ enum WorkoutSummaryCalculator {
         let leftWeight = sanitizedWeight(set.weightKg)
         let leftVolume = safeProduct(leftWeight, reps)
         if set.isUnilateral {
-            let rightWeight = sanitizedWeight(set.weightRightKg ?? set.weightKg)
+            let rightWeight = sanitizedWeight(effectiveRightWeight(for: set))
             let rightVolume = safeProduct(rightWeight, reps)
             return safeAddFinite(leftVolume, rightVolume)
         }
         return leftVolume
     }
 
-    /// Authoritative post-workout summary 1RM policy:
-    /// - Restricts to completed `.working` sets in `1...12` reps (matching `ExerciseSet.isOneRepMaxCandidate`).
-    /// - Excludes assisted sets (`set.isAssisted || exerciseEquipment == .assisted`) so assistance
-    ///   weights never produce bogus strength PRs.
-    /// - Uses `ExerciseSet.estimatedOneRepMax` (Epley formula: `weight * (1 + reps / 30)`).
-    /// - Evaluates BOTH left and right sides on unilateral sets and takes the maximum single-side
-    ///   estimate so right-side-only progression is never missed.
     private static func estimatedOneRepMax(
         for set: WorkoutSummarySetInput,
         exerciseEquipment: Equipment
     ) -> Double? {
-        guard set.setType == .working,
+        guard set.isCompleted,
+              set.setType == .working,
               !set.isAssisted,
               exerciseEquipment != .assisted,
               (1...12).contains(set.reps) else {
@@ -700,7 +696,7 @@ enum WorkoutSummaryCalculator {
         }
         let leftEstimate = singleSideEstimatedOneRepMax(weightKg: set.weightKg, reps: set.reps)
         if set.isUnilateral {
-            let rightWeight = set.weightRightKg ?? set.weightKg
+            let rightWeight = effectiveRightWeight(for: set)
             let rightEstimate = singleSideEstimatedOneRepMax(weightKg: rightWeight, reps: set.reps)
             switch (leftEstimate, rightEstimate) {
             case let (left?, right?):
@@ -733,41 +729,42 @@ enum WorkoutSummaryCalculator {
             .max()
     }
 
-    private static func bestWorkingSet(in workingSets: [WorkoutSummarySetInput]) -> (weightKg: Double, reps: Int)? {
-        var bestCandidate: (weightKg: Double, reps: Int, oneRepMax: Double, volume: Double)?
+    private static func bestWorkingSet(
+        in workingSets: [WorkoutSummarySetInput],
+        exerciseEquipment: Equipment
+    ) -> (weightKg: Double, reps: Int)? {
+        var bestCandidate: (order: Int, weightKg: Double, reps: Int, oneRepMax: Double, volume: Double)?
 
         for set in workingSets {
             let leftWeight = sanitizedWeight(set.weightKg)
             let effectiveWeight: Double = if set.isUnilateral {
-                max(leftWeight, sanitizedWeight(set.weightRightKg ?? set.weightKg))
+                max(leftWeight, sanitizedWeight(effectiveRightWeight(for: set)))
             } else {
                 leftWeight
             }
             let reps = sanitizedReps(set.reps)
             guard reps > 0 || effectiveWeight > 0 else { continue }
-            let oneRM = estimatedOneRepMax(for: set, exerciseEquipment: .barbell) ?? 0.0
+            let oneRM = estimatedOneRepMax(for: set, exerciseEquipment: exerciseEquipment) ?? 0.0
             let volume = sanitizedVolume(for: set)
 
             if let current = bestCandidate {
                 let isBetter: Bool
-                let candidateOneRMKey = quantizedKey(oneRM)
-                let currentOneRMKey = quantizedKey(current.oneRepMax)
-                let candidateWeightKey = quantizedKey(effectiveWeight)
-                let currentWeightKey = quantizedKey(current.weightKg)
-                if candidateOneRMKey != currentOneRMKey {
-                    isBetter = candidateOneRMKey > currentOneRMKey
-                } else if candidateWeightKey != currentWeightKey {
-                    isBetter = candidateWeightKey > currentWeightKey
+                if oneRM != current.oneRepMax {
+                    isBetter = oneRM > current.oneRepMax
+                } else if effectiveWeight != current.weightKg {
+                    isBetter = effectiveWeight > current.weightKg
                 } else if reps != current.reps {
                     isBetter = reps > current.reps
+                } else if volume != current.volume {
+                    isBetter = volume > current.volume
                 } else {
-                    isBetter = quantizedKey(volume) > quantizedKey(current.volume)
+                    isBetter = set.order < current.order
                 }
                 if isBetter {
-                    bestCandidate = (effectiveWeight, reps, oneRM, volume)
+                    bestCandidate = (set.order, effectiveWeight, reps, oneRM, volume)
                 }
             } else {
-                bestCandidate = (effectiveWeight, reps, oneRM, volume)
+                bestCandidate = (set.order, effectiveWeight, reps, oneRM, volume)
             }
         }
 
@@ -779,7 +776,7 @@ enum WorkoutSummaryCalculator {
             return true
         }
         if set.isUnilateral {
-            return sanitizedWeight(set.weightRightKg ?? set.weightKg) > 0.0
+            return sanitizedWeight(effectiveRightWeight(for: set)) > 0.0
         }
         return false
     }
@@ -807,10 +804,8 @@ enum WorkoutSummaryCalculator {
             if lhs.value.workingSetCount != rhs.value.workingSetCount {
                 return lhs.value.workingSetCount > rhs.value.workingSetCount
             }
-            let lhsVol = quantizedKey(lhs.value.volumeKg)
-            let rhsVol = quantizedKey(rhs.value.volumeKg)
-            if lhsVol != rhsVol {
-                return lhsVol > rhsVol
+            if lhs.value.volumeKg != rhs.value.volumeKg {
+                return lhs.value.volumeKg > rhs.value.volumeKg
             }
             let lhsRank = muscleGroupOrder[lhs.key] ?? Int.max
             let rhsRank = muscleGroupOrder[rhs.key] ?? Int.max
