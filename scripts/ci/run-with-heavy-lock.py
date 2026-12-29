@@ -235,6 +235,77 @@ def _run_child_worker() -> int:
     return rc
 
 
+def _acquire_pool_slot(lock_dir: str, pool: str, slot_count: int) -> tuple[int, str, str]:
+    if slot_count <= 1:
+        fd = os.open(os.path.join(lock_dir, f"{pool}.flock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        return fd, os.path.join(lock_dir, f"{pool}.inflight.json"), f"{pool}.inflight.json"
+
+    fds: list[int] = []
+    for idx in range(1, slot_count + 1):
+        fd = os.open(
+            os.path.join(lock_dir, f"{pool}.slot-{idx}.flock"),
+            os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
+            0o600,
+        )
+        fds.append(fd)
+
+    while True:
+        for idx, fd in enumerate(fds, start=1):
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                for other_fd in fds:
+                    if other_fd != fd:
+                        os.close(other_fd)
+                fname = f"{pool}.slot-{idx}.inflight.json"
+                return fd, os.path.join(lock_dir, fname), fname
+            except BlockingIOError:
+                continue
+        time.sleep(0.1)
+
+
+def _with_pool_mirror_lock(lock_dir: str, pool: str, fn) -> None:
+    mfd = os.open(
+        os.path.join(lock_dir, f"{pool}.mirror.flock"),
+        os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW,
+        0o600,
+    )
+    try:
+        fcntl.flock(mfd, fcntl.LOCK_EX)
+        fn()
+    finally:
+        os.close(mfd)
+
+
+def _sync_pool_mirror(lock_dir: str, pool: str, slot_count: int, active_payload: dict[str, object] | None = None) -> None:
+    if slot_count <= 1:
+        return
+    mirror = os.path.join(lock_dir, f"{pool}.inflight.json")
+
+    def _update() -> None:
+        if active_payload is not None:
+            _write_state_atomic(mirror, active_payload)
+            return
+        for i in range(1, slot_count + 1):
+            candidate = os.path.join(lock_dir, f"{pool}.slot-{i}.inflight.json")
+            if os.path.lexists(candidate) and not os.path.islink(candidate):
+                try:
+                    with open(candidate, "r", encoding="utf-8") as fh:
+                        payload = json.load(fh)
+                    if isinstance(payload, dict):
+                        _write_state_atomic(mirror, payload)
+                        return
+                except (OSError, ValueError):
+                    return
+        try:
+            if os.path.lexists(mirror) and not os.path.islink(mirror):
+                os.remove(mirror)
+        except OSError:
+            pass
+
+    _with_pool_mirror_lock(lock_dir, pool, _update)
+
+
 def main() -> int:
     if len(sys.argv) >= 2 and sys.argv[1] == "--child-worker":
         return _run_child_worker()
@@ -249,6 +320,10 @@ def main() -> int:
     if not pool.replace("-", "").replace("_", "").isalnum():
         print(f"run-with-heavy-lock: invalid pool name {pool!r}", file=sys.stderr)
         return 2
+    if not slots.isdigit() or int(slots) < 1:
+        print(f"run-with-heavy-lock: invalid slot count {slots!r}", file=sys.stderr)
+        return 2
+    slot_count = int(slots)
 
     try:
         lock_dir = _ensure_private_dir(os.environ.get("CI_HEAVY_LOCK_DIR") or _default_lock_dir())
@@ -270,11 +345,9 @@ def main() -> int:
             os.makedirs(parent, mode=0o700, exist_ok=True)
         cleanup_paths.append(validated_p)
 
-    state_path = os.path.join(lock_dir, f"{pool}.inflight.json")
     orig_handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
-    fd = os.open(os.path.join(lock_dir, f"{pool}.flock"), os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+    fd, state_path, _ = _acquire_pool_slot(lock_dir, pool, slot_count)
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
         if os.path.lexists(state_path):
             if os.path.islink(state_path):
                 print("run-with-heavy-lock: symlinked state file; refusing to proceed", file=sys.stderr)
@@ -318,6 +391,7 @@ def main() -> int:
                 os.remove(state_path)
             except OSError:
                 return 1
+            _sync_pool_mirror(lock_dir, pool, slot_count)
 
         def _spawn_gated() -> None:
             os.setsid()
@@ -343,10 +417,9 @@ def main() -> int:
         ]
         proc = subprocess.Popen(gated_cmd, preexec_fn=_spawn_gated, close_fds=True)
         pgid = proc.pid
-        _write_state_atomic(
-            state_path,
-            {"pgid": pgid, "token": token, "cleanup_paths": cleanup_paths},
-        )
+        state_payload = {"pgid": pgid, "token": token, "cleanup_paths": cleanup_paths}
+        _write_state_atomic(state_path, state_payload)
+        _sync_pool_mirror(lock_dir, pool, slot_count, active_payload=state_payload)
         os.killpg(pgid, signal.SIGCONT)
 
         def _forward_signal(signum: int, _frame: object) -> None:
@@ -383,6 +456,7 @@ def main() -> int:
                     try:
                         if os.path.lexists(state_path):
                             os.remove(state_path)
+                        _sync_pool_mirror(lock_dir, pool, slot_count)
                     except OSError:
                         rc = 1
         return rc

@@ -129,9 +129,10 @@ run_phase1() {
       "$APP_TARGET_RUNNER" "${build_cmd[@]}"
       ;;
     heavy-lock)
-      # Use ci-heavy-lock --pool xcode directly for multi-slot compilation concurrency
-      # while Phase 2 uses run-with-heavy-lock.py sim 1 for exclusive simulator drain.
-      ci-heavy-lock --pool xcode --slots "$XCODE_LOCK_SLOTS" -- "${build_cmd[@]}"
+      # Route Phase 1 through run-with-heavy-lock.py xcode <slots> for per-slot
+      # PGID drain and xcode.inflight.json tracking while deferring caller cleanup
+      # paths until Phase 2 completes (or cleaning on Phase 1 failure below).
+      CI_HEAVY_LOCK_CLEANUP_PATHS="" python3 "${SCRIPT_DIR}/run-with-heavy-lock.py" xcode "$XCODE_LOCK_SLOTS" "${build_cmd[@]}"
       ;;
     direct)
       "${build_cmd[@]}"

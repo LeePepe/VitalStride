@@ -162,11 +162,20 @@ def warm_branch_key(raw: str, *, isolated_tag: str = "") -> str:
     return f"ref-{slug}-{digest}"
 
 
-def _active_lease_map(lease_dir: pathlib.Path, now: float, *, sim_inflight: bool = False) -> dict[str, set[str]]:
+def _has_app_target_inflight(lock_dir: pathlib.Path) -> bool:
+    for prefix in ("xcode", "sim"):
+        if (lock_dir / f"{prefix}.inflight.json").exists():
+            return True
+        if any(lock_dir.glob(f"{prefix}.slot-*.inflight.json")):
+            return True
+    return False
+
+
+def _active_lease_map(lease_dir: pathlib.Path, now: float, *, inflight: bool = False) -> dict[str, set[str]]:
     active: dict[str, set[str]] = {}
     for lease_file in lease_dir.glob("*.lease"):
         undrained_marker = lease_file.with_suffix(".lease.undrained")
-        if undrained_marker.exists() and not sim_inflight:
+        if undrained_marker.exists() and not inflight:
             try:
                 undrained_marker.unlink()
             except OSError:
@@ -180,7 +189,7 @@ def _active_lease_map(lease_dir: pathlib.Path, now: float, *, sim_inflight: bool
             st = lease_file.stat()
         except OSError:
             continue
-        if (now - st.st_mtime) >= WARM_LEASE_TTL_SECONDS and not (sim_inflight or undrained_marker.exists()):
+        if (now - st.st_mtime) >= WARM_LEASE_TTL_SECONDS and not (inflight or undrained_marker.exists()):
             try:
                 lease_file.unlink()
             except OSError:
@@ -217,8 +226,8 @@ def warm_cache_command(argv: list[str]) -> int:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)
             now = time.time()
-            sim_inflight = (lock_dir / "sim.inflight.json").exists()
-            active = _active_lease_map(lease_dir, now, sim_inflight=sim_inflight)
+            inflight = _has_app_target_inflight(lock_dir)
+            active = _active_lease_map(lease_dir, now, inflight=inflight)
             holders = active.get(base_key, set())
             if not holders or holders == {run_tag}:
                 key = base_key
@@ -259,13 +268,12 @@ def warm_cache_command(argv: list[str]) -> int:
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         now = time.time()
-        inflight_path = lock_dir / "sim.inflight.json"
-        if inflight_path.exists():
-            # Record run_tag inside sim.inflight.json or preserve lease until sim.inflight.json is drained;
-            # once sim.inflight.json is gone on any subsequent release-and-prune, sweep abandoned leases recorded before drain!
+        if _has_app_target_inflight(lock_dir):
+            # Retain lease while either xcode build or simulator test PGIDs are undrained;
+            # once both pools drain on a subsequent release-and-prune, sweep abandoned leases!
             for lease_file in list(lease_dir.glob(f"*.{run_tag}.lease")):
                 lease_file.with_suffix(".lease.undrained").write_text(f"{int(now)}\n", encoding="utf-8")
-            print("::warning::Retaining warm DerivedData lease and skipping pruning while in-flight simulator state is recorded")
+            print("::warning::Retaining warm DerivedData lease and skipping pruning while in-flight xcode/simulator state is recorded")
             return 0
         for lease_file in list(lease_dir.glob(f"*.{run_tag}.lease")) + list(lease_dir.glob(f"*.{run_tag}.lease.undrained")):
             try:
@@ -285,7 +293,7 @@ def warm_cache_command(argv: list[str]) -> int:
         if not warm_root.is_dir():
             return 0
         now = time.time()
-        active = _active_lease_map(lease_dir, now, sim_inflight=False)
+        active = _active_lease_map(lease_dir, now, inflight=False)
         dirs = sorted(
             [p for p in warm_root.iterdir() if p.is_dir() and not p.is_symlink()],
             key=lambda p: p.stat().st_mtime,

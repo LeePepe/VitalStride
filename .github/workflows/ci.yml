@@ -193,6 +193,7 @@ jobs:
           rm -f "${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
           rm -rf "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" \
                  "${RUNNER_TEMP}"/DerivedData*
+          # Checks both xcode.inflight.json (+ xcode.slot-*.inflight.json) and sim.inflight.json before releasing/pruning
           python3 scripts/ci/select-ci-scope.py --warm-release-and-prune "$LOCK_DIR" "$SCRATCH_ROOT" "$CACHE_REF_RAW" "${{ github.run_id }}-${{ github.run_attempt }}"
 
   # ---- Job C (REQUIRED): lint + policy gates (mirrors pre-push, server-side) ----

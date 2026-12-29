@@ -491,8 +491,62 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 ],
                 xcodebuild_args.read_text(encoding="utf-8").splitlines(),
             )
-            self.assertFalse((tmp / "locks" / "xcode.flock").exists())
+            # Phase 1 MUST route through run-with-heavy-lock.py xcode 2 (creating per-slot flock
+            # and draining xcode.inflight.json / xcode.slot-*.inflight.json), NOT raw ci-heavy-lock!
+            self.assertTrue((tmp / "locks" / "xcode.slot-1.flock").exists())
+            self.assertTrue((tmp / "locks" / "xcode.slot-2.flock").exists())
+            self.assertFalse((tmp / "locks" / "xcode.inflight.json").exists())
+            self.assertFalse((tmp / "locks" / "xcode.slot-1.inflight.json").exists())
             self.assertTrue((tmp / "locks" / "sim.flock").exists())
+            self.assertFalse((tmp / "locks" / "sim.inflight.json").exists())
+
+            # Verify 2 concurrent xcode/2 builds run in parallel without blocking on a single flock,
+            # while writing xcode.inflight.json + slot inflight state during execution
+            slow_ready_1 = tmp / "slow1.ready"
+            slow_ready_2 = tmp / "slow2.ready"
+            slow_release = tmp / "slow.release"
+            lock_helper = ROOT / "scripts" / "ci" / "run-with-heavy-lock.py"
+            p1 = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(lock_helper),
+                    "xcode",
+                    "2",
+                    "/bin/sh",
+                    "-c",
+                    f"touch {slow_ready_1}; while [ ! -f {slow_release} ]; do sleep 0.02; done",
+                ],
+                cwd=ROOT,
+                env=base_env,
+            )
+            p2 = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(lock_helper),
+                    "xcode",
+                    "2",
+                    "/bin/sh",
+                    "-c",
+                    f"touch {slow_ready_2}; while [ ! -f {slow_release} ]; do sleep 0.02; done",
+                ],
+                cwd=ROOT,
+                env=base_env,
+            )
+            try:
+                deadline = time.monotonic() + 5.0
+                while not (slow_ready_1.exists() and slow_ready_2.exists()) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(slow_ready_1.exists() and slow_ready_2.exists(), "2 concurrent xcode/2 slots must run in parallel")
+                self.assertTrue((tmp / "locks" / "xcode.inflight.json").exists())
+                self.assertTrue((tmp / "locks" / "xcode.slot-1.inflight.json").exists())
+                self.assertTrue((tmp / "locks" / "xcode.slot-2.inflight.json").exists())
+            finally:
+                slow_release.touch(exist_ok=True)
+                p1.wait(timeout=5)
+                p2.wait(timeout=5)
+            self.assertFalse((tmp / "locks" / "xcode.inflight.json").exists())
+            self.assertFalse((tmp / "locks" / "xcode.slot-1.inflight.json").exists())
+            self.assertFalse((tmp / "locks" / "xcode.slot-2.inflight.json").exists())
 
             # (b) Nonzero test exit under ci-heavy-lock preserves DerivedData during phase 1, cleans up after phase 2, and preserves failure summary
             xcodebuild_count.unlink()
@@ -988,25 +1042,41 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertTrue(pathlib.Path(p_overlap).name.startswith("iso-"))
             self.assertTrue(pathlib.Path(p_hash_ref).name.startswith("ref-"))
 
-            # If sim.inflight.json exists, release-and-prune retains the lease EVEN past WARM_LEASE_TTL_SECONDS
-            (lock_dir / "sim.inflight.json").write_text("{}", encoding="utf-8")
-            subprocess.run(
-                [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-2"],
-                check=True, capture_output=True, text=True,
-            )
-            undrained_leases = list((scratch / "DerivedData-ci-leases").glob("*.100-2.lease"))
-            self.assertEqual(1, len(undrained_leases))
-            expired_ts = time.time() - 10_000
-            os.utime(undrained_leases[0], (expired_ts, expired_ts))
-            p_rerun_while_inflight = subprocess.run(
-                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-4"],
+            p_slot = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/99/merge", "100-5"],
                 check=True, capture_output=True, text=True,
             ).stdout.strip()
-            self.assertNotEqual(p_overlap, p_rerun_while_inflight)
-            self.assertTrue(undrained_leases[0].exists(), "undrained lease must not expire via TTL while sim.inflight.json exists")
-            (lock_dir / "sim.inflight.json").unlink()
+            # If EITHER sim.inflight.json OR xcode.inflight.json (or xcode.slot-*.inflight.json) exists,
+            # release-and-prune retains the lease EVEN past WARM_LEASE_TTL_SECONDS AND skips LRU pruning!
+            for inflight_name, run_tag, ref_for_tag, orig_dir in (
+                ("sim.inflight.json", "100-2", "refs/pull/1/merge", p_overlap),
+                ("xcode.inflight.json", "100-3", "refs/pull/1/merge#100-2", p_hash_ref),
+                ("xcode.slot-1.inflight.json", "100-5", "refs/pull/99/merge", p_slot),
+            ):
+                inflight_file = lock_dir / inflight_name
+                inflight_file.write_text("{}", encoding="utf-8")
+                subprocess.run(
+                    [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref_for_tag, run_tag],
+                    check=True, capture_output=True, text=True,
+                )
+                undrained_leases = list((scratch / "DerivedData-ci-leases").glob(f"*.{run_tag}.lease"))
+                self.assertEqual(1, len(undrained_leases), f"{inflight_name} must prevent premature lease release")
+                expired_ts = time.time() - 10_000
+                os.utime(undrained_leases[0], (expired_ts, expired_ts))
+                p_rerun_while_inflight = subprocess.run(
+                    [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), ref_for_tag, f"{run_tag}-rerun"],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+                self.assertNotEqual(orig_dir, p_rerun_while_inflight, f"{inflight_name} must prevent cache reuse while undrained")
+                self.assertTrue(pathlib.Path(orig_dir).is_dir(), f"{inflight_name} must prevent LRU pruning of undrained DerivedData")
+                self.assertTrue(undrained_leases[0].exists(), f"undrained lease must not expire via TTL while {inflight_name} exists")
+                inflight_file.unlink()
+                subprocess.run(
+                    [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref_for_tag, f"{run_tag}-rerun"],
+                    check=True, capture_output=True, text=True,
+                )
 
-            for ref, tag in (("refs/pull/1/merge", "100-2"), ("refs/pull/1/merge#100-2", "100-3"), ("refs/pull/1/merge", "100-4")):
+            for ref, tag in (("refs/pull/1/merge", "100-2"), ("refs/pull/1/merge#100-2", "100-3"), ("refs/pull/99/merge", "100-5")):
                 subprocess.run(
                     [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref, tag],
                     check=True, capture_output=True, text=True,
