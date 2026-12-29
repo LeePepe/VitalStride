@@ -46,6 +46,8 @@ final class ActiveWorkoutCoordinator {
     var focusedSetID: PersistentIdentifier?
     var inlineRestExerciseID: PersistentIdentifier?
     var isFinishingWorkout: Bool = false
+    private(set) var completedSummarySnapshot: WorkoutSummarySnapshot?
+    private(set) var completedSummaryActiveCaloriesKcal: Int?
 
     // MARK: - Hoisted Controllers
 
@@ -69,12 +71,19 @@ final class ActiveWorkoutCoordinator {
     var hrConnectionState: WatchConnectionState = .unsupported
     private(set) var receivedHRSampleCount: Int = 0
     private(set) var userMaxHeartRate: Int = HeartRateZoneCalculator.defaultFallbackMaxHR
+    private var sessionHRSum: Double = 0
+    private var sessionHRCount: Int = 0
+    private var sessionHRMax: Double = 0
     #endif
 
     // MARK: - Derived State
 
     var hasActiveWorkout: Bool {
         workout != nil
+    }
+
+    var isPresentingSummary: Bool {
+        completedSummarySnapshot != nil
     }
 
     var isExpanded: Bool {
@@ -295,6 +304,8 @@ final class ActiveWorkoutCoordinator {
         inlineRestExerciseID = nil
         isPresentedFullScreen = false
         isFinishingWorkout = false
+        completedSummarySnapshot = nil
+        completedSummaryActiveCaloriesKcal = nil
         pendingStartConfirmationSource = nil
         showingDuplicateSessionAlert = false
         #if !os(macOS)
@@ -303,8 +314,76 @@ final class ActiveWorkoutCoordinator {
         heartRateReceivedAt = nil
         hrConnectionState = .unsupported
         receivedHRSampleCount = 0
+        sessionHRSum = 0
+        sessionHRCount = 0
+        sessionHRMax = 0
         #endif
     }
+
+    /// Transitions the active workout container into the post-finish summary view.
+    /// Called only after `workout.finish()` has already been persisted to SwiftData
+    /// so crash recovery can never resurrect the completed workout as an orphan.
+    func presentCompletedSummary(
+        _ snapshot: WorkoutSummarySnapshot,
+        activeCaloriesKcal: Int? = nil
+    ) {
+        completedSummarySnapshot = snapshot
+        completedSummaryActiveCaloriesKcal = activeCaloriesKcal
+    }
+
+    /// Builds a completed summary snapshot from a persisted `Workout`, falling back
+    /// gracefully to an empty prior-workout list if the historical query fails.
+    static func buildCompletedSummarySnapshot(
+        for workout: Workout,
+        using modelContext: ModelContext,
+        heartRateStats: WorkoutHeartRateStats? = nil,
+        fetchPriorWorkouts: ((ModelContext) throws -> [Workout])? = nil
+    ) -> WorkoutSummarySnapshot {
+        let priorCompletedWorkouts: [Workout]
+        do {
+            if let fetchPriorWorkouts {
+                priorCompletedWorkouts = try fetchPriorWorkouts(modelContext)
+            } else {
+                let descriptor = FetchDescriptor<Workout>(
+                    predicate: #Predicate<Workout> { candidate in
+                        candidate.endDate != nil
+                    }
+                )
+                priorCompletedWorkouts = try modelContext.fetch(descriptor)
+            }
+        } catch {
+            logger.error("Failed to fetch prior completed workouts for summary; continuing without history")
+            priorCompletedWorkouts = []
+        }
+        return WorkoutSummaryCalculator.compute(
+            workout: workout,
+            priorCompletedWorkouts: priorCompletedWorkouts,
+            heartRateStats: heartRateStats
+        )
+    }
+
+    #if !os(macOS)
+    func recordLiveHeartRateSample(_ bpm: Double) {
+        guard bpm.isFinite, bpm > 0, bpm <= 300 else { return }
+        sessionHRSum += bpm
+        sessionHRCount += 1
+        sessionHRMax = max(sessionHRMax, bpm)
+    }
+
+    func capturedSessionHeartRateStats() -> WorkoutHeartRateStats? {
+        guard sessionHRCount > 0, sessionHRSum.isFinite, sessionHRMax.isFinite else {
+            return nil
+        }
+        let average = Int((sessionHRSum / Double(sessionHRCount)).rounded())
+        let maximum = Int(sessionHRMax.rounded())
+        guard average > 0, maximum > 0 else { return nil }
+        return WorkoutHeartRateStats(
+            averageHeartRate: average,
+            maxHeartRate: maximum,
+            zoneDistribution: nil
+        )
+    }
+    #endif
 
     /// Handles rest-timer phase transitions regardless of whether
     /// `ActiveWorkoutView` is currently expanded or minimized.
@@ -345,7 +424,14 @@ final class ActiveWorkoutCoordinator {
         focusedSetID = nil
         inlineRestExerciseID = nil
         isFinishingWorkout = false
+        completedSummarySnapshot = nil
+        completedSummaryActiveCaloriesKcal = nil
         isPresentedFullScreen = presentFullScreen
+        #if !os(macOS)
+        sessionHRSum = 0
+        sessionHRCount = 0
+        sessionHRMax = 0
+        #endif
 
         if case .resume = source {
             let exerciseCount = result.workout.exercises?.count ?? 0
@@ -448,7 +534,8 @@ final class ActiveWorkoutCoordinator {
             setValue: { [weak self] newValue in
                 guard let self else { return }
                 self.currentHeartRate = newValue
-                if newValue != nil {
+                if let newValue {
+                    self.recordLiveHeartRateSample(newValue)
                     self.receivedHRSampleCount += 1
                     if self.receivedHRSampleCount == 1 {
                         TelemetryService.shared.trackNonisolated(
@@ -470,6 +557,7 @@ final class ActiveWorkoutCoordinator {
             guard dataPoint.value.isFinite, dataPoint.value > 0, dataPoint.value <= 300 else { continue }
             currentHeartRate = dataPoint.value
             heartRateReceivedAt = dataPoint.startDate
+            recordLiveHeartRateSample(dataPoint.value)
             receivedHRSampleCount += 1
             if receivedHRSampleCount == 1 {
                 TelemetryService.shared.trackNonisolated(

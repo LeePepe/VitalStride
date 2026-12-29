@@ -248,6 +248,22 @@ struct ActiveWorkoutView: View {
     }
 
     var body: some View {
+        if let summarySnapshot = coordinator.completedSummarySnapshot {
+            WorkoutSummaryView(
+                snapshot: summarySnapshot,
+                workout: workout,
+                activeCaloriesKcal: coordinator.completedSummaryActiveCaloriesKcal,
+                onDone: {
+                    coordinator.clearCompletedOrDiscardedSession()
+                    dismiss()
+                }
+            )
+        } else {
+            activeLoggingContainer
+        }
+    }
+
+    private var activeLoggingContainer: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if displayMode != .focus || sortedExercises.isEmpty {
@@ -1772,20 +1788,29 @@ struct ActiveWorkoutView: View {
 
         #if !os(macOS)
         pushWatchWorkoutStateIfNeeded()
-        if workout.healthKitUUID != nil {
-            coordinator.clearCompletedOrDiscardedSession()
-            dismiss()
-            return
-        }
+        let capturedLiveHRStats = coordinator.capturedSessionHeartRateStats()
         let manager = sessionManager
         let service = healthKitService
         let workoutStartDate = startTime
         let workoutEndDate = workout.endDate ?? finishDate
         let sampleCount = receivedHRSampleCount
+        if workout.healthKitUUID != nil {
+            let snapshot = ActiveWorkoutCoordinator.buildCompletedSummarySnapshot(
+                for: workout,
+                using: modelContext,
+                heartRateStats: capturedLiveHRStats
+            )
+            coordinator.presentCompletedSummary(snapshot)
+            return
+        }
         Task { @MainActor in
             if workout.healthKitUUID != nil {
-                coordinator.clearCompletedOrDiscardedSession()
-                dismiss()
+                let snapshot = ActiveWorkoutCoordinator.buildCompletedSummarySnapshot(
+                    for: workout,
+                    using: modelContext,
+                    heartRateStats: capturedLiveHRStats
+                )
+                coordinator.presentCompletedSummary(snapshot)
                 return
             }
             TelemetryService.shared.trackNonisolated(
@@ -1821,13 +1846,43 @@ struct ActiveWorkoutView: View {
                     .healthKitWorkoutSaved(source: saveSource, status: statusIdentifier)
                 )
             }
-            coordinator.clearCompletedOrDiscardedSession()
-            dismiss()
+            let loadedHRStats = await WorkoutHeartRateStats.load(
+                startDate: workoutStartDate,
+                endDate: workoutEndDate
+            ) { dateRange in
+                try await service.fetchData(for: .heartRate, dateRange: dateRange).dataPoints
+            }
+            let resolvedHRStats = loadedHRStats ?? capturedLiveHRStats
+            let activeCaloriesKcal: Int? = await {
+                let dateRange = DateInterval(start: workoutStartDate, end: max(workoutStartDate, workoutEndDate))
+                guard let result = try? await service.fetchData(for: .activeEnergyBurned, dateRange: dateRange) else {
+                    return nil
+                }
+                let total = result.dataPoints
+                    .map(\.value)
+                    .filter { $0.isFinite && $0 > 0 }
+                    .reduce(0, +)
+                let rounded = Int(total.rounded())
+                return rounded > 0 ? rounded : nil
+            }()
+            let snapshot = ActiveWorkoutCoordinator.buildCompletedSummarySnapshot(
+                for: workout,
+                using: modelContext,
+                heartRateStats: resolvedHRStats
+            )
+            coordinator.presentCompletedSummary(
+                snapshot,
+                activeCaloriesKcal: activeCaloriesKcal
+            )
         }
         return
         #else
-        coordinator.clearCompletedOrDiscardedSession()
-        dismiss()
+        let snapshot = ActiveWorkoutCoordinator.buildCompletedSummarySnapshot(
+            for: workout,
+            using: modelContext,
+            heartRateStats: nil
+        )
+        coordinator.presentCompletedSummary(snapshot)
         #endif
     }
 
