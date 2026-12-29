@@ -1,3 +1,4 @@
+import fcntl
 import os
 import pathlib
 import re
@@ -12,9 +13,20 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "ci" / "run-app-target-tests.sh"
 WORKFLOW = ROOT / ".github" / "workflows" / "ci.yml"
-EXPECTED_ARGV = [
+EXPECTED_BUILD_ARGV = [
     "xcodebuild",
-    "test",
+    "build-for-testing",
+    "-project",
+    "VitalStride.xcodeproj",
+    "-scheme",
+    "VitalStride",
+    "-destination",
+    "platform=iOS Simulator,name=iPhone 17",
+    "-skipPackagePluginValidation",
+]
+EXPECTED_TEST_ARGV = [
+    "xcodebuild",
+    "test-without-building",
     "-project",
     "VitalStride.xcodeproj",
     "-scheme",
@@ -109,15 +121,15 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 self.assertIn("Starting App target tests", output)
                 self.assertIn("fake failure progress", output)
                 self.assertIn("App target tests failed with exit status 42", output)
-                self.assertIn("::group::App target test output", output)
+                self.assertIn("::group::App target build-for-testing output", output)
+                self.assertNotIn("::group::App target test-without-building output", output)
                 self.assertIn("::group::App target failure summary", output)
                 self.assertEqual(output.count("::group::"), 2)
                 self.assertEqual(output.count("::endgroup::"), 2)
                 self.assertEqual(42, proc.returncode)
                 self.assertEqual("1\n", count.read_text(encoding="utf-8"))
                 recorded = args.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(EXPECTED_ARGV, recorded)
-                self.assertEqual(1, recorded.count("-skip-testing:VitalStrideTests/OverviewHealthSnapshotTests/loadAllMetrics"))
+                self.assertEqual(EXPECTED_BUILD_ARGV, recorded)
             finally:
                 release.touch(exist_ok=True)
                 if proc.poll() is None:
@@ -147,7 +159,9 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 "fi\n"
                 "next=$((current + 1))\n"
                 "printf '%s\\n' \"$next\" > \"$count_file\"\n"
-                "printf '%s\\n' \"$@\" > \"$args_file\"\n"
+                "printf '===CALL %s===\\n' \"$next\" >> \"$args_file\"\n"
+                "printf '%s\\n' \"$@\" >> \"$args_file\"\n"
+                "if [ \"$next\" -eq 1 ]; then echo 'fake build progress'; exit 0; fi\n"
                 "echo 'fake success progress'\n"
                 "while [ ! -f \"$release_file\" ]; do sleep 0.05; done\n"
                 "exit 0\n",
@@ -176,15 +190,20 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 remaining, _ = proc.communicate(timeout=10)
                 output += remaining
                 self.assertEqual(0, proc.returncode)
-                self.assertEqual("1\n", count.read_text(encoding="utf-8"))
+                self.assertEqual("2\n", count.read_text(encoding="utf-8"))
                 self.assertIn("Starting App target tests", output)
                 self.assertIn("App target tests passed", output)
+                self.assertIn("fake build progress", output)
                 self.assertIn("fake success progress", output)
-                self.assertIn("::group::App target test output", output)
-                self.assertEqual(output.count("::group::"), 1)
-                self.assertEqual(output.count("::endgroup::"), 1)
+                self.assertIn("::group::App target build-for-testing output", output)
+                self.assertIn("::group::App target test-without-building output", output)
+                self.assertEqual(output.count("::group::"), 2)
+                self.assertEqual(output.count("::endgroup::"), 2)
                 recorded = args.read_text(encoding="utf-8").splitlines()
-                self.assertEqual(EXPECTED_ARGV, recorded)
+                self.assertEqual(
+                    ["===CALL 1===", *EXPECTED_BUILD_ARGV, "===CALL 2===", *EXPECTED_TEST_ARGV],
+                    recorded,
+                )
             finally:
                 release.touch(exist_ok=True)
                 if proc.poll() is None:
@@ -209,10 +228,12 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             app_block,
         )
         self.assertNotIn("sudo xcode-select", app_block)
+        self.assertIn("scripts/ci/select-ci-scope.py --warm-acquire", app_block)
+        self.assertIn("scripts/ci/select-ci-scope.py --warm-release-and-prune", app_block)
         self.assertIn("APP_TARGET_DERIVED_DATA_PATH=", app_block)
         self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK: \"1\"", app_block)
-        self.assertIn('export CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}"', app_block)
-        self.assertNotIn('CI_HEAVY_LOCK_CLEANUP_PATHS="${APP_TARGET_DERIVED_DATA_PATH}:${APP_TARGET_LOG_PATH}"', app_block)
+        self.assertIn("APP_TARGET_SKIP_UI_TESTS:", app_block)
+        self.assertNotIn("CI_HEAVY_LOCK_CLEANUP_PATHS=", app_block)
         self.assertIn("${RUNNER_TEMP}/DerivedData", app_block)
         self.assertEqual(1, app_block.count("bash scripts/ci/run-app-target-tests.sh"))
         self.assertNotIn("continue-on-error", app_block)
@@ -250,7 +271,8 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             fake_xcodebuild = fake_bin / "xcodebuild"
             fake_xcodebuild.write_text(
                 "#!/usr/bin/env bash\n"
-                "printf '%s\\n' \"$@\" > \"${APP_TARGET_ARGS_FILE}\"\n"
+                "printf '===PHASE===\\n' >> \"${APP_TARGET_ARGS_FILE}\"\n"
+                "printf '%s\\n' \"$@\" >> \"${APP_TARGET_ARGS_FILE}\"\n"
                 "exit 0\n",
                 encoding="utf-8",
             )
@@ -261,6 +283,8 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             env = os.environ.copy()
             env.pop("APP_TARGET_RUNNER", None)
             env.pop("APP_TARGET_DESTINATION", None)
+            env.pop("GITHUB_ACTIONS", None)
+            env.pop("APP_TARGET_SKIP_UI_TESTS", None)
             env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
             env["APP_TARGET_ARGS_FILE"] = str(args)
             env["APP_TARGET_DERIVED_DATA_PATH"] = str(derived)
@@ -278,7 +302,19 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             recorded = args.read_text(encoding="utf-8").splitlines()
             self.assertEqual(
                 [
-                    "test",
+                    "===PHASE===",
+                    "build-for-testing",
+                    "-project",
+                    "VitalStride.xcodeproj",
+                    "-scheme",
+                    "VitalStride",
+                    "-destination",
+                    "platform=iOS Simulator,id=UDID-27-17",
+                    "-derivedDataPath",
+                    str(derived),
+                    "-skipPackagePluginValidation",
+                    "===PHASE===",
+                    "test-without-building",
                     "-project",
                     "VitalStride.xcodeproj",
                     "-scheme",
@@ -292,6 +328,36 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 ],
                 recorded,
             )
+
+            # Dedicated CI simulator preference + APP_TARGET_SKIP_UI_TESTS=1
+            fake_xcrun.write_text(
+                "#!/usr/bin/env bash\n"
+                "cat <<'EOF'\n"
+                "{\n"
+                '  "devices": {\n'
+                '    "com.apple.CoreSimulator.SimRuntime.iOS-27-0": [\n'
+                '      {"name": "iPhone 17", "udid": "UDID-27-17", "isAvailable": true},\n'
+                '      {"name": "CI-VS-iPhone-17", "udid": "UDID-CI-17", "isAvailable": true}\n'
+                "    ]\n"
+                "  }\n"
+                "}\n"
+                "EOF\n",
+                encoding="utf-8",
+            )
+            args.unlink()
+            ci_env = dict(env, GITHUB_ACTIONS="true", APP_TARGET_SKIP_UI_TESTS="1")
+            res_ci = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=ci_env,
+                timeout=10,
+            )
+            self.assertEqual(0, res_ci.returncode, res_ci.stdout + res_ci.stderr)
+            recorded_ci = args.read_text(encoding="utf-8").splitlines()
+            self.assertIn("platform=iOS Simulator,id=UDID-CI-17", recorded_ci)
+            self.assertEqual(1, recorded_ci.count("-skip-testing:VitalStrideUITests"))
 
     def test_ci_heavy_lock_wrapping_and_direct_fallback(self):
         with tempfile.TemporaryDirectory() as tmpdir:
@@ -316,10 +382,19 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 "#!/usr/bin/env bash\n"
                 "count_file=\"${APP_TARGET_XCODEBUILD_COUNT_FILE}\"\n"
                 "if [ -f \"$count_file\" ]; then current=$(cat \"$count_file\"); else current=0; fi\n"
-                "printf '%s\\n' \"$((current + 1))\" > \"$count_file\"\n"
-                "printf '%s\\n' \"$@\" > \"${APP_TARGET_XCODEBUILD_ARGS_FILE}\"\n"
-                "if [ \"${APP_TARGET_XCODEBUILD_EXIT:-0}\" != \"0\" ]; then echo 'Testing failed: synthetic lock failure'; fi\n"
-                "exit \"${APP_TARGET_XCODEBUILD_EXIT:-0}\"\n",
+                "next=$((current + 1))\n"
+                "printf '%s\\n' \"$next\" > \"$count_file\"\n"
+                "printf '===XCODEBUILD %s===\\n' \"$next\" >> \"${APP_TARGET_XCODEBUILD_ARGS_FILE}\"\n"
+                "printf '%s\\n' \"$@\" >> \"${APP_TARGET_XCODEBUILD_ARGS_FILE}\"\n"
+                "if [ \"$1\" = \"test-without-building\" ] && [ \"${APP_TARGET_XCODEBUILD_EXIT:-0}\" != \"0\" ]; then\n"
+                "  echo 'Testing failed: synthetic lock failure'\n"
+                "  exit \"${APP_TARGET_XCODEBUILD_EXIT:-0}\"\n"
+                "fi\n"
+                "if [ \"$1\" = \"build-for-testing\" ] && [ \"${APP_TARGET_BUILD_EXIT:-0}\" != \"0\" ]; then\n"
+                "  echo 'BUILD FAILED: synthetic build lock failure'\n"
+                "  exit \"${APP_TARGET_BUILD_EXIT:-0}\"\n"
+                "fi\n"
+                "exit 0\n",
                 encoding="utf-8",
             )
             fake_xcodebuild.chmod(0o755)
@@ -328,7 +403,8 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             fake_lock = fake_bin / "ci-heavy-lock"
             fake_lock.write_text(
                 "#!/usr/bin/env bash\n"
-                "printf '%s\\n' \"$@\" > \"${APP_TARGET_LOCK_ARGS_FILE}\"\n"
+                "printf '===LOCK===\\n' >> \"${APP_TARGET_LOCK_ARGS_FILE}\"\n"
+                "printf '%s\\n' \"$@\" >> \"${APP_TARGET_LOCK_ARGS_FILE}\"\n"
                 "while [ $# -gt 0 ]; do\n"
                 "  if [ \"$1\" = \"--\" ]; then shift; break; fi\n"
                 "  shift\n"
@@ -343,6 +419,8 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             base_env.pop("APP_TARGET_DESTINATION", None)
             base_env.pop("APP_TARGET_DERIVED_DATA_PATH", None)
             base_env.pop("APP_TARGET_REQUIRE_HEAVY_LOCK", None)
+            base_env.pop("GITHUB_ACTIONS", None)
+            base_env.pop("APP_TARGET_SKIP_UI_TESTS", None)
             base_env["CI_HEAVY_LOCK_DIR"] = str(tmp / "locks")
             base_env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
             base_env["APP_TARGET_LOCK_ARGS_FILE"] = str(lock_args)
@@ -350,9 +428,20 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             base_env["APP_TARGET_XCODEBUILD_COUNT_FILE"] = str(xcodebuild_count)
             base_env["APP_TARGET_LOG_PATH"] = str(tmp / "with-lock.log")
 
-            expected_xcodebuild = [
+            expected_build = [
                 "xcodebuild",
-                "test",
+                "build-for-testing",
+                "-project",
+                "VitalStride.xcodeproj",
+                "-scheme",
+                "VitalStride",
+                "-destination",
+                "platform=iOS Simulator,id=UDID-LOCK-17",
+                "-skipPackagePluginValidation",
+            ]
+            expected_test = [
+                "xcodebuild",
+                "test-without-building",
                 "-project",
                 "VitalStride.xcodeproj",
                 "-scheme",
@@ -363,7 +452,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 "-skip-testing:VitalStrideTests/OverviewHealthSnapshotTests/loadAllMetrics",
             ]
 
-            # (a) Fake ci-heavy-lock present on PATH forwards to xcodebuild once and returns 0
+            # (a) Fake ci-heavy-lock splits phase 1 (xcode 2) and phase 2 (sim 1)
             res_locked = subprocess.run(
                 ["bash", str(SCRIPT)],
                 cwd=ROOT,
@@ -373,20 +462,97 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(0, res_locked.returncode, res_locked.stdout + res_locked.stderr)
-            self.assertIn("Lock: enabled (flock + ci-heavy-lock --pool sim --slots 1)", res_locked.stdout)
+            self.assertIn("Lock: enabled (build: xcode/2, test: sim/1)", res_locked.stdout)
             self.assertEqual(
-                ["--pool", "sim", "--slots", "1", "--", *expected_xcodebuild],
+                [
+                    "===LOCK===",
+                    "--pool",
+                    "xcode",
+                    "--slots",
+                    "2",
+                    "--",
+                    *expected_build,
+                    "===LOCK===",
+                    "--pool",
+                    "sim",
+                    "--slots",
+                    "1",
+                    "--",
+                    *expected_test,
+                ],
                 lock_args.read_text(encoding="utf-8").splitlines(),
             )
-            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertEqual("2\n", xcodebuild_count.read_text(encoding="utf-8"))
             self.assertEqual(
-                expected_xcodebuild[1:],
+                [
+                    "===XCODEBUILD 1===",
+                    *expected_build[1:],
+                    "===XCODEBUILD 2===",
+                    *expected_test[1:],
+                ],
                 xcodebuild_args.read_text(encoding="utf-8").splitlines(),
             )
+            # Phase 1 MUST route through run-with-heavy-lock.py xcode 2 (creating per-slot flock
+            # and draining xcode.inflight.json / xcode.slot-*.inflight.json), NOT raw ci-heavy-lock!
+            self.assertTrue((tmp / "locks" / "xcode.slot-1.flock").exists())
+            self.assertTrue((tmp / "locks" / "xcode.slot-2.flock").exists())
+            self.assertFalse((tmp / "locks" / "xcode.inflight.json").exists())
+            self.assertFalse((tmp / "locks" / "xcode.slot-1.inflight.json").exists())
             self.assertTrue((tmp / "locks" / "sim.flock").exists())
+            self.assertFalse((tmp / "locks" / "sim.inflight.json").exists())
 
-            # (b) Nonzero exit under ci-heavy-lock executes once, cleans DerivedData, and preserves failure summary from log
+            # Verify 2 concurrent xcode/2 builds run in parallel without blocking on a single flock,
+            # while writing xcode.inflight.json + slot inflight state during execution
+            slow_ready_1 = tmp / "slow1.ready"
+            slow_ready_2 = tmp / "slow2.ready"
+            slow_release = tmp / "slow.release"
+            lock_helper = ROOT / "scripts" / "ci" / "run-with-heavy-lock.py"
+            p1 = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(lock_helper),
+                    "xcode",
+                    "2",
+                    "/bin/sh",
+                    "-c",
+                    f"touch {slow_ready_1}; while [ ! -f {slow_release} ]; do sleep 0.02; done",
+                ],
+                cwd=ROOT,
+                env=base_env,
+            )
+            p2 = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(lock_helper),
+                    "xcode",
+                    "2",
+                    "/bin/sh",
+                    "-c",
+                    f"touch {slow_ready_2}; while [ ! -f {slow_release} ]; do sleep 0.02; done",
+                ],
+                cwd=ROOT,
+                env=base_env,
+            )
+            try:
+                deadline = time.monotonic() + 5.0
+                while not (slow_ready_1.exists() and slow_ready_2.exists()) and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(slow_ready_1.exists() and slow_ready_2.exists(), "2 concurrent xcode/2 slots must run in parallel")
+                self.assertTrue((tmp / "locks" / "xcode.inflight.json").exists())
+                self.assertTrue((tmp / "locks" / "xcode.slot-1.inflight.json").exists())
+                self.assertTrue((tmp / "locks" / "xcode.slot-2.inflight.json").exists())
+            finally:
+                slow_release.touch(exist_ok=True)
+                p1.wait(timeout=5)
+                p2.wait(timeout=5)
+            self.assertFalse((tmp / "locks" / "xcode.inflight.json").exists())
+            self.assertFalse((tmp / "locks" / "xcode.slot-1.inflight.json").exists())
+            self.assertFalse((tmp / "locks" / "xcode.slot-2.inflight.json").exists())
+
+            # (b) Nonzero test exit under ci-heavy-lock preserves DerivedData during phase 1, cleans up after phase 2, and preserves failure summary
             xcodebuild_count.unlink()
+            xcodebuild_args.unlink()
+            lock_args.unlink()
             scratch_root = tmp / "managed-scratch"
             scratch_root.mkdir(mode=0o700)
             derived_cleanup_dir = scratch_root / "DerivedData-cleanup"
@@ -406,12 +572,13 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                 timeout=10,
             )
             self.assertEqual(37, res_locked_fail.returncode)
-            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertEqual("2\n", xcodebuild_count.read_text(encoding="utf-8"))
             self.assertFalse(derived_cleanup_dir.exists())
             self.assertIn("Testing failed: synthetic lock failure", res_locked_fail.stdout)
 
             # (c) APP_TARGET_REQUIRE_HEAVY_LOCK=1 rejects APP_TARGET_RUNNER override even when ci-heavy-lock exists
             xcodebuild_count.unlink()
+            xcodebuild_args.unlink()
             conflict_env = dict(base_env)
             conflict_env["APP_TARGET_REQUIRE_HEAVY_LOCK"] = "1"
             conflict_env["APP_TARGET_RUNNER"] = "/usr/bin/true"
@@ -445,7 +612,7 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK=1", res_missing_req.stderr)
             self.assertFalse(xcodebuild_count.exists())
 
-            # (e) ci-heavy-lock absent + portable invocation -> clean fallback to direct xcodebuild
+            # (e) ci-heavy-lock absent + portable invocation -> clean fallback to direct 2-phase xcodebuild
             base_env["APP_TARGET_LOG_PATH"] = str(tmp / "without-lock.log")
             res_direct = subprocess.run(
                 ["bash", str(SCRIPT)],
@@ -457,9 +624,14 @@ class AppTargetGateRunnerTests(unittest.TestCase):
             )
             self.assertEqual(0, res_direct.returncode, res_direct.stdout + res_direct.stderr)
             self.assertIn("Lock: unavailable (direct execution)", res_direct.stdout)
-            self.assertEqual("1\n", xcodebuild_count.read_text(encoding="utf-8"))
+            self.assertEqual("2\n", xcodebuild_count.read_text(encoding="utf-8"))
             self.assertEqual(
-                expected_xcodebuild[1:],
+                [
+                    "===XCODEBUILD 1===",
+                    *expected_build[1:],
+                    "===XCODEBUILD 2===",
+                    *expected_test[1:],
+                ],
                 xcodebuild_args.read_text(encoding="utf-8").splitlines(),
             )
 
@@ -846,6 +1018,293 @@ class AppTargetGateRunnerTests(unittest.TestCase):
         self.assertEqual(3, text.count("runs-on: ubuntu-latest"))
         for tool in ("xcodegen", "gitleaks", "swiftlint"):
             self.assertIn(f"command -v {tool} >/dev/null 2>&1 || brew install {tool}", text)
+
+    def test_warm_derived_data_collision_resistance_and_leased_lru_pruning(self):
+        helper = ROOT / "scripts" / "ci" / "select-ci-scope.py"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            lock_dir = tmp / "locks"
+            scratch = tmp / "scratch"
+            p_slash = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            # Overlapping run on the same ref gets a disjoint-namespace isolated directory
+            p_overlap = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-2"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            p_hash_ref = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/1/merge#100-2", "100-3"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            self.assertNotEqual(p_slash, p_overlap)
+            self.assertNotEqual(p_overlap, p_hash_ref)
+            self.assertTrue(pathlib.Path(p_overlap).name.startswith("iso-"))
+            self.assertTrue(pathlib.Path(p_hash_ref).name.startswith("ref-"))
+
+            p_slot = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/99/merge", "100-5"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            # If EITHER sim.inflight.json OR xcode.inflight.json (or xcode.slot-*.inflight.json) is
+            # actively locked by a live holder, release-and-prune retains the lease EVEN past
+            # WARM_LEASE_TTL_SECONDS AND skips LRU pruning!
+            for inflight_name, flock_name, run_tag, ref_for_tag, orig_dir in (
+                ("sim.inflight.json", "sim.flock", "100-2", "refs/pull/1/merge", p_overlap),
+                ("xcode.inflight.json", "xcode.slot-1.flock", "100-3", "refs/pull/1/merge#100-2", p_hash_ref),
+                ("xcode.slot-2.inflight.json", "xcode.slot-2.flock", "100-5", "refs/pull/99/merge", p_slot),
+            ):
+                inflight_file = lock_dir / inflight_name
+                inflight_file.write_text('{"pgid": 99999999, "token": "live-tok"}', encoding="utf-8")
+                held_fd = os.open(lock_dir / flock_name, os.O_CREAT | os.O_RDWR, 0o600)
+                fcntl.flock(held_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                try:
+                    subprocess.run(
+                        [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref_for_tag, run_tag],
+                        check=True, capture_output=True, text=True,
+                    )
+                    undrained_leases = list((scratch / "DerivedData-ci-leases").glob(f"*.{run_tag}.lease"))
+                    self.assertEqual(1, len(undrained_leases), f"locked {inflight_name} must prevent premature lease release")
+                    expired_ts = time.time() - 10_000
+                    os.utime(undrained_leases[0], (expired_ts, expired_ts))
+                    p_rerun_while_inflight = subprocess.run(
+                        [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), ref_for_tag, f"{run_tag}-rerun"],
+                        check=True, capture_output=True, text=True,
+                    ).stdout.strip()
+                    self.assertNotEqual(orig_dir, p_rerun_while_inflight, f"locked {inflight_name} must prevent cache reuse while undrained")
+                    self.assertTrue(pathlib.Path(orig_dir).is_dir(), f"locked {inflight_name} must prevent LRU pruning of undrained DerivedData")
+                    self.assertTrue(undrained_leases[0].exists(), f"undrained lease must not expire via TTL while locked {inflight_name} exists")
+                    self.assertTrue(inflight_file.exists(), f"locked {inflight_name} must NOT be reaped while flock is held")
+                finally:
+                    fcntl.flock(held_fd, fcntl.LOCK_UN)
+                    os.close(held_fd)
+                    inflight_file.unlink(missing_ok=True)
+                subprocess.run(
+                    [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref_for_tag, f"{run_tag}-rerun"],
+                    check=True, capture_output=True, text=True,
+                )
+
+            for ref, tag in (("refs/pull/1/merge", "100-2"), ("refs/pull/1/merge#100-2", "100-3"), ("refs/pull/99/merge", "100-5")):
+                subprocess.run(
+                    [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref, tag],
+                    check=True, capture_output=True, text=True,
+                )
+
+            p_dash = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs-pull-1-merge", "101-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            self.assertNotEqual(p_slash, p_dash)
+            self.assertTrue(pathlib.Path(p_slash).is_dir())
+            self.assertTrue(pathlib.Path(p_dash).is_dir())
+
+            # Acquire 2 newer branches while refs/pull/1/merge (100-1) is still actively leased
+            time.sleep(0.02)
+            p_b3 = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/3/merge", "102-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            time.sleep(0.02)
+            p_b4 = subprocess.run(
+                [sys.executable, str(helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/4/merge", "103-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+
+            # Release refs-pull-1-merge, 3, 4 while refs/pull/1/merge remains in-flight:
+            # refs/pull/1/merge MUST survive even though it is oldest; oldest unleased dirs are evicted!
+            for ref, tag in (("refs-pull-1-merge", "101-1"), ("refs/pull/3/merge", "102-1"), ("refs/pull/4/merge", "103-1")):
+                subprocess.run(
+                    [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref, tag],
+                    check=True, capture_output=True, text=True,
+                )
+            self.assertTrue(pathlib.Path(p_slash).is_dir(), "actively leased cache must not be pruned mid-run")
+            self.assertFalse(pathlib.Path(p_dash).exists(), "oldest unleased cache should be pruned")
+            self.assertTrue(pathlib.Path(p_b3).is_dir())
+            self.assertTrue(pathlib.Path(p_b4).is_dir())
+
+            # Once refs/pull/1/merge finishes and releases its lease, max 2 dirs remain
+            subprocess.run(
+                [sys.executable, str(helper), "--warm-release-and-prune", str(lock_dir), str(scratch), "refs/pull/1/merge", "100-1"],
+                check=True, capture_output=True, text=True,
+            )
+            remaining = [p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]
+            self.assertEqual(2, len(remaining))
+
+    def test_stale_slot_2_inflight_is_reaped_by_serial_slot_1_and_warm_prune_while_live_slot_2_is_preserved(self):
+        scope_helper = ROOT / "scripts" / "ci" / "select-ci-scope.py"
+        lock_helper = ROOT / "scripts" / "ci" / "run-with-heavy-lock.py"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            lock_dir = tmp / "locks"
+            scratch = tmp / "scratch"
+            lock_dir.mkdir(mode=0o700)
+            scratch.mkdir(mode=0o700)
+            fake_bin = tmp / "bin"
+            fake_bin.mkdir()
+            fake_lock = fake_bin / "ci-heavy-lock"
+            fake_lock.write_text(
+                "#!/usr/bin/env bash\n"
+                "while [ $# -gt 0 ]; do\n"
+                "  if [ \"$1\" = \"--\" ]; then shift; break; fi\n"
+                "  shift\n"
+                "done\n"
+                "exec \"$@\"\n",
+                encoding="utf-8",
+            )
+            fake_lock.chmod(0o755)
+            env = os.environ.copy()
+            env["PATH"] = f"{fake_bin}:/usr/bin:/bin"
+            env["CI_HEAVY_LOCK_DIR"] = str(lock_dir)
+            env["CI_LOCK_MANAGED_SCRATCH_DIR"] = str(scratch)
+
+            # Spawn a short-lived process group to get a guaranteed-dead PGID
+            dead_proc = subprocess.Popen([sys.executable, "-c", "pass"], start_new_session=True)
+            dead_proc.wait(timeout=5)
+            dead_pgid = dead_proc.pid
+
+            # Case 1: SIGKILLed slot-2 run leaves stale xcode.slot-2.inflight.json + xcode.inflight.json
+            # (with no active flock on slot-2). A subsequent serial xcode/2 run acquires slot-1 ONLY,
+            # opportunistically reaps stale slot-2, and clears xcode.inflight.json!
+            stale_payload = f'{{"pgid": {dead_pgid}, "token": "dead-slot2-token", "cleanup_paths": []}}'
+            (lock_dir / "xcode.slot-2.inflight.json").write_text(stale_payload, encoding="utf-8")
+            (lock_dir / "xcode.inflight.json").write_text(stale_payload, encoding="utf-8")
+
+            res_serial = subprocess.run(
+                [sys.executable, str(lock_helper), "xcode", "2", "/usr/bin/true"],
+                cwd=ROOT,
+                env=env,
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            self.assertEqual(0, res_serial.returncode, res_serial.stderr)
+            self.assertFalse((lock_dir / "xcode.slot-2.inflight.json").exists(), "serial slot-1 run must reap unlocked dead slot-2")
+            self.assertFalse((lock_dir / "xcode.inflight.json").exists(), "_sync_pool_mirror must clear stale xcode.inflight.json")
+
+            # Case 2: Even if NO subsequent xcode lock is acquired, --warm-release-and-prune reaps
+            # an unlocked dead slot-2 inflight file directly, releases leases, and enforces max-2 LRU!
+            for idx in range(1, 5):
+                subprocess.run(
+                    [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), f"refs/pull/{idx}/merge", f"200-{idx}"],
+                    check=True, capture_output=True, text=True,
+                )
+                time.sleep(0.02)
+            (lock_dir / "xcode.slot-2.inflight.json").write_text(stale_payload, encoding="utf-8")
+            (lock_dir / "xcode.inflight.json").write_text(stale_payload, encoding="utf-8")
+
+            for idx in range(1, 5):
+                subprocess.run(
+                    [sys.executable, str(scope_helper), "--warm-release-and-prune", str(lock_dir), str(scratch), f"refs/pull/{idx}/merge", f"200-{idx}"],
+                    check=True, capture_output=True, text=True,
+                )
+            self.assertFalse((lock_dir / "xcode.slot-2.inflight.json").exists(), "--warm-release-and-prune must reap unlocked dead slot-2")
+            self.assertFalse((lock_dir / "xcode.inflight.json").exists(), "--warm-release-and-prune must clear stale mirror")
+            self.assertEqual([], list((scratch / "DerivedData-ci-leases").glob("*.lease")))
+            warm_dirs = [p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]
+            self.assertEqual(2, len(warm_dirs), "warm DerivedData must be pruned to max 2 dirs without unbounded growth")
+
+            # Case 2b: Stale slot-1-ONLY case (xcode.slot-1.inflight.json + xcode.inflight.json, NO slot-2 file!):
+            # reap_unlocked_pool_inflight must NOT hit slot_count <= 1 early return; it must clear BOTH files,
+            # return False, and let --warm-release-and-prune release/prune cleanly!
+            import importlib.util
+            hl_spec = importlib.util.spec_from_file_location("run_with_heavy_lock_test", lock_helper)
+            hl_mod = importlib.util.module_from_spec(hl_spec)
+            hl_spec.loader.exec_module(hl_mod)
+            (lock_dir / "xcode.slot-2.inflight.json").unlink(missing_ok=True)
+            (lock_dir / "xcode.slot-1.inflight.json").write_text(stale_payload, encoding="utf-8")
+            (lock_dir / "xcode.inflight.json").write_text(stale_payload, encoding="utf-8")
+            self.assertFalse(
+                hl_mod.reap_unlocked_pool_inflight(str(lock_dir), str(scratch), "xcode"),
+                "reap_unlocked_pool_inflight must return False after reaping stale slot-1-only state",
+            )
+            self.assertFalse((lock_dir / "xcode.slot-1.inflight.json").exists())
+            self.assertFalse((lock_dir / "xcode.inflight.json").exists(), "stale slot-1-only mirror must be cleared")
+
+            p_slot1_only = subprocess.run(
+                [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/88/merge", "201-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip()
+            (lock_dir / "xcode.slot-1.inflight.json").write_text(stale_payload, encoding="utf-8")
+            (lock_dir / "xcode.inflight.json").write_text(stale_payload, encoding="utf-8")
+            subprocess.run(
+                [sys.executable, str(scope_helper), "--warm-release-and-prune", str(lock_dir), str(scratch), "refs/pull/88/merge", "201-1"],
+                check=True, capture_output=True, text=True,
+            )
+            self.assertFalse((lock_dir / "xcode.slot-1.inflight.json").exists())
+            self.assertFalse((lock_dir / "xcode.inflight.json").exists())
+            self.assertEqual([], list((scratch / "DerivedData-ci-leases").glob("*.lease")))
+            self.assertEqual(2, len([p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]))
+            _ = p_slot1_only
+
+            # Case 3 (Companion negative test): A LIVE/LOCKED slot-2 inflight state is NOT reaped
+            # by either a serial slot-1 run or --warm-release-and-prune, and STILL blocks lease release/pruning!
+            slot1_hold = os.open(lock_dir / "xcode.slot-1.flock", os.O_CREAT | os.O_RDWR, 0o600)
+            fcntl.flock(slot1_hold, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            slot2_ready = tmp / "slot2-live.ready"
+            slot2_release = tmp / "slot2-live.release"
+            live_slot2 = subprocess.Popen(
+                [
+                    sys.executable,
+                    str(lock_helper),
+                    "xcode",
+                    "2",
+                    "/bin/sh",
+                    "-c",
+                    f"touch {slot2_ready}; while [ ! -f {slot2_release} ]; do sleep 0.02; done",
+                ],
+                cwd=ROOT,
+                env=env,
+            )
+            try:
+                deadline = time.monotonic() + 5.0
+                while not slot2_ready.exists() and time.monotonic() < deadline:
+                    time.sleep(0.02)
+                self.assertTrue(slot2_ready.exists(), "live runner must acquire slot-2 while slot-1 is held")
+                # Release slot-1 so slot-1 is free while slot-2 remains actively locked!
+                fcntl.flock(slot1_hold, fcntl.LOCK_UN)
+                os.close(slot1_hold)
+                slot1_hold = -1
+
+                p_live_ref = subprocess.run(
+                    [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/50/merge", "300-1"],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+                p_extra = subprocess.run(
+                    [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/51/merge", "300-2"],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+                # Run a serial slot-1 job while slot-2 is live: must NOT reap slot-2!
+                res_slot1 = subprocess.run(
+                    [sys.executable, str(lock_helper), "xcode", "2", "/usr/bin/true"],
+                    cwd=ROOT,
+                    env=env,
+                    capture_output=True,
+                    text=True,
+                    timeout=10,
+                )
+                self.assertEqual(0, res_slot1.returncode, res_slot1.stderr)
+                self.assertTrue((lock_dir / "xcode.slot-2.inflight.json").exists(), "live slot-2 inflight must NOT be reaped by slot-1")
+                self.assertTrue((lock_dir / "xcode.inflight.json").exists(), "mirror must remain present while slot-2 is live")
+
+                # Run --warm-release-and-prune while slot-2 is live: must retain leases and skip pruning!
+                for ref, tag in (("refs/pull/50/merge", "300-1"), ("refs/pull/51/merge", "300-2")):
+                    subprocess.run(
+                        [sys.executable, str(scope_helper), "--warm-release-and-prune", str(lock_dir), str(scratch), ref, tag],
+                        check=True, capture_output=True, text=True,
+                    )
+                self.assertTrue((lock_dir / "xcode.slot-2.inflight.json").exists(), "live slot-2 must survive warm-release-and-prune")
+                self.assertEqual(1, len(list((scratch / "DerivedData-ci-leases").glob("*.300-1.lease"))))
+                self.assertTrue(pathlib.Path(p_live_ref).is_dir())
+                self.assertTrue(pathlib.Path(p_extra).is_dir())
+                self.assertGreaterEqual(len([p for p in (scratch / "DerivedData-ci-warm").iterdir() if p.is_dir()]), 3)
+            finally:
+                if slot1_hold >= 0:
+                    fcntl.flock(slot1_hold, fcntl.LOCK_UN)
+                    os.close(slot1_hold)
+                slot2_release.touch(exist_ok=True)
+                live_slot2.wait(timeout=5)
 
 
 if __name__ == "__main__":

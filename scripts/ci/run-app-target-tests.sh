@@ -6,6 +6,8 @@ PROJECT="${APP_TARGET_PROJECT:-VitalStride.xcodeproj}"
 SCHEME="${APP_TARGET_SCHEME:-VitalStride}"
 DERIVED_DATA="${APP_TARGET_DERIVED_DATA_PATH:-}"
 LOG_PATH="${APP_TARGET_LOG_PATH:-${RUNNER_TEMP:-/tmp}/app-target-tests.log}"
+SKIP_UI_TESTS="${APP_TARGET_SKIP_UI_TESTS:-0}"
+XCODE_LOCK_SLOTS="${APP_TARGET_XCODE_LOCK_SLOTS:-2}"
 
 resolve_destination() {
   if [ -n "${APP_TARGET_DESTINATION:-}" ]; then
@@ -22,11 +24,13 @@ resolve_destination() {
   if command -v xcrun >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then
     local resolved
     resolved="$(xcrun simctl list devices available -j 2>/dev/null | python3 -c '
-import json, re, sys
+import json, os, re, sys
 try:
     data = json.load(sys.stdin)
 except Exception:
     sys.exit(0)
+is_ci = os.environ.get("GITHUB_ACTIONS") == "true"
+ci_sim_name = os.environ.get("APP_TARGET_CI_SIMULATOR_NAME") or "CI-VS-iPhone-17"
 devices_by_runtime = data.get("devices") or {}
 candidates = []
 for runtime, devices in devices_by_runtime.items():
@@ -41,8 +45,10 @@ for runtime, devices in devices_by_runtime.items():
         udid = dev.get("udid", "")
         if not udid:
             continue
-        # Prefer iPhone 17 first, then R3-VS-iPhone-16e, then any iPhone
-        if name == "iPhone 17":
+        # In GitHub Actions, prefer dedicated CI simulator first, then iPhone 17, then R3-VS-iPhone-16e, then any iPhone
+        if is_ci and name == ci_sim_name:
+            prio = 4
+        elif name == "iPhone 17":
             prio = 3
         elif name == "R3-VS-iPhone-16e":
             prio = 2
@@ -66,9 +72,7 @@ if candidates:
 
 DESTINATION="$(resolve_destination)"
 
-cmd=(
-  xcodebuild
-  test
+common_args=(
   -project
   "$PROJECT"
   -scheme
@@ -78,13 +82,27 @@ cmd=(
 )
 
 if [ -n "$DERIVED_DATA" ]; then
-  cmd+=(-derivedDataPath "$DERIVED_DATA")
+  common_args+=(-derivedDataPath "$DERIVED_DATA")
 fi
 
-cmd+=(
-  -skipPackagePluginValidation
+common_args+=(-skipPackagePluginValidation)
+
+build_cmd=(
+  xcodebuild
+  build-for-testing
+  "${common_args[@]}"
+)
+
+test_cmd=(
+  xcodebuild
+  test-without-building
+  "${common_args[@]}"
   "-skip-testing:VitalStrideTests/${QUARANTINE}"
 )
+
+if [ "$SKIP_UI_TESTS" = "1" ]; then
+  test_cmd+=("-skip-testing:VitalStrideUITests")
+fi
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
@@ -92,31 +110,75 @@ if [ "${APP_TARGET_REQUIRE_HEAVY_LOCK:-0}" = "1" ] && [ -n "${APP_TARGET_RUNNER:
   echo "❌ APP_TARGET_RUNNER cannot be set when APP_TARGET_REQUIRE_HEAVY_LOCK=1" >&2
   exit 1
 elif [ -n "${APP_TARGET_RUNNER:-}" ]; then
-  run_cmd=("$APP_TARGET_RUNNER" "${cmd[@]}")
+  mode="runner"
   lock_status="custom runner (${APP_TARGET_RUNNER})"
 elif command -v ci-heavy-lock >/dev/null 2>&1; then
-  run_cmd=(python3 "${SCRIPT_DIR}/run-with-heavy-lock.py" sim 1 "${cmd[@]}")
-  lock_status="enabled (flock + ci-heavy-lock --pool sim --slots 1)"
+  mode="heavy-lock"
+  lock_status="enabled (build: xcode/${XCODE_LOCK_SLOTS}, test: sim/1)"
 elif [ "${APP_TARGET_REQUIRE_HEAVY_LOCK:-0}" = "1" ]; then
   echo "❌ APP_TARGET_REQUIRE_HEAVY_LOCK=1 but ci-heavy-lock is missing on PATH" >&2
   exit 1
 else
-  run_cmd=("${cmd[@]}")
+  mode="direct"
   lock_status="unavailable (direct execution)"
 fi
 
+run_phase1() {
+  case "$mode" in
+    runner)
+      "$APP_TARGET_RUNNER" "${build_cmd[@]}"
+      ;;
+    heavy-lock)
+      # Route Phase 1 through run-with-heavy-lock.py xcode <slots> for per-slot
+      # PGID drain and xcode.inflight.json tracking while deferring caller cleanup
+      # paths until Phase 2 completes (or cleaning on Phase 1 failure below).
+      CI_HEAVY_LOCK_CLEANUP_PATHS="" python3 "${SCRIPT_DIR}/run-with-heavy-lock.py" xcode "$XCODE_LOCK_SLOTS" "${build_cmd[@]}"
+      ;;
+    direct)
+      "${build_cmd[@]}"
+      ;;
+  esac
+}
+
+run_phase2() {
+  case "$mode" in
+    runner)
+      "$APP_TARGET_RUNNER" "${test_cmd[@]}"
+      ;;
+    heavy-lock)
+      python3 "${SCRIPT_DIR}/run-with-heavy-lock.py" sim 1 "${test_cmd[@]}"
+      ;;
+    direct)
+      "${test_cmd[@]}"
+      ;;
+  esac
+}
+
 echo "🚦 Starting App target tests"
 echo "Lock: ${lock_status}"
-echo "Running: ${cmd[*]}"
+echo "Running (phase 1/2): ${build_cmd[*]}"
+echo "Running (phase 2/2): ${test_cmd[*]}"
 : > "$LOG_PATH"
 
-echo "::group::App target test output"
-if "${run_cmd[@]}" 2>&1 | tee "$LOG_PATH"; then
+echo "::group::App target build-for-testing output"
+if run_phase1 2>&1 | tee -a "$LOG_PATH"; then
   status=0
 else
   status=${PIPESTATUS[0]}
 fi
 echo "::endgroup::"
+
+if [ "$status" -eq 0 ]; then
+  echo "::group::App target test-without-building output"
+  if run_phase2 2>&1 | tee -a "$LOG_PATH"; then
+    status=0
+  else
+    status=${PIPESTATUS[0]}
+  fi
+  echo "::endgroup::"
+elif [ "$mode" = "heavy-lock" ] && [ -n "${CI_HEAVY_LOCK_CLEANUP_PATHS:-}" ]; then
+  python3 "${SCRIPT_DIR}/run-with-heavy-lock.py" sim 1 /usr/bin/true >/dev/null 2>&1 || true
+fi
 
 if [ "$status" -eq 0 ]; then
   echo "✅ App target tests passed"
