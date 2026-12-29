@@ -16,6 +16,7 @@ final class RestTimerController {
     private(set) var restEndDate: Date?
     private(set) var restTotalDuration: TimeInterval?
     private(set) var phase: RestPhase = .idle
+    private(set) var isSuppressedForWorkoutEnd: Bool = false
 
     let completedDisplayDuration: TimeInterval
     private let notificationScheduler: any RestNotificationScheduling
@@ -37,6 +38,7 @@ final class RestTimerController {
     }
 
     func startRest(duration: TimeInterval = 60) {
+        guard !isSuppressedForWorkoutEnd else { return }
         restGeneration += 1
         let generation = restGeneration
         let endDate = Date().addingTimeInterval(duration)
@@ -124,19 +126,48 @@ final class RestTimerController {
     }
 
     func cancelRestForWorkoutEnd() {
+        isSuppressedForWorkoutEnd = true
         restGeneration += 1
         liveActivityStartTask?.cancel()
         liveActivityStartTask = nil
         notificationScheduler.cancelPendingRestNotification()
-        if phase == .resting {
-            restEndDate = nil
-            restTotalDuration = nil
-            phase = .idle
+        let hadRestState = phase == .resting || restEndDate != nil
+        restEndDate = nil
+        restTotalDuration = nil
+        phase = .idle
+        if hadRestState {
             Task {
                 await liveActivityManager.endActivity(reason: .workoutEnded)
             }
             logger.info("rest_notification_cancelled reason=workout_ended")
         }
+    }
+
+    /// Suppresses new rest starts immediately and awaits Live Activity termination
+    /// completion so the post-finish summary never opens while a rest Live Activity
+    /// is still active or racing to start.
+    func cancelRestForWorkoutEndAndAwait() async {
+        isSuppressedForWorkoutEnd = true
+        restGeneration += 1
+        let pendingStart = liveActivityStartTask
+        liveActivityStartTask?.cancel()
+        liveActivityStartTask = nil
+        notificationScheduler.cancelPendingRestNotification()
+        let hadRestState = phase == .resting || restEndDate != nil || pendingStart != nil
+        restEndDate = nil
+        restTotalDuration = nil
+        phase = .idle
+        if let pendingStart {
+            await pendingStart.value
+        }
+        if hadRestState {
+            await liveActivityManager.endActivity(reason: .workoutEnded)
+            logger.info("rest_notification_cancelled reason=workout_ended")
+        }
+    }
+
+    func resetWorkoutEndSuppression() {
+        isSuppressedForWorkoutEnd = false
     }
 
     func dismissCompleted() {

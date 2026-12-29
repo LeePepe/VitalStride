@@ -20,6 +20,30 @@ private struct CoordinatorNoOpRestLiveActivityManager: RestLiveActivityManaging 
     func endActivity(reason: RestLiveActivityEndReason) async {}
 }
 
+@ModelActor
+actor WorkoutSummaryHistoryReader {
+    func fetchPriorCompletedWorkoutInputs(
+        excluding workoutID: PersistentIdentifier,
+        before startDate: Date
+    ) -> [WorkoutSummaryWorkoutInput] {
+        let descriptor = FetchDescriptor<Workout>(
+            predicate: #Predicate<Workout> { candidate in
+                candidate.endDate != nil && candidate.startDate < startDate
+            }
+        )
+        do {
+            let workouts = try modelContext.fetch(descriptor)
+            return workouts.compactMap { candidate in
+                guard candidate.persistentModelID != workoutID else { return nil }
+                return WorkoutSummaryCalculator.makeInput(from: candidate)
+            }
+        } catch {
+            logger.error("Failed to fetch prior completed workouts in background reader; continuing without history")
+            return []
+        }
+    }
+}
+
 /// Root-owned coordinator for an active strength workout session.
 ///
 /// Hoisted to `ContentView` and injected into `@Environment` so minimizing
@@ -48,6 +72,10 @@ final class ActiveWorkoutCoordinator {
     var isFinishingWorkout: Bool = false
     private(set) var completedSummarySnapshot: WorkoutSummarySnapshot?
     private(set) var completedSummaryActiveCaloriesKcal: Int?
+    private(set) var summaryWorkoutID: PersistentIdentifier?
+    private(set) var summarySessionToken: UUID?
+    private var summaryEnrichmentTask: Task<Void, Never>?
+    private var terminatedWatchWorkoutIDs: Set<PersistentIdentifier> = []
 
     // MARK: - Hoisted Controllers
 
@@ -295,6 +323,8 @@ final class ActiveWorkoutCoordinator {
 
     /// Clears all session references once a workout has been finished or discarded.
     func clearCompletedOrDiscardedSession() {
+        summaryEnrichmentTask?.cancel()
+        summaryEnrichmentTask = nil
         restTimer.cancelRestForWorkoutEnd()
         undoController.clear()
         restCompletedPresenter.dismiss()
@@ -306,6 +336,9 @@ final class ActiveWorkoutCoordinator {
         isFinishingWorkout = false
         completedSummarySnapshot = nil
         completedSummaryActiveCaloriesKcal = nil
+        summaryWorkoutID = nil
+        summarySessionToken = nil
+        terminatedWatchWorkoutIDs.removeAll()
         pendingStartConfirmationSource = nil
         showingDuplicateSessionAlert = false
         #if !os(macOS)
@@ -320,16 +353,110 @@ final class ActiveWorkoutCoordinator {
         #endif
     }
 
+    /// Safely persists `workout.finish(at:)` and restores only the uncommitted finish fields
+    /// (`endDate` and newly-marked sets) on failure — never calling shared `modelContext.rollback()`.
+    @discardableResult
+    static func commitWorkoutFinish(
+        workout: Workout,
+        at finishDate: Date,
+        in modelContext: ModelContext,
+        saveContext: (ModelContext) throws -> Void = { try $0.save() }
+    ) -> Bool {
+        let previousEndDate = workout.endDate
+        var previouslyIncompleteSets: [ExerciseSet] = []
+        for exercise in (workout.exercises ?? []) {
+            for item in (exercise.sets ?? []) where !item.isCompleted {
+                previouslyIncompleteSets.append(item)
+            }
+        }
+        workout.finish(at: finishDate)
+        do {
+            try saveContext(modelContext)
+            return true
+        } catch {
+            workout.endDate = previousEndDate
+            for item in previouslyIncompleteSets {
+                item.isCompleted = false
+            }
+            logger.error("Failed to persist finished workout; restored uncommitted finish fields")
+            return false
+        }
+    }
+
+    /// Validated interval helper — returns `nil` when `endDate <= startDate` so callers
+    /// never trap `DateInterval(start:end:)` with `NSInvalidArgumentException`.
+    static func validatedWorkoutInterval(startDate: Date, endDate: Date?) -> DateInterval? {
+        guard let endDate, endDate > startDate else { return nil }
+        return DateInterval(start: startDate, end: endDate)
+    }
+
     /// Transitions the active workout container into the post-finish summary view.
     /// Called only after `workout.finish()` has already been persisted to SwiftData
     /// so crash recovery can never resurrect the completed workout as an orphan.
+    @discardableResult
     func presentCompletedSummary(
         _ snapshot: WorkoutSummarySnapshot,
+        for workoutID: PersistentIdentifier? = nil,
         activeCaloriesKcal: Int? = nil
-    ) {
+    ) -> UUID {
+        summaryEnrichmentTask?.cancel()
+        summaryEnrichmentTask = nil
+        let token = UUID()
+        summarySessionToken = token
+        summaryWorkoutID = workoutID ?? workout?.persistentModelID
         completedSummarySnapshot = snapshot
         completedSummaryActiveCaloriesKcal = activeCaloriesKcal
+        return token
     }
+
+    /// Applies an asynchronous summary enrichment only if the same workout summary
+    /// session is still active (never revives a dismissed summary after Done).
+    @discardableResult
+    func applyEnrichedSummaryIfActive(
+        _ snapshot: WorkoutSummarySnapshot,
+        activeCaloriesKcal: Int? = nil,
+        expectedWorkoutID: PersistentIdentifier,
+        expectedSessionToken: UUID
+    ) -> Bool {
+        guard completedSummarySnapshot != nil,
+              summaryWorkoutID == expectedWorkoutID,
+              summarySessionToken == expectedSessionToken else {
+            return false
+        }
+        completedSummarySnapshot = snapshot
+        if let activeCaloriesKcal {
+            completedSummaryActiveCaloriesKcal = activeCaloriesKcal
+        }
+        return true
+    }
+
+    func registerSummaryEnrichmentTask(_ task: Task<Void, Never>) {
+        summaryEnrichmentTask?.cancel()
+        summaryEnrichmentTask = task
+    }
+
+    #if !os(macOS)
+    /// Signals Watch termination cleanly: if a Watch workout session is active,
+    /// sends an idempotent `endSession(save:)` at most once per `workoutID`.
+    /// Idempotently terminates the paired Watch workout session for `workoutID` across
+    /// every finish branch (including when `healthKitUUID != nil`), ensuring `endSession`
+    /// runs at most once per workout.
+    @discardableResult
+    func endWatchSessionIdempotently(
+        for workoutID: PersistentIdentifier,
+        save: Bool,
+        manager: (any WorkoutSessionManaging)? = nil
+    ) async -> String? {
+        guard !terminatedWatchWorkoutIDs.contains(workoutID) else { return nil }
+        terminatedWatchWorkoutIDs.insert(workoutID)
+        let targetManager = manager ?? sessionManager
+        let sessionUUID = await targetManager?.endSession(save: save)
+        if sessionManager != nil {
+            sessionManager = nil
+        }
+        return sessionUUID
+    }
+    #endif
 
     /// Builds a completed summary snapshot from a persisted `Workout`, falling back
     /// gracefully to an empty prior-workout list if the historical query fails.
@@ -424,8 +551,14 @@ final class ActiveWorkoutCoordinator {
         focusedSetID = nil
         inlineRestExerciseID = nil
         isFinishingWorkout = false
+        restTimer.resetWorkoutEndSuppression()
+        summaryEnrichmentTask?.cancel()
+        summaryEnrichmentTask = nil
         completedSummarySnapshot = nil
         completedSummaryActiveCaloriesKcal = nil
+        summaryWorkoutID = nil
+        summarySessionToken = nil
+        terminatedWatchWorkoutIDs.removeAll()
         isPresentedFullScreen = presentFullScreen
         #if !os(macOS)
         sessionHRSum = 0

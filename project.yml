@@ -198,6 +198,7 @@ targets:
           - "Info.plist"
           - "ExerciseMedia"
           - "ExerciseMediaAnimated"
+          - "Licenses"
       - path: VitalStride/Resources/ExerciseMedia
         type: folder
       - path: VitalStride/Resources/ExerciseMediaAnimated
@@ -339,6 +340,7 @@ targets:
           - "exercises-search-aliases.json"
           - "Exercises.xcstrings"
           - "WorkoutSummary.xcstrings"
+          - "Licenses"
           - "ExerciseMedia"
           - "ExerciseMediaAnimated"
     dependencies:

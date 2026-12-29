@@ -132,10 +132,10 @@ enum WorkoutAnatomyHeatmapMapper {
             return 1
         }
         let normalizedRatio = (maxShare.isFinite && maxShare > 0) ? (share.share / maxShare) : 1.0
-        if normalizedRatio >= 0.72 {
+        if normalizedRatio >= 0.85 {
             return 3
         }
-        if normalizedRatio >= 0.42 {
+        if normalizedRatio >= 0.50 {
             return 2
         }
         return 1

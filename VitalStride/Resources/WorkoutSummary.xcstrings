@@ -69,6 +69,40 @@
         }
       }
     },
+    "workout_summary.finish_error.message": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Your workout is still open and nothing was lost. Please try finishing again."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "当前训练仍保留在页面中，数据未丢失，请稍后重试完成。"
+          }
+        }
+      }
+    },
+    "workout_summary.finish_error.title": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Couldn't Save Workout"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法保存训练"
+          }
+        }
+      }
+    },
     "workout_summary.hero.title.fallback": {
       "extractionState": "manual",
       "localizations": {
@@ -286,6 +320,40 @@
           "stringUnit": {
             "state": "translated",
             "value": "总容量"
+          }
+        }
+      }
+    },
+    "workout_summary.licenses.body_highlighter.description": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Anatomy vector heatmap component (tap to view MIT License)"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "肌群热力图矢量组件（点击查看 MIT 许可全文）"
+          }
+        }
+      }
+    },
+    "workout_summary.licenses.section": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Open Source Licenses"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "开源许可"
           }
         }
       }

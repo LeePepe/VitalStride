@@ -1,5 +1,6 @@
 import BodyHighlighter
 import Foundation
+import HealthKitService
 import SwiftData
 import Testing
 @testable import VitalStride
@@ -10,6 +11,68 @@ import VitalModels
 struct WorkoutSummaryFlowTests {
     private struct SimulatedFetchError: Error {}
     private struct SimulatedSaveError: Error {}
+
+    @MainActor
+    private final class RecordingLiveActivityManager: RestLiveActivityManaging {
+        private(set) var endReasons: [RestLiveActivityEndReason] = []
+        private let delayNanoseconds: UInt64
+
+        init(delayNanoseconds: UInt64 = 10_000_000) {
+            self.delayNanoseconds = delayNanoseconds
+        }
+
+        func startActivity(totalDuration: TimeInterval, endDate: Date) async {}
+        func updateActivity(endDate: Date, totalDuration: TimeInterval) async {}
+        func endActivity(reason: RestLiveActivityEndReason) async {
+            if delayNanoseconds > 0 {
+                try? await Task.sleep(nanoseconds: delayNanoseconds)
+            }
+            endReasons.append(reason)
+        }
+    }
+
+    private struct NoOpNotificationScheduler: RestNotificationScheduling {
+        func scheduleRestComplete(afterSeconds seconds: TimeInterval) async {}
+        func cancelPendingRestNotification() {}
+    }
+
+    private actor RecordingWatchSessionManager: WorkoutSessionManaging {
+        private(set) var endCalls: [Bool] = []
+        private let returnedUUID: String?
+
+        init(returnedUUID: String? = "watch-hk-uuid-123") {
+            self.returnedUUID = returnedUUID
+        }
+
+        func startSession() async throws {}
+        @discardableResult
+        func endSession(save: Bool) async -> String? {
+            endCalls.append(save)
+            return returnedUUID
+        }
+        func observeLiveWorkoutHeartRate() async -> AsyncStream<LiveHeartRatePayload> {
+            AsyncStream { $0.finish() }
+        }
+        func observeConnectionState() async -> AsyncStream<WatchConnectionState> {
+            AsyncStream { $0.finish() }
+        }
+        func updateWorkoutState(_ snapshot: WorkoutStateSnapshot) async {}
+        func updateWatchScreenConfig(_ config: WatchScreenConfig) async {}
+        func observeSetCompleted() async -> AsyncStream<SetCompletedEvent> {
+            AsyncStream { $0.finish() }
+        }
+        func observeInboundWorkoutState() async -> AsyncStream<WorkoutStateSnapshot> {
+            AsyncStream { $0.finish() }
+        }
+        func observeInboundWatchScreenConfig() async -> AsyncStream<WatchScreenConfig> {
+            AsyncStream { $0.finish() }
+        }
+        func observeLocalHeartRate() async -> AsyncStream<LiveHeartRatePayload> {
+            AsyncStream { $0.finish() }
+        }
+        func pauseSession() async {}
+        func resumeSession() async {}
+    }
 
     // MARK: - Helpers
 
@@ -267,7 +330,7 @@ struct WorkoutSummaryFlowTests {
         let shares = [
             WorkoutSummaryMuscleShare(muscleGroup: .chest, workingSetCount: 9, volumeKg: 4200, share: 0.50),
             WorkoutSummaryMuscleShare(muscleGroup: .shoulders, workingSetCount: 5, volumeKg: 2100, share: 0.28),
-            WorkoutSummaryMuscleShare(muscleGroup: .arms, workingSetCount: 3, volumeKg: 1100, share: 0.17),
+            WorkoutSummaryMuscleShare(muscleGroup: .arms, workingSetCount: 4, volumeKg: 1400, share: 0.22),
         ]
         let highlights = WorkoutAnatomyHeatmapMapper.highlights(from: shares)
         #expect(highlights.count == 3)
@@ -278,6 +341,14 @@ struct WorkoutSummaryFlowTests {
         #expect(highlights[1].intensity == 2)
         #expect(highlights[2].muscleGroup == .arms)
         #expect(highlights[2].intensity == 1)
+
+        // Approved v01 minimal 2-muscle fixture: 56% / 44% -> strictly 3 / 2.
+        let twoMuscleShares = [
+            WorkoutSummaryMuscleShare(muscleGroup: .back, workingSetCount: 9, volumeKg: 4600, share: 0.56),
+            WorkoutSummaryMuscleShare(muscleGroup: .chest, workingSetCount: 7, volumeKg: 3360, share: 0.44),
+        ]
+        let twoMuscleHighlights = WorkoutAnatomyHeatmapMapper.highlights(from: twoMuscleShares)
+        #expect(twoMuscleHighlights.map(\.intensity) == [3, 2])
 
         // Empty or zero-set shares degrade cleanly to empty highlights.
         #expect(WorkoutAnatomyHeatmapMapper.highlights(from: []).isEmpty)
@@ -358,6 +429,245 @@ struct WorkoutSummaryFlowTests {
 
         coordinator.clearCompletedOrDiscardedSession()
         #expect(coordinator.capturedSessionHeartRateStats() == nil)
+    }
+    #endif
+
+    // MARK: - 5. Round 1 Regression Tests (Findings 1–7)
+
+    @Test("Failed finish save restores uncommitted endDate and incomplete sets without rolling back unrelated edits")
+    func failedFinishSaveRestoresOnlyFinishFields() throws {
+        let context = try makeTestContext()
+        let startDate = Date(timeIntervalSince1970: 1_770_040_000)
+        let workout = try insertStrengthWorkout(
+            in: context,
+            startDate: startDate,
+            endDate: nil,
+            weightKg: 80,
+            reps: 8,
+            setCount: 2
+        )
+        let secondSet = try #require(workout.exercises?.first?.sets?.first(where: { $0.order == 1 }))
+        secondSet.isCompleted = false
+        try context.save()
+
+        // Unrelated unsaved edit in the same context must NOT be rolled back.
+        secondSet.reps = 12
+
+        let committed = ActiveWorkoutCoordinator.commitWorkoutFinish(
+            workout: workout,
+            at: startDate.addingTimeInterval(1800),
+            in: context,
+            saveContext: { _ in throw SimulatedSaveError() }
+        )
+
+        #expect(!committed)
+        #expect(workout.endDate == nil)
+        #expect(!secondSet.isCompleted)
+        #expect(secondSet.reps == 12)
+    }
+
+    @Test("Summary opens immediately with base snapshot, enriches in-place, and never revives after Done")
+    func immediateSummaryAndSessionScopedAsyncEnrichment() throws {
+        let context = try makeTestContext()
+        let coordinator = ActiveWorkoutCoordinator()
+        let startDate = Date(timeIntervalSince1970: 1_770_050_000)
+        let workout = try insertStrengthWorkout(
+            in: context,
+            startDate: startDate,
+            endDate: startDate.addingTimeInterval(2400),
+            weightKg: 90,
+            reps: 8,
+            setCount: 3
+        )
+        coordinator.resume(workout, using: context)
+        let workoutID = workout.persistentModelID
+
+        let baseSnapshot = WorkoutSummaryCalculator.compute(
+            workout: workout,
+            priorCompletedWorkouts: [],
+            heartRateStats: nil
+        )
+        let sessionToken = coordinator.presentCompletedSummary(baseSnapshot, for: workoutID)
+        #expect(coordinator.isPresentingSummary)
+        #expect(coordinator.completedSummarySnapshot?.heartRateStats == nil)
+
+        // Valid in-place enrichment for the active session succeeds.
+        let enrichedSnapshot = WorkoutSummaryCalculator.compute(
+            workout: workout,
+            priorCompletedWorkouts: [],
+            heartRateStats: WorkoutHeartRateStats(averageHeartRate: 132, maxHeartRate: 165, zoneDistribution: nil)
+        )
+        let applied = coordinator.applyEnrichedSummaryIfActive(
+            enrichedSnapshot,
+            activeCaloriesKcal: 295,
+            expectedWorkoutID: workoutID,
+            expectedSessionToken: sessionToken
+        )
+        #expect(applied)
+        #expect(coordinator.completedSummarySnapshot?.heartRateStats?.averageHeartRate == 132)
+        #expect(coordinator.completedSummaryActiveCaloriesKcal == 295)
+
+        // User taps Done -> late enrichment MUST NOT revive the dismissed summary.
+        coordinator.clearCompletedOrDiscardedSession()
+        #expect(!coordinator.isPresentingSummary)
+        let lateApplied = coordinator.applyEnrichedSummaryIfActive(
+            enrichedSnapshot,
+            activeCaloriesKcal: 400,
+            expectedWorkoutID: workoutID,
+            expectedSessionToken: sessionToken
+        )
+        #expect(!lateApplied)
+        #expect(!coordinator.isPresentingSummary)
+        #expect(coordinator.completedSummarySnapshot == nil)
+    }
+
+    #if !os(macOS)
+    @Test("Watch termination runs idempotently across both healthKitUUID == nil and healthKitUUID != nil branches")
+    func idempotentWatchTerminationAcrossFinishBranches() async throws {
+        let context = try makeTestContext()
+        let startDate = Date(timeIntervalSince1970: 1_770_060_000)
+
+        // Branch A: healthKitUUID == nil -> ends Watch session with save: true exactly once.
+        let workoutNilHK = try insertStrengthWorkout(
+            in: context,
+            startDate: startDate,
+            endDate: startDate.addingTimeInterval(1500)
+        )
+        let coordinatorA = ActiveWorkoutCoordinator()
+        let managerA = RecordingWatchSessionManager(returnedUUID: "watch-uuid-a")
+        coordinatorA.attachWatchSessionManagerForTesting(managerA)
+        let firstUUID = await coordinatorA.endWatchSessionIdempotently(
+            for: workoutNilHK.persistentModelID,
+            save: true
+        )
+        let duplicateUUID = await coordinatorA.endWatchSessionIdempotently(
+            for: workoutNilHK.persistentModelID,
+            save: true,
+            manager: managerA
+        )
+        #expect(firstUUID == "watch-uuid-a")
+        #expect(duplicateUUID == nil)
+        #expect(await managerA.endCalls == [true])
+
+        // Branch B: healthKitUUID != nil -> still terminates Watch session (with save: false) exactly once.
+        let workoutExistingHK = try insertStrengthWorkout(
+            in: context,
+            startDate: startDate.addingTimeInterval(3600),
+            endDate: startDate.addingTimeInterval(5100)
+        )
+        workoutExistingHK.healthKitUUID = "existing-hk-uuid"
+        let coordinatorB = ActiveWorkoutCoordinator()
+        let managerB = RecordingWatchSessionManager(returnedUUID: nil)
+        coordinatorB.attachWatchSessionManagerForTesting(managerB)
+        _ = await coordinatorB.endWatchSessionIdempotently(
+            for: workoutExistingHK.persistentModelID,
+            save: false
+        )
+        _ = await coordinatorB.endWatchSessionIdempotently(
+            for: workoutExistingHK.persistentModelID,
+            save: false,
+            manager: managerB
+        )
+        #expect(await managerB.endCalls == [false])
+    }
+    #endif
+
+    @Test("RestTimerController suppresses new rest starts during finish and awaits Live Activity termination")
+    func restTimerSuppressionAndAwaitedLiveActivityTermination() async {
+        let liveActivityManager = RecordingLiveActivityManager()
+        let controller = RestTimerController(
+            notificationScheduler: NoOpNotificationScheduler(),
+            liveActivityManager: liveActivityManager
+        )
+        controller.startRest(duration: 90)
+        #expect(controller.phase == .resting)
+
+        await controller.cancelRestForWorkoutEndAndAwait()
+        #expect(controller.phase == .idle)
+        #expect(controller.isSuppressedForWorkoutEnd)
+        #expect(liveActivityManager.endReasons == [.workoutEnded])
+
+        // Late set completion during finish must NOT restart rest timer.
+        controller.startRest(duration: 60)
+        #expect(controller.phase == .idle)
+        #expect(controller.restEndDate == nil)
+
+        // Resetting suppression (e.g. failed finish save or new workout) allows rest starts again.
+        controller.resetWorkoutEndSuppression()
+        controller.startRest(duration: 45)
+        #expect(controller.phase == .resting)
+    }
+
+    @Test("validatedWorkoutInterval returns nil when endDate <= startDate and never traps")
+    func validatedWorkoutIntervalGuardsInvertedDates() {
+        let start = Date(timeIntervalSince1970: 1_770_070_000)
+        #expect(ActiveWorkoutCoordinator.validatedWorkoutInterval(startDate: start, endDate: nil) == nil)
+        #expect(ActiveWorkoutCoordinator.validatedWorkoutInterval(startDate: start, endDate: start) == nil)
+        #expect(
+            ActiveWorkoutCoordinator.validatedWorkoutInterval(
+                startDate: start,
+                endDate: start.addingTimeInterval(-120)
+            ) == nil
+        )
+        let valid = ActiveWorkoutCoordinator.validatedWorkoutInterval(
+            startDate: start,
+            endDate: start.addingTimeInterval(600)
+        )
+        #expect(valid?.duration == 600)
+    }
+
+    @Test("Failed WorkoutTemplateBuilder.saveAsTemplate cleans up inserted rows so retry leaves exactly 1 template")
+    func failedTemplateSaveCleansUpInsertedRowsBeforeRetry() throws {
+        let context = try makeTestContext()
+        let startDate = Date(timeIntervalSince1970: 1_770_080_000)
+        let workout = try insertStrengthWorkout(
+            in: context,
+            startDate: startDate,
+            endDate: startDate.addingTimeInterval(2000),
+            exerciseName: "Barbell Row",
+            presetId: "barbell_row",
+            muscleGroup: .back,
+            weightKg: 70,
+            reps: 8,
+            setCount: 4
+        )
+
+        #expect(throws: SimulatedSaveError.self) {
+            _ = try WorkoutTemplateBuilder.saveAsTemplate(
+                from: workout,
+                name: "Back Day",
+                context: context,
+                saveContext: { _ in throw SimulatedSaveError() }
+            )
+        }
+
+        // Even after a subsequent save, failed template & child rows must NOT persist.
+        try context.save()
+        #expect(try context.fetch(FetchDescriptor<WorkoutTemplate>()).isEmpty)
+        #expect(try context.fetch(FetchDescriptor<TemplateExercise>()).isEmpty)
+
+        // Retry succeeds and leaves strictly 1 template with 1 exercise.
+        let saved = try WorkoutTemplateBuilder.saveAsTemplate(
+            from: workout,
+            name: "Back Day",
+            context: context
+        )
+        #expect(saved.name == "Back Day")
+        #expect(try context.fetch(FetchDescriptor<WorkoutTemplate>()).count == 1)
+        #expect(try context.fetch(FetchDescriptor<TemplateExercise>()).count == 1)
+    }
+
+    #if os(iOS)
+    @Test("Bundled swift-body-highlighter MIT LICENSE resource is present in iOS app bundle")
+    func bundledBodyHighlighterLicenseExists() throws {
+        let text = try #require(
+            BundledLicenseDetailView.loadLicenseText(
+                resourceName: "swift-body-highlighter-MIT",
+                bundle: Bundle.main
+            )
+        )
+        #expect(text.contains("MIT License"))
+        #expect(text.contains("Copyright (c) 2025 gossamr"))
     }
     #endif
 }

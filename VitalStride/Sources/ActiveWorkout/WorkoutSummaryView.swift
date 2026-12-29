@@ -292,6 +292,7 @@ struct WorkoutSummaryView: View {
     @State private var templateSaveController: WorkoutSummaryTemplateSaveController
 
     private static let bottomDockScrollInset: CGFloat = 112
+    private static let accessibilityBottomDockScrollInset: CGFloat = 168
     private static let prCardRadius: CGFloat = 18
 
     private static var isRunningUnderXCTest: Bool {
@@ -349,7 +350,9 @@ struct WorkoutSummaryView: View {
         .background(palette.canvas.ignoresSafeArea())
         .sheet(isPresented: $templateSaveController.isSheetPresented) {
             templateNamingSheet
-                .presentationDetents([.medium])
+                .presentationDetents(
+                    dynamicTypeSize.isAccessibilitySize ? [.large] : [.medium, .large]
+                )
                 .presentationDragIndicator(.visible)
         }
     }
@@ -370,7 +373,12 @@ struct WorkoutSummaryView: View {
         }
         .padding(.horizontal, Space.md)
         .padding(.top, Space.md)
-        .padding(.bottom, Self.bottomDockScrollInset)
+        .padding(
+            .bottom,
+            dynamicTypeSize.isAccessibilitySize
+                ? Self.accessibilityBottomDockScrollInset
+                : Self.bottomDockScrollInset
+        )
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
@@ -811,18 +819,32 @@ struct WorkoutSummaryView: View {
 
     private var exerciseRecapCard: some View {
         VStack(alignment: .leading, spacing: 10) {
-            HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                Text(WorkoutSummaryFormatter.localized("workout_summary.recap.title"))
-                    .font(.headline.weight(.semibold))
-                    .foregroundStyle(palette.primaryInk)
-                    .lineLimit(1)
+            ViewThatFits(in: .horizontal) {
+                HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                    Text(WorkoutSummaryFormatter.localized("workout_summary.recap.title"))
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(palette.primaryInk)
+                        .lineLimit(1)
 
-                Spacer(minLength: Space.xs)
+                    Spacer(minLength: Space.xs)
 
-                Text(WorkoutSummaryFormatter.localized("workout_summary.recap.subtitle"))
-                    .font(.caption)
-                    .foregroundStyle(palette.secondaryInk)
-                    .lineLimit(1)
+                    Text(WorkoutSummaryFormatter.localized("workout_summary.recap.subtitle"))
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryInk)
+                        .lineLimit(1)
+                }
+
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(WorkoutSummaryFormatter.localized("workout_summary.recap.title"))
+                        .font(.headline.weight(.semibold))
+                        .foregroundStyle(palette.primaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+
+                    Text(WorkoutSummaryFormatter.localized("workout_summary.recap.subtitle"))
+                        .font(.caption)
+                        .foregroundStyle(palette.secondaryInk)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
 
             VStack(spacing: 0) {
@@ -839,9 +861,11 @@ struct WorkoutSummaryView: View {
                             Text(recap.exerciseName)
                                 .font(.subheadline.weight(.semibold))
                                 .foregroundStyle(palette.primaryInk)
+                                .fixedSize(horizontal: false, vertical: true)
                             Text(summaryText)
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(palette.secondaryInk)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         .padding(.vertical, 9)
                     } else {
@@ -875,68 +899,109 @@ struct WorkoutSummaryView: View {
     // MARK: 6. Floating Centered Bottom Liquid Glass Dual-Action Capsule
 
     private var floatingBottomDualActionCapsule: some View {
-        let isSaved = templateSaveController.isSaved
-        return HStack(spacing: 8) {
-            if canSaveAsTemplate {
-                Button {
-                    templateSaveController.presentSheet(prefillName: derivedTitle)
-                } label: {
-                    HStack(spacing: 6) {
-                        if !isSaved {
-                            Image(systemName: "bookmark")
-                                .font(.caption.weight(.semibold))
-                                .accessibilityHidden(true)
-                        }
-                        Text(
-                            WorkoutSummaryFormatter.localized(
-                                isSaved
-                                    ? "workout_summary.action.saved_template"
-                                    : "workout_summary.action.save_template"
-                            )
-                        )
-                        .font(.subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    }
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .padding(.horizontal, 14)
-                    .foregroundStyle(isSaved ? palette.emerald : palette.primaryInk)
-                    .background(
-                        isSaved
-                            ? palette.emerald.opacity(theme.isDark ? 0.16 : 0.10)
-                            : palette.inner.opacity(theme.isDark ? 0.92 : 0.88),
-                        in: Capsule()
-                    )
-                    .overlay(
-                        Capsule()
-                            .strokeBorder(
-                                isSaved
-                                    ? palette.emerald.opacity(theme.isDark ? 0.34 : 0.24)
-                                    : palette.border,
-                                lineWidth: 1
-                            )
-                    )
+        let useVerticalDock = dynamicTypeSize.isAccessibilitySize
+        return Group {
+            if useVerticalDock {
+                VStack(spacing: 8) {
+                    saveTemplateDockButton(allowWrapping: true)
+                    doneDockButton(allowWrapping: true)
                 }
-                .buttonStyle(.plain)
-                .disabled(isSaved)
-                .accessibilityIdentifier("workout_summary_save_template_button")
+                .padding(8)
+                .frame(maxWidth: 360)
+                .modifier(
+                    SummaryDockGlassModifier(
+                        theme: theme,
+                        reduceTransparency: reduceTransparency,
+                        isRunningUnderXCTest: Self.isRunningUnderXCTest,
+                        usesRoundedRect: true
+                    )
+                )
+            } else {
+                HStack(spacing: 8) {
+                    saveTemplateDockButton(allowWrapping: false)
+                    doneDockButton(allowWrapping: false)
+                }
+                .padding(6)
+                .frame(maxWidth: 342)
+                .modifier(
+                    SummaryDockGlassModifier(
+                        theme: theme,
+                        reduceTransparency: reduceTransparency,
+                        isRunningUnderXCTest: Self.isRunningUnderXCTest,
+                        usesRoundedRect: false
+                    )
+                )
             }
+        }
+    }
 
-            Button(action: onDone) {
-                Text(WorkoutSummaryFormatter.localized("workout_summary.action.done"))
+    @ViewBuilder
+    private func saveTemplateDockButton(allowWrapping: Bool) -> some View {
+        let isSaved = templateSaveController.isSaved
+        if canSaveAsTemplate {
+            Button {
+                templateSaveController.presentSheet(prefillName: derivedTitle)
+            } label: {
+                HStack(spacing: 6) {
+                    if !isSaved {
+                        Image(systemName: "bookmark")
+                            .font(.caption.weight(.semibold))
+                            .accessibilityHidden(true)
+                    }
+                    Text(
+                        WorkoutSummaryFormatter.localized(
+                            isSaved
+                                ? "workout_summary.action.saved_template"
+                                : "workout_summary.action.save_template"
+                        )
+                    )
                     .font(.subheadline.weight(.semibold))
-                    .lineLimit(1)
-                    .frame(maxWidth: .infinity, minHeight: 48)
-                    .padding(.horizontal, 18)
-                    .foregroundStyle(palette.onInteractiveFill)
-                    .background(palette.interactiveFill, in: Capsule())
+                    .lineLimit(allowWrapping ? nil : 1)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(allowWrapping ? 1.0 : 0.8)
+                    .fixedSize(horizontal: false, vertical: allowWrapping)
+                }
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .padding(.horizontal, 14)
+                .padding(.vertical, allowWrapping ? 8 : 0)
+                .foregroundStyle(isSaved ? palette.emerald : palette.primaryInk)
+                .background(
+                    isSaved
+                        ? palette.emerald.opacity(theme.isDark ? 0.16 : 0.10)
+                        : palette.inner.opacity(theme.isDark ? 0.92 : 0.88),
+                    in: Capsule()
+                )
+                .overlay(
+                    Capsule()
+                        .strokeBorder(
+                            isSaved
+                                ? palette.emerald.opacity(theme.isDark ? 0.34 : 0.24)
+                                : palette.border,
+                            lineWidth: 1
+                        )
+                )
             }
             .buttonStyle(.plain)
-            .accessibilityIdentifier("workout_summary_done_button")
+            .disabled(isSaved)
+            .accessibilityIdentifier("workout_summary_save_template_button")
         }
-        .padding(6)
-        .frame(maxWidth: 342)
-        .modifier(SummaryDockGlassModifier(theme: theme, reduceTransparency: reduceTransparency, isRunningUnderXCTest: Self.isRunningUnderXCTest))
+    }
+
+    private func doneDockButton(allowWrapping: Bool) -> some View {
+        Button(action: onDone) {
+            Text(WorkoutSummaryFormatter.localized("workout_summary.action.done"))
+                .font(.subheadline.weight(.semibold))
+                .lineLimit(allowWrapping ? nil : 1)
+                .multilineTextAlignment(.center)
+                .fixedSize(horizontal: false, vertical: allowWrapping)
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .padding(.horizontal, 18)
+                .padding(.vertical, allowWrapping ? 8 : 0)
+                .foregroundStyle(palette.onInteractiveFill)
+                .background(palette.interactiveFill, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityIdentifier("workout_summary_done_button")
     }
 
     // MARK: 7. Save-as-Template Sheet
@@ -954,16 +1019,28 @@ struct WorkoutSummaryView: View {
             snapshot.exerciseCount
         )
 
-        return VStack(alignment: .leading, spacing: 16) {
+        return ScrollView(.vertical, showsIndicators: false) {
+            VStack(alignment: .leading, spacing: 16) {
             VStack(alignment: .leading, spacing: 4) {
-                HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
-                    Text(WorkoutSummaryFormatter.localized("workout_summary.template_sheet.title"))
-                        .font(.headline.weight(.semibold))
-                        .foregroundStyle(palette.primaryInk)
-                    Spacer(minLength: Space.xs)
-                    Text(metaText)
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(palette.accent)
+                ViewThatFits(in: .horizontal) {
+                    HStack(alignment: .firstTextBaseline, spacing: Space.xs) {
+                        Text(WorkoutSummaryFormatter.localized("workout_summary.template_sheet.title"))
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(palette.primaryInk)
+                        Spacer(minLength: Space.xs)
+                        Text(metaText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(palette.accent)
+                    }
+
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(WorkoutSummaryFormatter.localized("workout_summary.template_sheet.title"))
+                            .font(.headline.weight(.semibold))
+                            .foregroundStyle(palette.primaryInk)
+                        Text(metaText)
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(palette.accent)
+                    }
                 }
 
                 Text(subtitleText)
@@ -1025,47 +1102,61 @@ struct WorkoutSummaryView: View {
                 }
             }
 
-            HStack(spacing: 10) {
-                Button {
-                    templateSaveController.cancelSheet()
-                } label: {
-                    Text(WorkoutSummaryFormatter.localized("workout_summary.template_sheet.cancel"))
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .foregroundStyle(palette.primaryInk)
-                        .background(palette.inner, in: Capsule())
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(palette.border, lineWidth: 1)
-                        )
+            if dynamicTypeSize.isAccessibilitySize {
+                VStack(spacing: 10) {
+                    templateSheetConfirmButton
+                    templateSheetCancelButton
                 }
-                .buttonStyle(.plain)
-
-                Button {
-                    performTemplateSave()
-                } label: {
-                    Text(WorkoutSummaryFormatter.localized("workout_summary.template_sheet.confirm"))
-                        .font(.subheadline.weight(.semibold))
-                        .frame(maxWidth: .infinity, minHeight: 48)
-                        .foregroundStyle(palette.onInteractiveFill)
-                        .background(
-                            templateSaveController.canConfirmSave
-                                ? palette.interactiveFill
-                                : palette.interactiveFill.opacity(0.45),
-                            in: Capsule()
-                        )
+            } else {
+                HStack(spacing: 10) {
+                    templateSheetCancelButton
+                    templateSheetConfirmButton
                 }
-                .buttonStyle(.plain)
-                .disabled(!templateSaveController.canConfirmSave)
             }
-
-            Spacer(minLength: 0)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 20)
+            .padding(.bottom, 24)
+            .frame(maxWidth: .infinity, alignment: .topLeading)
         }
-        .padding(.horizontal, 20)
-        .padding(.top, 20)
-        .padding(.bottom, 24)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .scrollDismissesKeyboard(.interactively)
         .background(palette.card.ignoresSafeArea())
+    }
+
+    private var templateSheetCancelButton: some View {
+        Button {
+            templateSaveController.cancelSheet()
+        } label: {
+            Text(WorkoutSummaryFormatter.localized("workout_summary.template_sheet.cancel"))
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .foregroundStyle(palette.primaryInk)
+                .background(palette.inner, in: Capsule())
+                .overlay(
+                    Capsule()
+                        .strokeBorder(palette.border, lineWidth: 1)
+                )
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var templateSheetConfirmButton: some View {
+        Button {
+            performTemplateSave()
+        } label: {
+            Text(WorkoutSummaryFormatter.localized("workout_summary.template_sheet.confirm"))
+                .font(.subheadline.weight(.semibold))
+                .frame(maxWidth: .infinity, minHeight: 48)
+                .foregroundStyle(palette.onInteractiveFill)
+                .background(
+                    templateSaveController.canConfirmSave
+                        ? palette.interactiveFill
+                        : palette.interactiveFill.opacity(0.45),
+                    in: Capsule()
+                )
+        }
+        .buttonStyle(.plain)
+        .disabled(!templateSaveController.canConfirmSave)
     }
 
     private func performTemplateSave() {
@@ -1095,33 +1186,45 @@ private struct SummaryDockGlassModifier: ViewModifier {
     let theme: Theme
     let reduceTransparency: Bool
     let isRunningUnderXCTest: Bool
+    let usesRoundedRect: Bool
 
     @ViewBuilder
     func body(content: Content) -> some View {
-        if reduceTransparency {
-            content
-                .background(theme.surface, in: Capsule())
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(theme.border, lineWidth: 1)
-                )
-        } else if #available(iOS 26.0, macOS 26.0, *), !isRunningUnderXCTest {
-            content
-                .glassEffect(.regular, in: Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(theme.border, lineWidth: 1)
-                )
+        if usesRoundedRect {
+            let shape = RoundedRectangle(cornerRadius: 24, style: .continuous)
+            if reduceTransparency {
+                content
+                    .background(theme.surface, in: shape)
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(theme.border, lineWidth: 1))
+            } else if #available(iOS 26.0, macOS 26.0, *), !isRunningUnderXCTest {
+                content
+                    .glassEffect(.regular, in: shape)
+                    .overlay(shape.strokeBorder(theme.border, lineWidth: 1))
+            } else {
+                content
+                    .background(.ultraThinMaterial, in: shape)
+                    .background(theme.surface.opacity(0.84), in: shape)
+                    .clipShape(shape)
+                    .overlay(shape.strokeBorder(theme.border, lineWidth: 1))
+            }
         } else {
-            content
-                .background(.ultraThinMaterial, in: Capsule())
-                .background(theme.surface.opacity(0.84), in: Capsule())
-                .clipShape(Capsule())
-                .overlay(
-                    Capsule()
-                        .strokeBorder(theme.border, lineWidth: 1)
-                )
+            if reduceTransparency {
+                content
+                    .background(theme.surface, in: Capsule())
+                    .clipShape(Capsule())
+                    .overlay(Capsule().strokeBorder(theme.border, lineWidth: 1))
+            } else if #available(iOS 26.0, macOS 26.0, *), !isRunningUnderXCTest {
+                content
+                    .glassEffect(.regular, in: Capsule())
+                    .overlay(Capsule().strokeBorder(theme.border, lineWidth: 1))
+            } else {
+                content
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .background(theme.surface.opacity(0.84), in: Capsule())
+                    .clipShape(Capsule())
+                    .overlay(Capsule().strokeBorder(theme.border, lineWidth: 1))
+            }
         }
     }
 }

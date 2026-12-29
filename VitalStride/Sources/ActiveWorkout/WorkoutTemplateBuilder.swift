@@ -8,11 +8,13 @@ enum WorkoutTemplateBuilder {
     static func saveAsTemplate(
         from workout: Workout,
         name: String,
-        context: ModelContext
+        context: ModelContext,
+        saveContext: (ModelContext) throws -> Void = { try $0.save() }
     ) throws -> WorkoutTemplate {
         let trimmedName = name.trimmingCharacters(in: .whitespacesAndNewlines)
         let template = WorkoutTemplate(name: trimmedName)
         context.insert(template)
+        var insertedExercises: [TemplateExercise] = []
 
         let sortedExercises = (workout.exercises ?? []).sorted { $0.order < $1.order }
         for (index, workoutExercise) in sortedExercises.enumerated() {
@@ -32,10 +34,20 @@ enum WorkoutTemplateBuilder {
             )
             templateExercise.template = template
             context.insert(templateExercise)
+            insertedExercises.append(templateExercise)
         }
 
-        try context.save()
-        return template
+        do {
+            try saveContext(context)
+            return template
+        } catch {
+            for insertedExercise in insertedExercises {
+                insertedExercise.template = nil
+                context.delete(insertedExercise)
+            }
+            context.delete(template)
+            throw error
+        }
     }
 
     static func defaultTemplateName(from workout: Workout, now: Date = Date()) -> String {
