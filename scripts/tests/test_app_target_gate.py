@@ -230,6 +230,11 @@ class AppTargetGateRunnerTests(unittest.TestCase):
         self.assertNotIn("sudo xcode-select", app_block)
         self.assertIn("scripts/ci/select-ci-scope.py --warm-acquire", app_block)
         self.assertIn("scripts/ci/select-ci-scope.py --warm-release-and-prune", app_block)
+        self.assertIn("--warm-release-and-prune --invalidate", app_block)
+        self.assertIn("id: app_tests", app_block)
+        self.assertIn("APP_TARGET_WARM_LOCK_DIR=", app_block)
+        self.assertIn("APP_TARGET_WARM_SCRATCH_ROOT=", app_block)
+        self.assertIn("APP_TARGET_WARM_RUN_TAG:", app_block)
         self.assertIn("APP_TARGET_DERIVED_DATA_PATH=", app_block)
         self.assertIn("APP_TARGET_REQUIRE_HEAVY_LOCK: \"1\"", app_block)
         self.assertIn("APP_TARGET_SKIP_UI_TESTS:", app_block)
@@ -1305,6 +1310,143 @@ class AppTargetGateRunnerTests(unittest.TestCase):
                     os.close(slot1_hold)
                 slot2_release.touch(exist_ok=True)
                 live_slot2.wait(timeout=5)
+
+    def test_warm_reused_phase1_failure_retries_once_clean_and_cold_does_not_retry(self):
+        scope_helper = ROOT / "scripts" / "ci" / "select-ci-scope.py"
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = pathlib.Path(tmpdir)
+            lock_dir = tmp / "locks"
+            scratch = tmp / "scratch"
+            count_file = tmp / "count.txt"
+            dd_log = tmp / "dd-paths.txt"
+
+            fake_runner = tmp / "fake-runner.sh"
+            fake_runner.write_text(
+                "#!/usr/bin/env bash\n"
+                "count_file=\"${TEST_COUNT_FILE}\"\n"
+                "dd_log=\"${TEST_DD_LOG}\"\n"
+                "if [ -f \"$count_file\" ]; then cur=$(cat \"$count_file\"); else cur=0; fi\n"
+                "next=$((cur + 1))\n"
+                "printf '%s\\n' \"$next\" > \"$count_file\"\n"
+                "dd_path=\"\"\n"
+                "prev=\"\"\n"
+                "for arg in \"$@\"; do\n"
+                "  if [ \"$prev\" = \"-derivedDataPath\" ]; then dd_path=\"$arg\"; fi\n"
+                "  prev=\"$arg\"\n"
+                "done\n"
+                "printf '%s:%s\\n' \"$2\" \"$dd_path\" >> \"$dd_log\"\n"
+                "if [ \"$2\" = \"build-for-testing\" ]; then\n"
+                "  if [ \"$next\" -eq 1 ]; then\n"
+                "    echo 'error: remove failed: Invalid argument (22)'\n"
+                "    echo '** TEST BUILD FAILED **'\n"
+                "    exit 65\n"
+                "  fi\n"
+                "  if [ \"${TEST_RETRY_ALSO_FAIL:-0}\" = \"1\" ]; then\n"
+                "    echo 'error: real Swift compiler error on clean build'\n"
+                "    exit 66\n"
+                "  fi\n"
+                "fi\n"
+                "exit 0\n",
+                encoding="utf-8",
+            )
+            fake_runner.chmod(0o755)
+
+            # (a) Pre-existing warm DerivedData failing Phase 1 triggers 1-shot clean retry -> succeeds (3 calls total)
+            warm_dd = pathlib.Path(subprocess.run(
+                [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/42/merge", "700-1"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip())
+            lproj = warm_dd / "Build" / "zh-Hans.lproj"
+            lproj.mkdir(parents=True)
+            ro_strings = lproj / "Localizable.strings"
+            ro_strings.write_text("stale\n", encoding="utf-8")
+            ro_strings.chmod(0o444)
+            lproj.chmod(0o555)
+
+            env = os.environ.copy()
+            env["APP_TARGET_RUNNER"] = str(fake_runner)
+            env["APP_TARGET_DERIVED_DATA_PATH"] = str(warm_dd)
+            env["APP_TARGET_WARM_LOCK_DIR"] = str(lock_dir)
+            env["APP_TARGET_WARM_SCRATCH_ROOT"] = str(scratch)
+            env["APP_TARGET_WARM_RUN_TAG"] = "700-1"
+            env["APP_TARGET_LOG_PATH"] = str(tmp / "retry-pass.log")
+            env["TEST_COUNT_FILE"] = str(count_file)
+            env["TEST_DD_LOG"] = str(dd_log)
+
+            res_retry_ok = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=env,
+                timeout=15,
+            )
+            self.assertEqual(0, res_retry_ok.returncode, res_retry_ok.stdout + res_retry_ok.stderr)
+            self.assertEqual("3\n", count_file.read_text(encoding="utf-8"))
+            self.assertIn("invalidating poisoned cache and retrying once with a clean DerivedData directory", res_retry_ok.stdout)
+            calls = dd_log.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(3, len(calls))
+            self.assertEqual(f"build-for-testing:{warm_dd}", calls[0])
+            retry_dd = calls[1].split(":", 1)[1]
+            self.assertNotEqual(str(warm_dd), retry_dd)
+            self.assertEqual(f"build-for-testing:{retry_dd}", calls[1])
+            self.assertEqual(f"test-without-building:{retry_dd}", calls[2])
+            self.assertFalse(warm_dd.exists(), "poisoned warm DerivedData must be cleaned up when drained")
+
+            # (b) When the clean retry ALSO fails, stops after 1 retry (2 invocations) and returns real exit status
+            count_file.unlink()
+            dd_log.unlink()
+            warm_dd2 = pathlib.Path(subprocess.run(
+                [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/43/merge", "700-2"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip())
+            (warm_dd2 / "Build").mkdir(parents=True)
+            (warm_dd2 / "Build" / "prev.o").write_text("old\n", encoding="utf-8")
+
+            env_fail = dict(
+                env,
+                APP_TARGET_DERIVED_DATA_PATH=str(warm_dd2),
+                APP_TARGET_WARM_RUN_TAG="700-2",
+                APP_TARGET_LOG_PATH=str(tmp / "retry-fail.log"),
+                TEST_RETRY_ALSO_FAIL="1",
+            )
+            res_retry_fail = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=env_fail,
+                timeout=15,
+            )
+            self.assertEqual(66, res_retry_fail.returncode)
+            self.assertEqual("2\n", count_file.read_text(encoding="utf-8"))
+            self.assertIn("real Swift compiler error on clean build", res_retry_fail.stdout)
+
+            # (c) Cold / empty DerivedData failing Phase 1 does NOT retry (1 invocation only)
+            count_file.unlink()
+            dd_log.unlink()
+            cold_dd = pathlib.Path(subprocess.run(
+                [sys.executable, str(scope_helper), "--warm-acquire", str(lock_dir), str(scratch), "refs/pull/44/merge", "700-3"],
+                check=True, capture_output=True, text=True,
+            ).stdout.strip())
+            env_cold = dict(
+                env,
+                APP_TARGET_DERIVED_DATA_PATH=str(cold_dd),
+                APP_TARGET_WARM_RUN_TAG="700-3",
+                APP_TARGET_LOG_PATH=str(tmp / "cold-fail.log"),
+            )
+            env_cold.pop("TEST_RETRY_ALSO_FAIL", None)
+            res_cold = subprocess.run(
+                ["bash", str(SCRIPT)],
+                cwd=ROOT,
+                capture_output=True,
+                text=True,
+                env=env_cold,
+                timeout=15,
+            )
+            self.assertEqual(65, res_cold.returncode)
+            self.assertEqual("1\n", count_file.read_text(encoding="utf-8"))
+            self.assertNotIn("retrying once with a clean DerivedData directory", res_cold.stdout)
 
 
 if __name__ == "__main__":
