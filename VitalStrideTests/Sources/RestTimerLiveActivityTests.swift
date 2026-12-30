@@ -387,7 +387,7 @@ struct RestTimerLiveActivityIntegrationTests {
 
         #expect(controller.phase == .idle)
         #expect(mock.endCalls.last == .skipped)
-        #expect(mock.endCalls.count >= 2, "Post-await guard must end any late-started activity")
+        #expect(mock.endCalls == [.skipped], "Coalesced post-await cleanup must end the late-started activity exactly once")
 
         let sourcePath = URL(fileURLWithPath: #filePath)
             .deletingLastPathComponent()

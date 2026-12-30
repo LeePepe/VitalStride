@@ -342,12 +342,31 @@ public enum HydrationWriteAuthorizationState: String, Sendable, Equatable {
     case unavailable
 }
 
+// MARK: - Workout Energy Statistics Seam
+
+internal protocol WorkoutEnergyStatisticsValue: Sendable {
+    func sumQuantity() -> HKQuantity?
+}
+
+extension HKStatistics: WorkoutEnergyStatisticsValue {}
+
+internal protocol WorkoutEnergyStatisticsProviding: Sendable {
+    func energyStatistics(for quantityType: HKQuantityType) -> (any WorkoutEnergyStatisticsValue)?
+}
+
+extension HKWorkout: WorkoutEnergyStatisticsProviding {
+    func energyStatistics(for quantityType: HKQuantityType) -> (any WorkoutEnergyStatisticsValue)? {
+        statistics(for: quantityType)
+    }
+}
+
 // MARK: - HealthKitService
 
 public final class HealthKitService: Sendable {
     private let healthStore: any HealthStoreProviding
     private let anchorStore: HealthKitAnchorStore
     private let deviceIdentifier: String
+    private let resolveWorkoutEnergyProvider: @Sendable (HKWorkout) -> any WorkoutEnergyStatisticsProviding
     private let logger: Logger
     private let signposter: OSSignposter
     private let purgeEpochLock = OSAllocatedUnfairLock<UInt64>(initialState: 0)
@@ -445,6 +464,21 @@ public final class HealthKitService: Sendable {
         self.healthStore = healthStore
         self.anchorStore = anchorStore
         self.deviceIdentifier = deviceIdentifier
+        self.resolveWorkoutEnergyProvider = { $0 }
+        self.logger = Logger(subsystem: "com.vitalstride", category: "HealthKitService")
+        self.signposter = OSSignposter(subsystem: "com.vitalstride", category: "HealthKitService")
+    }
+
+    internal init(
+        healthStore: any HealthStoreProviding,
+        anchorStore: HealthKitAnchorStore = HealthKitAnchorStore(),
+        deviceIdentifier: String,
+        resolveWorkoutEnergyProvider: @escaping @Sendable (HKWorkout) -> any WorkoutEnergyStatisticsProviding
+    ) {
+        self.healthStore = healthStore
+        self.anchorStore = anchorStore
+        self.deviceIdentifier = deviceIdentifier
+        self.resolveWorkoutEnergyProvider = resolveWorkoutEnergyProvider
         self.logger = Logger(subsystem: "com.vitalstride", category: "HealthKitService")
         self.signposter = OSSignposter(subsystem: "com.vitalstride", category: "HealthKitService")
     }
@@ -1576,6 +1610,52 @@ public final class HealthKitService: Sendable {
             logger.error("hk_workout_save status=failed")
             return nil
         }
+    }
+
+    /// Fetches workout-attributed active energy burned (kcal) from the saved `HKWorkout`
+    /// identified by `workoutUUID` using `HKWorkout.statistics(for: .activeEnergyBurned)`.
+    /// Returns `nil` when HealthKit is unavailable, the UUID is invalid, or attributed
+    /// statistics are absent — never summing raw overlapping multi-source samples.
+    ///
+    /// Privacy (Constitution §I): never logs energy values.
+    public func fetchWorkoutActiveEnergyKcal(workoutUUID: String?) async -> Int? {
+        guard let workoutUUID,
+              let uuid = UUID(uuidString: workoutUUID),
+              type(of: healthStore).isHealthDataAvailable else {
+            return nil
+        }
+        let predicate = HKQuery.predicateForObject(with: uuid)
+        do {
+            let samples = try await healthStore.executeSampleQuery(
+                type: HKWorkoutType.workoutType(),
+                predicate: predicate,
+                limit: 1
+            )
+            guard let workout = samples.first as? HKWorkout else {
+                return nil
+            }
+            return Self.extractAttributedActiveEnergyKcal(
+                from: resolveWorkoutEnergyProvider(workout)
+            )
+        } catch {
+            return nil
+        }
+    }
+
+    internal static func extractAttributedActiveEnergyKcal(
+        from workout: any WorkoutEnergyStatisticsProviding
+    ) -> Int? {
+        let activeEnergyType = HKQuantityType(.activeEnergyBurned)
+        guard let kcal = workout.energyStatistics(for: activeEnergyType)?
+            .sumQuantity()?
+            .doubleValue(for: .kilocalorie()),
+              kcal.isFinite,
+              kcal > 0,
+              let rounded = Int(exactly: kcal.rounded()),
+              rounded > 0 else {
+            return nil
+        }
+        return rounded
     }
 
     /// Best-effort attempt to wake/launch the paired Apple Watch workout app

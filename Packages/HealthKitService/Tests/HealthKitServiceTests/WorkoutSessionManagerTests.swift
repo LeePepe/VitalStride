@@ -178,6 +178,62 @@ private final class MockFactoryHealthStore: HealthStoreProviding, @unchecked Sen
     func delete(_ objects: [HKObject]) async throws {}
 }
 
+@Suite("PhoneWorkoutSessionManager shared actor workout ownership")
+struct PhoneWorkoutSessionManagerOwnershipTests {
+    private final class MinimalWCSession: WatchConnectivitySessionProviding {
+        let isSupported = true
+        let isPaired = true
+        let isWatchAppInstalled = true
+        let isReachable = true
+
+        func setDelegate(_ delegate: any WatchConnectivitySessionDelegateHandling) {}
+        func activate() {}
+        func sendMessage(_ dictionary: [String: Any]) throws {}
+        func updateApplicationContext(_ context: [String: Any]) throws {}
+    }
+
+    @Test("Delayed endSession from Workout A never deactivates HR forwarding for Workout B on the shared actor")
+    func staleWorkoutEndDoesNotDeactivateNewerWorkoutOnSharedActor() async throws {
+        let sharedManager = PhoneWorkoutSessionManager(session: MinimalWCSession())
+        let workoutA = UUID()
+        let workoutB = UUID()
+
+        let stream = await sharedManager.observeLiveWorkoutHeartRate()
+
+        try await sharedManager.startSession(workoutID: workoutA)
+        try await sharedManager.startSession(workoutID: workoutB)
+
+        // Stale Workout A end arrives AFTER Workout B started — must be a no-op.
+        _ = await sharedManager.endSession(workoutID: workoutA, save: false)
+
+        let payload = LiveHeartRatePayload(
+            bpm: 146,
+            timestamp: Date(timeIntervalSince1970: 1_770_300_000),
+            sourceName: "Apple Watch"
+        )
+        let dict = try WatchConnectivityCodec.encodeDictionary(.liveHeartRate(payload))
+        sharedManager.sessionDidReceiveMessage(dict)
+
+        let received: LiveHeartRatePayload? = await withTaskGroup(of: LiveHeartRatePayload?.self) { group in
+            group.addTask {
+                var localIterator = stream.makeAsyncIterator()
+                return await localIterator.next()
+            }
+            group.addTask {
+                try? await Task.sleep(for: .seconds(1))
+                return nil
+            }
+            let first = await group.next() ?? nil
+            group.cancelAll()
+            return first
+        }
+        #expect(received?.bpm == 146)
+
+        // Ending Workout B properly deactivates forwarding.
+        _ = await sharedManager.endSession(workoutID: workoutB, save: false)
+    }
+}
+
 import HealthKit
 
 @Suite("HealthKitService.requestAuthorization includes write types")

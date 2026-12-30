@@ -88,6 +88,7 @@ struct ActiveWorkoutView: View {
     @State private var isSidebarReordering = false
     @State private var showingFinishAlert = false
     @State private var showingDiscardAlert = false
+    @State private var showingFinishErrorAlert = false
     @State private var showingPersistenceError = false
     @State private var isFinishingWorkout = false
     @State private var exerciseToReplace: WorkoutExercise?
@@ -248,6 +249,23 @@ struct ActiveWorkoutView: View {
     }
 
     var body: some View {
+        if let summarySnapshot = coordinator.completedSummarySnapshot {
+            WorkoutSummaryView(
+                snapshot: summarySnapshot,
+                workout: workout,
+                activeCaloriesKcal: coordinator.completedSummaryActiveCaloriesKcal,
+                onDone: {
+                    coordinator.clearCompletedOrDiscardedSession()
+                    dismiss()
+                }
+            )
+        } else {
+            activeLoggingContainer
+                .allowsHitTesting(!isFinishingWorkout && !coordinator.isFinishingWorkout)
+        }
+    }
+
+    private var activeLoggingContainer: some View {
         NavigationStack {
             VStack(spacing: 0) {
                 if displayMode != .focus || sortedExercises.isEmpty {
@@ -330,6 +348,31 @@ struct ActiveWorkoutView: View {
                     .disabled(isFinishingWorkout)
                 Button(String(localized: "继续训练", comment: "Continue workout"), role: .cancel) {}
             } message: { Text(String(localized: "训练数据将不会保存。", comment: "Discard workout message")) }
+            .alert(
+                String(
+                    localized: "workout_summary.finish_error.title",
+                    table: "WorkoutSummary",
+                    comment: "Alert title when saving a finished workout fails"
+                ),
+                isPresented: $showingFinishErrorAlert
+            ) {
+                Button(
+                    String(
+                        localized: "workout_summary.finish_error.ok",
+                        table: "WorkoutSummary",
+                        comment: "Dismiss finish save error alert"
+                    ),
+                    role: .cancel
+                ) {}
+            } message: {
+                Text(
+                    String(
+                        localized: "workout_summary.finish_error.message",
+                        table: "WorkoutSummary",
+                        comment: "Alert message when saving a finished workout fails"
+                    )
+                )
+            }
             .alert(
                 String(
                     localized: "active_workout.persistence_error.title",
@@ -479,6 +522,7 @@ struct ActiveWorkoutView: View {
                                         }
                                     },
                                     onSetCompleted: { completedSet in
+                                        guard !isFinishingWorkout, !coordinator.isFinishingWorkout else { return }
                                         withAnimation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.82)) {
                                             restTimer.startRest(duration: completedSet.restDuration ?? completedSet.setType.defaultRestDuration)
                                             if let workout {
@@ -1750,16 +1794,23 @@ struct ActiveWorkoutView: View {
         guard !isFinishingWorkout, let workout else { return }
         isFinishingWorkout = true
         coordinator.isFinishingWorkout = true
-        restTimer.cancelRestForWorkoutEnd()
+        restTimer.beginFinishingSuppression()
         // MY-1420: an undo pending at finish would try to reinsert into a
         // workout that is already closed out — close the window instead.
         undoController.clear()
         let finishDate = Date()
-        workout.finish(at: finishDate)
+        guard ActiveWorkoutCoordinator.commitWorkoutFinish(
+            workout: workout,
+            at: finishDate,
+            in: modelContext
+        ) else {
+            restTimer.resetWorkoutEndSuppression()
+            isFinishingWorkout = false
+            coordinator.isFinishingWorkout = false
+            showingFinishErrorAlert = true
+            return
+        }
         HapticManager.trigger(.workoutFinished)
-        // MY-1088: pre-existing behavior, tracked separately from this issue.
-        // swiftlint:disable:next silent_model_save
-        try? modelContext.save()
 
         let exerciseCount = workout.exercises?.count ?? 0
         let setCount = workout.exercises?.reduce(0) { $0 + ($1.sets?.count ?? 0) } ?? 0
@@ -1770,28 +1821,48 @@ struct ActiveWorkoutView: View {
             setCount: setCount
         ))
 
+        let workoutID = workout.persistentModelID
+        let workoutInput = WorkoutSummaryCalculator.makeInput(from: workout)
+        let container = modelContext.container
         #if !os(macOS)
         pushWatchWorkoutStateIfNeeded()
-        if workout.healthKitUUID != nil {
-            coordinator.clearCompletedOrDiscardedSession()
-            dismiss()
-            return
-        }
-        let manager = sessionManager
-        let service = healthKitService
         let workoutStartDate = startTime
         let workoutEndDate = workout.endDate ?? finishDate
+        let basePlan = ActiveWorkoutCoordinator.makeBaseSummarySnapshot(
+            workoutInput: workoutInput,
+            startDate: workoutStartDate,
+            endDate: workoutEndDate,
+            capturedLiveHeartRateStats: coordinator.capturedSessionHeartRateStats()
+        )
+        let baseSnapshot = basePlan.snapshot
+        let validInterval = basePlan.validInterval
+        let capturedLiveHRStats = basePlan.effectiveLiveHeartRateStats
+        let watchWorkoutUUID = coordinator.watchBridgeState.workoutUUID(for: workout)
+        let manager = sessionManager
+        let service = healthKitService
         let sampleCount = receivedHRSampleCount
-        Task { @MainActor in
-            if workout.healthKitUUID != nil {
-                coordinator.clearCompletedOrDiscardedSession()
-                dismiss()
-                return
-            }
+
+        // Required finish cleanup (Watch session end + HealthKit mirroring) runs in an
+        // uncancellable task so tapping Done on the summary never aborts HealthKit persistence.
+        let requiredCleanupTask = Task<String?, Never> { @MainActor in
             TelemetryService.shared.trackNonisolated(
                 .watchHeartRateStreamEvent(event: "session_ended", sampleCount: sampleCount)
             )
-            let sessionUUID = await manager?.endSession(save: true)
+            if workout.healthKitUUID != nil {
+                _ = await coordinator.endWatchSessionIdempotently(
+                    for: workoutID,
+                    watchWorkoutUUID: watchWorkoutUUID,
+                    save: false,
+                    manager: manager
+                )
+                return workout.healthKitUUID
+            }
+            let sessionUUID = await coordinator.endWatchSessionIdempotently(
+                for: workoutID,
+                watchWorkoutUUID: watchWorkoutUUID,
+                save: true,
+                manager: manager
+            )
             let resolvedUUID: String?
             let saveSource: TelemetryIdentifier
             if let sessionUUID {
@@ -1821,13 +1892,96 @@ struct ActiveWorkoutView: View {
                     .healthKitWorkoutSaved(source: saveSource, status: statusIdentifier)
                 )
             }
-            coordinator.clearCompletedOrDiscardedSession()
-            dismiss()
+            return resolvedUUID
+        }
+
+        Task { @MainActor in
+            _ = await coordinator.presentSummaryAndStartEnrichment(
+                baseSnapshot: baseSnapshot,
+                for: workoutID
+            ) { sessionToken in
+                let priorInputs = await WorkoutSummaryHistoryReader.fetchPriorCompletedWorkoutInputsOffMain(
+                    modelContainer: container,
+                    excluding: workoutID,
+                    before: workoutInput.startDate
+                )
+                guard !Task.isCancelled else { return }
+                let historySnapshot = WorkoutSummaryCalculator.compute(
+                    workout: workoutInput,
+                    priorCompletedWorkouts: priorInputs,
+                    heartRateStats: capturedLiveHRStats
+                )
+                coordinator.applyEnrichedSummaryIfActive(
+                    historySnapshot,
+                    expectedWorkoutID: workoutID,
+                    expectedSessionToken: sessionToken
+                )
+
+                async let loadedHRTask: WorkoutHeartRateStats? = {
+                    guard let validInterval else { return nil }
+                    return await WorkoutHeartRateStats.load(
+                        startDate: validInterval.start,
+                        endDate: validInterval.end
+                    ) { dateRange in
+                        try await service.fetchData(for: .heartRate, dateRange: dateRange).dataPoints
+                    }
+                }()
+                let resolvedHealthKitUUID = await requiredCleanupTask.value
+                guard !Task.isCancelled else { return }
+                async let activeCaloriesTask: Int? = {
+                    guard validInterval != nil else { return nil }
+                    return await service.fetchWorkoutActiveEnergyKcal(workoutUUID: resolvedHealthKitUUID)
+                }()
+
+                let (loadedHRStats, activeCaloriesKcal) = await (
+                    loadedHRTask,
+                    activeCaloriesTask
+                )
+                guard !Task.isCancelled else { return }
+                let resolvedHRStats = validInterval != nil ? (loadedHRStats ?? capturedLiveHRStats) : nil
+                let enrichedSnapshot = WorkoutSummaryCalculator.compute(
+                    workout: workoutInput,
+                    priorCompletedWorkouts: priorInputs,
+                    heartRateStats: resolvedHRStats
+                )
+                coordinator.applyEnrichedSummaryIfActive(
+                    enrichedSnapshot,
+                    activeCaloriesKcal: activeCaloriesKcal,
+                    expectedWorkoutID: workoutID,
+                    expectedSessionToken: sessionToken
+                )
+            }
         }
         return
         #else
-        coordinator.clearCompletedOrDiscardedSession()
-        dismiss()
+        let baseSnapshot = WorkoutSummaryCalculator.compute(
+            workout: workoutInput,
+            priorCompletedWorkouts: [],
+            heartRateStats: nil
+        )
+        Task { @MainActor in
+            _ = await coordinator.presentSummaryAndStartEnrichment(
+                baseSnapshot: baseSnapshot,
+                for: workoutID
+            ) { sessionToken in
+                let priorInputs = await WorkoutSummaryHistoryReader.fetchPriorCompletedWorkoutInputsOffMain(
+                    modelContainer: container,
+                    excluding: workoutID,
+                    before: workoutInput.startDate
+                )
+                guard !Task.isCancelled else { return }
+                let enrichedSnapshot = WorkoutSummaryCalculator.compute(
+                    workout: workoutInput,
+                    priorCompletedWorkouts: priorInputs,
+                    heartRateStats: nil
+                )
+                coordinator.applyEnrichedSummaryIfActive(
+                    enrichedSnapshot,
+                    expectedWorkoutID: workoutID,
+                    expectedSessionToken: sessionToken
+                )
+            }
+        }
         #endif
     }
 

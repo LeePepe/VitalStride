@@ -156,6 +156,32 @@ struct AcknowledgementsView: View {
                     )
                 )
             }
+
+            #if os(iOS)
+            Section(
+                String(
+                    localized: "workout_summary.licenses.section",
+                    table: "WorkoutSummary",
+                    comment: "Acknowledgements section for third-party open source licenses"
+                )
+            ) {
+                NavigationLink {
+                    BundledLicenseDetailView(
+                        title: "gossamr/swift-body-highlighter",
+                        resourceName: "swift-body-highlighter-MIT"
+                    )
+                } label: {
+                    acknowledgementRow(
+                        "gossamr/swift-body-highlighter (v0.2.1 · MIT)",
+                        description: String(
+                            localized: "workout_summary.licenses.body_highlighter.description",
+                            table: "WorkoutSummary",
+                            comment: "Description for swift-body-highlighter MIT license attribution"
+                        )
+                    )
+                }
+            }
+            #endif
         }
         .navigationTitle(String(localized: "致谢", comment: "Nav title"))
         #if os(iOS)
@@ -174,14 +200,82 @@ struct AcknowledgementsView: View {
     }
 }
 
+#if os(iOS)
+struct BundledLicenseDetailView: View {
+    @Environment(\.theme) private var theme
+
+    let title: String
+    let resourceName: String
+
+    static func loadLicenseText(
+        resourceName: String,
+        bundle: Bundle = .main
+    ) -> String? {
+        let url = bundle.url(forResource: resourceName, withExtension: "txt", subdirectory: "Licenses")
+            ?? bundle.url(forResource: resourceName, withExtension: "txt")
+        guard let url else { return nil }
+        return try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    var body: some View {
+        ScrollView {
+            Text(
+                Self.loadLicenseText(resourceName: resourceName)
+                    ?? "MIT License — Copyright (c) 2025 gossamr"
+            )
+            .font(.footnote.monospaced())
+            .foregroundStyle(theme.foreground)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding()
+            .textSelection(.enabled)
+        }
+        .navigationTitle(title)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+}
+#endif
+
 #Preview {
     SettingsView()
         .designThemePreview()
 }
 
-#Preview(String(localized: "致谢", comment: "")) {
+#Preview("Acknowledgements · Light") {
     NavigationStack {
         AcknowledgementsView()
     }
     .designThemePreview()
+    .preferredColorScheme(.light)
 }
+
+#Preview("Acknowledgements · Dark") {
+    NavigationStack {
+        AcknowledgementsView()
+    }
+    .designThemePreview()
+    .preferredColorScheme(.dark)
+}
+
+#if os(iOS)
+#Preview("MIT License Detail · Light") {
+    NavigationStack {
+        BundledLicenseDetailView(
+            title: "gossamr/swift-body-highlighter",
+            resourceName: "swift-body-highlighter-MIT"
+        )
+    }
+    .designThemePreview()
+    .preferredColorScheme(.light)
+}
+
+#Preview("MIT License Detail · Dark") {
+    NavigationStack {
+        BundledLicenseDetailView(
+            title: "gossamr/swift-body-highlighter",
+            resourceName: "swift-body-highlighter-MIT"
+        )
+    }
+    .designThemePreview()
+    .preferredColorScheme(.dark)
+}
+#endif
