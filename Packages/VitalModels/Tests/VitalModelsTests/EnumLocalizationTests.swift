@@ -21,6 +21,26 @@ private func en(_ key: String) -> String {
     return NSLocalizedString(key, tableName: nil, bundle: enBundle, comment: "")
 }
 
+@Test("CompileXCStrings skips Xcode BuildToolPluginIntermediates and Swift 6.4+ swiftbuild double-write")
+func nativeCatalogProcessingWithoutXcodeDoubleWrite() throws {
+    let packageRoot = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+        .deletingLastPathComponent()
+    let manifest = try String(contentsOf: packageRoot.appendingPathComponent("Package.swift"), encoding: .utf8)
+    let pluginSource = try String(
+        contentsOf: packageRoot.appendingPathComponent("Plugins/CompileXCStrings/CompileXCStrings.swift"),
+        encoding: .utf8
+    )
+    #expect(manifest.contains(#".process("Resources/Localizable.xcstrings")"#))
+    #expect(manifest.contains(#".plugin(name: "CompileXCStrings")"#))
+    #expect(pluginSource.contains("/BuildToolPluginIntermediates/"))
+    #expect(pluginSource.contains("#if compiler(>=6.4)"))
+
+    #expect(en("equipment.barbell") == "Barbell")
+    #expect(zh("equipment.barbell") == "杠铃")
+}
+
 @Suite("MuscleGroup")
 struct MuscleGroupTests {
     @Test("All cases have non-empty localizedName")

@@ -72,39 +72,55 @@ if candidates:
 
 DESTINATION="$(resolve_destination)"
 
-common_args=(
-  -project
-  "$PROJECT"
-  -scheme
-  "$SCHEME"
-  -destination
-  "$DESTINATION"
-)
+rebuild_xcodebuild_cmds() {
+  common_args=(
+    -project
+    "$PROJECT"
+    -scheme
+    "$SCHEME"
+    -destination
+    "$DESTINATION"
+  )
 
-if [ -n "$DERIVED_DATA" ]; then
-  common_args+=(-derivedDataPath "$DERIVED_DATA")
-fi
+  if [ -n "$DERIVED_DATA" ]; then
+    common_args+=(-derivedDataPath "$DERIVED_DATA")
+  fi
 
-common_args+=(-skipPackagePluginValidation)
+  common_args+=(-skipPackagePluginValidation)
 
-build_cmd=(
-  xcodebuild
-  build-for-testing
-  "${common_args[@]}"
-)
+  build_cmd=(
+    xcodebuild
+    build-for-testing
+    "${common_args[@]}"
+  )
 
-test_cmd=(
-  xcodebuild
-  test-without-building
-  "${common_args[@]}"
-  "-skip-testing:VitalStrideTests/${QUARANTINE}"
-)
+  test_cmd=(
+    xcodebuild
+    test-without-building
+    "${common_args[@]}"
+    "-skip-testing:VitalStrideTests/${QUARANTINE}"
+  )
 
-if [ "$SKIP_UI_TESTS" = "1" ]; then
-  test_cmd+=("-skip-testing:VitalStrideUITests")
-fi
+  if [ "$SKIP_UI_TESTS" = "1" ]; then
+    test_cmd+=("-skip-testing:VitalStrideUITests")
+  fi
+}
+
+rebuild_xcodebuild_cmds
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+is_warm_reused=0
+if [ -n "$DERIVED_DATA" ] && [ -d "$DERIVED_DATA" ] && [ ! -L "$DERIVED_DATA" ]; then
+  if [ "${APP_TARGET_WARM_REUSED:-0}" = "1" ] \
+    || [ -d "${DERIVED_DATA}/Build" ] \
+    || [ -d "${DERIVED_DATA}/ModuleCache.noindex" ] \
+    || [ -d "${DERIVED_DATA}/SourcePackages" ] \
+    || [ -f "${DERIVED_DATA}/info.plist" ] \
+    || [ -n "$(ls -A "$DERIVED_DATA" 2>/dev/null || true)" ]; then
+    is_warm_reused=1
+  fi
+fi
 
 if [ "${APP_TARGET_REQUIRE_HEAVY_LOCK:-0}" = "1" ] && [ -n "${APP_TARGET_RUNNER:-}" ]; then
   echo "❌ APP_TARGET_RUNNER cannot be set when APP_TARGET_REQUIRE_HEAVY_LOCK=1" >&2
@@ -168,6 +184,35 @@ else
 fi
 echo "::endgroup::"
 
+if [ "$status" -ne 0 ] && [ "$is_warm_reused" = "1" ]; then
+  echo "⚠️ Warm DerivedData Phase 1 build failed (exit ${status}); invalidating poisoned cache and retrying once with a clean DerivedData directory..."
+  retry_derived_data=""
+  if [ -n "${APP_TARGET_WARM_LOCK_DIR:-}" ] \
+    && [ -n "${APP_TARGET_WARM_SCRATCH_ROOT:-}" ] \
+    && [ -n "${APP_TARGET_WARM_RUN_TAG:-}" ]; then
+    retry_derived_data="$(python3 "${SCRIPT_DIR}/select-ci-scope.py" --warm-invalidate-for-retry \
+      "$APP_TARGET_WARM_LOCK_DIR" "$APP_TARGET_WARM_SCRATCH_ROOT" "$DERIVED_DATA" "$APP_TARGET_WARM_RUN_TAG" || true)"
+  else
+    retry_derived_data="${RUNNER_TEMP:-/tmp}/DerivedData-clean-retry-$$"
+    rm -rf "$retry_derived_data"
+    mkdir -p -m 700 "$retry_derived_data"
+    cleanup_ephemeral_retry_dd="$retry_derived_data"
+  fi
+  if [ -n "$retry_derived_data" ]; then
+    DERIVED_DATA="$retry_derived_data"
+    rebuild_xcodebuild_cmds
+    echo "Running (phase 1/2 clean retry): ${build_cmd[*]}"
+    : > "$LOG_PATH"
+    echo "::group::App target build-for-testing clean retry output"
+    if run_phase1 2>&1 | tee -a "$LOG_PATH"; then
+      status=0
+    else
+      status=${PIPESTATUS[0]}
+    fi
+    echo "::endgroup::"
+  fi
+fi
+
 if [ "$status" -eq 0 ]; then
   echo "::group::App target test-without-building output"
   if run_phase2 2>&1 | tee -a "$LOG_PATH"; then
@@ -181,8 +226,15 @@ elif [ "$mode" = "heavy-lock" ] && [ -n "${CI_HEAVY_LOCK_CLEANUP_PATHS:-}" ]; th
 fi
 
 if [ "$status" -eq 0 ]; then
+  if [ -n "${cleanup_ephemeral_retry_dd:-}" ]; then
+    rm -rf "$cleanup_ephemeral_retry_dd"
+  fi
   echo "✅ App target tests passed"
   exit 0
+fi
+
+if [ -n "${cleanup_ephemeral_retry_dd:-}" ]; then
+  rm -rf "$cleanup_ephemeral_retry_dd"
 fi
 
 echo "❌ App target tests failed with exit status ${status}"

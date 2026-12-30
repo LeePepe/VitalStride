@@ -168,25 +168,30 @@ jobs:
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           xcodegen generate
       - name: App target runner
+        id: app_tests
         if: steps.scope.outputs.run_app_target != 'false'
         env:
           APP_TARGET_REQUIRE_HEAVY_LOCK: "1"
           APP_TARGET_SKIP_UI_TESTS: ${{ steps.scope.outputs.run_ui_tests == 'false' && '1' || '0' }}
           CACHE_REF_RAW: ${{ github.ref }}
+          APP_TARGET_WARM_RUN_TAG: "${{ github.run_id }}-${{ github.run_attempt }}"
         run: |
           export PATH="/opt/homebrew/bin:/usr/local/bin:$PATH"
           LOCK_DIR="${CI_HEAVY_LOCK_DIR:-$HOME/.cache/vitalstride-ci-locks}"
           SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
           mkdir -p -m 700 "$LOCK_DIR" "$SCRATCH_ROOT"
-          APP_TARGET_DERIVED_DATA_PATH="$(python3 scripts/ci/select-ci-scope.py --warm-acquire "$LOCK_DIR" "$SCRATCH_ROOT" "$CACHE_REF_RAW" "${{ github.run_id }}-${{ github.run_attempt }}")" || exit 1
+          APP_TARGET_DERIVED_DATA_PATH="$(python3 scripts/ci/select-ci-scope.py --warm-acquire "$LOCK_DIR" "$SCRATCH_ROOT" "$CACHE_REF_RAW" "$APP_TARGET_WARM_RUN_TAG")" || exit 1
           [ -n "$APP_TARGET_DERIVED_DATA_PATH" ] || exit 1
           export APP_TARGET_DERIVED_DATA_PATH
-          export APP_TARGET_LOG_PATH="${SCRATCH_ROOT}/app-target-tests-${{ github.run_id }}-${{ github.run_attempt }}.log"
+          export APP_TARGET_WARM_LOCK_DIR="$LOCK_DIR"
+          export APP_TARGET_WARM_SCRATCH_ROOT="$SCRATCH_ROOT"
+          export APP_TARGET_LOG_PATH="${SCRATCH_ROOT}/app-target-tests-${APP_TARGET_WARM_RUN_TAG}.log"
           bash scripts/ci/run-app-target-tests.sh
       - name: Prune warm DerivedData and ephemeral logs
         if: always() && steps.scope.outputs.run_app_target != 'false'
         env:
           CACHE_REF_RAW: ${{ github.ref }}
+          APP_TESTS_OUTCOME: ${{ steps.app_tests.outcome }}
         run: |
           LOCK_DIR="${CI_HEAVY_LOCK_DIR:-$HOME/.cache/vitalstride-ci-locks}"
           SCRATCH_ROOT="${CI_LOCK_MANAGED_SCRATCH_DIR:-$HOME/.cache/vitalstride-ci-scratch}"
@@ -194,7 +199,11 @@ jobs:
           rm -rf "${RUNNER_TEMP}/DerivedData-${{ github.run_id }}-${{ github.run_attempt }}" \
                  "${RUNNER_TEMP}"/DerivedData*
           # Checks both xcode.inflight.json (+ xcode.slot-*.inflight.json) and sim.inflight.json before releasing/pruning
-          python3 scripts/ci/select-ci-scope.py --warm-release-and-prune "$LOCK_DIR" "$SCRATCH_ROOT" "$CACHE_REF_RAW" "${{ github.run_id }}-${{ github.run_attempt }}"
+          if [ "${APP_TESTS_OUTCOME:-}" != "success" ]; then
+            python3 scripts/ci/select-ci-scope.py --warm-release-and-prune --invalidate "$LOCK_DIR" "$SCRATCH_ROOT" "$CACHE_REF_RAW" "${{ github.run_id }}-${{ github.run_attempt }}"
+          else
+            python3 scripts/ci/select-ci-scope.py --warm-release-and-prune "$LOCK_DIR" "$SCRATCH_ROOT" "$CACHE_REF_RAW" "${{ github.run_id }}-${{ github.run_attempt }}"
+          fi
 
   # ---- Job C (REQUIRED): lint + policy gates (mirrors pre-push, server-side) ----
   policy:
